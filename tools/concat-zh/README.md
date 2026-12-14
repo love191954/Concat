@@ -17,3 +17,14 @@
 保存工程，在 **设置 → 版本与更新** 检查版本，选择新版本并按提示安装。安装器沿用个人版目录，保留用户数据中的模型。需要回退时选择仍在发布页的旧个人版。升级前请备份重要工程，旧版可能无法读取新版工程格式。
 
 维护分支为 `feat/chinese-speech`。每次发布递增 `src/Cargo.toml` 的工作区版本并同步 Cargo.lock。Windows 构建通过启动测试后发布安装包和 SHA-256 清单，不覆盖同名版本。仅已完整上传的稳定版本会出现在个人版更新列表。
+
+## 中文语音增强源码分支
+
+此分支基于个人版 0.4.0，尚未发布安装包。模型权重、Python 环境和个人词库不随源码分发。已有环境需在字幕虚拟环境中安装 jieba 0.42.1、pypinyin 0.55.0 和 sherpa-onnx 2.0.3，配音仍使用原版千问模型。
+
+- 快速字幕使用本地 SenseVoice INT8。把匹配的 model.int8.onnx 与 tokens.txt 放到字幕数据目录 asr/models/sensevoice，或用环境变量 CONCAT_SENSEVOICE_DIR 指向已有目录。安装器仍需完成千问模型安装。提供专名提示、缺失快速模型或快速识别出错时，使用千问。
+- 按停顿和分词断句，删除标点，保留成对书名号。数字中的小数点也会删除，含金额、比例的字幕请对照原音复核。
+- 可在安装目录 speech-zh/下面的 caption-terms.json 填入已确认的替换，例如 {"杨州":"扬州"}。这些规则直接应用，请在升级前备份。其他疑似错字可在独立窗口中编辑，选择一键应用全部、应用选中或全部跳过。设置 CONCAT_NO_REVIEW=1 可关闭弹窗。
+- 配音短时间复用模型，空闲约 75 秒退出。支持的 CUDA 配置尝试图加速，并由 CPU 解码。实际速度取决于显卡和显存余量。
+- 在用户本地应用数据 app.concat.editor.personal/speech-zh 下分别创建 asr-mode.txt 或 tts-mode.txt，写入 original 可切回原识别或配音路径。写入 fast 可重新开启加速。
+- 从仓库根目录运行 python -B -X utf8 -m unittest discover -s tools/concat-zh。基础测试需要 NumPy。

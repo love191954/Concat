@@ -13,8 +13,8 @@ class Mandarin(unittest.TestCase):
         raw = recognition("扬州，AI 3.5版！", ("扬", 0, .2), ("州", .2, .4),
                           ("AI", .5, .7), ("35", .71, 1), ("版", 1, 1.2))
         cues = w.captions(w.aligned(raw, 30, 1.1), 16)
-        self.assertEqual(cues[0]["text"], raw.text)
-        self.assertEqual((cues[0]["start"], cues[0]["end"]), (30, 31.1))
+        self.assertEqual("".join(c["text"] for c in cues), "扬州AI 35版")
+        self.assertEqual((cues[0]["start"], cues[-1]["end"]), (30, 31.1))
 
     def test_no_fabricated_timing(self):
         self.assertEqual(w.aligned(recognition(""), 0, 5), [])
@@ -23,10 +23,10 @@ class Mandarin(unittest.TestCase):
 
     def test_pause_and_monotonicity(self):
         raw = recognition("你好，扬州", ("你", -.1, .3), ("好", .2, .6),
-                          ("扬", 1.4, 1.5), ("州", 1.5, 2))
+                          ("扬", 1.5, 1.6), ("州", 1.6, 2))
         lines = w.captions(w.aligned(raw, 0, 2), 16)
-        self.assertEqual([x["text"] for x in lines], ["你好，", "扬州"])
-        self.assertIn("00:00:01,400 --> 00:00:02,000", w.srt(lines))
+        self.assertEqual([x["text"] for x in lines], ["你好", "扬州"])
+        self.assertIn("00:00:01,500 --> 00:00:02,000", w.srt(lines))
         self.assertEqual(lines[0]["words"][1]["start"], .3)
 
     def test_long_text(self):

@@ -70,6 +70,8 @@ def install(kind, dest, job):
                'https://download.pytorch.org/whl/' + wheels], job)
     run(pip + ['install', package, 'imageio-ffmpeg', 'filelock', 'soundfile',
                'modelscope', 'setuptools<81'], job)
+    if kind == 'asr':
+        run(pip + ['install', 'jieba==0.42.1', 'pypinyin==0.55.0', 'sherpa-onnx==2.0.3'], job)
     run(pip + ['check'], job)
     prefix = [py, '-I', '-X', 'utf8', '-c']
     run(prefix + ['import torch, torchaudio, soundfile, filelock, imageio_ffmpeg, qwen_' + kind], job)

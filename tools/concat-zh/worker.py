@@ -67,6 +67,59 @@ def chunks(text, limit=86):
                 yield part, (0.32 if not line else 0.18 if part[-1] in STOP else 0.08)
 
 
+def accelerate(model):
+    """Capture the fixed 15-step residual decoder; leave main generation intact."""
+    import torch
+    from types import SimpleNamespace
+    from transformers import DynamicCache
+    cp=model.model.talker.code_predictor
+    original=cp.generate
+    graph=None
+    def generate(**kw):
+        nonlocal graph
+        x=kw["inputs_embeds"]
+        if (kw["max_new_tokens"]!=15 or x.shape[:2]!=(1,2) or kw["top_p"]!=1
+                or kw["top_k"]!=50 or not kw["do_sample"] or kw["temperature"]!=0.9):
+            return original(**kw)
+        def decode(z):
+            cache=DynamicCache()
+            ids=[]
+            for i in range(15):
+                h=cp.model(inputs_embeds=cp.small_to_mtp_projection(z),past_key_values=cache,
+                           use_cache=True,attention_mask={"full_attention":None}).last_hidden_state
+                scores=cp.lm_head[i](h[:,-1]).float()/0.9
+                v,idx=scores.topk(50)
+                noise=torch.empty_like(v).exponential_()
+                token=idx.gather(1,(v.softmax(-1)/noise).argmax(-1,keepdim=True))
+                ids.append(token)
+                if i<14:
+                    z=cp.get_input_embeddings()[i](token)
+            return torch.cat(ids,dim=1)
+        try:
+            if graph is None:
+                buf=x.clone()
+                stream=torch.cuda.Stream()
+                stream.wait_stream(torch.cuda.current_stream())
+                with torch.cuda.stream(stream):
+                    for _ in range(2):
+                        decode(buf)
+                torch.cuda.current_stream().wait_stream(stream)
+                g=torch.cuda.CUDAGraph()
+                with torch.cuda.graph(g,stream=stream):
+                    out=decode(buf)
+                graph=(g,buf,out)
+                print("CUDA graph ready",file=sys.stderr,flush=True)
+            g,buf,out=graph
+            buf.copy_(x)
+            g.replay()
+            return SimpleNamespace(sequences=out.clone())
+        except Exception as e:
+            print("Graph fallback",str(e)[:250],file=sys.stderr,flush=True)
+            cp.generate=original
+            return original(**kw)
+    cp.generate=generate
+
+
 def synthesize(folder, req):
     import numpy as np
     import soundfile as sf
@@ -82,12 +135,24 @@ def synthesize(folder, req):
     rate = float(req.get("speed", 1))
     if not parts or not 0.5 <= rate <= 2:
         raise ValueError("请填写有效文稿，并把语速设在 0.5 至 2 之间")
-    model = Qwen3TTSModel.from_pretrained(str(MODELS / TTS), **cfg)
+    model=getattr(synthesize,"model",None)
+    if model is None:
+        model = Qwen3TTSModel.from_pretrained(str(MODELS / TTS), **cfg)
+        if cfg["device_map"]=="cuda:0" and not standard("tts"):
+            import torch
+            tok=model.model.speech_tokenizer
+            tok.model.to(device="cpu",dtype=torch.float32)
+            tok.device=torch.device("cpu")
+            torch.cuda.empty_cache()
+            accelerate(model)
+        synthesize.model=model
     progress(folder, 0)
     wav = folder / "voice.wav"
     raw = wav if rate == 1 else folder / "raw.wav"
     with ExitStack() as stack:
         for i, (part, gap) in enumerate(parts):
+            if (folder/"heartbeat").exists() and time.time()-(folder/"heartbeat").stat().st_mtime>15:
+                raise RuntimeError("client exited")
             audios, sr = model.generate_custom_voice(text=part, language="Chinese",
                                                      speaker=speaker, instruct=style)
             y = np.array(audios[0], dtype="float32", copy=True).reshape(-1)
@@ -127,13 +192,42 @@ def settings():
     return json.loads((ROOT / "settings.json").read_text(encoding="utf-8-sig"))
 
 
+def standard(kind):
+    path=DATA.parent/(kind+"-mode.txt")
+    return path.is_file() and path.read_text(encoding="utf-8-sig").strip()=="original"
+
+
+def stop_warm():
+    root=DATA.parent/"tts"/"warm"
+    if root.exists():
+        (root/"stop").touch()
+        with FileLock(str(root/"server.lock"),timeout=120):
+            pass
+
+
 def main():
     kind, directory = sys.argv[1:]
     folder = Path(directory).resolve()
     req = {**settings(), **json.loads((folder / "request.json").read_text(encoding="utf-8-sig"))}
+    if kind == "asr" and not req.get("context","").strip() and not standard("asr"):
+        try:
+            result = rapid(folder,req)
+        except Exception as e:
+            print("SenseVoice fallback:",type(e).__name__, file=sys.stderr, flush=True)
+        else:
+            (folder/"result.json").write_text(json.dumps(result,ensure_ascii=False,allow_nan=False),encoding="utf8")
+            return
     from filelock import FileLock
     with FileLock(str(DATA.parent / ".gpu.lock"), timeout=1800):
-        result = synthesize(folder, req) if kind == "tts" else transcribe(folder, req)
+        if kind=="tts" and not standard("tts"):
+            try:
+                result=warm(folder,req)
+            except Exception:
+                stop_warm()
+                result=synthesize(folder,req)
+        else:
+            stop_warm()
+            result = synthesize(folder, req) if kind == "tts" else transcribe(folder, req)
     (folder / "result.json").write_text(json.dumps(result, ensure_ascii=False, allow_nan=False),
                                          encoding="utf-8")
 
@@ -173,37 +267,9 @@ def aligned(result, offset, duration):
 
 
 def captions(words, limit):
-    limit = min(36, max(6, int(limit)))
-    cues, buf = [], []
-
-    def flush():
-        if not buf:
-            return
-        line = "".join(w["text"] for w in buf).strip()
-        if buf[-1]["end"] <= buf[0]["start"]:
-            if not cues:
-                raise ValueError("首条字幕时间戳异常")
-            cues[-1]["text"] += line
-            cues[-1]["words"].extend(buf)
-        else:
-            cues.append(dict(start=buf[0]["start"], end=buf[-1]["end"], text=line,
-                             words=buf.copy()))
-        buf.clear()
-
-    for word in words:
-        if buf:
-            length = sum(len(w["text"]) for w in buf)
-            if (word["start"] - buf[-1]["end"] >= 0.48 or
-                    word["end"] - buf[0]["start"] > 5 or
-                    length + len(word["text"].rstrip()) > limit):
-                flush()
-        buf.append(word)
-        last = word["text"].rstrip(" ”’」』）】")
-        if last and (last[-1] in STOP or
-                     (last[-1] in PAUSE and sum(len(w["text"]) for w in buf) >= limit // 2)):
-            flush()
-    flush()
-    return cues
+    import runpy
+    engine=runpy.run_path(str(ROOT/"caption_engine.py"))
+    return engine["segment"](words,limit)
 
 
 def windows(samples):
@@ -218,6 +284,51 @@ def windows(samples):
         start = end
     if start < len(samples):
         yield start, len(samples)
+
+
+def rapid(folder,req):
+    import numpy as np
+    import sherpa_onnx
+    model = Path(os.environ.get("CONCAT_SENSEVOICE_DIR") or MODELS / "sensevoice")
+    pcm = folder/"audio.f32"
+    if "media" in req:
+        subprocess.run([ffmpeg(),"-v","error","-nostdin","-y","-i",str(Path(req["media"]).resolve()),
+                        "-map","0:a:0","-ac","1","-ar","16000","-f","f32le",str(pcm)],check=True)
+    if not pcm.stat().st_size:
+        return []
+    samples=np.memmap(pcm,mode="c",dtype="<f4")
+    progress(folder,0)
+    rec=sherpa_onnx.OfflineRecognizer.from_sense_voice(model=str(model/"model.int8.onnx"),
+        tokens=str(model/"tokens.txt"),num_threads=4,language="zh",use_itn=True,provider="cpu")
+    words=[]
+    for start,end in windows(samples):
+        audio=samples[start:end]
+        if np.max(np.abs(audio))>1e-5:
+            stream=rec.create_stream()
+            stream.accept_waveform(16000,audio)
+            rec.decode_stream(stream)
+            r=stream.result
+            tokens,times=r.tokens,r.timestamps
+            if len(tokens)!=len(times) or (r.text.strip() and not times):
+                raise ValueError("missing timestamps")
+            for i,(tok,t) in enumerate(zip(tokens,times)):
+                tok=tok.replace("▁"," ")
+                if not tok.strip():
+                    continue
+                if tok.strip() in STOP+PAUSE and not words:
+                    continue
+                if tok.strip() in STOP+PAUSE and words:
+                    if not words[-1]["text"].endswith(tok.strip()): words[-1]["text"]+=tok.strip()
+                    continue
+                a=max(start/16000+t,words[-1]["end"] if words else 0)
+                nxt=start/16000+times[i+1] if i+1<len(times) else end/16000
+                b=min(end/16000,a+0.36,max(a+0.01,nxt))
+                if b<=a:
+                    if words: words[-1]["text"]+=tok
+                    continue
+                words.append(dict(text=tok,start=round(a,3),end=round(b,3),confidence=0.0))
+        progress(folder,end/len(samples))
+    return captions(words,req.get("line_length",16))
 
 
 def transcribe(folder, req):
@@ -254,5 +365,73 @@ def srt(cues):
                    for i, c in enumerate(cues, 1))
 
 
+import time
+from filelock import FileLock, Timeout
+
+def serve():
+    root=DATA/"warm"
+    with FileLock(str(root/"server.lock"),timeout=0):
+        deadline=time.monotonic()+75
+        while time.monotonic()<deadline:
+            if (root/"stop").exists():
+                return
+            for tmp in root.glob("job-*/pending"):
+                f=tmp.parent
+                if time.time()-tmp.stat().st_mtime>60 or f.is_symlink() or f.is_junction():
+                    continue
+                try:
+                    tmp.rename(f/"running")
+                    req=json.loads((f/"running").read_text(encoding="utf8"))
+                    duration=synthesize(f,req)
+                    (f/"done.tmp").write_text(str(duration),encoding="ascii")
+                    (f/"done.tmp").rename(f/"done")
+                    deadline=time.monotonic()+75
+                except Exception:
+                    if f.exists():
+                        (f/"error").touch()
+                    return
+            time.sleep(0.1)
+
+def warm(folder,req):
+    import tempfile
+    root=DATA/"warm"
+    root.mkdir(exist_ok=True)
+    (root/"stop").unlink(missing_ok=True)
+    with tempfile.TemporaryDirectory(dir=root,prefix="job-",ignore_cleanup_errors=True) as name:
+        f=Path(name)
+        (f/"input").write_text(json.dumps(req),encoding="utf8")
+        (f/"input").rename(f/"pending")
+        proc=None
+        began=time.monotonic()
+        while not (f/"done").exists():
+            (f/"heartbeat").touch()
+            if (f/"error").exists() or time.monotonic()-began>1800:
+                raise RuntimeError("warm worker failed")
+            if not folder.exists():
+                raise SystemExit(2)
+            if proc is not None and proc.poll() is not None:
+                raise RuntimeError("warm worker exited")
+            if proc is None:
+                try:
+                    with FileLock(str(root/"server.lock"),timeout=0):
+                        if (f/"running").exists():
+                            raise RuntimeError("lost worker")
+                        proc=subprocess.Popen([sys.executable,"-I","-X","utf8",__file__,"--warm"],
+                            creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0),
+                            stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,
+                            cwd=str(DATA),close_fds=True)
+                except Timeout:
+                    pass
+            try:
+                progress(folder,float((f/"progress").read_text()))
+            except (ValueError,OSError):
+                pass
+            time.sleep(0.15)
+        shutil.copyfile(f/"voice.wav",folder/"voice.wav")
+        return float((f/"done").read_text())
+
 if __name__ == "__main__":
+    if sys.argv[1:]==["--warm"]:
+        serve()
+        sys.exit(0)
     main()
