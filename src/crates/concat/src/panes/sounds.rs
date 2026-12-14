@@ -41,7 +41,9 @@ const CONCAT: &str = "concat-";
 
 /// The Concat shelf's categories, as the manifest names them; the sidebar
 /// shows them in the interface's language, after All.
-pub const CATEGORIES: [&str; 5] = ["Whoosh", "Impact", "Riser", "Ambience", "Music"];
+pub const CATEGORIES: [&str; 8] = [
+    "Music", "Whoosh", "Impact", "Riser", "Ambience", "Foley", "Saved", "Online",
+];
 
 /// Where the Concat shelf stands.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -69,6 +71,9 @@ pub enum Then {
 /// Everything that can happen to the Audio page.
 #[derive(Clone, Debug)]
 pub enum SoundsMsg {
+    Filter(String),
+    Search(String),
+    Results(Result<Vec<sounds::Listed>, String>),
     /// Files picked, or dropped while the page was up.
     Import(Vec<PathBuf>),
     /// The import's worker is done copying and reading.
@@ -97,6 +102,8 @@ pub enum SoundsMsg {
 /// The page's state.
 #[derive(Default)]
 pub struct SoundsPane {
+    query: String,
+    results: Vec<String>,
     /// The user's own sounds.
     pub library: Library,
     /// A library is showing the page.
@@ -126,7 +133,9 @@ impl SoundsPane {
     pub fn open(dirs: &concat_host::AppDirs) -> SoundsPane {
         // The manifest as last fetched, if it ever was: the shelf is
         // there from the first frame, and no request is made for it.
-        let catalogue = sounds::cached_catalogue(dirs);
+        let mut pack = sounds::bank::installed();
+        pack.sounds.extend(sounds::bank::saved(dirs));
+        let catalogue = Some(pack);
         SoundsPane {
             library: Library::open(dirs),
             concat: if catalogue.is_some() {
@@ -144,6 +153,52 @@ impl SoundsPane {
     /// this runs the studio's copy of the pane is a blank it must not read.
     pub fn update(&mut self, msg: SoundsMsg, studio: &mut Studio) {
         match msg {
+            SoundsMsg::Filter(q) => {
+                self.query = q.trim().to_lowercase();
+                if self.category == 8 {
+                    self.category = 0;
+                }
+            }
+            SoundsMsg::Search(q) => {
+                if self.concat == ConcatState::Loading {
+                    return;
+                }
+                if q.trim().is_empty() {
+                    studio.notify("请先输入关键词，例如钢琴或掌声", true);
+                    return;
+                }
+                self.category = 8;
+                self.concat = ConcatState::Loading;
+                self.results.clear();
+                crate::host::spawn_long(
+                    move || sounds::bank::search(&q),
+                    |studio, _, _, result| {
+                        studio.handle(Msg::Sounds(SoundsMsg::Results(result)));
+                    },
+                );
+            }
+            SoundsMsg::Results(result) => {
+                self.concat = ConcatState::Ready;
+                match result {
+                    Err(e) => studio.notify(&e, true),
+                    Ok(rows) => {
+                        self.catalogue.sounds.retain(|s| {
+                            s.category != "Online"
+                                || self.fetching.contains_key(&format!("{CONCAT}{}", s.id))
+                                || self
+                                    .dirs
+                                    .as_ref()
+                                    .is_some_and(|d| sounds::cached_file(d, s).is_file())
+                        });
+                        for row in rows {
+                            self.results.push(row.id.clone());
+                            if self.catalogue.get(&row.id).is_none() {
+                                self.catalogue.sounds.push(row);
+                            }
+                        }
+                    }
+                }
+            }
             SoundsMsg::Shown(on) => self.shown = on,
             SoundsMsg::LoadConcat => {
                 let Some(dirs) = self.dirs.clone() else {
@@ -164,7 +219,15 @@ impl SoundsPane {
             }
             SoundsMsg::ConcatLoaded(result) => match result {
                 Ok(Some(catalogue)) => {
-                    self.catalogue = catalogue;
+                    self.catalogue
+                        .sounds
+                        .retain(|s| s.id.starts_with("pack-") || s.id.starts_with("online-"));
+                    self.catalogue.sounds.extend(
+                        catalogue
+                            .sounds
+                            .into_iter()
+                            .filter(|s| !s.id.starts_with("pack-") && !s.id.starts_with("online-")),
+                    );
                     self.concat = ConcatState::Ready;
                 }
                 Ok(None) => self.concat = ConcatState::Soon,
@@ -367,7 +430,29 @@ impl SoundsPane {
             .sounds
             .iter()
             .filter(|sound| {
-                category.is_none_or(|wanted| sound.category.eq_ignore_ascii_case(wanted))
+                if self.category == 8 {
+                    return self.results.contains(&sound.id);
+                }
+                let online = sound.category == "Online";
+                if self.category == 7 {
+                    if !online || !sounds::cached_file(dirs, sound).is_file() {
+                        return false;
+                    }
+                } else if online
+                    || !category.is_none_or(|wanted| sound.category.eq_ignore_ascii_case(wanted))
+                {
+                    return false;
+                }
+                self.query.is_empty()
+                    || format!(
+                        "{} {} {} {}",
+                        sound.name,
+                        sound.author,
+                        sound.category,
+                        category_label(&sound.category)
+                    )
+                    .to_lowercase()
+                    .contains(&self.query)
             })
             .map(|sound| {
                 let card = format!("{CONCAT}{}", sound.id);
@@ -378,7 +463,13 @@ impl SoundsPane {
                     name: sound.name.as_str().into(),
                     duration: sound.duration as f32,
                     wave: SharedString::new(),
-                    detail: category_label(&sound.category).into(),
+                    detail: format!(
+                        "{} · {} · {}",
+                        category_label(&sound.category),
+                        sound.license,
+                        sound.author
+                    )
+                    .into(),
                     removable: false,
                     progress,
                 }
@@ -424,7 +515,9 @@ impl SoundsPane {
 /// or the manifest's own word.
 pub fn category_label(category: &str) -> String {
     match category.to_ascii_lowercase().as_str() {
-        "whoosh" => t("sounds.catWhoosh"),
+        "online" => "Freesound".into(),
+        "foley" => "现场拟音".into(),
+        "whoosh" => "转场".into(),
         "impact" => t("sounds.catImpact"),
         "riser" => t("sounds.catRiser"),
         "ambience" => t("sounds.catAmbience"),
@@ -489,14 +582,12 @@ impl Studio {
                 let mut seen = std::collections::HashSet::new();
                 move |(_, (name, _))| seen.insert(name.clone())
             })
-            .map(|(speaker, (name, detail))| {
-                VoiceCardData {
-                    id: format!("builtin-{}", speaker.id).into(),
-                    avatar: letter_avatar(&name),
-                    name: name.into(),
-                    detail: detail.into(),
-                    removable: false,
-                }
+            .map(|(speaker, (name, detail))| VoiceCardData {
+                id: format!("builtin-{}", speaker.id).into(),
+                avatar: letter_avatar(&name),
+                name: name.into(),
+                detail: detail.into(),
+                removable: false,
             })
             .collect();
         let catalogue = concat_effects::Catalogue::builtin();

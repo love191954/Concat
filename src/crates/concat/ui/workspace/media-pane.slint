@@ -1700,7 +1700,7 @@ export component MediaPane inherits Rectangle {
     changed tab => { Sounds.shown(root.tab == 8); }
     /// The Audio page's shelf: 0 = Mine, 10 = Voices, 11 = Styles. 1 was
     /// Concat's own sounds, off the page until their list is published (#60).
-    property <int> audio-category;
+    property <int> audio-category: 1;
     property <bool> sounds-open: true;
     property <bool> voices-open: true;
     /// How far left the page strip can be pushed: nothing, while its chips
@@ -2058,9 +2058,20 @@ export component MediaPane inherits Rectangle {
                         spacing: 1px;
                         CategoryHeading {
                             height: 26px;
-                            title: I18n.t("sounds.sounds");
+                            title: "音乐与音效";
                             open: root.sounds-open;
                             toggled => { root.sounds-open = !root.sounds-open; }
+                        }
+                        if root.sounds-open: VerticalLayout {
+                            for category-name[i] in ["全部离线", "背景音乐", "转场划过", "撞击提示", "上升蓄力", "环境氛围", "现场拟音", "已缓存", "网络结果"]: CategoryRow {
+                                height: 24px;
+                                label: category-name;
+                                current: root.audio-category == 1 && Sounds.concat-category == i;
+                                clicked => {
+                                    root.audio-category = 1;
+                                    Sounds.concat-category-changed(i);
+                                }
+                            }
                         }
                         if root.sounds-open: CategoryRow {
                             height: 24px;
@@ -2452,6 +2463,37 @@ export component MediaPane inherits Rectangle {
                 // Mine: the user's own sounds, copied in and kept across
                 // projects. The import is the page's head, and its rows
                 // are the sounds, newest first.
+                if root.tab == 8 && root.audio-category == 1: VerticalLayout {
+                    padding: 8px;
+                    spacing: 6px;
+                    SearchField {
+                        height: 28px;
+                        text <=> Sounds.bank-text;
+                        placeholder: "搜索本类 · 钢琴、掌声、转场…";
+                        edited(q) => { Sounds.filter-bank(q); }
+                    }
+                    ImportButton {
+                        label: "联网搜索 CC0 · Openverse";
+                        busy: Sounds.concat-state == 1;
+                        busy-label: "正在搜索…";
+                        clicked => { Sounds.search-bank(Sounds.bank-text); }
+                    }
+                    Text {
+                        text: Sounds.concat-category >= 7 ? "Freesound · CC0 预览音频，试听后自动缓存。"
+                            : "离线可用 · 点击试听，双击或拖入时间线";
+                        color: Theme.fg-muted;
+                        font-size: Theme.fs-prose;
+                        wrap: word-wrap;
+                    }
+                    if Sounds.concat.length == 0 && Sounds.concat-state != 1: Text {
+                        text: Sounds.concat-category == 8 ? "暂无网络结果，试试英文关键词或更短的词。" : "本类暂无匹配，请换个关键词或选择全部离线。";
+                        color: Theme.fg-muted;
+                        font-size: Theme.fs-prose;
+                        wrap: word-wrap;
+                    }
+                    SoundList { items: Sounds.concat; }
+                }
+
                 if root.tab == 8 && root.audio-category == 0: VerticalLayout {
                     padding: 8px;
                     spacing: 8px;

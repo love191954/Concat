@@ -2,7 +2,7 @@ name: Concat Personal Windows
 'on':
   push:
     branches:
-    - feat/chinese-speech
+    - feat/audio-bank
   workflow_dispatch: {}
 permissions:
   contents: read
@@ -226,10 +226,12 @@ jobs:
         $py = "$dir\python\python.exe"
         & $py -I -X utf8 -m venv --without-pip "$env:RUNNER_TEMP\test env"
         if ($LASTEXITCODE) { throw "venv unavailable" }
-        & $py -I -X utf8 -m pip --isolated --python "$env:RUNNER_TEMP\test env\Scripts\python.exe" --disable-pip-version-check --no-input install numpy==2.2.6
+        & $py -I -X utf8 -m pip --isolated --python "$env:RUNNER_TEMP\test env\Scripts\python.exe" --disable-pip-version-check --no-input install numpy==2.2.6 filelock==3.18.0
         if ($LASTEXITCODE) { throw "pip unavailable" }
         & "$env:RUNNER_TEMP\test env\Scripts\python.exe" -B -X utf8 -m unittest discover -s tools/concat-zh
         if ($LASTEXITCODE) { throw "Speech checks failed" }
+        & "$env:RUNNER_TEMP\test env\Scripts\python.exe" -I -X utf8 tools/audio/pack.py "stage\Concat-$env:VERSION-windows-x86_64\audio-bank"
+        if ($LASTEXITCODE) { throw "Audio pack verification failed" }
     - name: Installers (Windows)
       if: matrix.platform == 'windows'
       shell: pwsh
@@ -267,7 +269,7 @@ jobs:
         path: dist/
         if-no-files-found: error
         retention-days: 7
-    if: github.repository == 'love191954/Concat' && github.ref == 'refs/heads/feat/chinese-speech'
+    if: github.repository == 'love191954/Concat' && github.ref == 'refs/heads/feat/audio-bank'
   publish:
     runs-on: ubuntu-latest
     needs: app
@@ -293,4 +295,4 @@ jobs:
           '{schema:2, $version, $tag, binaries:{windows:{x86_64:{setup:{$file,$url,$bytes,$sha256}}}}}' > manifest.json
         gh release create "$tag" "$file" manifest.json --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
           --title "Concat Personal $tag · Windows x64" \
-          --notes "首次安装请选择 Concat-Personal-Setup.exe。已安装个人版可在设置 → 版本与更新中切换。首次启用中文功能，请在设置 → 模型下载所需的 Qwen 模型。"
+          --notes "在音频页打开音乐与音效，内置 14 首音乐和 47 条音效，支持在线搜索 CC0 音频。Freesound 素材为 MP3 预览版。首次安装请选择 Concat-Personal-Setup.exe，已有个人版可在设置 → 版本与更新升级。本版基于 fe39c26，尚未合并另行开发的多机剪辑。"

@@ -1837,6 +1837,12 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
         // Voices: Text to speech on the voice or style clicked.
         // Concat's own sounds: the list asked for by a click, never at
         // startup.
+        sounds.on_filter_bank(on_window!(|state, q: SharedString| {
+            state.handle(Msg::Sounds(SoundsMsg::Filter(q.to_string())));
+        }));
+        sounds.on_search_bank(on_window!(|state, q: SharedString| {
+            state.handle(Msg::Sounds(SoundsMsg::Search(q.to_string())));
+        }));
         sounds.on_load_concat(on_window!(|state| {
             state.handle(Msg::Sounds(SoundsMsg::LoadConcat));
         }));

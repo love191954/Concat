@@ -26,6 +26,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::AppDirs;
 
+/// Personal audio collection.
+pub mod bank;
+
 /// How many bars a card's envelope has.
 pub const BARS: usize = 64;
 
@@ -328,6 +331,9 @@ pub struct Listed {
     /// Lowercase hex: what the download must match.
     #[serde(default)]
     pub sha256: String,
+    /// Openverse preview URL, empty for offline sounds.
+    #[serde(default)]
+    pub preview: String,
 }
 
 impl Listed {
@@ -416,7 +422,24 @@ pub fn fetch_catalogue(dirs: &AppDirs) -> Result<Option<Catalogue>, String> {
 /// Where `sound` is kept once downloaded: its digest's head in the name,
 /// so new bytes under the same name are a new file.
 pub fn cached_file(dirs: &AppDirs, sound: &Listed) -> PathBuf {
-    cache_dir(dirs).join(format!("{}-{}", &sound.sha256[..12], sound.file))
+    if sound.id.starts_with("pack-")
+        && is_plain_name(&sound.file)
+        && let Some(root) = bank::folder()
+    {
+        return root.join(&sound.file);
+    }
+    if let Some(id) = sound
+        .id
+        .strip_prefix("online-")
+        .filter(|id| id.bytes().all(|b| b.is_ascii_digit()))
+    {
+        return cache_dir(dirs).join(format!("online-{id}.mp3"));
+    }
+    cache_dir(dirs).join(format!(
+        "{}-{}",
+        sound.sha256.get(..12).unwrap_or("unknown"),
+        sound.file
+    ))
 }
 
 /// Downloads `sound` into the cache from the mirror, then the repository,
@@ -431,6 +454,12 @@ pub fn fetch_sound(
     let target = cached_file(dirs, sound);
     if target.is_file() {
         return Ok(target);
+    }
+    if sound.id.starts_with("online-") {
+        return bank::fetch(dirs, sound, cancel, progress);
+    }
+    if sound.id.starts_with("pack-") {
+        return Err("离线文件缺失，请重新安装".into());
     }
     let dir = cache_dir(dirs);
     std::fs::create_dir_all(&dir)
