@@ -1,3 +1,5 @@
+> **v0.8.0 · 多机位导播与多时间线**　[声音同步、4/9 分屏、切镜与原生工程](tools/multicam/README.md)
+
 > **v0.7.0 · AI 编导**　[文稿分镜、字幕和配音](tools/director/README.md)
 >
 > **v0.6.0 · 动态包装**　[模板和本机使用说明](tools/motion/README.md)

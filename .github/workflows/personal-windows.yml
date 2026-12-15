@@ -263,6 +263,28 @@ jobs:
         }
         & "$dir\node.exe" tools/director/test.mjs
         if ($LASTEXITCODE) { throw "Kanvis director checks failed" }
+    - name: Stage and test multicamera desk
+      shell: pwsh
+      env:
+        VERSION: ${{ steps.version.outputs.version }}
+      run: |
+        $ErrorActionPreference = "Stop"
+        $base = "stage\Concat-$env:VERSION-windows-x86_64"
+        $py = "$base\speech-zh\python\python.exe"
+        $desk = "$base\multicam"
+        New-Item -ItemType Directory -Force $desk | Out-Null
+        foreach ($file in 'desk.py','engine.py','desk.html','README.md') {
+          Copy-Item -LiteralPath "tools\multicam\$file" -Destination $desk
+        }
+        foreach ($file in 'speech-zh\python\pythonw.exe','motion\ffmpeg.exe','motion\ffprobe.exe') {
+          if (!(Test-Path "$base\$file")) { throw "Missing $file" }
+        }
+        & $py -I -m pip --isolated install --no-deps --only-binary=:all: --target $desk numpy==2.2.6
+        if ($LASTEXITCODE) { throw "Multicam NumPy unavailable" }
+        & $py -I -B -X utf8 -c "import runpy,sys; runpy.run_path(sys.argv[1]); import numpy" "$desk\desk.py"
+        if ($LASTEXITCODE) { throw "Multicam runtime failed" }
+        & "$env:RUNNER_TEMP\test env\Scripts\python.exe" -B -X utf8 -m unittest discover -s tools/multicam
+        if ($LASTEXITCODE) { throw "Multicam tests failed" }
     - name: Installers (Windows)
       if: matrix.platform == 'windows'
       shell: pwsh
@@ -300,8 +322,9 @@ jobs:
         path: dist/
         if-no-files-found: error
         retention-days: 7
-    if: github.repository == 'love191954/Concat' && github.ref == 'refs/heads/feat/kanvis-director'
+    if: github.repository == 'love191954/Concat' && (github.ref == 'refs/heads/feat/kanvis-director' || (github.ref == 'refs/heads/feat/multicam-0.8.0' && github.event_name == 'workflow_dispatch'))
   publish:
+    if: github.ref == 'refs/heads/feat/kanvis-director'
     runs-on: ubuntu-latest
     needs: app
     permissions:

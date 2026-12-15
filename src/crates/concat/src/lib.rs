@@ -33,6 +33,7 @@ mod ui {
 
 mod batch_volume;
 mod chips;
+mod director;
 mod doc_view;
 mod dock;
 mod fonts;
@@ -44,7 +45,6 @@ mod i18n;
 mod keymap;
 mod meters;
 mod motion_bank;
-mod director;
 mod motion_tiles;
 mod platform;
 /// What a backend's hooks say of the window, for safe start: it drew a
@@ -1241,6 +1241,27 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     }));
 
     // ── tabs ──
+    #[cfg(windows)]
+    if let Some(dir) = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(std::path::Path::to_owned))
+    {
+        let python = dir.join("speech-zh/python/pythonw.exe");
+        let script = dir.join("multicam/desk.py");
+        editor.set_multicam_available(python.is_file() && script.is_file());
+        editor.on_open_multicam(on_window!(|state| {
+            if let Err(err) = std::process::Command::new(&python)
+                .args(["-I", "-B", "-X", "utf8"])
+                .arg(&script)
+                .current_dir(&dir)
+                .env("CONCAT_EXE", dir.join("concat.exe"))
+                .spawn()
+            {
+                state.notify(&format!("无法启动多机位导播：{err}"), true);
+            }
+        }));
+    }
+
     editor.on_tab_selected(on_window!(|state, index: i32| {
         let Some(sequence) = state.doc().view.tabs.get(index.max(0) as usize).copied() else {
             return;

@@ -458,6 +458,8 @@ export global Editor {
     callback tab-renamed(index: int, name: string);
     callback tab-close-requested(index: int);
     callback tab-added();
+    in-out property <bool> multicam-available;
+    callback open-multicam();
     callback tool-changed(tool: TimelineTool);
     callback snap-changed(snap: bool);
     callback playhead-snap-changed(on: bool);
