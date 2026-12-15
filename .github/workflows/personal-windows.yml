@@ -2,7 +2,7 @@ name: Concat Personal Windows
 'on':
   push:
     branches:
-    - feat/audio-bank
+    - feat/motion-graphics
   workflow_dispatch: {}
 permissions:
   contents: read
@@ -232,6 +232,32 @@ jobs:
         if ($LASTEXITCODE) { throw "Speech checks failed" }
         & "$env:RUNNER_TEMP\test env\Scripts\python.exe" -I -X utf8 tools/audio/pack.py "stage\Concat-$env:VERSION-windows-x86_64\audio-bank"
         if ($LASTEXITCODE) { throw "Audio pack verification failed" }
+    - name: Bundle HyperFrames and verify real transparent output
+      shell: pwsh
+      timeout-minutes: 15
+      env:
+        VERSION: ${{ steps.version.outputs.version }}
+      run: |
+        $ErrorActionPreference = "Stop"
+        $dir = "$PWD\stage\Concat-$env:VERSION-windows-x86_64\motion"
+        New-Item -ItemType Directory -Force $dir | Out-Null
+        foreach ($file in 'package.json','package-lock.json','overlay.html','motion.mjs','README.md') {
+          Copy-Item -LiteralPath "tools\motion\$file" -Destination $dir
+        }
+        Push-Location $dir
+        npm ci --include=optional --ignore-scripts --no-audit --no-fund
+        if ($LASTEXITCODE) { throw "npm ci failed" }
+        Move-Item -LiteralPath "node_modules\node-win-x64\bin\node.exe" -Destination $dir
+        Move-Item -LiteralPath "node_modules\@ffprobe-installer\win32-x64\ffprobe.exe" -Destination $dir
+        Pop-Location
+        $test = "$env:RUNNER_TEMP\test env\Scripts\python.exe"
+        & "stage\Concat-$env:VERSION-windows-x86_64\speech-zh\python\python.exe" -I -m pip --isolated --python $test install imageio-ffmpeg==0.6.0
+        if ($LASTEXITCODE) { throw "ffmpeg install failed" }
+        $ff = & $test -I -c "import imageio_ffmpeg;print(imageio_ffmpeg.get_ffmpeg_exe())"
+        if ($LASTEXITCODE) { throw "ffmpeg unavailable" }
+        Copy-Item -LiteralPath $ff -Destination "$dir\ffmpeg.exe"
+        & $test -I -X utf8 tools/motion/check.py $dir
+        if ($LASTEXITCODE) { throw "HyperFrames smoke test failed" }
     - name: Installers (Windows)
       if: matrix.platform == 'windows'
       shell: pwsh
@@ -269,7 +295,7 @@ jobs:
         path: dist/
         if-no-files-found: error
         retention-days: 7
-    if: github.repository == 'love191954/Concat' && github.ref == 'refs/heads/feat/audio-bank'
+    if: github.repository == 'love191954/Concat' && github.ref == 'refs/heads/feat/motion-graphics'
   publish:
     runs-on: ubuntu-latest
     needs: app
@@ -295,4 +321,4 @@ jobs:
           '{schema:2, $version, $tag, binaries:{windows:{x86_64:{setup:{$file,$url,$bytes,$sha256}}}}}' > manifest.json
         gh release create "$tag" "$file" manifest.json --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
           --title "Concat Personal $tag · Windows x64" \
-          --notes "在音频页打开音乐与音效，内置 14 首音乐和 47 条音效，支持在线搜索 CC0 音频。Freesound 素材为 MP3 预览版。首次安装请选择 Concat-Personal-Setup.exe，已有个人版可在设置 → 版本与更新升级。本版基于 fe39c26，尚未合并另行开发的多机剪辑。"
+          --notes "文字 → 动态包装。六款可回读参数的模板，支持透明 MOV 和时间线叠加。请保留 Edge 或 Chrome，升级前备份工程。继承个人版 v0.5.0，尚未合并多机剪辑。"

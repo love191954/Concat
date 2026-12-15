@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 Jareer Abdullah and Concat contributors
 
+import { MotionPanel } from "motion.slint";
 import { I18n } from "../i18n.slint";
 import { Theme, Fmt, Glyph, Icon, Payload, Tip } from "../primitives/primitives.slint";
 import { Pane, PaneScroll } from "pane.slint";
@@ -2115,6 +2116,12 @@ export component MediaPane inherits Rectangle {
                             current: root.text-category == 0;
                             clicked => { root.text-category = 0; }
                         }
+                        if root.text-open: CategoryRow {
+                            height: 24px;
+                            label: "动态包装";
+                            current: root.text-category == 2;
+                            clicked => { root.text-category = 2; }
+                        }
                         // Beside Styles: the looks for other writing.
                         if root.text-open: CategoryRow {
                             height: 24px;
@@ -2572,7 +2579,8 @@ export component MediaPane inherits Rectangle {
                         export-srt => { root.captions-export-srt(); }
                     }
                 }
-                if root.tab == 1: HorizontalLayout {
+                if root.tab == 1 && root.text-category == 2: MotionPanel {}
+                if root.tab == 1 && root.text-category != 2: HorizontalLayout {
                     padding: 8px;
 
                     PresetGrid {

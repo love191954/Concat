@@ -1,3 +1,5 @@
+> **v0.6.0 · 动态包装**　[模板和本机使用说明](tools/motion/README.md)
+>
 > **v0.5.0 · 音乐与音效**　[操作与授权说明](tools/audio/README.md) · [逐条来源](tools/audio/sources.json)
 >
 > **Concat Personal · Windows x64**　[查看个人版安装包](https://github.com/love191954/Concat/releases) · [编辑器内下载模型、测试与更新](tools/concat-zh/README.md) · [普通话识别对照](tools/concat-zh/BENCHMARK.md)
