@@ -1318,7 +1318,7 @@ fn source_label(name: &str, start: f64) -> String {
 /// The look captions are set in, before their own size and place: the
 /// picked caption style's, with its words' looks, and the style's own
 /// size as a multiple of the middle one.
-fn caption_base(studio: &Studio) -> (Option<Title>, f64) {
+pub(crate) fn caption_base(studio: &Studio) -> (Option<Title>, f64) {
     match picked_style(studio) {
         Some(style) => (Some(style.title(CAPTION_SIZES[1])), style.size),
         None => (None, 1.0),

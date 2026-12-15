@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 Jareer Abdullah and Concat contributors
 
+import { DirectorPanel } from "director.slint";
 import { MotionPanel } from "motion.slint";
 import { I18n } from "../i18n.slint";
 import { Theme, Fmt, Glyph, Icon, Payload, Tip } from "../primitives/primitives.slint";
@@ -1595,7 +1596,8 @@ export component MediaPane inherits Rectangle {
     }
     /// The Captions page is up: Rust lists the clips with sound and the
     /// languages only while it is, as it does for the phone's sheet.
-    property <bool> showing-captions: root.tab == 9;
+    property <bool> director-open;
+    property <bool> showing-captions: root.tab == 9 && !root.director-open;
     changed showing-captions => { root.captions-shown(self.showing-captions); }
     init => {
         if (root.showing-captions) { root.captions-shown(true); }
@@ -2145,8 +2147,14 @@ export component MediaPane inherits Rectangle {
                         if root.captions-open: CategoryRow {
                             height: 24px;
                             label: I18n.t("mediaPane.autoCaptions");
-                            current: true;
-                            clicked => { }
+                            current: !root.director-open;
+                            clicked => { root.director-open = false; }
+                        }
+                        if root.captions-open: CategoryRow {
+                            height: 24px;
+                            label: "AI 编导";
+                            current: root.director-open;
+                            clicked => { root.director-open = true; }
                         }
                     }
 
@@ -2558,7 +2566,8 @@ export component MediaPane inherits Rectangle {
                 // The looks. Each card is a title in that look, placed at
                 // the playhead on a click or dragged onto a lane; a preset
                 // that brings a font installs it on the way.
-                if root.tab == 9: HorizontalLayout {
+                if root.tab == 9 && root.director-open: DirectorPanel {}
+                if root.tab == 9 && !root.director-open: HorizontalLayout {
                     padding-top: 4px;
                     CaptionsForm {
                         // The list is the inspector's while this page is up.

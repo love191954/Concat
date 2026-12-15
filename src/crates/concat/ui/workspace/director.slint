@@ -1,0 +1,77 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+import { Theme } from "../theme/theme.slint";
+import { Select } from "../primitives/select.slint";
+import { ResizeBox } from "../primitives/resize-box.slint";
+import { Field, Button } from "../primitives/modal.slint";
+
+export global Director {
+    in-out property <string> script;
+    in-out property <string> board;
+    in-out property <int> style-index;
+    in-out property <int> pace: 1;
+    in-out property <int> engine;
+    in-out property <string> model-name;
+    in property <bool> busy;
+    in property <string> summary;
+    in property <string> project-key;
+    callback run(string);
+}
+
+component Note inherits Text {
+    color: Theme.fg-muted;
+    font-size: Theme.fs-prose;
+    wrap: word-wrap;
+}
+
+component DraftInput inherits ResizeBox {
+    in-out property <string> value;
+    content-height: editor.preferred-height;
+    focused: editor.has-focus;
+    editor := TextInput {
+        y: root.pad-y;
+        width: root.view-width;
+        height: Math.max(self.preferred-height, root.view-height);
+        text <=> root.value;
+        read-only: Director.busy;
+        font-size: Theme.fs-lg;
+        single-line: false;
+        color: Theme.fg;
+        wrap: word-wrap;
+        selection-background-color: Theme.accent;
+        selection-foreground-color: Theme.on-accent;
+        cursor-position-changed(at) => { root.reveal(at.y, self.font-size * 1.4); }
+    }
+}
+
+export component DirectorPanel inherits VerticalLayout {
+    padding: 9px;
+    spacing: 6px;
+    Note { text: "AI 编导  /  Kanvis 分镜"; }
+    HorizontalLayout {
+        spacing: 5px;
+        Select { options: ["纪录片","新闻报道","竖屏口播"]; current <=> Director.style-index; enabled: !Director.busy; }
+        Select { options: ["舒缓","正常","紧凑"]; current <=> Director.pace; enabled: !Director.busy; }
+    }
+    Select { options: ["离线拆镜 · 规则","本机 AI · Ollama"]; current <=> Director.engine; enabled: !Director.busy; }
+    if Director.engine == 1: Field {
+        value: Director.model-name;
+        placeholder: "本机已下载的模型名";
+        edited(s) => { Director.model-name = s; }
+    }
+    Note { text: "粘贴正文。按原顺序拆镜，重新生成会覆盖当前分镜。"; }
+    DraftInput { value <=> Director.script; box-height: 115px; }
+    Button { label: Director.busy ? "正在处理…" : "分析文稿并生成分镜"; large: true; block: true; primary: true;
+        enabled: !Director.busy; clicked => { Director.run("draft"); } }
+    Note { text: "每镜一行，竖线分隔。可修改文字、时长，整行移动可调整顺序。"; }
+    Note { text: "原文行号 | 秒数 | 旁白 | 画面建议 | 重点"; }
+    DraftInput { value <=> Director.board; box-height: 178px; }
+    if Director.summary != "": Note { text: Director.summary; }
+    HorizontalLayout {
+        spacing: 5px;
+        Button { label: "保存分镜"; enabled: !Director.busy; clicked => { Director.run("save"); } }
+        Button { label: "读取上次"; enabled: !Director.busy; clicked => { Director.run("load"); } }
+    }
+    Button { label: "送到文字转语音"; block: true; enabled: !Director.busy; clicked => { Director.run("speech"); } }
+    Button { label: "从播放头添加字幕轨"; block: true; primary: true; enabled: !Director.busy; clicked => { Director.run("place"); } }
+    Note { text: "时间按语速估算。仅插入可编辑字幕，画面建议保存在工程的 director 文件夹。"; }
+}

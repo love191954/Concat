@@ -44,6 +44,7 @@ mod i18n;
 mod keymap;
 mod meters;
 mod motion_bank;
+mod director;
 mod motion_tiles;
 mod platform;
 /// What a backend's hooks say of the window, for safe start: it drew a
@@ -1839,6 +1840,7 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
         // Concat's own sounds: the list asked for by a click, never at
         // startup.
         motion_bank::bind(&app);
+        director::bind(&app);
         sounds.on_filter_bank(on_window!(|state, q: SharedString| {
             state.handle(Msg::Sounds(SoundsMsg::Filter(q.to_string())));
         }));

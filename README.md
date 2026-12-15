@@ -1,3 +1,5 @@
+> **v0.7.0 · AI 编导**　[文稿分镜、字幕和配音](tools/director/README.md)
+>
 > **v0.6.0 · 动态包装**　[模板和本机使用说明](tools/motion/README.md)
 >
 > **v0.5.0 · 音乐与音效**　[操作与授权说明](tools/audio/README.md) · [逐条来源](tools/audio/sources.json)
