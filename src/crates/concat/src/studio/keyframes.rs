@@ -8,6 +8,24 @@ use concat_doc::model::{Ease, Key, Title};
 
 use super::*;
 
+fn original_path(project: &str, source: &str) -> std::path::PathBuf {
+    std::path::Path::new(project).join(source)
+}
+
+#[cfg(test)]
+#[test]
+fn reveal_uses_original_path_even_with_duplicate_names() {
+    let root = std::env::temp_dir();
+    let project = root.join("工程");
+    let other = root.join("另一组").join("原片 01.mp4");
+    let base = project.to_str().unwrap();
+    assert_eq!(original_path(base, other.to_str().unwrap()), other);
+    assert_eq!(
+        original_path(base, "素材/原片 01.mp4"),
+        project.join("素材/原片 01.mp4")
+    );
+}
+
 /// The keys of the colour link of a clip's picture chain, and its place in
 /// the chain the inspector counts: what the Adjust panel keys.
 fn adjust_link(clip: &Item) -> Option<&Effect> {
@@ -2446,6 +2464,7 @@ impl Studio {
         };
         let mut rows = vec![
             action("add", t("studio.addAtPlayhead"), Glyph::Plus, false),
+            action("reveal", t("start.showInFolder"), Glyph::None, false),
             rule(),
         ];
         if item.kind != model::MediaKind::Audio {
@@ -2489,6 +2508,26 @@ impl Studio {
         let range = |range| Command::SetMediaColorRange { media, range };
         match action {
             "add" => self.place_at_playhead(&format!("media:{row}")),
+            "reveal" => {
+                let Some(session) = self.session.as_ref() else {
+                    return;
+                };
+                let Some(file) = doc_view::media(self.doc(), media) else {
+                    return;
+                };
+                let path = original_path(session.path(), &file.path);
+                if !path.is_file() {
+                    use crate::panes::relink::{MissingMedia, RelinkMsg};
+                    let missing = MissingMedia {
+                        id: id.to_string(),
+                        name: file.name.clone(),
+                        path: path.to_string_lossy().into_owned(),
+                    };
+                    self.handle(crate::panes::Msg::Relink(RelinkMsg::Show(vec![missing])));
+                } else if let Err(error) = crate::platform::reveal(&path.to_string_lossy()) {
+                    self.notify(&error, true);
+                }
+            }
             "remove" => self.handle(crate::panes::Msg::Media(
                 crate::panes::media_bin::MediaMsg::Remove(row),
             )),

@@ -163,6 +163,22 @@ pub const ACTIONS: &[Action] = &[
         defaults: &["ctrl+shift+f"],
     },
     Action {
+        id: "monitor-in",
+        defaults: &["ctrl+alt+=", "ctrl+alt+plus"],
+    },
+    Action {
+        id: "monitor-out",
+        defaults: &["ctrl+alt+-"],
+    },
+    Action {
+        id: "monitor-fit",
+        defaults: &["ctrl+alt+0"],
+    },
+    Action {
+        id: "monitor-actual",
+        defaults: &["ctrl+alt+1"],
+    },
+    Action {
         id: "zoom-in",
         defaults: &["ctrl+=", "ctrl+plus"],
     },
@@ -242,6 +258,18 @@ pub fn name(id: &str) -> String {
         "snap" => i18n::t("common.snapToEdges"),
         "preview-axis" => i18n::t("shortcuts.previewAxis"),
         "preview-full" => i18n::t("previewPane.fullScreen"),
+        "monitor-in" => format!(
+            "{} · {}",
+            i18n::t("common.preview"),
+            i18n::t("common.zoomIn")
+        ),
+        "monitor-out" => format!(
+            "{} · {}",
+            i18n::t("common.preview"),
+            i18n::t("common.zoomOut")
+        ),
+        "monitor-fit" => i18n::t("previewPane.fitFramePane"),
+        "monitor-actual" => format!("{} · 100%", i18n::t("common.preview")),
         "zoom-in" => i18n::t("common.zoomIn"),
         "zoom-out" => i18n::t("common.zoomOut"),
         "play" => i18n::t("previewPane.play"),
@@ -640,6 +668,26 @@ mod tests {
         assert_eq!(press("+", true, true).as_deref(), Some("ctrl+plus"));
         assert_eq!(press("+", false, true).as_deref(), Some("ctrl+plus"));
         assert_eq!(press("=", false, true).as_deref(), Some("ctrl+="));
+    }
+
+    #[test]
+    fn monitor_shortcuts_are_independent_and_rebindable() {
+        let mut prefs = Preferences::default();
+        for (key, action) in [
+            ("=", "monitor-in"),
+            ("+", "monitor-in"),
+            ("-", "monitor-out"),
+            ("0", "monitor-fit"),
+            ("1", "monitor-actual"),
+        ] {
+            let key = chord(key, key == "+", true, true, false).unwrap();
+            assert_eq!(resolve(&prefs, &key), Some(action));
+        }
+        bind(&mut prefs, "monitor-fit", "ctrl+alt+9");
+        assert_eq!(resolve(&prefs, "ctrl+alt+0"), None);
+        assert_eq!(resolve(&prefs, "ctrl+alt+9"), Some("monitor-fit"));
+        assert_eq!(resolve(&prefs, "ctrl+="), Some("zoom-in"));
+        assert_eq!(resolve(&prefs, "ctrl+-"), Some("zoom-out"));
     }
 
     #[test]

@@ -200,6 +200,8 @@ export component Seat inherits Rectangle {
             pane-removable: Editor.seats.length > 1;
             pane-removed => { root.removed(); }
             full: Editor.preview-full;
+            monitor-action: Editor.monitor-action;
+            monitor-tick: Editor.monitor-tick;
             full-toggled => { Editor.shortcut("preview-full"); }
             cropping: Editor.stage-cropping;
         trim-held <=> Editor.command-held;

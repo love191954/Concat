@@ -2220,6 +2220,13 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
             }
             handled = true;
             match action {
+                "monitor-in" | "monitor-out" | "monitor-fit" | "monitor-actual" => {
+                    if !shell.studio.borrow().on_start {
+                        let editor = app.global::<Editor>();
+                        editor.set_monitor_action(action.into());
+                        editor.set_monitor_tick(editor.get_monitor_tick().wrapping_add(1));
+                    }
+                }
                 // The playhead, straight: these were never menu rows and
                 // their handlers are a seek apiece.
                 "play" => {
