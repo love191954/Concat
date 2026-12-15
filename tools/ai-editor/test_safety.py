@@ -14,6 +14,21 @@ class Safety(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "缺镜"):
             planner.choose(dict(prompt="第一镜换成手部", old=old), media, set(), 0)
 
+    def test_voiceover_and_unknown_attachment(self):
+        with tempfile.TemporaryDirectory() as folder:
+            src = Path(folder, "source")
+            dst = Path(folder, "package")
+            board = src / "director" / "2026-12-16"
+            board.mkdir(parents=True)
+            (board / "voiceover.txt").write_bytes(b"test")
+            transfer.boards(src, dst)
+            self.assertEqual(
+                (dst / "director/2026-12-16/voiceover.txt").read_bytes(), b"test"
+            )
+            (board / "other.wav").write_bytes(b"audio")
+            with self.assertRaisesRegex(ValueError, "附件"):
+                transfer.boards(src, Path(folder, "other"))
+
     def test_cancel(self):
         with (
             tempfile.TemporaryDirectory() as folder,

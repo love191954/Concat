@@ -784,9 +784,17 @@ fn saved_fixture_round_trip() {
     drop(session);
     let mut reopened = Session::open_info(&projects::open(&info.path).unwrap()).unwrap();
     assert_eq!(layout(&reopened.document()), before);
-    reopened.apply(&swap).unwrap();
-    assert_eq!(layout(&reopened.document()), changed);
+    // Rebuild against the current mint after undo. A newly minted clip may have a new ID.
+    let fresh = batch(&reopened.document(), &plans[2].shots, plans[2].replace).unwrap();
+    reopened.apply(&fresh).unwrap();
+    let actual = layout(&reopened.document());
+    assert_eq!(actual.len(), 3);
+    assert_eq!((actual[0], actual[2]), (before[0], before[2]));
+    let (_, media, start, length, offset) = actual[1];
+    assert_eq!(media, changed[1].1);
+    assert_eq!((start, length, offset), (10.0, 10.0, 0.2));
     reopened.undo().unwrap();
+    assert_eq!(layout(&reopened.document()), before);
     reopened.save(None).unwrap();
     println!("saved {}", info.path);
 }

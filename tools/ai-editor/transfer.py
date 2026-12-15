@@ -30,7 +30,11 @@ def boards(src, dest):
     folder = src / "director"
     if folder.exists():
         for file in files(folder):
-            if file.name in ("draft.json", "scene-plan.json"):
+            if file.name not in ("draft.json", "scene-plan.json", "voiceover.txt"):
+                raise ValueError(
+                    f"分镜含未支持附件 {file.name}，请保留原工程并手动核对"
+                )
+            if file.is_file():
                 target = dest / file.relative_to(src)
                 target.parent.mkdir(parents=True, exist_ok=True)
                 if target.exists():
