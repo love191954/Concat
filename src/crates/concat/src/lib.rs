@@ -34,6 +34,7 @@ mod ui {
 mod batch_volume;
 mod chips;
 mod director;
+mod rough;
 mod doc_view;
 mod dock;
 mod fonts;
@@ -1862,6 +1863,7 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
         // startup.
         motion_bank::bind(&app);
         director::bind(&app);
+        rough::bind(&app);
         sounds.on_filter_bank(on_window!(|state, q: SharedString| {
             state.handle(Msg::Sounds(SoundsMsg::Filter(q.to_string())));
         }));

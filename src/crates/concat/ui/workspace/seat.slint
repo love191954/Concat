@@ -6,6 +6,7 @@ import { Payload } from "../util.slint";
 import { DockSide } from "../dock.slint";
 import { PaneGrip, PaneKind } from "pane-switcher.slint";
 import { Editor } from "../editor.slint";
+import { Rough, RoughPanel } from "rough.slint";
 import { ConfigPane } from "config-pane.slint";
 import { MediaPane, SourcePreview } from "media-pane.slint";
 import { PreviewPane } from "preview-pane.slint";
@@ -267,11 +268,15 @@ export component Seat inherits Rectangle {
             save-frame => { Editor.save-frame(); }
         }
 
-    if root.kind == PaneKind.inspector: ConfigPane {
+    if root.kind == PaneKind.inspector: RoughPanel {
+        x: 0; y: 0; width: root.width;
+        height: Rough.open ? root.height : 34px;
+    }
+    if root.kind == PaneKind.inspector && !Rough.open: ConfigPane {
             x: 0;
-            y: 0;
+            y: 34px;
             width: root.width;
-            height: root.height;
+            height: max(0px, root.height - 34px);
 
             pane-picked(kind) => { root.picked(kind); }
             pane-seat: root.index;
