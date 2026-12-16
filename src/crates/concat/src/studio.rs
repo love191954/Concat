@@ -85,6 +85,7 @@ mod paste_settings;
 mod merge_words_tests;
 mod monitor;
 mod placing;
+mod placement;
 mod project_files;
 mod publish;
 mod speech;
@@ -1161,6 +1162,7 @@ pub struct Studio {
     /// into. Read through [`Studio::selected_transition`], which holds it
     /// to an empty clip selection and a clip that still has one.
     pub transition_selected: Option<String>,
+    placement: placement::Placement,
     /// The monitor has the whole window, and the window the whole screen:
     /// the full-screen preview. A fact of the sitting, not a preference -
     /// the next launch opens on the panels. Read it through
@@ -3041,6 +3043,7 @@ impl Studio {
             unread_pending: None,
             confirm: None,
             transition_selected: None,
+            placement: Default::default(),
             preview_full: false,
             full_screen_shown: false,
             window_was_full: false,

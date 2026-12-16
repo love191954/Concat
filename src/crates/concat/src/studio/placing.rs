@@ -4,6 +4,7 @@
 
 use concat_doc::model::{CutIn, MediaKind};
 
+use super::placement::Placement;
 use super::*;
 
 impl Studio {
@@ -129,6 +130,14 @@ impl Studio {
         plan.start = self
             .snapped(seconds.max(0.0), 8.0 * self.lanes.seconds_per_pixel, "")
             .max(0.0);
+        if self.placement == Placement::Insert && doc_view::parse::<MediaId>(&plan.media).is_some()
+        {
+            let at = self.drop_point(
+                self.row_track(plan.row)?,
+                doc_view::tick(f64::from(plan.start)),
+            );
+            plan.start = doc_view::secs(at) as f32;
+        }
         // A transition near a cut is centred on it, as `place_transition`
         // will lay it, so the ghost is where the clip lands.
         if plan.media.starts_with("transition:") {
@@ -195,6 +204,13 @@ impl Studio {
                 sound: plan.kind == ClipKind::SoundLayer,
                 lane: Some(lane),
             })
+        } else if self.placement != Placement::Auto {
+            let media = self.dragged_selection(&plan.media).unwrap_or_else(|| {
+                doc_view::parse::<MediaId>(&plan.media)
+                    .into_iter()
+                    .collect()
+            });
+            self.place_files(lane, start, media)
         } else if let Some(media) = self.dragged_selection(&plan.media) {
             // A card dragged out of a selection in the bin brings the whole
             // selection, laid end to end from the drop, in the bin's order.
@@ -263,7 +279,14 @@ impl Studio {
                 lane: None,
             })
         } else if let Some(media) = doc_view::parse::<MediaId>(&plan.media) {
-            self.apply_making(Command::AddClipAtFirstFree { media, start })
+            if self.placement == Placement::Auto {
+                self.apply_making(Command::AddClipAtFirstFree { media, start })
+            } else {
+                let Some(lane) = doc_view::lanes(self.doc()).first().copied() else {
+                    return;
+                };
+                self.place_files(lane, start, vec![media])
+            }
         } else {
             None
         };

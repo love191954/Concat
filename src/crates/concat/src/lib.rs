@@ -1310,6 +1310,12 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     editor.on_snap_changed(on_window!(|state, snap: bool| {
         state.handle(Msg::Timeline(TimelineMsg::SnapChanged(snap)));
     }));
+    editor.on_placement_changed(on_window!(|state, mode: i32| {
+        state.set_placement(mode);
+    }));
+    editor.on_close_main_gaps(on_window!(|state| {
+        state.close_main_gaps();
+    }));
     editor.on_magnetic_changed(on_window!(|state, on: bool| {
         state.handle(Msg::Timeline(TimelineMsg::MagneticChanged(on)));
     }));

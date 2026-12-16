@@ -497,6 +497,10 @@ impl Studio {
         words: String,
     ) -> Option<AnyId> {
         self.echo = None;
+        if self.ripple_locked(&command) {
+            self.notify("联动会改变锁定轨道，请先关闭联动或解锁", true);
+            return None;
+        }
         let selection = self.selected_ids();
         let session = self.session.as_mut()?;
         session.set_selection(selection);

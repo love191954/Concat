@@ -14,6 +14,7 @@ import {
     ClipData, DropData, TimelineTabData, TimelineTool, TrackData, TrackSize,
 } from "../timeline/model.slint";
 import { TimelineTabs } from "../timeline/tabs.slint";
+import { Select } from "../primitives/select.slint";
 import { TimelineTray } from "../timeline/tray.slint";
 import { TrackHeaders } from "../timeline/track-header.slint";
 import { Lanes } from "../timeline/lanes.slint";
@@ -433,7 +434,31 @@ export component TimelinePane inherits Rectangle {
             HorizontalLayout {
                 alignment: end;
                 spacing: 6px;
-                if Editor.multicam-available: Rectangle {
+                Select {
+                    width: 86px;
+                    height: 24px;
+                    options: ["自动放置", "插入", "覆盖"];
+                    current <=> Editor.placement-mode;
+                    changed(i) => { Editor.placement-changed(i); }
+                }
+                if root.width > 510px: Rectangle {
+                    width: 100px;
+                    height: 24px;
+                    border-radius: Theme.r-xs;
+                    background: gap-touch.has-hover ? Theme.field : Theme.raised;
+                    Text {
+                        text: "闭合主轨空隙";
+                        font-size: Theme.fs;
+                        color: Theme.fg;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                    gap-touch := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { Editor.close-main-gaps(); }
+                    }
+                }
+                if Editor.multicam-available && root.width > 325px: Rectangle {
                     width: 76px;
                     height: 24px;
                     border-radius: Theme.r-xs;
