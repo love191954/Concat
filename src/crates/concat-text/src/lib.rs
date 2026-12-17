@@ -490,6 +490,17 @@ pub const SCRIPT_FALLBACKS: [&[u8]; 6] = [
     NOTO_SANS_THAI,
 ];
 
+/// The family names of [`SCRIPT_FALLBACKS`], in the same order. They are
+/// always available to a title, even on a machine with no system fonts.
+pub const SCRIPT_FALLBACK_FAMILIES: [&str; 6] = [
+    "Noto Sans CJK SC",
+    "Noto Sans Arabic UI",
+    "Noto Sans Hebrew",
+    "Noto Sans Devanagari",
+    "Noto Sans Bengali",
+    "Noto Sans Thai",
+];
+
 /// Faces that used to be bundled and no longer are: a document that names
 /// one is painted in the bundled face, not in whatever the system offers
 /// for a name it does not know.

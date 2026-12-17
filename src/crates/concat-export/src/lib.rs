@@ -1365,6 +1365,106 @@ pub fn render_on(
     result.map(|()| output.to_string_lossy().into_owned())
 }
 
+/// Renders only the timeline's sound, without drawing or encoding a single
+/// frame: the same mix the video export muxes - clips, gains, fades, sound
+/// layers and effects alike - written to `request.output` as M4A (AAC) or,
+/// when the path ends in `.wav`, as 16-bit PCM WAV. The destination folder is
+/// made if missing, and the finished mix is moved into place only after the
+/// whole file has been written.
+pub fn render_audio(
+    request: &ExportRequest,
+    cancel: &AtomicBool,
+    mut progress: impl FnMut(i64, i64, &'static str),
+) -> Result<String, Halt> {
+    if !request.effect_time_offset.is_finite()
+        || request.effect_time_offset.abs()
+            > (concat_doc::model::TICK_LIMIT / concat_doc::TICKS_PER_SECOND) as f64
+    {
+        return Err("the effect timeline offset is not a valid time".into());
+    }
+    if request.clips.is_empty() {
+        return Err("there is nothing on the timeline to export".into());
+    }
+    let rate = FrameRate::checked(request.rate_num, request.rate_den).ok_or_else(|| {
+        format!(
+            "{}/{} is not a frame rate a video can have",
+            request.rate_num, request.rate_den
+        )
+    })?;
+    let output = PathBuf::from(&request.output);
+    let mut resolved = request.clips.clone();
+    resolve_transitions_at(&mut resolved, rate, request.effect_time_offset);
+    let mut probed: HashMap<&str, bool> = HashMap::new();
+    let sound: Vec<&ExportClip> = resolved
+        .iter()
+        .filter(|clip| {
+            (clip.kind == ClipKind::Audio || clip.kind == ClipKind::Video) && !clip.muted
+        })
+        .filter(|clip| {
+            clip.has_audio.unwrap_or_else(|| {
+                *probed.entry(clip.path.as_str()).or_insert_with(|| {
+                    concat_media::probe(&clip.path).is_ok_and(|info| info.audio.is_some())
+                })
+            })
+        })
+        .collect();
+    if sound.is_empty() {
+        return Err("the timeline has no sound to export".into());
+    }
+    let (timeline_end, total_frames) = timeline_extent(&resolved, rate, request.effect_time_offset);
+    if total_frames <= 0 {
+        return Err("the timeline is empty".into());
+    }
+    let directory = output.parent().unwrap_or(Path::new("."));
+    if let Err(error) = std::fs::create_dir_all(directory) {
+        return Err(format!(
+            "could not create the folder {}: {error}",
+            directory.display()
+        )
+        .into());
+    }
+    let extension = output
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .map(str::to_ascii_lowercase);
+    let extension = if extension.as_deref() == Some("wav") {
+        "wav"
+    } else {
+        "m4a"
+    };
+    let stem = output
+        .file_stem()
+        .map_or_else(|| "concat".into(), |stem| stem.to_string_lossy());
+    let temp = directory.join(format!(
+        ".{stem}.concat-audio-only-{}.{extension}",
+        std::process::id()
+    ));
+    let mix: Vec<AudioClip> = sound.iter().flat_map(|clip| audio_pieces(clip)).collect();
+    let buses = audio_buses(&resolved);
+    progress(0, total_frames, "mixing audio");
+    let mixed = audio::mix_to_file_until(
+        &mix,
+        &buses,
+        timeline_end.as_f64(),
+        &temp,
+        &|| cancel.load(Ordering::Relaxed),
+    );
+    if let Err(error) = mixed {
+        let _ = std::fs::remove_file(&temp);
+        return Err(Halt::from(error));
+    }
+    if cancel.load(Ordering::Relaxed) {
+        let _ = std::fs::remove_file(&temp);
+        return Err(Halt::Cancelled);
+    }
+    progress(total_frames, total_frames, "muxing");
+    if let Err(error) = std::fs::rename(&temp, &output) {
+        let _ = std::fs::remove_file(&temp);
+        return Err(format!("could not write {}: {error}", output.display()).into());
+    }
+    Ok(output.to_string_lossy().into_owned())
+}
+
 /// The timeline's end and how many frames it runs for, on the frame grid the
 /// engine quantises every clip onto: the last clip's end, rounded to that
 /// grid as `build_timeline` rounds it, so the frames drawn are the

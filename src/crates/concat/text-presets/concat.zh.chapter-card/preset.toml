@@ -1,0 +1,31 @@
+id = "concat.zh.chapter-card"
+name = "极简浅底章节卡"
+language = "Chinese"
+category = "chapter"
+order = 112
+sample = "卡片"
+fallbackFont = "Noto Sans CJK SC"
+
+[style]
+content = "篇章 ０２\n城市的记忆"
+fontFamily = "Noto Sans CJK SC"
+fontWeight = 700
+fontSize = 0.09
+color = "#171612"
+align = "center"
+lineHeight = 1.22
+maxWidth = 0.84
+background = "#f4f0e6"
+backgroundRadius = 0.006
+backgroundPaddingX = 0.05
+backgroundPaddingY = 0.034
+strokeColor = "#171612"
+strokeWidth = 0.0018
+shadow = false
+
+[[style.runs]]
+start = 0
+end = 5
+color = "#8a6a24"
+fontScale = 0.36
+strokeColor = "#8a6a24"

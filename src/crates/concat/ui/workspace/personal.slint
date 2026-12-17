@@ -1,0 +1,134 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+import { Theme } from "../theme/theme.slint";
+import { Select } from "../primitives/select.slint";
+import { Button, Field } from "../primitives/modal.slint";
+
+export struct PersonalData {
+    summary: string, swatch: color, slot: int, name: string, category: string, path: string, kind: string, verb: string,
+}
+export global PersonalShelf {
+    in property <[PersonalData]> entries;
+    in property <[string]> groups;
+    in property <int> total;
+    in property <int> current;
+    in-out property <string> group-name;
+    in-out property <string> query;
+    in-out property <int> editing: -1;
+    callback refresh();
+    callback action(string, int, string, string, string);
+}
+
+component Note inherits Text {
+    font-size: Theme.fs-sm;
+    color: Theme.fg-muted;
+    wrap: word-wrap;
+}
+export component PersonalPanel inherits VerticalLayout {
+    spacing: 7px;
+    padding: 9px;
+    init => {
+        PersonalShelf.editing = -1;
+        PersonalShelf.refresh();
+    }
+    Text {
+        text: "我的预设和收藏";
+        color: Theme.fg;
+        font-size: Theme.fs-prose;
+        font-weight: 600;
+        overflow: elide;
+    }
+    HorizontalLayout {
+        spacing: 4px;
+        Button {
+            label: "仅存样式"; primary: true; block: true;
+            clicked => { PersonalShelf.action("save-style", -1, "", "", ""); }
+        }
+        Button {
+            label: "存为文字预设"; block: true;
+            clicked => { PersonalShelf.action("save", -1, "", "", ""); }
+        }
+    }
+    Note { text: "先选中文字或字幕。套用样式保留原文、时间和位置。"; }
+    Field {
+        placeholder: "搜索名称或分组";
+        value: PersonalShelf.query;
+        edited(s) => { PersonalShelf.query = s; PersonalShelf.editing = -1; PersonalShelf.refresh(); }
+    }
+    Select {
+        options: PersonalShelf.groups;
+        current: PersonalShelf.current;
+        changed(i) => {
+            PersonalShelf.group-name = i > 0 ? PersonalShelf.groups[i] : "";
+            PersonalShelf.editing = -1;
+            PersonalShelf.refresh();
+        }
+    }
+    if PersonalShelf.entries.length == 0: Note {
+        text: PersonalShelf.total > 0 ? "没有匹配项，请更换分组或搜索词。"
+          : "右键素材即可收藏。选中时间线上的文字或字幕，可保存内容和样式，在其他工程复用。";
+    }
+    for entry in PersonalShelf.entries: VerticalLayout {
+        spacing: 5px;
+        Rectangle { height: 1px; background: Theme.line; }
+        HorizontalLayout {
+            spacing: 6px;
+            Rectangle {
+                width: 3px; height: 13px; border-radius: 1px;
+                background: entry.summary != "" ? #efbd65 : #32c9bb;
+            }
+            Note { text: entry.kind + "  ·  " + entry.category; horizontal-stretch: 1; }
+        }
+        Text { text: entry.name; color: Theme.fg; font-size: Theme.fs-prose; overflow: elide; }
+        if entry.summary != "" && PersonalShelf.editing != entry.slot: VerticalLayout {
+            spacing: 5px;
+            HorizontalLayout {
+                spacing: 6px;
+                Rectangle { width: 12px; height: 12px; border-radius: 3px; background: entry.swatch; border-width: 1px; border-color: Theme.line; }
+                Note { text: entry.summary; horizontal-stretch: 1; }
+            }
+            if entry.kind != "模板": HorizontalLayout {
+                spacing: 4px;
+                Button { label: "套用选中"; block: true; clicked => { PersonalShelf.action("selected", entry.slot, "", "", ""); } }
+                Button { label: "套用整轨"; block: true; clicked => { PersonalShelf.action("lane", entry.slot, "", "", ""); } }
+            }
+        }
+        if PersonalShelf.editing != entry.slot: HorizontalLayout {
+            spacing: 4px;
+            if entry.verb != "": Button {
+                label: entry.verb;
+                block: true;
+                clicked => { PersonalShelf.action("use", entry.slot, "", "", ""); }
+            }
+            Button { label: "编辑"; clicked => { PersonalShelf.editing = entry.slot; } }
+        }
+        if PersonalShelf.editing == entry.slot: VerticalLayout {
+            property <string> title-text: entry.name;
+            property <string> folder: entry.category;
+            property <string> file: entry.path;
+            spacing: 5px;
+            Note { text: "名称"; }
+            Field { value: parent.title-text; edited(s) => { parent.title-text = s; } }
+            Note { text: "分组 · 输入新名称即可新建"; }
+            Field { value: parent.folder; edited(s) => { parent.folder = s; } }
+            if entry.path != "": Note { text: "原文件路径 · 文件移动后可更新"; }
+            if entry.path != "": Field { value: parent.file; edited(s) => { parent.file = s; } }
+            Button {
+                label: "保存修改"; primary: true; block: true;
+                clicked => { PersonalShelf.action("update", entry.slot, parent.title-text, parent.folder, parent.file); }
+            }
+            HorizontalLayout {
+                spacing: 4px;
+                Button { label: "取消"; clicked => { PersonalShelf.editing = -1; } }
+                Button {
+                    property <bool> confirm;
+                    label: self.confirm ? "确认移除" : "移出收藏";
+                    danger: true;
+                    clicked => {
+                        if self.confirm { PersonalShelf.action("remove", entry.slot, "", "", ""); }
+                        else { self.confirm = true; }
+                    }
+                }
+            }
+        }
+    }
+}

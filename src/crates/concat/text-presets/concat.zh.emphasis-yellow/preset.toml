@@ -1,0 +1,31 @@
+id = "concat.zh.emphasis-yellow"
+name = "黄底划重点"
+language = "Chinese"
+category = "emphasis"
+order = 107
+sample = "重点"
+fallbackFont = "Noto Sans CJK SC"
+
+[style]
+content = "划重点\n先收藏再慢慢看"
+fontFamily = "Noto Sans CJK SC"
+fontWeight = 700
+fontSize = 0.084
+color = "#15120a"
+align = "center"
+lineHeight = 1.22
+maxWidth = 0.84
+background = "#ffe45c"
+backgroundRadius = 0.018
+backgroundPaddingX = 0.044
+backgroundPaddingY = 0.028
+strokeColor = "#15120a"
+strokeWidth = 0.0022
+shadow = false
+
+[[style.runs]]
+start = 4
+end = 11
+color = "#3b2a05"
+fontScale = 0.6
+strokeColor = "#3b2a05"

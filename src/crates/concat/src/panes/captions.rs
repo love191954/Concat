@@ -1160,10 +1160,10 @@ fn srt_commands(cues: Vec<srt::Cue>, look: (f64, f64), base: Option<&Title>) -> 
 }
 
 /// The lane an SRT export writes out.
-struct ExportLane {
-    lane: LaneId,
+pub(crate) struct ExportLane {
+    pub(crate) lane: LaneId,
     /// Chosen as the lane with the most titles, not by a selected title.
-    busiest: bool,
+    pub(crate) busiest: bool,
 }
 
 /// The lane whose titles are written out as captions: the selected
@@ -1171,7 +1171,7 @@ struct ExportLane {
 /// captions come many to a lane, a title card one or two, and nothing
 /// else in the document tells them apart (see `srt::busiest_title_lane`).
 /// None when the timeline has no title.
-fn export_lane(studio: &Studio) -> Option<ExportLane> {
+pub(crate) fn export_lane(studio: &Studio) -> Option<ExportLane> {
     let selected = studio
         .sole_selection()
         .and_then(|id| studio.clip(&id))

@@ -1,0 +1,26 @@
+id = "concat.zh.title-doc"
+name = "纪录片标题"
+language = "Chinese"
+category = "title"
+order = 103
+sample = "纪录"
+fallbackFont = "Noto Sans CJK SC"
+
+[style]
+content = "城市纪事 第一集\n在河流醒来之前"
+fontFamily = "Noto Sans CJK SC"
+fontWeight = 400
+fontSize = 0.102
+color = "#ffffff"
+align = "center"
+lineHeight = 1.28
+tracking = 0.01
+maxWidth = 0.82
+strokeWidth = 0
+shadow = true
+
+[[style.runs]]
+start = 0
+end = 8
+color = "#f3d58d"
+fontScale = 0.4

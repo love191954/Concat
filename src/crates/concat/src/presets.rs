@@ -52,6 +52,42 @@ use serde::Deserialize;
 
 use crate::doc_view;
 
+/// The kind of original template a text preset offers, when it is one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TemplateCategory {
+    /// An opening or cover title.
+    Title,
+    /// A lower-third name plate for an interview.
+    Nameplate,
+    /// A short phrase to emphasise speech.
+    Emphasis,
+    /// A chapter or section card.
+    Chapter,
+}
+
+impl TemplateCategory {
+    /// The name a preset file writes for this category.
+    pub fn parse(text: &str) -> Option<TemplateCategory> {
+        match text.trim().to_ascii_lowercase().as_str() {
+            "title" => Some(TemplateCategory::Title),
+            "nameplate" => Some(TemplateCategory::Nameplate),
+            "emphasis" => Some(TemplateCategory::Emphasis),
+            "chapter" => Some(TemplateCategory::Chapter),
+            _ => None,
+        }
+    }
+
+    /// The category's name in the window.
+    pub fn label(self) -> &'static str {
+        match self {
+            TemplateCategory::Title => "标题",
+            TemplateCategory::Nameplate => "人名条",
+            TemplateCategory::Emphasis => "口播强调",
+            TemplateCategory::Chapter => "章节",
+        }
+    }
+}
+
 /// One look a title can be given.
 pub struct TextPreset {
     /// Stable for ever; "default" is the plain title.
@@ -72,6 +108,10 @@ pub struct TextPreset {
     /// Latin and the first two characters of its words for any other
     /// writing, so a Japanese card shows Japanese.
     pub sample: String,
+    /// Which original-template shelf it belongs to; none for a plain style.
+    pub category: Option<TemplateCategory>,
+    /// The family to use when the one the style names is not on this machine.
+    pub fallback_font: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -91,6 +131,12 @@ struct PresetFile {
     /// What the card draws; see [`TextPreset::sample`].
     #[serde(default)]
     sample: Option<String>,
+    /// Which template shelf it belongs to; absent for a plain style.
+    #[serde(default)]
+    category: Option<String>,
+    /// The family to fall back on when the named one is missing.
+    #[serde(default)]
+    fallback_font: Option<String>,
     #[serde(default)]
     style: PresetStyle,
 }
@@ -347,6 +393,11 @@ fn parse(text: &str, folder: Option<&Path>) -> Option<(i64, TextPreset)> {
                     .collect()
             }
         });
+    let category = file.category.as_deref().and_then(TemplateCategory::parse);
+    let fallback_font = file
+        .fallback_font
+        .map(|family| family.trim().trim_matches('"').to_owned())
+        .filter(|family| !family.is_empty());
     Some((
         order,
         TextPreset {
@@ -361,8 +412,38 @@ fn parse(text: &str, folder: Option<&Path>) -> Option<(i64, TextPreset)> {
             font,
             language,
             sample,
+            category,
+            fallback_font,
         },
     ))
+}
+
+/// Picks the family a preset's title is actually drawn in. `available` says
+/// whether a family can be found on this machine (bundled faces count).
+/// Returns the family to use and, when the named one was missing and a
+/// fallback took its place, a message for the person who placed it.
+pub fn resolve_font(
+    preset: &TextPreset,
+    available: impl Fn(&str) -> bool,
+) -> (String, Option<String>) {
+    let primary = preset
+        .style
+        .font_family
+        .trim()
+        .trim_matches('"')
+        .to_owned();
+    if primary.is_empty() || available(&primary) {
+        return (primary, None);
+    }
+    let fallback = preset
+        .fallback_font
+        .clone()
+        .unwrap_or_else(|| concat_text::SCRIPT_FALLBACK_FAMILIES[0].to_owned());
+    if fallback.eq_ignore_ascii_case(&primary) || !available(&fallback) {
+        return (primary, None);
+    }
+    let note = format!("字体 {primary} 不可用，已替换为 {fallback}");
+    (fallback, Some(note))
 }
 
 /// Every preset the page offers: the built-in ones, then the user's. A
@@ -591,5 +672,106 @@ mod tests {
             })
         );
         assert_eq!(style.case, TextCase::Upper);
+    }
+
+    /// R8 ships twelve original Chinese templates, three on each shelf, and
+    /// every one of them wraps long lines, carries a fallback face, and
+    /// keeps its styled runs inside its own words.
+    #[test]
+    fn r8_chinese_templates_are_complete_and_well_formed() {
+        let templates: Vec<TextPreset> = builtin()
+            .into_iter()
+            .filter(|preset| preset.category.is_some())
+            .collect();
+        assert_eq!(templates.len(), 12);
+        for category in [
+            TemplateCategory::Title,
+            TemplateCategory::Nameplate,
+            TemplateCategory::Emphasis,
+            TemplateCategory::Chapter,
+        ] {
+            assert_eq!(
+                templates
+                    .iter()
+                    .filter(|preset| preset.category == Some(category))
+                    .count(),
+                3,
+                "{} templates",
+                category.label()
+            );
+        }
+        for preset in &templates {
+            assert!(preset.id.starts_with("concat.zh."), "{}", preset.id);
+            assert!(preset.language.eq_ignore_ascii_case("Chinese"), "{}", preset.id);
+            assert!(
+                preset.style.max_width > 0.0 || preset.style.plate.is_some(),
+                "{} has no wrap width",
+                preset.id
+            );
+            assert!(preset.style.max_width <= 0.9, "{} wraps too wide", preset.id);
+            assert!(
+                preset.fallback_font.is_some(),
+                "{} has no fallback font",
+                preset.id
+            );
+            let length = preset.style.content.chars().count() as u32;
+            for run in &preset.style.runs {
+                assert!(
+                    run.start < run.end && run.end <= length,
+                    "{} has a run outside its words",
+                    preset.id
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn template_category_parses_known_keys_only() {
+        assert_eq!(
+            TemplateCategory::parse("title"),
+            Some(TemplateCategory::Title)
+        );
+        assert_eq!(
+            TemplateCategory::parse("NamePlate"),
+            Some(TemplateCategory::Nameplate)
+        );
+        assert_eq!(
+            TemplateCategory::parse("emphasis"),
+            Some(TemplateCategory::Emphasis)
+        );
+        assert_eq!(
+            TemplateCategory::parse("chapter"),
+            Some(TemplateCategory::Chapter)
+        );
+        assert_eq!(TemplateCategory::parse("caption"), None);
+    }
+
+    #[test]
+    fn a_missing_template_font_falls_back_to_the_declared_family() {
+        let preset = TextPreset {
+            id: "t.missing".into(),
+            name: "Missing".into(),
+            style: Title {
+                font_family: "No Such Font On Earth".into(),
+                ..Title::default()
+            },
+            offset_y: None,
+            font: None,
+            language: "Chinese".into(),
+            sample: "字".into(),
+            category: Some(TemplateCategory::Title),
+            fallback_font: Some("Noto Sans CJK SC".into()),
+        };
+        let only_noto = |family: &str| family == "Noto Sans CJK SC";
+        let (family, note) = resolve_font(&preset, only_noto);
+        assert_eq!(family, "Noto Sans CJK SC");
+        assert!(note.as_deref().is_some_and(|msg| msg.contains("No Such Font On Earth")));
+        assert_eq!(resolve_font(&preset, |_| true), ("No Such Font On Earth".into(), None));
+        let mut no_fallback = preset;
+        no_fallback.fallback_font = None;
+        assert_eq!(
+            resolve_font(&no_fallback, only_noto).0,
+            "Noto Sans CJK SC"
+        );
     }
 }

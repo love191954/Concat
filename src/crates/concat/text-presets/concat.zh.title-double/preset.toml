@@ -1,0 +1,28 @@
+id = "concat.zh.title-double"
+name = "双行主标题"
+language = "Chinese"
+category = "title"
+order = 101
+sample = "标题"
+fallbackFont = "Noto Sans CJK SC"
+
+[style]
+content = "写下主标题\n副标题补充说明"
+fontFamily = "Noto Sans CJK SC"
+fontWeight = 700
+fontSize = 0.092
+color = "#ffffff"
+align = "center"
+lineHeight = 1.18
+tracking = 0.002
+maxWidth = 0.84
+strokeColor = "#ffffff"
+strokeWidth = 0.0025
+shadow = true
+
+[[style.runs]]
+start = 6
+end = 13
+color = "#ffd65a"
+fontScale = 0.55
+strokeColor = "#ffd65a"

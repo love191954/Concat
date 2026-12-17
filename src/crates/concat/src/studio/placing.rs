@@ -341,10 +341,37 @@ impl Studio {
         }
     }
 
+    /// The title a preset produces here: its bundled font installed if it
+    /// brings one, and its declared family swapped for the fallback when
+    /// that family is missing on this machine. The last item is a message
+    /// to show when a swap happened.
+    fn prepared_title(
+        &self,
+        preset: &TextPreset,
+    ) -> (Title, Option<f64>, Option<(String, String)>, Option<String>) {
+        let mut title = preset.style.clone();
+        let font = presets::install_font(&self.host.dirs, preset);
+        let provided = font.as_ref().map(|(family, _)| family.clone());
+        let (family, note) = presets::resolve_font(preset, |family| {
+            provided
+                .as_deref()
+                .is_some_and(|name| name.eq_ignore_ascii_case(family))
+                || self.font_family_available(family)
+        });
+        let font = if note.is_some() {
+            title.font_family = family;
+            None
+        } else {
+            font
+        };
+        (title, preset.offset_y, font, note)
+    }
+
     /// Places a title in the look a preset names - "default" for the plain
     /// title - and, when the preset brings a font, registers the font on
     /// the project in the same step, so the painter finds it the first
-    /// time it draws the words.
+    /// time it draws the words. When the named family is missing, the
+    /// preset's declared fallback is used and the person is told.
     fn add_title(
         &mut self,
         lane: Option<LaneId>,
@@ -352,15 +379,11 @@ impl Studio {
         len: TickLen,
         preset: &str,
     ) -> Option<String> {
-        let (title, offset_y, font) = match self.text_presets.iter().find(|held| held.id == preset)
-        {
-            Some(found) => (
-                found.style.clone(),
-                found.offset_y,
-                presets::install_font(&self.host.dirs, found),
-            ),
-            None => (new_title_style(&self.prefs), None, None),
-        };
+        let (title, offset_y, font, note) =
+            match self.text_presets.iter().find(|held| held.id == preset) {
+                Some(found) => self.prepared_title(found),
+                None => (new_title_style(&self.prefs), None, None, None),
+            };
         // Over the picture, not under it: the first free lane above every
         // occupied one, minted at the top when there is none. A drop onto a
         // lane names its lane and is placed there regardless.
@@ -372,12 +395,16 @@ impl Studio {
             offset_y,
             title: Some(title),
         };
-        match font {
+        let made = match font {
             Some((family, path)) => self.apply_making(Command::Batch {
                 commands: vec![Command::AddFont { family, path }, add],
             }),
             None => self.apply_making(add),
+        };
+        if let Some(note) = note {
+            self.notify(&note, false);
         }
+        made
     }
 
     /// A shape from the Stickers page, placed the way a title is: over

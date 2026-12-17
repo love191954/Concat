@@ -2,6 +2,8 @@
 // SPDX-FileCopyrightText: 2026 Jareer Abdullah and Concat contributors
 
 import { DirectorPanel } from "director.slint";
+import { PersonalPanel, PersonalShelf } from "personal.slint";
+import { TemplateShelf } from "template-shelf.slint";
 import { MotionPanel } from "motion.slint";
 import { I18n } from "../i18n.slint";
 import { Theme, Fmt, Glyph, Icon, Payload, Tip } from "../primitives/primitives.slint";
@@ -1110,8 +1112,12 @@ component CatalogueCard inherits Rectangle {
 // names being underneath.
 component PresetCard inherits Rectangle {
     in property <TextPresetData> preset;
+    /// Templates carry a star in the tile's corner so they can be kept in
+    /// the person's shelf; plain looks have no star.
+    in property <bool> favoritable: false;
 
     callback applied();
+    callback favorite();
 
     opacity: drag.dragging ? 0.45 : 1.0;
 
@@ -1179,6 +1185,31 @@ component PresetCard inherits Rectangle {
                         glyph: Glyph.plus;
                         size: 11px;
                         tint: Theme.on-scrim;
+                    }
+                }
+
+                // The star rides the tile's corner and takes its own clicks,
+                // so keeping a template is never a step on the way to adding
+                // it. It stays visible while the template is kept.
+                if root.favoritable: Rectangle {
+                    x: parent.width - self.width - 3px;
+                    y: 3px;
+                    width: 20px;
+                    height: 20px;
+                    border-radius: Theme.r-xs;
+                    visible: root.preset.favorited || touch.has-hover || star-touch.has-hover;
+                    background: star-touch.has-hover ? Theme.field-active : Theme.scrim;
+
+                    Icon {
+                        glyph: Glyph.sparkle;
+                        size: 11px;
+                        filled: root.preset.favorited;
+                        tint: root.preset.favorited ? Theme.accent : Theme.fg-dim;
+                    }
+
+                    star-touch := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.favorite(); }
                     }
                 }
             }
@@ -1354,8 +1385,10 @@ export component ShelfSearch inherits HorizontalLayout {
 // The Presets shelf: the same auto-fill arithmetic as the other grids.
 export component PresetGrid inherits Rectangle {
     in property <[TextPresetData]> items;
+    in property <bool> favoritable: false;
 
     callback applied(id: string);
+    callback favorite(id: string);
 
     property <length> gap: 8px;
     property <length> min-card: 88px;
@@ -1374,8 +1407,10 @@ export component PresetGrid inherits Rectangle {
         width: root.card-w;
         height: root.card-h;
         preset: entry;
+        favoritable: root.favoritable;
 
         applied => { root.applied(entry.id); }
+        favorite => { root.favorite(entry.id); }
     }
 }
 
@@ -1567,6 +1602,10 @@ export component MediaPane inherits Rectangle {
     /// filtering inside the `for` would leave holes in the grid's indices.
     in property <[MediaItemData]> items;
     in property <int> count-all;
+    changed count-all => {
+        if ((root.tab == 0 && root.personal-open) || (root.tab == 1 && root.text-category == 3))
+            && PersonalShelf.editing < 0 { PersonalShelf.refresh(); }
+    }
     in property <int> count-video;
     in property <int> count-audio;
     in property <int> count-images;
@@ -1583,7 +1622,8 @@ export component MediaPane inherits Rectangle {
     in property <MediaFilter> filter: MediaFilter.all;
     /// See Editor.media-jump-token: turn to the Media page.
     in property <int> jump-token;
-    changed jump-token => { root.tab = 0; }
+    property <bool> personal-open;
+    changed jump-token => { root.personal-open = false; root.tab = 0; }
     /// Captions, on the Captions page; see Editor.captions.
     in property <CaptionsSheetData> captions;
     in property <[string]> caption-models;
@@ -1713,7 +1753,7 @@ export component MediaPane inherits Rectangle {
     property <bool> generated-open: true;
     property <bool> text-open: true;
     property <bool> captions-open: true;
-    /// The Text page's shelf: 0 = Styles, 1 = Languages.
+    /// The Text page's shelves: 0 = Styles, 1 = Languages, 2 = Motion, 3 = My presets, 4 = Templates.
     property <int> text-category;
     property <bool> stickers-open: true;
     property <bool> transitions-open: true;
@@ -1754,6 +1794,7 @@ export component MediaPane inherits Rectangle {
     // `catalogue-transitions`/`transition-groups` below.
 
     function narrow(to: MediaFilter) {
+        root.personal-open = false;
         root.filter-changed(to);
     }
 
@@ -1997,32 +2038,38 @@ export component MediaPane inherits Rectangle {
                             open: root.categories-open;
                             toggled => { root.categories-open = !root.categories-open; }
                         }
+                        CategoryRow {
+                            height: 24px;
+                            label: "我的收藏";
+                            current: root.personal-open;
+                            clicked => { root.personal-open = true; PersonalShelf.refresh(); }
+                        }
                         if root.categories-open: CategoryRow {
                             height: 24px;
                             label: I18n.t("mediaPane.allMedia");
                             count: root.count-all;
-                            current: root.filter == MediaFilter.all;
+                            current: !root.personal-open && root.filter == MediaFilter.all;
                             clicked => { root.narrow(MediaFilter.all); }
                         }
                         if root.categories-open: CategoryRow {
                             height: 24px;
                             label: I18n.t("common.video");
                             count: root.count-video;
-                            current: root.filter == MediaFilter.video;
+                            current: !root.personal-open && root.filter == MediaFilter.video;
                             clicked => { root.narrow(MediaFilter.video); }
                         }
                         if root.categories-open: CategoryRow {
                             height: 24px;
                             label: I18n.t("common.audio");
                             count: root.count-audio;
-                            current: root.filter == MediaFilter.audio;
+                            current: !root.personal-open && root.filter == MediaFilter.audio;
                             clicked => { root.narrow(MediaFilter.audio); }
                         }
                         if root.categories-open: CategoryRow {
                             height: 24px;
                             label: I18n.t("mediaPane.images");
                             count: root.count-images;
-                            current: root.filter == MediaFilter.images;
+                            current: !root.personal-open && root.filter == MediaFilter.images;
                             clicked => { root.narrow(MediaFilter.images); }
                         }
 
@@ -2041,7 +2088,7 @@ export component MediaPane inherits Rectangle {
                             height: 24px;
                             label: I18n.t("common.speech");
                             count: root.count-speech;
-                            current: root.filter == MediaFilter.speech;
+                            current: !root.personal-open && root.filter == MediaFilter.speech;
                             clicked => { root.narrow(MediaFilter.speech); }
                         }
                         // A clip's sound written out as it played, from
@@ -2051,7 +2098,7 @@ export component MediaPane inherits Rectangle {
                             height: 24px;
                             label: I18n.t("mediaPane.processed");
                             count: root.count-processed;
-                            current: root.filter == MediaFilter.processed;
+                            current: !root.personal-open && root.filter == MediaFilter.processed;
                             clicked => { root.narrow(MediaFilter.processed); }
                         }
                     }
@@ -2117,6 +2164,18 @@ export component MediaPane inherits Rectangle {
                             label: I18n.t("mediaPane.styles");
                             current: root.text-category == 0;
                             clicked => { root.text-category = 0; }
+                        }
+                        if root.text-open: CategoryRow {
+                            height: 24px;
+                            label: "模板";
+                            current: root.text-category == 4;
+                            clicked => { root.text-category = 4; TemplateShelf.refresh(); }
+                        }
+                        if root.text-open: CategoryRow {
+                            height: 24px;
+                            label: "我的预设";
+                            current: root.text-category == 3;
+                            clicked => { root.text-category = 3; PersonalShelf.refresh(); }
                         }
                         if root.text-open: CategoryRow {
                             height: 24px;
@@ -2340,7 +2399,8 @@ export component MediaPane inherits Rectangle {
                 width: Math.max(0px, parent.width - root.sidebar - 1px);
                 height: parent.height;
 
-                if root.tab == 0: HorizontalLayout {
+                if (root.tab == 0 && root.personal-open) || (root.tab == 1 && root.text-category == 3): PersonalPanel {}
+                if root.tab == 0 && !root.personal-open: HorizontalLayout {
                     padding: 8px;
                     spacing: 8px;
                     // Import holds the left edge at the width its own word
@@ -2379,7 +2439,7 @@ export component MediaPane inherits Rectangle {
 
                 // Only worth a row when a multiple selection exists — one
                 // selected card is deleted from the card itself.
-                if root.tab == 0 && root.selected-count > 1: HorizontalLayout {
+                if root.tab == 0 && !root.personal-open && root.selected-count > 1: HorizontalLayout {
                     padding-left: 8px;
                     padding-right: 8px;
                     padding-bottom: 8px;
@@ -2430,7 +2490,7 @@ export component MediaPane inherits Rectangle {
                     }
                 }
 
-                if root.tab == 0 && root.items.length == 0: Empty {
+                if root.tab == 0 && !root.personal-open && root.items.length == 0: Empty {
                     glyph: Glyph.import;
                     text: root.filter == MediaFilter.speech
                         ? I18n.t("mediaPane.nothingReadAloudYet")
@@ -2441,7 +2501,7 @@ export component MediaPane inherits Rectangle {
                         : I18n.t("mediaPane.dropToImport");
                 }
 
-                if root.tab == 0 && root.items.length > 0: HorizontalLayout {
+                if root.tab == 0 && !root.personal-open && root.items.length > 0: HorizontalLayout {
                     padding-left: 8px;
                     padding-right: 8px;
                     padding-bottom: 8px;
@@ -2589,7 +2649,33 @@ export component MediaPane inherits Rectangle {
                     }
                 }
                 if root.tab == 1 && root.text-category == 2: MotionPanel {}
-                if root.tab == 1 && root.text-category != 2: HorizontalLayout {
+                if root.tab == 1 && root.text-category == 4: VerticalLayout {
+                    padding: 8px;
+                    spacing: 7px;
+
+                    Select {
+                        options: ["全部模板", "标题", "人名条", "口播强调", "章节", "已收藏"];
+                        current: TemplateShelf.group;
+                        changed(i) => { TemplateShelf.group = i; TemplateShelf.refresh(); }
+                    }
+                    if TemplateShelf.entries.length == 0: Text {
+                        width: parent.width;
+                        text: TemplateShelf.group == 5
+                            ? "还没有收藏的模板。点模板卡片右上角的星标即可收藏。"
+                            : "这个分类暂无模板。";
+                        color: Theme.fg-muted;
+                        font-size: Theme.fs-sm;
+                        wrap: word-wrap;
+                    }
+                    PresetGrid {
+                        horizontal-stretch: 1;
+                        items: TemplateShelf.entries;
+                        favoritable: true;
+                        applied(id) => { root.add-text(id); }
+                        favorite(id) => { TemplateShelf.favorite(id); }
+                    }
+                }
+                if root.tab == 1 && root.text-category < 2: HorizontalLayout {
                     padding: 8px;
 
                     PresetGrid {

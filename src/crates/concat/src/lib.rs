@@ -1868,6 +1868,7 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
         // Concat's own sounds: the list asked for by a click, never at
         // startup.
         motion_bank::bind(&app);
+        studio::personal::bind(&app);
         director::bind(&app);
         rough::bind(&app);
         sounds.on_filter_bank(on_window!(|state, q: SharedString| {
@@ -2488,6 +2489,9 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     }));
     app.on_export_name_edited(on_window!(|state, name: SharedString| {
         state.handle(Msg::Export(ExportMsg::NameEdited(name.to_string())));
+    }));
+    app.on_export_kind_changed(on_window!(|state, index: i32| {
+        state.handle(Msg::Export(ExportMsg::KindChanged(index)));
     }));
     app.on_export_rate_changed(on_window!(|state, index: i32| {
         state.handle(Msg::Export(ExportMsg::RateChanged(index)));

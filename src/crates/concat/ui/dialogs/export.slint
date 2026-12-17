@@ -27,6 +27,16 @@ export enum ExportPhase { idle, running, done, failed }
 
 export struct ExportData {
     open: bool,
+    /// 每次打开导出面板自增一次；界面用它重建被 `Select` 接管过绑定的控件
+    open-session: int,
+    /// 0 video, 1 audio only, 2 SRT subtitles, 3 TXT transcript, 4 GIF
+    export-kind: int,
+    /// What the chosen kind will write, or why it cannot
+    kind-hint: string,
+    /// Whether size-chosen is a meaningful estimate for the Export button
+    show-estimate: bool,
+    /// Result line for the non-video kinds
+    done-line: string,
     /// the file name, without folder or extension
     name: string,
     /// the whole path, already shortened for display by whoever owns it
@@ -293,9 +303,23 @@ component DestinationSection inherits DialogSection {
     }
 }
 
+// `Select.current` is in-out: choosing an option writes it, which replaces
+// the binding it was given. A picker shown again after the sheet closes
+// would therefore keep the old choice instead of the new default. Switching
+// between two instances on each open gives every open a fresh binding.
+component KindSelect inherits Select {
+    in property <int> kind-index;
+    callback kind-changed(index: int);
+
+    current: root.kind-index;
+    options: ["视频", "纯音频", "SRT 字幕", "TXT 文稿", "GIF 动图"];
+    changed(index) => { root.kind-changed(index); }
+}
+
 component OutputSection inherits DialogSection {
     in property <ExportData> data;
 
+    callback kind-changed(index: int);
     callback rate-changed(index: int);
     callback bitrate-changed(mbps: float);
     callback codec-changed(index: int);
@@ -305,6 +329,25 @@ component OutputSection inherits DialogSection {
     title: I18n.t("export.output");
 
     DialogRow {
+        label: "导出类型";
+        if Math.mod(root.data.open-session, 2) == 0: KindSelect {
+            kind-index: root.data.export-kind;
+            kind-changed(index) => { root.kind-changed(index); }
+        }
+        if Math.mod(root.data.open-session, 2) != 0: KindSelect {
+            kind-index: root.data.export-kind;
+            kind-changed(index) => { root.kind-changed(index); }
+        }
+    }
+
+    if root.data.kind-hint != "": Text {
+        text: root.data.kind-hint;
+        color: Theme.fg-muted;
+        font-size: Theme.fs-prose;
+        wrap: word-wrap;
+    }
+
+    if root.data.export-kind == 0: DialogRow {
         label: I18n.t("export.resolution");
         // The timeline's own size, which is the size it exports at: a
         // 9:16 edit is 1080 × 1920. A fact, not a choice.
@@ -321,7 +364,7 @@ component OutputSection inherits DialogSection {
         }
     }
 
-    DialogRow {
+    if root.data.export-kind == 0: DialogRow {
         label: I18n.t("common.frameRate");
         Select {
             current: root.data.rate;
@@ -333,7 +376,7 @@ component OutputSection inherits DialogSection {
 
     // An HDR timeline is written as it is by default, or rolled off
     // to SDR for wherever HDR does not play.
-    if root.data.hdr-timeline && root.data.deep-available: DialogRow {
+    if root.data.export-kind == 0 && root.data.hdr-timeline && root.data.deep-available: DialogRow {
         label: I18n.t("common.color");
         Select {
             current: root.data.hdr ? 0 : 1;
@@ -347,7 +390,7 @@ component OutputSection inherits DialogSection {
     // platform's business, and the Format line says when the hardware
     // one will. H.264 is left out of an HDR file, which it does not
     // carry.
-    if !root.data.hdr: DialogRow {
+    if root.data.export-kind == 0 && !root.data.hdr: DialogRow {
         label: I18n.t("export.codec");
         Select {
             current: root.data.codec;
@@ -365,14 +408,14 @@ component OutputSection inherits DialogSection {
 
     // A transparent timeline in a format that keeps no alpha: said before
     // Export rather than found in the file.
-    if root.data.see-through && !root.data.keeps-alpha: Text {
+    if root.data.export-kind == 0 && root.data.see-through && !root.data.keeps-alpha: Text {
         text: I18n.t("export.noTransparency");
         color: Theme.fg-muted;
         font-size: Theme.fs-prose;
         wrap: word-wrap;
     }
 
-    if root.data.hdr: DialogRow {
+    if root.data.export-kind == 0 && root.data.hdr: DialogRow {
         label: I18n.t("export.codec");
         Select {
             current: root.data.codec - 1;
@@ -391,7 +434,7 @@ component OutputSection inherits DialogSection {
     // typed to another. The encoder holds to it as an average, and comes
     // in under on calm footage, so the size on the Export button is about
     // the most it writes; the done line says what it did write.
-    if root.data.rate-controlled: DialogRow {
+    if root.data.export-kind == 0 && root.data.rate-controlled: DialogRow {
         label: I18n.t("export.bitrate");
         HorizontalLayout {
             alignment: end;
@@ -412,7 +455,7 @@ component OutputSection inherits DialogSection {
     // HDR is ten bits always, so the switch is for SDR alone.
     // The alpha codecs have their depth set: ProRes 4444 is ten bits,
     // VP9 with alpha eight.
-    if !root.data.hdr && root.data.deep-available && !root.data.keeps-alpha: DialogRow {
+    if root.data.export-kind == 0 && !root.data.hdr && root.data.deep-available && !root.data.keeps-alpha: DialogRow {
         label: I18n.t("export.tenBitColour");
         HorizontalLayout {
             alignment: end;
@@ -524,7 +567,9 @@ component ExportFooter inherits VerticalLayout {
         }
 
         Text {
-            text: I18n.t2("export.exportedAt", "\{root.data.done-size}", "\{root.data.done-mbps}");
+            text: root.data.export-kind == 0
+                ? I18n.t2("export.exportedAt", "\{root.data.done-size}", "\{root.data.done-mbps}")
+                : root.data.done-line;
             color: Theme.green;
             font-size: Theme.fs;
             font-weight: Theme.weight-title;
@@ -558,6 +603,7 @@ component ExportFooter inherits VerticalLayout {
             min-width: root.narrow ? 0px : 320px;
             glyph: Glyph.export;
             label: root.data.empty ? I18n.t("export.nothingToExport")
+                : !root.data.show-estimate ? I18n.t("common.export")
                 : I18n.t("export.exportEstimate") + root.data.size-chosen;
             enabled: !root.data.empty && root.data.name != "";
             clicked => { root.begin(); }
@@ -599,6 +645,7 @@ export component ExportDialog inherits Rectangle {
     callback closed();
     callback name-edited(name: string);
     callback browse();
+    callback kind-changed(index: int);
     callback rate-changed(index: int);
     callback codec-changed(index: int);
     callback ten-bit-changed(on: bool);
@@ -733,6 +780,7 @@ export component ExportDialog inherits Rectangle {
                         }
                         if !root.running: OutputSection {
                             data: root.data;
+                            kind-changed(index) => { root.kind-changed(index); }
                             bitrate-changed(mbps) => { root.bitrate-changed(mbps); }
                             rate-changed(index) => { root.rate-changed(index); }
                             codec-changed(index) => { root.codec-changed(index); }
@@ -772,6 +820,7 @@ export component ExportDialog inherits Rectangle {
                             OutputSection {
                                 first: true;
                                 data: root.data;
+                                kind-changed(index) => { root.kind-changed(index); }
                                 bitrate-changed(mbps) => { root.bitrate-changed(mbps); }
                                 rate-changed(index) => { root.rate-changed(index); }
                                 codec-changed(index) => { root.codec-changed(index); }
@@ -807,6 +856,7 @@ export component ExportDialog inherits Rectangle {
                             OutputSection {
                                 first: true;
                                 data: root.data;
+                                kind-changed(index) => { root.kind-changed(index); }
                                 bitrate-changed(mbps) => { root.bitrate-changed(mbps); }
                                 rate-changed(index) => { root.rate-changed(index); }
                                 codec-changed(index) => { root.codec-changed(index); }

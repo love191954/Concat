@@ -40,6 +40,70 @@ use crate::studio::{AUDIO_BPS, EXPORT_CRF, EXPORT_SHORT_SIDES, RATES, Studio, ho
 use crate::ui::{ExportData, ExportPhase};
 use slint::{ModelRc, SharedString, VecModel};
 
+/// Smallest short side a GIF is written at when the timeline is larger;
+/// a timeline already smaller keeps its own size.
+const GIF_SHORT_SIDE: u32 = 480;
+/// GIFs are written at this rate, which keeps files shareable and still
+/// smooth enough for titles and short clips.
+const GIF_RATE: (i64, i64) = (12, 1);
+/// The video working copy behind a GIF: small, fast to encode and thrown
+/// away once the palette-optimised GIF is written.
+const GIF_BITRATE_KBPS: u32 = 2_500;
+
+/// What the unified export sheet writes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ExportKind {
+    /// A normal video, with the chosen codec and container.
+    #[default]
+    Video,
+    /// The timeline's mixed sound only, as M4A (AAC).
+    Audio,
+    /// SubRip subtitles from the chosen (or busiest) title lane.
+    Srt,
+    /// Plain UTF-8 words from the same title lane, one cue per line.
+    Txt,
+    /// An animated, endlessly looping GIF at up to 480px.
+    Gif,
+}
+
+impl ExportKind {
+    pub const ALL: [ExportKind; 5] = [
+        ExportKind::Video,
+        ExportKind::Audio,
+        ExportKind::Srt,
+        ExportKind::Txt,
+        ExportKind::Gif,
+    ];
+
+    pub fn index(self) -> i32 {
+        match self {
+            ExportKind::Video => 0,
+            ExportKind::Audio => 1,
+            ExportKind::Srt => 2,
+            ExportKind::Txt => 3,
+            ExportKind::Gif => 4,
+        }
+    }
+
+    pub fn from_index(index: i32) -> Self {
+        usize::try_from(index)
+            .ok()
+            .and_then(|index| Self::ALL.get(index))
+            .copied()
+            .unwrap_or_default()
+    }
+
+    fn extension(self) -> &'static str {
+        match self {
+            ExportKind::Video => "mp4",
+            ExportKind::Audio => "m4a",
+            ExportKind::Srt => "srt",
+            ExportKind::Txt => "txt",
+            ExportKind::Gif => "gif",
+        }
+    }
+}
+
 /// Everything that can happen to the export sheet.
 #[derive(Clone, Debug)]
 pub enum ExportMsg {
@@ -47,6 +111,8 @@ pub enum ExportMsg {
     Open,
     /// The sheet is dismissed.
     Close,
+    /// Which kind of file the sheet writes: see [`ExportKind`].
+    KindChanged(i32),
     NameEdited(String),
     RateChanged(i32),
     CodecChanged(i32),
@@ -81,6 +147,10 @@ pub enum ExportMsg {
 /// The export sheet's state.
 pub struct ExportPane {
     pub open: bool,
+    pub kind: ExportKind,
+    /// Every Open bumping this lets the sheet rebuild its kind picker, whose
+    /// `Select.current` takes over its binding once the user picks an option.
+    opens: u32,
     pub name: String,
     pub folder: String,
     pub resolution: usize,
@@ -116,6 +186,8 @@ impl Default for ExportPane {
     fn default() -> Self {
         Self {
             open: false,
+            kind: ExportKind::Video,
+            opens: 0,
             name: "Untitled".into(),
             folder: home_folder("Movies"),
             resolution: 2,
@@ -146,8 +218,10 @@ impl ExportPane {
         match msg {
             ExportMsg::Open => {
                 self.open = true;
+                self.opens = self.opens.wrapping_add(1);
                 self.phase = ExportPhase::Idle;
                 self.message.clear();
+                self.kind = ExportKind::Video;
                 // The timeline's own size: the one rung that can be picked;
                 // and its own rate, first on the rate list. Destination
                 // folder is set when the project opens (#750 / #836): the
@@ -158,6 +232,13 @@ impl ExportPane {
                 self.follow_canvas(studio);
             }
             ExportMsg::Close => self.open = false,
+            ExportMsg::KindChanged(index) => {
+                self.kind = ExportKind::from_index(index);
+                if self.phase == ExportPhase::Failed {
+                    self.phase = ExportPhase::Idle;
+                    self.message.clear();
+                }
+            }
             ExportMsg::NameEdited(name) => self.name = name,
             ExportMsg::RateChanged(index) => {
                 self.rate = (index.max(0) as usize).min(Self::rates(studio).len() - 1);
@@ -320,6 +401,18 @@ impl ExportPane {
         width.min(height).max(2)
     }
 
+    /// The short side a GIF is written at: the timeline's own when it is
+    /// already small enough, else 480 pixels.
+    fn gif_short(studio: &Studio) -> u32 {
+        Self::own_short(studio).min(GIF_SHORT_SIDE).max(2)
+    }
+
+    /// The GIF's frame, along the project's aspect with even sides so its
+    /// intermediate H.264 copy encodes cleanly.
+    fn gif_size(&self, studio: &Studio) -> (u32, u32) {
+        Self::frame_for(studio, Self::gif_short(studio))
+    }
+
     /// The rung of the ladder that is the project's own size: the one
     /// the sheet lets be picked, since an edit exports at the size it was
     /// cut at. https://github.com/jub0t/Concat/issues/109
@@ -477,10 +570,13 @@ impl ExportPane {
             self.message = t("export.nameNeedsToBeAFileName");
             return;
         };
+        let extension = match self.kind {
+            ExportKind::Video => self.codec(studio).container(),
+            other => other.extension(),
+        };
         let output = format!(
-            "{}/{name}.{}",
-            self.folder.trim_end_matches('/'),
-            self.codec(studio).container()
+            "{}/{name}.{extension}",
+            self.folder.trim_end_matches('/')
         );
         // A file already there is replaced once the person has said so:
         // the confirmation sheet asks, and its answer comes back as
@@ -498,6 +594,43 @@ impl ExportPane {
                 return;
             }
         };
+        if matches!(self.kind, ExportKind::Srt | ExportKind::Txt) {
+            drop(job);
+            self.finish_text_export(studio, &output);
+            return;
+        }
+        if self.kind == ExportKind::Audio {
+            let spec = ExportSpec {
+                output: output.clone(),
+                crf: EXPORT_CRF,
+                preset: "veryfast".into(),
+                codec: concat_media::VideoCodec::H264,
+                ten_bit: false,
+                rate_mode: concat_media::RateMode::Average,
+                bitrate_kbps: AUDIO_BPS as u32,
+                color_range: ColorRange::Limited,
+                hdr: false,
+            };
+            self.spawn_audio(studio, job, spec);
+            return;
+        }
+        if self.kind == ExportKind::Gif {
+            let (gif_width, gif_height) = self.gif_size(studio);
+            let working = gif_working_path(&output);
+            let spec = ExportSpec {
+                output: working.to_string_lossy().into_owned(),
+                crf: EXPORT_CRF,
+                preset: "veryfast".into(),
+                codec: concat_media::VideoCodec::H264,
+                ten_bit: false,
+                rate_mode: concat_media::RateMode::Average,
+                bitrate_kbps: GIF_BITRATE_KBPS,
+                color_range: ColorRange::Limited,
+                hdr: false,
+            };
+            self.spawn_gif(studio, job, spec, output, working, gif_width, gif_height);
+            return;
+        }
         let Some(session) = studio.session.as_ref() else {
             return;
         };
@@ -635,10 +768,238 @@ impl ExportPane {
         );
     }
 
+    /// Writes an SRT or TXT export straight away. These are a few kilobytes
+    /// of UTF-8 text, so no worker is needed; the sheet still reports Done or
+    /// Failed through the same fields as a rendered export.
+    fn finish_text_export(&mut self, studio: &mut Studio, output: &str) {
+        let cues = export_cues(studio);
+        let result = if cues.is_empty() {
+            Err("时间线里没有可导出的文字或字幕".to_owned())
+        } else {
+            let text = match self.kind {
+                ExportKind::Srt => crate::srt::write(&cues),
+                ExportKind::Txt => txt_text(&cues),
+                _ => String::new(),
+            };
+            if text.trim().is_empty() {
+                Err("字幕内容为空，没有可导出的文字".to_owned())
+            } else {
+                write_export_text(output, &text)
+            }
+        };
+        self.progress = 0.0;
+        self.stage = String::new();
+        self.message.clear();
+        self.written.clear();
+        self.started_at = Some(std::time::Instant::now());
+        match result {
+            Ok(written) => {
+                self.phase = ExportPhase::Done;
+                self.progress = 1.0;
+                self.written_bytes =
+                    std::fs::metadata(&written).map_or(0, |meta| meta.len());
+                self.written = written;
+                studio.notify(&t("export.exportFinished"), false);
+            }
+            Err(error) => {
+                self.phase = ExportPhase::Failed;
+                self.message = error.clone();
+                studio.notify(&tf("export.exportFailed", &[&error]), true);
+            }
+        }
+    }
+
+    /// Renders the sound only on a worker: the same flattened edit, mix and
+    /// AAC encoder as a video's soundtrack, stopping after the audio stream
+    /// is written to M4A.
+    fn spawn_audio(
+        &mut self,
+        studio: &mut Studio,
+        job: concat_host::jobs::Job,
+        spec: ExportSpec,
+    ) {
+        let Some(session) = studio.session.as_ref() else {
+            return;
+        };
+        let project = session.document();
+        let project_dir = std::path::PathBuf::from(session.path());
+        studio.pause();
+        self.phase = ExportPhase::Running;
+        self.progress = 0.0;
+        self.stage = t("export.preparing");
+        self.message.clear();
+        self.written.clear();
+        self.started_at = Some(std::time::Instant::now());
+        spawn_export(
+            move || {
+                let job = job;
+                let cancel = job.cancel_flag();
+                let mut report = |progress: export::Progress| {
+                    let fraction = if progress.total > 0 {
+                        progress.frame as f32 / progress.total as f32
+                    } else {
+                        0.0
+                    };
+                    let stage = match progress.stage {
+                        "mixing audio" => t("export.mixingAudio"),
+                        "muxing" => t("export.finalisingFile"),
+                        other => other.to_owned(),
+                    };
+                    on_ui(move |studio, _, _| {
+                        studio.handle(Msg::Export(ExportMsg::Progress { fraction, stage }));
+                    });
+                };
+                let request =
+                    export::request_for(&project, &project_dir, &spec, Vec::new());
+                export::run_audio(&request, cancel, &mut report)
+            },
+            |studio, _, _, result| {
+                studio.handle(Msg::Export(ExportMsg::Finished(result)));
+            },
+        );
+    }
+
+    /// Renders a short, silent H.264 working copy at the GIF's size and rate,
+    /// then turns it into the looping GIF on the same export worker.
+    fn spawn_gif(
+        &mut self,
+        studio: &mut Studio,
+        job: concat_host::jobs::Job,
+        spec: ExportSpec,
+        output: String,
+        working: std::path::PathBuf,
+        width: u32,
+        height: u32,
+    ) {
+        let Some(session) = studio.session.as_ref() else {
+            return;
+        };
+        let project = session.document();
+        let project_dir = std::path::PathBuf::from(session.path());
+        let titles = std::sync::Arc::clone(&studio.host.titles);
+        let monitor = studio.host.monitor.clone();
+        studio.pause();
+        self.phase = ExportPhase::Running;
+        self.progress = 0.0;
+        self.stage = t("export.preparing");
+        self.message.clear();
+        self.written.clear();
+        self.started_at = Some(std::time::Instant::now());
+        spawn_export(
+            move || {
+                let job = job;
+                let cancel = job.cancel_flag();
+                let stopped = || cancel.load(std::sync::atomic::Ordering::Relaxed);
+                let mut report = |progress: export::Progress| {
+                    let fraction = if progress.total > 0 {
+                        progress.frame as f32 / progress.total as f32
+                    } else {
+                        0.0
+                    };
+                    let stage = match progress.stage {
+                        "rendering" => t("export.renderingVideo"),
+                        concat_export::RENDERING_IN_SOFTWARE => t("export.renderingInSoftware"),
+                        "mixing audio" => t("export.mixingAudio"),
+                        "muxing" => t("export.finalisingFile"),
+                        other => other.to_owned(),
+                    };
+                    on_ui(move |studio, _, _| {
+                        studio.handle(Msg::Export(ExportMsg::Progress { fraction, stage }));
+                    });
+                };
+                let rendered = (|| -> Result<String, Halt> {
+                    if stopped() {
+                        return Err(Halt::Cancelled);
+                    }
+                    if std::env::var_os("CONCAT_EXPORT_IN_PROCESS").is_none()
+                        && let Ok(program) = std::env::current_exe()
+                    {
+                        let apart = concat_host::export_apart::Order::new(
+                            &project,
+                            project_dir.clone(),
+                            &spec,
+                            width,
+                            height,
+                            GIF_RATE.0,
+                            GIF_RATE.1,
+                        );
+                        concat_host::scheduler()
+                            .pool()
+                            .close_idle(std::time::Duration::ZERO);
+                        if let Some(result) =
+                            concat_host::export_apart::run(&program, &apart, cancel, &mut report)
+                        {
+                            return result;
+                        }
+                    }
+                    let Some(titles) = titles.clips_unless(&project, width, height, cancel) else {
+                        return Err(Halt::Cancelled);
+                    };
+                    let titles = titles.into_iter().map(|title| title.clip).collect();
+                    let mut request =
+                        export::request_for(&project, &project_dir, &spec, titles);
+                    request.width = width;
+                    request.height = height;
+                    request.rate_num = GIF_RATE.0;
+                    request.rate_den = GIF_RATE.1;
+                    let closed = concat_host::scheduler()
+                        .pool()
+                        .close_idle(std::time::Duration::ZERO);
+                    if closed > 0 {
+                        log::debug!(
+                            "export: closed {closed} idle preview decoder(s) before starting"
+                        );
+                    }
+                    if stopped() {
+                        return Err(Halt::Cancelled);
+                    }
+                    let compositor = monitor.off_thread();
+                    export::run_on(&request, compositor, cancel, &mut report)
+                })();
+                match rendered {
+                    Ok(working_path) => {
+                        if stopped() {
+                            let _ = std::fs::remove_file(&working_path);
+                            return Err(Halt::Cancelled);
+                        }
+                        on_ui(|studio, _, _| {
+                            studio.handle(Msg::Export(ExportMsg::Progress {
+                                fraction: 0.94,
+                                stage: "正在生成 GIF 动图".into(),
+                            }));
+                        });
+                        let converted =
+                            super::gif::convert(std::path::Path::new(&working_path), std::path::Path::new(&output))
+                                .map(|()| output.clone())
+                                .map_err(Halt::Failed);
+                        let _ = std::fs::remove_file(&working_path);
+                        converted
+                    }
+                    Err(error) => {
+                        let _ = std::fs::remove_file(&working);
+                        Err(error)
+                    }
+                }
+            },
+            |studio, _, _, result| {
+                studio.handle(Msg::Export(ExportMsg::Finished(result)));
+            },
+        );
+    }
+
     /// The sheet as Slint shows it.
     pub fn data(&self, studio: &Studio) -> ExportData {
-        let (width, height) = self.size(studio);
-        let (num, den) = self.rate(studio);
+        let kind = self.kind;
+        let (width, height) = if kind == ExportKind::Gif {
+            self.gif_size(studio)
+        } else {
+            self.size(studio)
+        };
+        let (num, den) = if kind == ExportKind::Gif {
+            GIF_RATE
+        } else {
+            self.rate(studio)
+        };
         let rate = num as f32 / den as f32;
         let placed = doc_view::items(studio.doc());
         let clips = placed.len();
@@ -647,9 +1008,102 @@ impl ExportPane {
             .filter(|(_, item)| doc_view::title(item).is_some())
             .count();
         let frame = showing_frame(studio);
-        let container = self.codec(studio).container();
+        let container = match kind {
+            ExportKind::Video => self.codec(studio).container(),
+            other => other.extension(),
+        };
+        let cue_count = if matches!(kind, ExportKind::Srt | ExportKind::Txt) {
+            export_cues(studio).len()
+        } else {
+            0
+        };
+        let format_line: String = match kind {
+            ExportKind::Video => format!("{width} × {height} · {rate:.2} fps"),
+            ExportKind::Audio => "纯音频 · M4A".into(),
+            ExportKind::Srt => "SubRip 字幕 · SRT".into(),
+            ExportKind::Txt => "纯文本 · TXT".into(),
+            ExportKind::Gif => format!("GIF 动图 · {width} × {height}"),
+        };
+        let encoding_line: String = match kind {
+            ExportKind::Video => {
+                // "HEVC 10-bit · hardware": the standard, the depth when it
+                // is the deeper one, and whether the platform's own encoder
+                // will be doing it.
+                let codec = self.codec(studio);
+                let mut words = vec![codec.label().to_owned()];
+                if self.deep(studio) {
+                    words.push("10-bit".to_owned());
+                }
+                if self.hdr(studio) {
+                    words.push(
+                        match frame.color {
+                            ColorSpace::Pq => "PQ",
+                            _ => "HLG",
+                        }
+                        .to_owned(),
+                    );
+                }
+                if codec
+                    .hardware_encoded_known(true, self.deep(studio))
+                    .unwrap_or(false)
+                {
+                    words.push(format!("· {}", t("export.hardware")));
+                }
+                words.join(" ")
+            }
+            ExportKind::Audio => "AAC 192 kbps".into(),
+            ExportKind::Srt | ExportKind::Txt => "UTF-8".into(),
+            ExportKind::Gif => "12 fps · 无限循环".into(),
+        };
+        let kind_hint: String = match kind {
+            ExportKind::Video => String::new(),
+            ExportKind::Audio => {
+                "仅导出时间线混音后的声音（M4A / AAC，48 kHz 立体声，192 kbps），不写入画面和文字。".into()
+            }
+            ExportKind::Srt => {
+                if cue_count == 0 {
+                    "时间线里没有可导出的文字或字幕。优先导出选中的文字轨，否则导出文字最多的字幕轨，UTF-8 编码。".into()
+                } else {
+                    format!(
+                        "将导出 {cue_count} 条字幕（优先选中的文字轨，否则文字最多的字幕轨），UTF-8 编码，时间为 时:分:秒,毫秒。"
+                    )
+                }
+            }
+            ExportKind::Txt => {
+                if cue_count == 0 {
+                    "时间线里没有可导出的文字或字幕。导出规则与 SRT 相同，UTF-8 编码。".into()
+                } else {
+                    format!("将导出 {cue_count} 条台词为纯文本，每条一行，UTF-8 编码。")
+                }
+            }
+            ExportKind::Gif => format!(
+                "{width} × {height} · 12 fps · 无限循环。GIF 不支持半透明，透明或半透明区域会垫黑底导出。"
+            ),
+        };
         ExportData {
             open: self.open,
+            open_session: self.opens as i32,
+            export_kind: kind.index(),
+            kind_hint: kind_hint.into(),
+            show_estimate: matches!(kind, ExportKind::Video | ExportKind::Audio),
+            done_line: if self.phase == ExportPhase::Done {
+                match kind {
+                    ExportKind::Video => String::new(),
+                    ExportKind::Audio | ExportKind::Gif => format!(
+                        "导出完成：{}，平均 {:.1} Mbps",
+                        bytes(self.written_bytes as f32),
+                        self.written_bytes as f32 * 8.0
+                            / studio.duration().max(0.001)
+                            / 1_000_000.0
+                    ),
+                    ExportKind::Srt | ExportKind::Txt => {
+                        format!("导出完成：{}", bytes(self.written_bytes as f32))
+                    }
+                }
+            } else {
+                String::new()
+            }
+            .into(),
             name: self.name.as_str().into(),
             // The name as it will be written: trimmed, as `begin` trims it.
             path: format!(
@@ -658,17 +1112,16 @@ impl ExportPane {
                 self.name.trim()
             )
             .into(),
-            format: format!("{width} × {height} · {rate:.2} fps").into(),
+            format: format_line.into(),
             duration: {
                 let whole = studio.duration().max(0.0) as i32;
                 format!("{}:{:02}", whole / 60, whole % 60).into()
             },
-            contents: if titles > 0 {
-                tf("export.contentsClipsTitles", &[&clips, &titles])
-            } else {
-                tf("export.contentsClips", &[&clips])
-            }
-            .into(),
+            contents: match kind {
+                ExportKind::Srt | ExportKind::Txt => format!("{cue_count} 条文字").into(),
+                _ if titles > 0 => tf("export.contentsClipsTitles", &[&clips, &titles]).into(),
+                _ => tf("export.contentsClips", &[&clips]).into(),
+            },
             resolution: self.resolution as i32,
             resolutions: {
                 let sizes: Vec<SharedString> = Self::ladder(studio)
@@ -718,34 +1171,15 @@ impl ExportPane {
             }
             .into(),
             target: self.target_kbps(studio) as f32 / 1000.0,
-            encoding: {
-                // "HEVC 10-bit · hardware": the standard, the depth when it
-                // is the deeper one, and whether the platform's own encoder
-                // will be doing it.
-                let codec = self.codec(studio);
-                let mut words = vec![codec.label().to_owned()];
-                if self.deep(studio) {
-                    words.push("10-bit".to_owned());
+            encoding: encoding_line.into(),
+            size_chosen: match kind {
+                ExportKind::Video => bytes(self.size_bytes(studio)),
+                ExportKind::Audio => {
+                    bytes(AUDIO_BPS * studio.duration().max(1.0) / 8.0)
                 }
-                if self.hdr(studio) {
-                    words.push(
-                        match frame.color {
-                            ColorSpace::Pq => "PQ",
-                            _ => "HLG",
-                        }
-                        .to_owned(),
-                    );
-                }
-                if codec
-                    .hardware_encoded_known(true, self.deep(studio))
-                    .unwrap_or(false)
-                {
-                    words.push(format!("· {}", t("export.hardware")));
-                }
-                words.join(" ")
+                _ => String::new(),
             }
             .into(),
-            size_chosen: bytes(self.size_bytes(studio)).into(),
             phase: self.phase,
             progress: self.progress,
             stage: self.stage.as_str().into(),
@@ -769,7 +1203,10 @@ impl ExportPane {
                 String::new()
             }
             .into(),
-            empty: clips == 0,
+            empty: match kind {
+                ExportKind::Srt | ExportKind::Txt => cue_count == 0,
+                _ => clips == 0,
+            },
         }
     }
 }
@@ -860,6 +1297,63 @@ fn writable(codec: concat_media::VideoCodec) -> bool {
         .unwrap_or(codec == concat_media::VideoCodec::H264)
 }
 
+/// The hidden H.264 working copy a GIF is built from: beside the GIF, so the
+/// final move stays on one filesystem, and named so it never collides with a
+/// file the person chose.
+fn gif_working_path(output: &str) -> std::path::PathBuf {
+    let path = std::path::Path::new(output);
+    let stem = path
+        .file_stem()
+        .map_or_else(|| "concat".into(), |stem| stem.to_string_lossy());
+    path.with_file_name(format!(
+        ".{stem}.concat-gif-source-{}.mp4",
+        std::process::id()
+    ))
+}
+
+/// The cues an SRT or TXT export writes: the selected title's lane when one
+/// is selected, otherwise the busiest title lane - the same choice the
+/// Captions panel's own SRT export makes.
+fn export_cues(studio: &Studio) -> Vec<crate::srt::Cue> {
+    match crate::panes::captions::export_lane(studio) {
+        Some(lane) => crate::srt::title_cues(studio.doc(), Some(lane.lane)),
+        None => Vec::new(),
+    }
+}
+
+/// Plain-text transcript of `cues`: one cue per line, blank lines dropped,
+/// multi-line cues joined with a space. UTF-8 when written.
+fn txt_text(cues: &[crate::srt::Cue]) -> String {
+    let mut out = String::new();
+    for cue in cues {
+        let words: Vec<&str> = cue
+            .text
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty())
+            .collect();
+        if words.is_empty() {
+            continue;
+        }
+        out.push_str(&words.join(" "));
+        out.push('\n');
+    }
+    out
+}
+
+/// Writes `text` as UTF-8 bytes to `output`, creating its folder if needed.
+fn write_export_text(output: &str, text: &str) -> Result<String, String> {
+    let path = std::path::Path::new(output);
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        std::fs::create_dir_all(parent)
+            .map_err(|error| format!("无法创建导出文件夹：{error}"))?;
+    }
+    std::fs::write(path, text.as_bytes()).map_err(|error| format!("写入失败：{error}"))?;
+    Ok(output.to_owned())
+}
+
 /// The typed name as the file's, or `None` for one that cannot be: empty
 /// once trimmed, a dot or two, or holding a character no file system
 /// here takes. The set is Windows' - a slash and a backslash, the colon,
@@ -942,5 +1436,69 @@ mod tests {
         assert_eq!(ExportPane::rate_name((25, 1)), "25 fps");
         assert_eq!(ExportPane::rate_name((15, 1)), "15 fps");
         assert_eq!(ExportPane::rate_name((12500, 1000)), "12.5 fps");
+    }
+
+    #[test]
+    fn export_kinds_map_to_their_menu_and_extensions() {
+        for (index, kind) in ExportKind::ALL.into_iter().enumerate() {
+            assert_eq!(kind.index(), index as i32);
+            assert_eq!(ExportKind::from_index(index as i32), kind);
+        }
+        assert_eq!(ExportKind::from_index(99), ExportKind::Video);
+        assert_eq!(ExportKind::from_index(-1), ExportKind::Video);
+        assert_eq!(ExportKind::Audio.extension(), "m4a");
+        assert_eq!(ExportKind::Srt.extension(), "srt");
+        assert_eq!(ExportKind::Txt.extension(), "txt");
+        assert_eq!(ExportKind::Gif.extension(), "gif");
+    }
+
+    #[test]
+    fn text_exports_keep_chinese_whole_and_srt_keeps_its_timing() {
+        let cue = |start: f64, end: f64, text: &str| crate::srt::Cue {
+            start: crate::doc_view::tick(start),
+            end: crate::doc_view::tick(end),
+            text: text.to_owned(),
+        };
+        let cues = vec![
+            cue(1.0, 2.5, "春天的第一场雨\n我们沿着运河走"),
+            cue(2.6, 4.0, "春天的第一场雨"),
+            cue(4.1, 5.0, "   "),
+        ];
+        let txt = txt_text(&cues);
+        assert_eq!(txt, "春天的第一场雨 我们沿着运河走\n春天的第一场雨\n");
+        assert_eq!(String::from_utf8(txt.into_bytes()).unwrap().matches('春').count(), 2);
+        let srt = crate::srt::write(&cues[..2]);
+        assert!(srt.contains("00:00:01,000 --> 00:00:02,500"));
+        assert!(srt.contains("春天的第一场雨"));
+        assert_eq!(crate::srt::parse(&srt), cues[..2].to_vec());
+    }
+
+    #[test]
+    fn gif_working_copy_sits_beside_its_gif_and_is_hidden() {
+        let output = "/tmp/export/运河故事.gif";
+        let working = gif_working_path(output);
+        assert_eq!(working.parent(), std::path::Path::new(output).parent());
+        let name = working.file_name().unwrap().to_string_lossy();
+        assert!(name.starts_with(".运河故事.concat-gif-source-"));
+        assert!(name.ends_with(".mp4"));
+        assert_ne!(working, std::path::Path::new(output));
+    }
+
+    #[test]
+    fn text_export_writes_utf8_without_touching_other_files() {
+        let dir = std::env::temp_dir().join(format!(
+            "concat-export-text-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let out = dir.join("子目录").join("台词.txt");
+        let written = write_export_text(out.to_str().unwrap(), "春天的第一场雨\n").unwrap();
+        assert_eq!(std::path::Path::new(&written), out);
+        let raw = std::fs::read(&out).unwrap();
+        assert_eq!(String::from_utf8(raw).unwrap(), "春天的第一场雨\n");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

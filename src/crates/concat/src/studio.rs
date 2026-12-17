@@ -64,6 +64,7 @@ fn colour_of_showing(doc: &Doc) -> model::ColorSpace {
 
 mod backdrop;
 mod beats;
+mod caption_style;
 mod consolidate;
 mod crop;
 use consolidate::MergeJob;
@@ -84,6 +85,7 @@ mod menus;
 mod merge_words_tests;
 mod monitor;
 mod paste_settings;
+pub(crate) mod personal;
 mod placement;
 mod placing;
 mod project_files;

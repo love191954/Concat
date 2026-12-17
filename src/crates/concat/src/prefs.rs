@@ -365,6 +365,8 @@ pub struct Preferences {
     /// library it happens to be filed in is not part of it.
     #[serde(default)]
     pub favourites: Vec<String>,
+    /// User-named media references and text templates, shared across projects.
+    pub(crate) personal_assets: Vec<crate::studio::personal::SavedAsset>,
     /// The playhead stops at the end of the content instead of going where
     /// it is put. Off by default: a click past the last clip lands there, so
     /// a clip can be dropped at the playhead beyond everything else.
@@ -877,6 +879,10 @@ impl Preferences {
     }
 
     /// [`Preferences::save`] through `read`; whether the file was written.
+    pub(crate) fn save_checked(&self, dirs: &AppDirs) -> bool {
+        self.save_reading(dirs, |path| std::fs::read(path))
+    }
+
     fn save_reading(
         &self,
         dirs: &AppDirs,

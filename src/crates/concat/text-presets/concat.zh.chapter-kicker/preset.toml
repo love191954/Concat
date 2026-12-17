@@ -1,0 +1,32 @@
+id = "concat.zh.chapter-kicker"
+name = "小标章节"
+language = "Chinese"
+category = "chapter"
+order = 111
+sample = "一章"
+fallbackFont = "Noto Sans CJK SC"
+
+[style]
+content = "第一章\n沿着运河走"
+fontFamily = "Noto Sans CJK SC"
+fontWeight = 400
+fontSize = 0.086
+color = "#ffffff"
+align = "center"
+lineHeight = 1.25
+tracking = 0.004
+maxWidth = 0.86
+background = "#0c111bcc"
+backgroundRadius = 0.018
+backgroundPaddingX = 0.045
+backgroundPaddingY = 0.032
+strokeColor = "#ffffff"
+strokeWidth = 0.002
+shadow = false
+
+[[style.runs]]
+start = 0
+end = 3
+color = "#ffd35c"
+fontScale = 0.46
+strokeColor = "#ffd35c"
