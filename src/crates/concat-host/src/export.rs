@@ -220,6 +220,33 @@ pub fn run_on(
     result
 }
 
+/// [`run`] for a pure-audio export: the same `request`'s timeline flattened
+/// and mixed, without rendering the picture, into the M4A or WAV path it
+/// names. Reports "mixing audio" while the mix runs and "muxing" when the
+/// finished file is moved into place.
+pub fn run_audio(
+    request: &ExportRequest,
+    cancel: &AtomicBool,
+    mut progress: impl FnMut(Progress),
+) -> Result<String, Halt> {
+    log::info!(
+        "export: audio only · {} clips · {} kbps",
+        request.clips.len(),
+        request.bitrate_kbps
+    );
+    let mut report = |frame: i64, total: i64, stage: &'static str| {
+        if stage == "mixing audio" {
+            log::info!("export: {stage}");
+        }
+        progress(Progress {
+            frame,
+            total,
+            stage,
+        });
+    };
+    concat_export::render_audio(request, cancel, &mut report)
+}
+
 /// The slot for the one export that can run at a time - enforced, not
 /// documented: a second export while one runs is refused instead of racing
 /// the first for its temp files and cancel flag.

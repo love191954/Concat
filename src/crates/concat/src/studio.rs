@@ -64,6 +64,7 @@ fn colour_of_showing(doc: &Doc) -> model::ColorSpace {
 
 mod backdrop;
 mod beats;
+mod caption_style;
 mod consolidate;
 mod crop;
 use consolidate::MergeJob;
@@ -80,10 +81,12 @@ mod inspector;
 mod keyboard;
 mod keyframes;
 mod menus;
-mod paste_settings;
 #[cfg(test)]
 mod merge_words_tests;
 mod monitor;
+mod paste_settings;
+pub(crate) mod personal;
+mod placement;
 mod placing;
 mod project_files;
 mod publish;
@@ -93,6 +96,7 @@ mod speed_curve_tests;
 mod stage;
 mod text;
 mod toast;
+pub(crate) mod tracks;
 pub use toast::ToastState;
 mod vision;
 mod voice;
@@ -515,6 +519,8 @@ pub enum Gesture {
         /// its way, rather than resting against it: it takes a longer pull
         /// back to come down again, so the two never flicker between.
         lifted: bool,
+        pointer: f32,
+        story: Option<Result<Command, &'static str>>,
     },
     Trim {
         clip: String,
@@ -1161,6 +1167,7 @@ pub struct Studio {
     /// into. Read through [`Studio::selected_transition`], which holds it
     /// to an empty clip selection and a clip that still has one.
     pub transition_selected: Option<String>,
+    placement: placement::Placement,
     /// The monitor has the whole window, and the window the whole screen:
     /// the full-screen preview. A fact of the sitting, not a preference -
     /// the next launch opens on the panels. Read it through
@@ -2012,6 +2019,7 @@ fn command_kind(command: &Command) -> &'static str {
         Command::Batch { .. } => "Several edits",
         Command::AddClip { .. }
         | Command::AddClipAtFirstFree { .. }
+        | Command::AddSoundClips { .. }
         | Command::AddClipsInSequence { .. } => "Add to timeline",
         Command::AddTextClip { .. } => "Add text",
         Command::AddShapeClip { .. } => "Add shape",
@@ -2197,7 +2205,8 @@ fn command_words(command: &Command) -> String {
         Command::AddClipAtFirstFree { start, .. }
         | Command::AddTextClip { start, .. }
         | Command::AddShapeClip { start, .. } => format!("{kind} at {:.2} s", secs(start)),
-        Command::AddClipsInSequence { media, start, .. } => {
+        Command::AddSoundClips { media, start, .. }
+        | Command::AddClipsInSequence { media, start, .. } => {
             format!("{kind} {} at {:.2} s", clips_of(media.len()), secs(start))
         }
         Command::AddLayerClip { start, package, .. }
@@ -3041,6 +3050,7 @@ impl Studio {
             unread_pending: None,
             confirm: None,
             transition_selected: None,
+            placement: Default::default(),
             preview_full: false,
             full_screen_shown: false,
             window_was_full: false,

@@ -58,7 +58,7 @@ impl Studio {
 
     /// A press resolves the selection before anything moves, so a drag that
     /// starts on an already-selected clip carries the whole set.
-    pub fn clip_pressed(&mut self, id: &str, additive: bool, edge: i32) {
+    pub fn clip_pressed(&mut self, id: &str, additive: bool, edge: i32, pointer: f32) {
         let Some(clip) = self.clip(id).cloned() else {
             return;
         };
@@ -159,6 +159,8 @@ impl Studio {
             lanes: self.lane_heights(),
             started: false,
             lifted: false,
+            pointer,
+            story: None,
         };
     }
 
@@ -183,12 +185,14 @@ impl Studio {
             *started = true;
         }
         let mut now_lifted = None;
+        let mut pending = None;
         match &gesture {
             Gesture::Move {
                 primary,
                 origins,
                 lanes,
                 lifted,
+                pointer,
                 ..
             } => {
                 let Some(anchor) = origins.iter().find(|origin| &origin.clip == primary) else {
@@ -206,14 +210,19 @@ impl Studio {
                     })
                     .collect();
                 let rows = nearest_row(lanes, row_top(lanes, anchor.row) + pixels) - anchor.row;
-                let count = doc_view::lanes(self.committed()).len() as i32;
+                let layout = tracks::rows(self.committed());
+                let count = layout.len() as i32;
                 // The lane each clip lands on: the pointer's rows away from
                 // its own, or its own when that one is locked.
                 let lands_on: Vec<LaneId> = before
                     .iter()
                     .map(|(_, item)| {
-                        let row = (self.row_of_lane(item.lane) + rows).clamp(0, count - 1);
-                        self.row_track(row)
+                        let origin =
+                            layout.iter().position(|r| r.id == item.lane).unwrap_or(0) as i32;
+                        let row = (origin + rows).clamp(0, count - 1);
+                        layout
+                            .get(row as usize)
+                            .map(|r| r.id)
                             .filter(|lane| !self.lane_locked(*lane))
                             .unwrap_or(item.lane)
                     })
@@ -243,35 +252,83 @@ impl Studio {
                     })
                     .collect();
                 let ids: Vec<ItemId> = before.iter().map(|(id, _)| *id).collect();
-                // One clip pushed into a neighbour rests against it on the
-                // lane under the pointer, and is lifted to the lane above
-                // only once pushed well in. A group keeps its shape and
-                // goes by the document's rule alone.
-                if let ([only], [(_, item)]) = (moves.as_mut_slice(), before.as_slice())
-                    && let Some(lane) = only.lane
+                let doc = self.committed();
+                let invalid = before.iter().zip(&moves).any(|((_, c), m)| {
+                    let origin = layout.iter().position(|r| r.id == c.lane).unwrap_or(0) as i32;
+                    let dest = &layout[(origin + rows).clamp(0, count - 1) as usize];
+                    m.lane != Some(dest.id)
+                        || (dest.id != c.lane && !dest.accepts(tracks::Role::of(kind_of(doc, c))))
+                });
+                if invalid {
+                    self.echo = Some(Doc::clone(&self.document));
+                    pending = Some(Err("目标轨道已锁定或类型不匹配"));
+                } else if let (Some(main), Some((_, first)), Some(target)) = (
+                    layout.iter().find(|r| r.main).map(|r| r.id),
+                    before.first(),
+                    moves.first().and_then(|m| m.lane),
+                ) && before.iter().all(|(_, c)| c.lane == first.lane)
+                    && (target == main || first.lane == main)
                 {
-                    let doc = self.committed();
-                    if doc_view::is_free(doc, lane, only.start, item.len, &ids) {
-                        now_lifted = Some(false);
+                    let row = (anchor.row + rows).clamp(0, count - 1);
+                    let plan = if self.row_track(row).is_some_and(|l| self.lane_locked(l)) {
+                        Err("目标轨道已锁定")
                     } else {
-                        let free =
-                            doc_view::nearest_free_start(doc, lane, only.start, item.len, &ids);
-                        match resting_start(only.start, free, self.lanes.seconds_per_pixel, *lifted)
-                        {
-                            Some(rest) => {
-                                only.start = rest;
-                                now_lifted = Some(false);
+                        placement::storyboard(
+                            &self.document,
+                            main,
+                            target,
+                            moves,
+                            f64::from(*pointer + seconds),
+                            self.prefs.magnetic,
+                            |l| self.lane_locked(l),
+                        )
+                    };
+                    match &plan {
+                        Ok(cmd) => self.preview_edit(cmd),
+                        Err(_) => self.echo = Some(Doc::clone(&self.document)),
+                    }
+                    pending = Some(plan);
+                } else {
+                    // One clip pushed into a neighbour rests against it on the
+                    // lane under the pointer, and is lifted to the lane above
+                    // only once pushed well in. A group keeps its shape and
+                    // goes by the document's rule alone.
+                    if let ([only], [(_, item)]) = (moves.as_mut_slice(), before.as_slice())
+                        && let Some(lane) = only.lane
+                    {
+                        let doc = self.committed();
+                        if doc_view::is_free(doc, lane, only.start, item.len, &ids) {
+                            now_lifted = Some(false);
+                        } else {
+                            let free =
+                                doc_view::nearest_free_start(doc, lane, only.start, item.len, &ids);
+                            match resting_start(
+                                only.start,
+                                free,
+                                self.lanes.seconds_per_pixel,
+                                *lifted,
+                            ) {
+                                Some(rest) => {
+                                    only.start = rest;
+                                    now_lifted = Some(false);
+                                }
+                                None => now_lifted = Some(true),
                             }
-                            None => now_lifted = Some(true),
                         }
                     }
+                    let command =
+                        doc_view::sweep_strays(&self.document, Command::MoveClips { moves }, &ids);
+                    // The echo shows where the clips will land by the
+                    // document's own rule, or back where they started when it
+                    // would refuse the move.
+                    self.preview_edit(&command);
+                    if !tracks::safe_preview(&layout, self.committed(), self.doc(), &ids, |l| {
+                        self.lane_locked(l)
+                    }) {
+                        self.echo = Some(Doc::clone(&self.document));
+                        pending = Some(Err("移动会挤入锁定轨道或其他类型的轨道"));
+                    }
                 }
-                let command =
-                    doc_view::sweep_strays(&self.document, Command::MoveClips { moves }, &ids);
-                // The echo shows where the clips will land by the
-                // document's own rule, or back where they started when it
-                // would refuse the move.
-                self.preview_edit(&command);
             }
             Gesture::Trim {
                 clip,
@@ -300,7 +357,10 @@ impl Studio {
                     (TrimEdge::Tail, at - (start + duration))
                 };
                 let items: Vec<ItemId> = std::iter::once(item)
-                    .chain(with.iter().filter_map(|other| doc_view::parse::<ItemId>(other)))
+                    .chain(
+                        with.iter()
+                            .filter_map(|other| doc_view::parse::<ItemId>(other)),
+                    )
                     .collect();
                 let trims = items
                     .iter()
@@ -360,6 +420,9 @@ impl Studio {
             | Gesture::StageMask { .. }
             | Gesture::Paint { .. } => {}
         }
+        if let Gesture::Move { story, .. } = &mut gesture {
+            *story = pending;
+        }
         if let (Some(now), Gesture::Move { lifted, .. }) = (now_lifted, &mut gesture) {
             *lifted = now;
         }
@@ -367,12 +430,24 @@ impl Studio {
     }
 
     /// The pointer let go: the whole gesture becomes one command.
-    pub fn clip_released(&mut self) {
+    pub fn clip_released(&mut self, cancelled: bool) {
         let gesture = std::mem::replace(&mut self.gesture, Gesture::None);
         let Some(echo) = self.echo.take() else {
             return;
         };
+        if cancelled && matches!(gesture, Gesture::Move { .. }) {
+            return;
+        }
         match gesture {
+            Gesture::Move {
+                story: Some(plan), ..
+            } => match plan {
+                Ok(cmd) => {
+                    self.apply(cmd);
+                }
+                Err("") => {}
+                Err(msg) => self.notify(msg, true),
+            },
             Gesture::Move { origins, .. } => {
                 let moves: Vec<ClipMove> = origins
                     .iter()

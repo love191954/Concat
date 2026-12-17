@@ -6,6 +6,7 @@ import { Payload } from "../util.slint";
 import { DockSide } from "../dock.slint";
 import { PaneGrip, PaneKind } from "pane-switcher.slint";
 import { Editor } from "../editor.slint";
+import { Rough, RoughPanel } from "rough.slint";
 import { ConfigPane } from "config-pane.slint";
 import { MediaPane, SourcePreview } from "media-pane.slint";
 import { PreviewPane } from "preview-pane.slint";
@@ -199,6 +200,8 @@ export component Seat inherits Rectangle {
             pane-removable: Editor.seats.length > 1;
             pane-removed => { root.removed(); }
             full: Editor.preview-full;
+            monitor-action: Editor.monitor-action;
+            monitor-tick: Editor.monitor-tick;
             full-toggled => { Editor.shortcut("preview-full"); }
             cropping: Editor.stage-cropping;
         trim-held <=> Editor.command-held;
@@ -267,11 +270,15 @@ export component Seat inherits Rectangle {
             save-frame => { Editor.save-frame(); }
         }
 
-    if root.kind == PaneKind.inspector: ConfigPane {
+    if root.kind == PaneKind.inspector: RoughPanel {
+        x: 0; y: 0; width: root.width;
+        height: Rough.open ? root.height : 34px;
+    }
+    if root.kind == PaneKind.inspector && !Rough.open: ConfigPane {
             x: 0;
-            y: 0;
+            y: 34px;
             width: root.width;
-            height: root.height;
+            height: max(0px, root.height - 34px);
 
             pane-picked(kind) => { root.picked(kind); }
             pane-seat: root.index;
@@ -453,6 +460,7 @@ export component Seat inherits Rectangle {
             tabs: Editor.timeline-tabs;
             current-tab: Editor.timeline-current-tab;
             tracks: Editor.tracks;
+            main-track-row: Editor.main-track-row;
             clips: Editor.clips;
             key-marks: Editor.key-marks;
             tool: Editor.tool;
@@ -522,15 +530,15 @@ export component Seat inherits Rectangle {
                 Editor.blur();
                 Editor.scrubbed(seconds);
             }
-            clip-pressed(id, additive, edge) => {
+            clip-pressed(id, additive, edge, pointer) => {
                 Editor.blur();
-                Editor.clip-pressed(id, additive, edge);
+                Editor.clip-pressed(id, additive, edge, pointer);
             }
             clip-split(id, seconds) => { Editor.clip-split(id, seconds); }
             clip-volume(id, gain) => { Editor.clip-volume(id, gain); }
             clip-fade(id, out, seconds) => { Editor.clip-fade(id, out, seconds); }
             clip-dragged(seconds, pixels) => { Editor.clip-dragged(seconds, pixels); }
-            clip-released => { Editor.clip-released(); }
+            clip-released(cancelled) => { Editor.clip-released(cancelled); }
             menu-items: Editor.menu-items;
             menu-height: Editor.menu-height;
             menu-token: Editor.menu-token;

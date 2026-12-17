@@ -1,0 +1,87 @@
+<!doctype html><html lang="zh-CN"><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Concat Personal · 多机位导播</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#121418;color:#eceff5;font:14px/1.55 "Microsoft YaHei UI",sans-serif;--green:#b6f062;--line:#343940}header,.row,.bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap}header{background:#1b1e23;border-bottom:1px solid var(--line);padding:15px 3%}header b{font:700 19px Arial;letter-spacing:-.5px}header b:before{content:"◩";color:var(--green);margin-right:8px}main{margin:auto;max-width:1640px;padding:18px 3%}button,select,input{font:inherit;background:#292e35;color:inherit;border:1px solid #3a4149;padding:7px 13px;border-radius:6px}button{cursor:pointer}button:hover{border-color:var(--green)}button:disabled{opacity:.45;cursor:default}.primary,.selected{background:var(--green);color:#152309;border-color:transparent;font-weight:bold}.muted,small{color:#a6aebb}.push{margin-left:auto}.box{padding:20px;background:#1c2026;border:1px solid var(--line);border-radius:10px;margin-bottom:16px}.box h2{margin:0 0 8px;font-size:19px}#setup{max-width:900px;margin:5vh auto}.cam{display:grid;grid-template-columns:35px minmax(0,1fr) 90px 120px;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid var(--line)}.cam span{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.cam input{width:100%}.monitors{display:grid;grid-template-columns:1fr 1fr;gap:16px}.monitor{background:#070809;aspect-ratio:16/9;position:relative;overflow:hidden;border-radius:6px}video,canvas,#grid{width:100%;height:100%;display:block;position:absolute;inset:0}#grid{display:grid}#grid button{position:relative;background:transparent;border-radius:0;border:2px solid transparent}#grid button.live{border-color:var(--green)}#grid button:hover{border-color:white}#grid span{position:absolute;top:5px;left:5px;padding:1px 7px;background:#090a0cd9;border-radius:3px}#grid .live span{color:#142302;background:var(--green)}.tag{margin:0 0 8px;color:#acb5c0;font-weight:bold;letter-spacing:1px}.bar{margin:14px 0}#clock{color:var(--green);font:16px Consolas}#tabs{position:relative;display:flex;overflow:auto;gap:6px;flex:1}#tabs button{white-space:nowrap}#track{height:60px;background:#262b33;display:flex;position:relative;cursor:crosshair;overflow:hidden;border-radius:5px}#track div{overflow:hidden;white-space:nowrap;padding:17px 0;text-indent:10px;border-right:2px solid #111;color:white}#head{position:absolute;height:100%;width:2px;background:white;top:0;pointer-events:none}#seek{width:100%;accent-color:var(--green);padding:0;margin:10px 0}#status{overflow-wrap:anywhere;padding:9px 0;color:var(--green)}#status.error{color:#ffab97}#notice{margin:0;color:#ffda91}#result{overflow-wrap:anywhere}#mask{position:fixed;inset:0;z-index:4;background:#080b10d9;display:grid;place-items:center;font-size:18px;color:var(--green)}[hidden]{display:none!important}summary{cursor:pointer}details{margin-top:14px}#cuts button{margin:4px} @media(max-width:760px){.monitors{grid-template-columns:1fr}.cam{grid-template-columns:20px 1fr 55px 86px;gap:5px}.box{padding:12px}.bar,header{gap:5px}button{padding:6px 9px}#tabs{flex-basis:100%}}
+</style>
+<header><b>Concat Personal</b><span class="muted">/　多机位导播</span><button id="pick" class="push">选择机位素材</button><button id="export" class="primary" disabled>生成 Concat 工程</button></header>
+<main><div id="status" role="status">正在读取本地工作区…</div>
+<section class="box" id="setup"><h2>建立同步机位组</h2><p class="muted">选择同一场拍摄的 2–9 条视频，每个机位一条。以主机位声音为准，生成共同覆盖时段的预览。原片不会改动。</p>
+<button id="first" class="primary">选择视频文件</button>
+<div id="config" hidden><div class="cam muted"><span>#</span><span>素材</span><span>时长</span><span>源偏移（秒）</span></div><div id="files"></div>
+<div class="bar">主机位<select id="master"></select><button id="sync">按声音自动对齐</button><button id="zero">起点对齐</button></div>
+<p class="muted">正值表示从该机位更靠后的位置取画面。声音对齐比较开头 3 分钟，没有共同声音时请手动输入。预览使用低清代理，成片引用原片。</p>
+<p id="notice"></p><div class="bar"><button id="cancel">返回导播</button><button id="prepare" class="primary push">生成同步预览</button></div></div></section>
+<section id="edit" hidden>
+<div class="monitors"><div><div class="tag">机位监看　<span id="mode"></span></div><div class="monitor"><video playsinline id="video" preload="auto"></video><div id="grid"></div></div></div>
+<div><div class="tag">节目输出　<span id="onair"></span></div><div class="monitor"><canvas id="program" width="960" height="540"></canvas></div></div></div>
+<div class="bar"><button id="play">▶ 播放</button><button id="prev">−1 帧</button><button id="next">+1 帧</button><span id="clock"></span><span id="audio" class="muted push"></span><button id="adjust">调整同步</button></div>
+<div class="box"><div class="row"><div id="tabs"></div><button id="add">＋ 时间线</button><button id="copy">复制</button><button id="rename">重命名</button><button id="remove">删除</button></div>
+<input type="range" min="0" value="0" step="1" id="seek" aria-label="播放位置"><div id="track"></div>
+<div class="bar"><button id="undo">撤销</button><button id="redo">重做</button><button id="delcut">移除当前切点</button><small class="push">空格播放 / 暂停　数字 1–9 切机位　← → 逐帧　Ctrl Z 撤销</small></div>
+<details><summary id="count"></summary><div id="cuts"></div></details></div>
+<div id="result" class="box" hidden><div id="path"></div><button class="primary" id="open">在 Concat 中继续剪辑</button></div>
+<small>自动保存最近一次导播记录。每次生成独立新工程，含全部时间线。导出前请保留原片位置。</small></section></main>
+<div id="mask" hidden></div>
+<script>
+const $=id=>document.getElementById(id),v=$('video'),ctx=$('program').getContext('2d');
+let session,cams=[],fps,last,side,busy=false,undo=[],redo=[],pending=Promise.resolve(),current=-1;
+const tab=()=>session.tabs[session.active], frame=()=>Math.min(last-1,Math.max(0,Math.round(v.currentTime*fps)));
+const index=()=>tab().cuts.findLastIndex(([f])=>f<=frame());
+function status(t,error=false){$('status').textContent=t;$('status').className=error?'error':''}
+async function api(op,data={}){let r=await fetch(op,{method:'POST',body:JSON.stringify(data)});let x=await r.json();if(!r.ok)throw Error(x.error);return x}
+window.addEventListener('pagehide',()=>navigator.sendBeacon('leave','{}'))
+setInterval(()=>api('ping').catch(()=>status('本地服务已停止，请重新启动导播窗口',true)),7000)
+async function task(text,fn){if(busy)return;busy=true;v.pause();$('mask').hidden=false;$('mask').textContent=text;try{await fn()}catch(e){status(e.message,true)}finally{busy=false;$('mask').hidden=true}}
+function button(text,fn){let b=document.createElement('button');b.textContent=text;b.onclick=fn;return b}
+function configure(list){cams=list;$('files').replaceChildren();$('master').replaceChildren();$('first').hidden=true;$('config').hidden=false;$('edit').hidden=true;$('setup').hidden=false;$('cancel').hidden=!session;$('export').disabled=true;
+cams.forEach((c,i)=>{let el=document.createElement('div');el.className='cam';for(let t of [i+1,c.name,c.duration.toFixed(1)+'s']){let s=document.createElement('span');s.textContent=t;s.title=t;el.append(s)}
+let input=document.createElement('input');input.type='number';input.step='.001';input.value=c.offset;input.oninput=notice;el.append(input);$('files').append(el);$('master').add(new Option('机位 '+(i+1)+(c.audio?'':' · 静音'),i))});notice()}
+const offsets=()=>Array.from(document.querySelectorAll('#files input'),e=>e.valueAsNumber)
+function notice(){let a=offsets(),t=Math.min(...cams.map((c,i)=>c.duration-a[i]+Math.min(...a)));$('notice').textContent=(t>0?'共同画面约 '+t.toFixed(2)+' 秒':'请检查偏移量')+(cams[+$('master').value]?.audio?'':' · 主机位没有声音，工程将静音')}
+function setOffsets(a){document.querySelectorAll('#files input').forEach((el,i)=>el.value=a[i]);notice()}
+$('master').onchange=notice;$('zero').onclick=()=>setOffsets(cams.map(()=>0))
+$('pick').onclick=$('first').onclick=()=>task('请在系统窗口选择视频…',async()=>{let r=await api('pick');if(!r.cancelled&&r.cams.length){configure(r.cams);status('核对机位顺序，选择主音轨')}})
+$('sync').onclick=()=>task('正在比较声音波形…',async()=>{setOffsets(await api('sync',{master:+$('master').value}));status('已按共同声音对齐，请试听核对')})
+$('prepare').onclick=()=>task('正在生成同步预览，长素材需要一些时间…',async()=>{
+if(session&&!confirm('重新生成会重置当前导播切点。已生成的 Concat 工程不受影响。继续吗？'))return
+await pending;v.removeAttribute('src');v.load();$('result').hidden=true
+let x=await api('prepare',{offsets:offsets(),master:+$('master').value});undo=[];redo=[];show(x.session)})
+$('cancel').onclick=()=>show(session)
+$('adjust').onclick=async()=>{v.pause();await api('restore');configure(session.cams);$('master').value=session.master;notice()}
+function show(s){session=s;fps=s.video.rateNum/s.video.rateDen;last=Math.round(s.seconds*fps);side=s.cams.length<=4?2:3;
+$('setup').hidden=true;$('edit').hidden=false;$('export').disabled=false;$('seek').max=last-1;$('mode').textContent=side+' × '+side;$('audio').textContent='主音轨 '+(s.master+1)+' · '+fps.toFixed(2)+' fps';
+let grid=$('grid');grid.style.gridTemplateColumns='repeat('+side+',1fr)';grid.style.gridTemplateRows='repeat('+side+',1fr)';grid.replaceChildren()
+s.cams.forEach((c,i)=>{let b=button('',()=>cut(i)),tag=document.createElement('span');tag.textContent=i+1;b.title=c.name;b.append(tag);grid.append(b)})
+v.src='preview.mp4?t='+Date.now();v.onloadeddata=paint;v.onerror=()=>{if(v.getAttribute('src'))status('预览无法播放，请重新生成同步预览',true)};render();status('点击左侧画面或按数字键切换机位')}
+function stamp(f){let t=f/fps;return [Math.floor(t/3600),Math.floor(t/60)%60,Math.floor(t)%60].map(n=>String(n).padStart(2,'0')).join(':')+'.'+String(Math.round((t%1)*1000)).padStart(3,'0')}
+function paint(){if(!session)return;let f=frame(),i=tab().cuts[index()][1];$('clock').textContent=stamp(f)+' / '+stamp(last);$('seek').value=f;$('head').style.left=(100*f/last)+'%';
+if(current!==i){current=i;Array.from($('grid').children).forEach((b,k)=>b.classList.toggle('live',k===i));$('onair').textContent='机位 '+(i+1)}
+if(v.readyState>=2){let w=v.videoWidth/side,h=v.videoHeight/side;ctx.drawImage(v,i%side*w,Math.floor(i/side)*h,w,h,0,0,960,540)}}
+function loop(){if(!v.paused){paint();requestAnimationFrame(loop)}}
+v.onplay=()=>{$('play').textContent='Ⅱ 暂停';loop()};v.onpause=()=>{$('play').textContent='▶ 播放';paint()};v.onseeked=paint
+function seek(f){v.currentTime=Math.max(0,Math.min(last-1,f))/fps;paint()}
+$('seek').oninput=e=>seek(+e.target.value);$('track').onclick=e=>{let r=$('track').getBoundingClientRect();seek(Math.round((e.clientX-r.left)/r.width*last))}
+$('play').onclick=()=>v.paused?v.play().catch(e=>status(e.message,true)):v.pause()
+function step(n){v.pause();seek(frame()+n)}
+$('prev').onclick=()=>step(-1);$('next').onclick=()=>step(1)
+function render(){current=-1;$('tabs').replaceChildren();session.tabs.forEach((t,i)=>{let b=button(t.name,()=>{session.active=i;save()});if(i===session.active)b.className='selected';$('tabs').append(b)})
+let tabs=$('tabs'),active=tabs.children[session.active];if(active.offsetLeft+active.offsetWidth>tabs.scrollLeft+tabs.offsetWidth)tabs.scrollLeft=active.offsetLeft;else if(active.offsetLeft<tabs.scrollLeft)tabs.scrollLeft=active.offsetLeft
+$('remove').disabled=session.tabs.length===1;$('undo').disabled=!undo.length;$('redo').disabled=!redo.length
+$('track').replaceChildren();$('cuts').replaceChildren();let cuts=tab().cuts;$('count').textContent=cuts.length+' 个镜头 · 查看切点'
+cuts.forEach(([f,k],i)=>{let cell=document.createElement('div');cell.style.width=100*((cuts[i+1]?.[0]??last)-f)/last+'%';cell.style.background='hsl('+(201+k*67)%360+' 48% 37%)';cell.textContent='机位 '+(k+1);$('track').append(cell);$('cuts').append(button(stamp(f)+' · '+(k+1),()=>seek(f)))})
+let head=document.createElement('i');head.id='head';$('track').append(head);paint()}
+function snapshot(){return structuredClone({tabs:session.tabs,active:session.active})}
+function save(){render();$('result').hidden=true;let data=snapshot();pending=pending.catch(()=>{}).then(()=>api('save',data));pending.catch(e=>status('保存失败 '+e.message,true))}
+function change(fn){undo.push(snapshot());if(undo.length>80)undo.shift();redo=[];fn();save()}
+function historyStep(a,b){if(!a.length)return;b.push(snapshot());Object.assign(session,a.pop());save()}
+$('undo').onclick=()=>historyStep(undo,redo);$('redo').onclick=()=>historyStep(redo,undo)
+function cut(k){if(k>=session.cams.length||tab().cuts[index()][1]===k)return;let f=frame();change(()=>{let m=new Map(tab().cuts);m.set(f,k);tab().cuts=[...m].sort((a,b)=>a[0]-b[0]).filter((x,i,a)=>!i||x[1]!==a[i-1][1])})}
+$('delcut').onclick=()=>{let i=index();if(i>0)change(()=>{tab().cuts.splice(i,1);tab().cuts=tab().cuts.filter((x,i,a)=>!i||x[1]!==a[i-1][1])})}
+function add(copy){if(session.tabs.length>=50)return status('每个工程最多 50 条时间线',true)
+change(()=>{let name=copy?tab().name+' 副本':'时间线 '+(session.tabs.length+1);session.tabs.push({name,cuts:copy?structuredClone(tab().cuts):[[0,session.master]]});session.active=session.tabs.length-1})}
+$('add').onclick=()=>add(false);$('copy').onclick=()=>add(true);$('rename').onclick=()=>{let name=prompt('时间线名称',tab().name)?.trim();if(name)change(()=>tab().name=name.slice(0,60))}
+$('remove').onclick=()=>{if(session.tabs.length>1&&confirm('删除时间线「'+tab().name+'」？'))change(()=>{session.tabs.splice(session.active,1);session.active=Math.max(0,session.active-1)})}
+$('export').onclick=()=>task('正在写入原片引用、切点和主音轨…',async()=>{await pending;let path=await api('export');$('path').textContent=path;$('result').hidden=false;$('result').scrollIntoView();status('已生成独立工程，包含 '+session.tabs.length+' 条时间线')})
+$('open').onclick=()=>task('正在打开 Concat…',()=>api('open'))
+document.onkeydown=e=>{if(!session||busy||$('edit').hidden)return;let k=e.key;if(k===' '){e.preventDefault();$('play').click()}else if(/^[1-9]$/.test(k))cut(+k-1);else if(k==='ArrowLeft'||k==='ArrowRight'){e.preventDefault();step(k==='ArrowLeft'?-1:1)}else if(e.ctrlKey&&k.toLowerCase()==='z'){e.preventDefault();$(e.shiftKey?'redo':'undo').click()}}
+task('正在读取工作区…',async()=>{let x=await api('state');if(x.ready)show(x.session);else status('本地剪辑 · 素材不会上传')})
+</script></html>

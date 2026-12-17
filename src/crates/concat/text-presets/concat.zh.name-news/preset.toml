@@ -1,0 +1,33 @@
+id = "concat.zh.name-news"
+name = "新闻蓝底人名条"
+language = "Chinese"
+category = "nameplate"
+order = 104
+offsetY = 0.27
+sample = "李明"
+fallbackFont = "Noto Sans CJK SC"
+
+[style]
+content = "李明\n非遗传承人，江苏扬州"
+fontFamily = "Noto Sans CJK SC"
+fontWeight = 700
+fontSize = 0.07
+color = "#ffffff"
+align = "center"
+lineHeight = 1.28
+tracking = 0.001
+maxWidth = 0.86
+background = "#0b3a67f2"
+backgroundRadius = 0.008
+backgroundPaddingX = 0.04
+backgroundPaddingY = 0.026
+strokeColor = "#ffffff"
+strokeWidth = 0.002
+shadow = false
+
+[[style.runs]]
+start = 3
+end = 13
+color = "#cfe6ff"
+fontScale = 0.55
+strokeColor = "#cfe6ff"

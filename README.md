@@ -1,3 +1,16 @@
+> **v0.8.0 · 多机位导播与多时间线**　[声音同步、4/9 分屏、切镜与原生工程](tools/multicam/README.md)
+
+> **v0.7.0 · AI 编导**　[文稿分镜、字幕和配音](tools/director/README.md)
+>
+> **v0.6.0 · 动态包装**　[模板和本机使用说明](tools/motion/README.md)
+>
+> **v0.5.0 · 音乐与音效**　[操作与授权说明](tools/audio/README.md) · [逐条来源](tools/audio/sources.json)
+>
+> **Concat Personal · Windows x64**　[查看个人版安装包](https://github.com/love191954/Concat/releases) · [编辑器内下载模型、测试与更新](tools/concat-zh/README.md) · [普通话识别对照](tools/concat-zh/BENCHMARK.md)
+>
+> 以下为上游项目介绍。下方官网链接提供官方版，个人版请以本仓库 Releases 中的 `Concat-Personal-Setup.exe` 为准。
+
+
 <p align="center">
   <img src="https://cdn.jsdelivr.net/gh/jub0t/Concat@main/assets/concat-mark-dark.png" alt="Concat" width="100" />
 </p>

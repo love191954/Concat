@@ -53,6 +53,41 @@ impl Ed<'_> {
         Ok(item)
     }
 
+    pub(crate) fn add_sound_clips(
+        &mut self,
+        media: &[MediaId],
+        lane: LaneId,
+        start: Tick,
+    ) -> Result<(), CommandError> {
+        self.sequence_of(lane)?;
+        let mut at = floor_zero(start);
+        let mut added = Vec::new();
+        for &id in media {
+            let file = self.media(id)?;
+            if !(file.kind == MediaKind::Audio || (file.kind == MediaKind::Video && file.has_sound))
+            {
+                return refuse("The file has no audio stream.");
+            }
+            let mut item = self.cut(id, lane, at)?;
+            let Some(end) = at.checked_add(item.len.dur()) else {
+                return refuse("Audio exceeds timeline limits.");
+            };
+            if !is_free(self.d, lane, at, item.len, &[]) {
+                return refuse("The audio lane is occupied.");
+            }
+            if file.kind == MediaKind::Video
+                && let Content::Media(cut) = &mut item.content
+            {
+                cut.take = Take::Sound;
+            }
+            added.push(self.insert_item(item)?);
+            at = end;
+        }
+        self.out.created = added.first().map(|id| id.any());
+        self.out.selection = Some(added);
+        Ok(())
+    }
+
     /// `addClip`.
     pub(crate) fn add_clip(
         &mut self,

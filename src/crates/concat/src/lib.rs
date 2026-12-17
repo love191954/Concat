@@ -33,6 +33,8 @@ mod ui {
 
 mod batch_volume;
 mod chips;
+mod director;
+mod rough;
 mod doc_view;
 mod dock;
 mod fonts;
@@ -43,6 +45,7 @@ mod host;
 mod i18n;
 mod keymap;
 mod meters;
+mod motion_bank;
 mod motion_tiles;
 mod platform;
 /// What a backend's hooks say of the window, for safe start: it drew a
@@ -1239,6 +1242,27 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     }));
 
     // ── tabs ──
+    #[cfg(windows)]
+    if let Some(dir) = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(std::path::Path::to_owned))
+    {
+        let python = dir.join("speech-zh/python/pythonw.exe");
+        let script = dir.join("multicam/desk.py");
+        editor.set_multicam_available(python.is_file() && script.is_file());
+        editor.on_open_multicam(on_window!(|state| {
+            if let Err(err) = std::process::Command::new(&python)
+                .args(["-I", "-B", "-X", "utf8"])
+                .arg(&script)
+                .current_dir(&dir)
+                .env("CONCAT_EXE", dir.join("concat.exe"))
+                .spawn()
+            {
+                state.notify(&format!("无法启动多机位导播：{err}"), true);
+            }
+        }));
+    }
+
     editor.on_tab_selected(on_window!(|state, index: i32| {
         let Some(sequence) = state.doc().view.tabs.get(index.max(0) as usize).copied() else {
             return;
@@ -1285,6 +1309,12 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     }));
     editor.on_snap_changed(on_window!(|state, snap: bool| {
         state.handle(Msg::Timeline(TimelineMsg::SnapChanged(snap)));
+    }));
+    editor.on_placement_changed(on_window!(|state, mode: i32| {
+        state.set_placement(mode);
+    }));
+    editor.on_close_main_gaps(on_window!(|state| {
+        state.close_main_gaps();
     }));
     editor.on_magnetic_changed(on_window!(|state, on: bool| {
         state.handle(Msg::Timeline(TimelineMsg::MagneticChanged(on)));
@@ -1374,8 +1404,8 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     editor.on_clip_pressed(on_lanes!(|state,
                                       id: SharedString,
                                       additive: bool,
-                                      edge: i32| {
-        state.clip_pressed(id.as_str(), additive, edge);
+                                      edge: i32, pointer: f32| {
+        state.clip_pressed(id.as_str(), additive, edge, pointer);
     }));
     editor.on_clip_split(on_lanes!(|state, id: SharedString, seconds: f32| {
         state.split_clip_at(&id, seconds);
@@ -1395,8 +1425,8 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     editor.on_clip_dragged(on_lanes!(|state, seconds: f32, pixels: f32| {
         state.clip_dragged(seconds, pixels);
     }));
-    editor.on_clip_released(on_window!(|state| {
-        state.clip_released();
+    editor.on_clip_released(on_window!(|state, cancelled: bool| {
+        state.clip_released(cancelled);
     }));
 
     // ── drag and drop from the library ──
@@ -1837,6 +1867,16 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
         // Voices: Text to speech on the voice or style clicked.
         // Concat's own sounds: the list asked for by a click, never at
         // startup.
+        motion_bank::bind(&app);
+        studio::personal::bind(&app);
+        director::bind(&app);
+        rough::bind(&app);
+        sounds.on_filter_bank(on_window!(|state, q: SharedString| {
+            state.handle(Msg::Sounds(SoundsMsg::Filter(q.to_string())));
+        }));
+        sounds.on_search_bank(on_window!(|state, q: SharedString| {
+            state.handle(Msg::Sounds(SoundsMsg::Search(q.to_string())));
+        }));
         sounds.on_load_concat(on_window!(|state| {
             state.handle(Msg::Sounds(SoundsMsg::LoadConcat));
         }));
@@ -2187,6 +2227,13 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
             }
             handled = true;
             match action {
+                "monitor-in" | "monitor-out" | "monitor-fit" | "monitor-actual" => {
+                    if !shell.studio.borrow().on_start {
+                        let editor = app.global::<Editor>();
+                        editor.set_monitor_action(action.into());
+                        editor.set_monitor_tick(editor.get_monitor_tick().wrapping_add(1));
+                    }
+                }
                 // The playhead, straight: these were never menu rows and
                 // their handlers are a seek apiece.
                 "play" => {
@@ -2443,6 +2490,9 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     app.on_export_name_edited(on_window!(|state, name: SharedString| {
         state.handle(Msg::Export(ExportMsg::NameEdited(name.to_string())));
     }));
+    app.on_export_kind_changed(on_window!(|state, index: i32| {
+        state.handle(Msg::Export(ExportMsg::KindChanged(index)));
+    }));
     app.on_export_rate_changed(on_window!(|state, index: i32| {
         state.handle(Msg::Export(ExportMsg::RateChanged(index)));
     }));
@@ -2651,6 +2701,14 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
         state.handle(Msg::Speech(msg));
     }));
 
+    app.global::<ChineseSpeech>()
+        .on_context_edited(on_window!(|state, text: SharedString| {
+            state.captions.mandarin_context = text.to_string();
+        }));
+    app.global::<Speech>()
+        .on_style_edited(on_window!(|state, text: SharedString| {
+            state.speech.mandarin_style = text.to_string();
+        }));
     app.on_captions_closed(on_window!(|state| {
         state.handle(Msg::Captions(CaptionsMsg::Close));
     }));

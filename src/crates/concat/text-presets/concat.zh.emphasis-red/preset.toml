@@ -1,0 +1,27 @@
+id = "concat.zh.emphasis-red"
+name = "红白双色强调"
+language = "Chinese"
+category = "emphasis"
+order = 108
+sample = "强调"
+fallbackFont = "Noto Sans CJK SC"
+
+[style]
+content = "别划走\n重点在这里"
+fontFamily = "Noto Sans CJK SC"
+fontWeight = 700
+fontSize = 0.1
+color = "#ffffff"
+align = "center"
+lineHeight = 1.16
+maxWidth = 0.86
+strokeColor = "#101010"
+strokeWidth = 0.007
+shadow = true
+
+[[style.runs]]
+start = 4
+end = 9
+color = "#ff5347"
+fontScale = 0.86
+strokeColor = "#101010"

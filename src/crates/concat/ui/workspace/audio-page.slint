@@ -80,6 +80,9 @@ export global Sounds {
     in property <int> concat-category;
     /// "Load Concat sounds", Refresh, Try again: the list fetched.
     callback load-concat();
+    in-out property <string> bank-text;
+    callback filter-bank(string);
+    callback search-bank(string);
     callback concat-category-changed(index: int);
 
     /// The Import button: the system's picker, for sound files.

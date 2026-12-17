@@ -4,6 +4,7 @@
 
 use concat_doc::model::{CutIn, MediaKind};
 
+use super::placement::Placement;
 use super::*;
 
 impl Studio {
@@ -119,7 +120,20 @@ impl Studio {
         if lanes == 0 {
             return None;
         }
-        plan.row = row.clamp(0, lanes - 1);
+        let row = row.clamp(0, lanes - 1);
+        if plan.kind == ClipKind::Video
+            && tracks::rows(self.doc()).get(row as usize)?.role == tracks::Role::Audio
+        {
+            let id = doc_view::parse::<MediaId>(&plan.media)?;
+            let has_sound = doc_view::media(self.doc(), id)?.has_sound;
+            plan.kind = ClipKind::Audio;
+            plan.label = format!(
+                "{} · {}",
+                if has_sound { "仅音频" } else { "无音轨" },
+                plan.label
+            );
+        }
+        plan.row = self.landing_row(row, plan.kind)?;
         if self
             .row_track(plan.row)
             .is_none_or(|lane| self.lane_locked(lane))
@@ -129,6 +143,14 @@ impl Studio {
         plan.start = self
             .snapped(seconds.max(0.0), 8.0 * self.lanes.seconds_per_pixel, "")
             .max(0.0);
+        if self.placement == Placement::Insert && doc_view::parse::<MediaId>(&plan.media).is_some()
+        {
+            let at = self.drop_point(
+                self.row_track(plan.row)?,
+                doc_view::tick(f64::from(plan.start)),
+            );
+            plan.start = doc_view::secs(at) as f32;
+        }
         // A transition near a cut is centred on it, as `place_transition`
         // will lay it, so the ghost is where the clip lands.
         if plan.media.starts_with("transition:") {
@@ -177,6 +199,39 @@ impl Studio {
             }
             return;
         }
+        if plan.kind == ClipKind::Audio
+            && let Some(id) = doc_view::parse::<MediaId>(&plan.media)
+        {
+            let files = self
+                .dragged_selection(&plan.media)
+                .unwrap_or_else(|| vec![id]);
+            if files.iter().any(|&file| {
+                doc_view::media(self.doc(), file).is_some_and(|m| m.kind == MediaKind::Video)
+            }) {
+                if !tracks::rows(self.doc())
+                    .iter()
+                    .any(|r| r.id == lane && r.role == tracks::Role::Audio)
+                {
+                    self.notify("请拖到音频轨提取声音", true);
+                    return;
+                }
+                if let Some(created) =
+                    self.place_files(lane, doc_view::tick(f64::from(plan.start)), files)
+                {
+                    self.selection = vec![created];
+                }
+                return;
+            }
+        }
+        if let Some(files) = self.dragged_selection(&plan.media)
+            && files.iter().any(|id| {
+                doc_view::media(self.doc(), *id)
+                    .is_some_and(|m| (m.kind == MediaKind::Audio) != (plan.kind == ClipKind::Audio))
+            })
+        {
+            self.notify("请将音频和视频分开添加", true);
+            return;
+        }
         let start = doc_view::tick(f64::from(plan.start));
         let len = doc_view::len(f64::from(plan.duration));
         let created = if plan.kind == ClipKind::Text {
@@ -195,6 +250,13 @@ impl Studio {
                 sound: plan.kind == ClipKind::SoundLayer,
                 lane: Some(lane),
             })
+        } else if self.placement != Placement::Auto {
+            let media = self.dragged_selection(&plan.media).unwrap_or_else(|| {
+                doc_view::parse::<MediaId>(&plan.media)
+                    .into_iter()
+                    .collect()
+            });
+            self.place_files(lane, start, media)
         } else if let Some(media) = self.dragged_selection(&plan.media) {
             // A card dragged out of a selection in the bin brings the whole
             // selection, laid end to end from the drop, in the bin's order.
@@ -263,7 +325,14 @@ impl Studio {
                 lane: None,
             })
         } else if let Some(media) = doc_view::parse::<MediaId>(&plan.media) {
-            self.apply_making(Command::AddClipAtFirstFree { media, start })
+            if self.placement == Placement::Auto || plan.kind == ClipKind::Audio {
+                self.apply_making(Command::AddClipAtFirstFree { media, start })
+            } else {
+                let Some(lane) = tracks::main_lane(self.doc()) else {
+                    return;
+                };
+                self.place_files(lane, start, vec![media])
+            }
         } else {
             None
         };
@@ -272,10 +341,37 @@ impl Studio {
         }
     }
 
+    /// The title a preset produces here: its bundled font installed if it
+    /// brings one, and its declared family swapped for the fallback when
+    /// that family is missing on this machine. The last item is a message
+    /// to show when a swap happened.
+    fn prepared_title(
+        &self,
+        preset: &TextPreset,
+    ) -> (Title, Option<f64>, Option<(String, String)>, Option<String>) {
+        let mut title = preset.style.clone();
+        let font = presets::install_font(&self.host.dirs, preset);
+        let provided = font.as_ref().map(|(family, _)| family.clone());
+        let (family, note) = presets::resolve_font(preset, |family| {
+            provided
+                .as_deref()
+                .is_some_and(|name| name.eq_ignore_ascii_case(family))
+                || self.font_family_available(family)
+        });
+        let font = if note.is_some() {
+            title.font_family = family;
+            None
+        } else {
+            font
+        };
+        (title, preset.offset_y, font, note)
+    }
+
     /// Places a title in the look a preset names - "default" for the plain
     /// title - and, when the preset brings a font, registers the font on
     /// the project in the same step, so the painter finds it the first
-    /// time it draws the words.
+    /// time it draws the words. When the named family is missing, the
+    /// preset's declared fallback is used and the person is told.
     fn add_title(
         &mut self,
         lane: Option<LaneId>,
@@ -283,15 +379,11 @@ impl Studio {
         len: TickLen,
         preset: &str,
     ) -> Option<String> {
-        let (title, offset_y, font) = match self.text_presets.iter().find(|held| held.id == preset)
-        {
-            Some(found) => (
-                found.style.clone(),
-                found.offset_y,
-                presets::install_font(&self.host.dirs, found),
-            ),
-            None => (new_title_style(&self.prefs), None, None),
-        };
+        let (title, offset_y, font, note) =
+            match self.text_presets.iter().find(|held| held.id == preset) {
+                Some(found) => self.prepared_title(found),
+                None => (new_title_style(&self.prefs), None, None, None),
+            };
         // Over the picture, not under it: the first free lane above every
         // occupied one, minted at the top when there is none. A drop onto a
         // lane names its lane and is placed there regardless.
@@ -303,12 +395,16 @@ impl Studio {
             offset_y,
             title: Some(title),
         };
-        match font {
+        let made = match font {
             Some((family, path)) => self.apply_making(Command::Batch {
                 commands: vec![Command::AddFont { family, path }, add],
             }),
             None => self.apply_making(add),
+        };
+        if let Some(note) = note {
+            self.notify(&note, false);
         }
+        made
     }
 
     /// A shape from the Stickers page, placed the way a title is: over

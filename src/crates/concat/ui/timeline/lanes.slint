@@ -154,7 +154,7 @@ component Clip inherits Rectangle {
     in property <length> edge-grab: 6px;
 
     /// A press landed: the caller resolves the selection before any drag.
-    callback pressed(additive: bool, edge: int);
+    callback pressed(additive: bool, edge: int, grab: length);
     /// A press with the split tool: cut here, `x` into the clip.
     callback split-at(x: length);
     /// The volume line dragged to `gain` - linear, 1 being unity, 2 the
@@ -170,7 +170,7 @@ component Clip inherits Rectangle {
     /// Where the pointer is across the clip while it drags, for the lanes
     /// to scroll when it reaches their edge.
     callback pointer-at(x: length);
-    callback released();
+    callback released(cancelled: bool);
     /// A press and release that never travelled, on the body rather than
     /// an edge: a click, at this x in the clip. The playhead goes there.
     callback clicked(x: length);
@@ -646,12 +646,12 @@ component Clip inherits Rectangle {
                 self.travelled = false;
                 self.on-edge = root.edge-at >= 0;
                 root.pressed(event.modifiers.shift || event.modifiers.control
-                    || event.modifiers.meta, root.edge-at);
+                    || event.modifiers.meta, root.edge-at, self.mouse-x);
             } else if (event.kind == PointerEventKind.up
                 || event.kind == PointerEventKind.cancel) {
                 // Only a release ends it. Slint delivers `move` here too, so a
                 // plain `else` would end the gesture the moment it began.
-                root.released();
+                root.released(event.kind == PointerEventKind.cancel);
                 if (event.kind == PointerEventKind.up && !self.travelled && !self.on-edge
                     && root.tool == TimelineTool.select) {
                     root.clicked(self.mouse-x);
@@ -960,9 +960,9 @@ component Clip inherits Rectangle {
             mouse-cursor: MouseCursor.pointer;
             pointer-event(event) => {
                 if (event.kind == PointerEventKind.down && event.button == PointerEventButton.left) {
-                    root.pressed(false, 2);
+                    root.pressed(false, 2, 0px);
                 } else if (event.kind == PointerEventKind.up || event.kind == PointerEventKind.cancel) {
-                    root.released();
+                    root.released(event.kind == PointerEventKind.cancel);
                 }
             }
         }
@@ -1032,11 +1032,11 @@ component Clip inherits Rectangle {
                     self.origin-y = self.absolute-position.y + self.mouse-y;
                     self.is-dragging = true;
                     root.left-handle-drag = true;
-                    root.pressed(event.modifiers.shift || event.modifiers.control || event.modifiers.meta, 2);
+                    root.pressed(event.modifiers.shift || event.modifiers.control || event.modifiers.meta, 2, 0px);
                 } else if (event.kind == PointerEventKind.up || event.kind == PointerEventKind.cancel) {
                     self.is-dragging = false;
                     root.left-handle-drag = false;
-                    root.released();
+                    root.released(event.kind == PointerEventKind.cancel);
                 }
             }
 
@@ -1115,11 +1115,11 @@ component Clip inherits Rectangle {
                     self.origin-y = self.absolute-position.y + self.mouse-y;
                     self.is-dragging = true;
                     root.right-handle-drag = true;
-                    root.pressed(event.modifiers.shift || event.modifiers.control || event.modifiers.meta, 2);
+                    root.pressed(event.modifiers.shift || event.modifiers.control || event.modifiers.meta, 2, 0px);
                 } else if (event.kind == PointerEventKind.up || event.kind == PointerEventKind.cancel) {
                     self.is-dragging = false;
                     root.right-handle-drag = false;
-                    root.released();
+                    root.released(event.kind == PointerEventKind.cancel);
                 }
             }
 
@@ -1215,11 +1215,11 @@ component Clip inherits Rectangle {
                         self.origin-y = self.absolute-position.y + self.mouse-y;
                         self.is-dragging = true;
                         root.trans-btn-drag = true;
-                        root.pressed(event.modifiers.shift || event.modifiers.control || event.modifiers.meta, 2);
+                        root.pressed(event.modifiers.shift || event.modifiers.control || event.modifiers.meta, 2, 0px);
                     } else if (event.kind == PointerEventKind.up || event.kind == PointerEventKind.cancel) {
                         self.is-dragging = false;
                         root.trans-btn-drag = false;
-                        root.released();
+                        root.released(event.kind == PointerEventKind.cancel);
                     }
                 }
 
@@ -1312,7 +1312,7 @@ export component Lanes inherits Rectangle {
             hover-off-timer.running = true;
         }
     }
-    callback clip-pressed(id: string, additive: bool, edge: int);
+    callback clip-pressed(id: string, additive: bool, edge: int, pointer: float);
     /// The split tool pressed a clip: cut it at `seconds` on the timeline.
     callback clip-split(id: string, seconds: float);
     /// A clip's volume line dragged to `gain`.
@@ -1321,7 +1321,7 @@ export component Lanes inherits Rectangle {
     /// to `seconds`.
     callback clip-fade(id: string, out: bool, seconds: float);
     callback clip-dragged(seconds: float, pixels: length);
-    callback clip-released();
+    callback clip-released(cancelled: bool);
     /// Right-click on a clip. The caller fills the menu and bumps `menu-token`;
     /// where it opens is decided here, because only this side knows where the
     /// pointer was.
@@ -1531,6 +1531,13 @@ export component Lanes inherits Rectangle {
             width: parent.width;
             height: track.height;
             background: Math.mod(row, 2) == 0 ? Theme.lane : Theme.lane-alt;
+            Rectangle {
+                background: track.band == 1 ? #32c9bb18 : track.band == 2 ? #58a6ef12 :
+                    track.band == 3 ? #efbd650e : track.band == 4 ? #b996f20f : transparent;
+            }
+            if track.band == 1: Rectangle {
+                y: 0; height: 2px; background: #32c9bb90;
+            }
             visible: self.y + track.height > root.ruler-height && self.y < root.height;
 
             Rectangle {
@@ -1648,12 +1655,12 @@ export component Lanes inherits Rectangle {
             // click near the lanes' edge scrolled the view and moved the
             // clip by the last drag's distance.
             // https://github.com/jub0t/Concat/issues/247
-            pressed(additive, edge) => {
+            pressed(additive, edge, grab) => {
                 root.press-scroll = root.scroll-left;
                 root.drag-seconds = 0;
                 root.drag-pixels = 0;
                 root.clip-dragging = false;
-                root.clip-pressed(entry.id, additive, edge);
+                root.clip-pressed(entry.id, additive, edge, entry.start + grab / root.px-per-second);
             }
             split-at(x) => {
                 root.clip-split(entry.id, entry.start + x / root.px-per-second);
@@ -1670,9 +1677,9 @@ export component Lanes inherits Rectangle {
                 root.clip-dragged(seconds + (root.scroll-left - root.press-scroll), pixels);
             }
             pointer-at(x) => { root.pointer-x = self.x + x; }
-            released => {
+            released(cancelled) => {
                 root.clip-dragging = false;
-                root.clip-released();
+                root.clip-released(cancelled);
             }
             // Click anywhere on the timeline and the playhead goes there,
             // a clip included: it is selected and the playhead lands on it.

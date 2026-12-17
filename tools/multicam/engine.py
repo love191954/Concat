@@ -1,0 +1,91 @@
+import json, os, subprocess
+from pathlib import Path
+EXE=Path(os.environ.get('CONCAT_EXE',Path(os.environ['USERPROFILE'])/'AppData/Local/Programs/Concat Personal/concat.exe'))
+def run(args,**kw):
+    bundled=EXE.parent/'motion'/(args[0]+'.exe')
+    if bundled.is_file():
+        args=[str(bundled),*args[1:]]
+    return subprocess.run(args,creationflags=subprocess.CREATE_NO_WINDOW,check=True,**kw)
+class Engine:
+    def __init__(self,root):
+        self.p=subprocess.Popen([str(EXE),'--mcp','headless'],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,creationflags=subprocess.CREATE_NO_WINDOW,env={**os.environ,'CONCAT_MCP_ROOTS':str(root)})
+        self.i=0
+        self.rpc('initialize',dict(protocolVersion='2025-06-18',capabilities={},clientInfo=dict(name='Multicam',version='1')))
+        self.p.stdin.write(b'{"jsonrpc":"2.0","method":"notifications/initialized","params":{}}\n')
+    def rpc(self,m,p):
+        self.i+=1
+        self.p.stdin.write((json.dumps(dict(jsonrpc='2.0',id=self.i,method=m,params=p))+'\n').encode())
+        self.p.stdin.flush()
+        while True:
+            line=self.p.stdout.readline()
+            if not line:raise RuntimeError('Concat 引擎已退出')
+            r=json.loads(line)
+            if r.get('id')==self.i:break
+        if 'error' in r: raise RuntimeError(str(r['error']))
+        return r['result']
+    def call(self,name,/,**args):
+        r=self.rpc('tools/call',dict(name=name,arguments=args))
+        t=r['content'][0].get('text','')
+        if r.get('isError'):raise RuntimeError(t)
+        try:return json.loads(t)
+        except ValueError:return t
+    def close(self):
+        self.p.stdin.close()
+        self.p.wait(timeout=15)
+
+
+def export(root, cameras, tabs, video, seconds, master):
+    import time
+    from uuid import uuid4
+    root=Path(root).resolve()
+    root.mkdir(parents=True,exist_ok=True)
+    name=time.strftime('多机位-%Y%m%d-%H%M%S-')+uuid4().hex[:5]
+    path=str(root/name)
+    fps=video['rateNum']/video['rateDen']
+    last=int(seconds*fps+1e-5)
+    if not 1<=len(tabs)<=50 or last<1:raise ValueError('时间线数量或时长无效')
+    e=Engine(root)
+    def call(method,**kw):return e.call(method,path=path,**kw)
+    def edit(op,**kw):return call('edit_apply',command=dict(op=op,**kw))
+    try:
+        v=e.call('project_create',location=str(root),name=name,video=video)
+        first=v['timeline']['id']
+        ids=[call('media_import',file=c['path'])['createdId'] for c in cameras]
+        audio=None
+        if cameras[master]['audio']:
+            wav=Path(path)/'master.flac'
+            run(['ffmpeg','-v','error','-nostdin','-ss',str(cameras[master]['offset']),'-i',cameras[master]['path'],'-t',str(last/fps),'-map','0:a:0','-vn','-ar','48000','-c:a','flac',str(wav)])
+            audio=call('media_import',file=str(wav))['createdId']
+        for num,tab in enumerate(tabs):
+            if num:
+                v=edit('addTimeline')
+                edit('setTimelineVideo',timelineId=v['timeline']['id'],video=video)
+            tl=v['timeline']
+            edit('renameTimeline',timelineId=tl['id'],name=tab['name'].strip()[:60] or '时间线 '+str(num+1))
+            tracks=tl['tracks']
+            if audio:edit('addClip',mediaId=audio,trackId=tracks[-1]['id'],start=0)
+            cuts=sorted({int(f):int(k) for f,k in tab['cuts']}.items())
+            if not cuts or cuts[0][0]!=0 or cuts[-1][0]>=last:raise ValueError('切点超出片长')
+            for i,(frame,k) in enumerate(cuts):
+                if not 0<=k<len(ids):raise ValueError('机位不存在')
+                start=frame/fps
+                length=((cuts[i+1][0] if i+1<len(cuts) else last)-frame)/fps
+                source=start+cameras[k]['offset']
+                added=edit('addClip',mediaId=ids[k],trackId=tracks[-2]['id'],start=start)
+                cid=added['createdId']
+                clip=next(x for x in added['timeline']['clips'] if x['id']==cid)
+                tail=source+length-clip['duration']
+                cmds=[]
+                if tail>0.5/fps:raise ValueError('素材有效时长不足，请检查同步偏移')
+                if tail< -0.00001:cmds.append(dict(op='trimClip',clipId=cid,edge='end',delta=tail))
+                if source>0.00001:
+                    cmds.extend([dict(op='trimClip',clipId=cid,edge='start',delta=source),dict(op='moveClips',moves=[dict(clipId=cid,start=start)])])
+                cmds.append(dict(op='updateClip',clipId=cid,patch={'muted':True}))
+                result=edit('batch',commands=cmds)
+                out=next(x for x in result['timeline']['clips'] if x['id']==cid)
+                if max(abs(out['start']-start),abs(out['sourceStart']-source),abs(out['duration']-length))>0.51/fps:
+                    raise RuntimeError('引擎返回的切点与导播记录不一致')
+        edit('selectTimeline',timelineId=first)
+        call('project_close',save=True)
+        return path
+    finally:e.close()

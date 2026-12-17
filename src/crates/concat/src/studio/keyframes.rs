@@ -8,6 +8,24 @@ use concat_doc::model::{Ease, Key, Title};
 
 use super::*;
 
+fn original_path(project: &str, source: &str) -> std::path::PathBuf {
+    std::path::Path::new(project).join(source)
+}
+
+#[cfg(test)]
+#[test]
+fn reveal_uses_original_path_even_with_duplicate_names() {
+    let root = std::env::temp_dir();
+    let project = root.join("工程");
+    let other = root.join("另一组").join("原片 01.mp4");
+    let base = project.to_str().unwrap();
+    assert_eq!(original_path(base, other.to_str().unwrap()), other);
+    assert_eq!(
+        original_path(base, "素材/原片 01.mp4"),
+        project.join("素材/原片 01.mp4")
+    );
+}
+
 /// The keys of the colour link of a clip's picture chain, and its place in
 /// the chain the inspector counts: what the Adjust panel keys.
 fn adjust_link(clip: &Item) -> Option<&Effect> {
@@ -1857,8 +1875,15 @@ impl Studio {
         );
 
         // The Text page's presets: the look each card draws its name in.
-        // Styles has the Latin ones and Languages, under it, the rest.
-        let cards: Vec<TextPresetData> = self.text_presets.iter().map(preset_card).collect();
+        // Styles has the Latin plain looks and Languages, under it, the rest.
+        // Original templates live on their own shelf and are published by
+        // `personal::refresh_templates` with their favourite state.
+        let cards: Vec<TextPresetData> = self
+            .text_presets
+            .iter()
+            .filter(|preset| preset.category.is_none())
+            .map(|preset| preset_card(preset, false))
+            .collect();
         let latin = |card: &TextPresetData| card.language.eq_ignore_ascii_case("latin");
         sync(
             &models.style_presets,
@@ -2446,6 +2471,22 @@ impl Studio {
         };
         let mut rows = vec![
             action("add", t("studio.addAtPlayhead"), Glyph::Plus, false),
+            action("reveal", t("start.showInFolder"), Glyph::None, false),
+            action(
+                "personal",
+                if self
+                    .session
+                    .as_ref()
+                    .is_some_and(|s| self.has_asset(&original_path(s.path(), &item.path)))
+                {
+                    "取消收藏"
+                } else {
+                    "收藏素材"
+                }
+                .into(),
+                Glyph::None,
+                false,
+            ),
             rule(),
         ];
         if item.kind != model::MediaKind::Audio {
@@ -2489,6 +2530,31 @@ impl Studio {
         let range = |range| Command::SetMediaColorRange { media, range };
         match action {
             "add" => self.place_at_playhead(&format!("media:{row}")),
+            "personal" => {
+                if let (Some(s), Some(file)) = (&self.session, doc_view::media(self.doc(), media)) {
+                    self.toggle_asset(original_path(s.path(), &file.path), file.name.clone());
+                }
+            }
+            "reveal" => {
+                let Some(session) = self.session.as_ref() else {
+                    return;
+                };
+                let Some(file) = doc_view::media(self.doc(), media) else {
+                    return;
+                };
+                let path = original_path(session.path(), &file.path);
+                if !path.is_file() {
+                    use crate::panes::relink::{MissingMedia, RelinkMsg};
+                    let missing = MissingMedia {
+                        id: id.to_string(),
+                        name: file.name.clone(),
+                        path: path.to_string_lossy().into_owned(),
+                    };
+                    self.handle(crate::panes::Msg::Relink(RelinkMsg::Show(vec![missing])));
+                } else if let Err(error) = crate::platform::reveal(&path.to_string_lossy()) {
+                    self.notify(&error, true);
+                }
+            }
             "remove" => self.handle(crate::panes::Msg::Media(
                 crate::panes::media_bin::MediaMsg::Remove(row),
             )),
@@ -2998,14 +3064,16 @@ impl Studio {
 
 /// A text preset as its card draws it: enough of the look to set its
 /// sample in. The Text page's shelves and the captions' style picker.
-pub(crate) fn preset_card(preset: &TextPreset) -> TextPresetData {
-    look_card(
+pub(crate) fn preset_card(preset: &TextPreset, favorited: bool) -> TextPresetData {
+    let mut card = look_card(
         &preset.id,
         &preset.name,
         &preset.language,
         &preset.sample,
         &preset.style,
-    )
+    );
+    card.favorited = favorited;
+    card
 }
 
 /// A caption style's card: its still, and the frames that play its line
@@ -3091,6 +3159,7 @@ fn look_card(id: &str, name: &str, language: &str, sample: &str, style: &Title) 
         stroke: doc_view::to_slint(style.stroke_color),
         stroke_width: style.stroke_width as f32,
         align: align_of(&style.align),
+        favorited: false,
     }
 }
 

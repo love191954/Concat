@@ -946,6 +946,21 @@ export component PreviewPane inherits Rectangle {
     /// square off against the screen's; the transport stays, with the way
     /// back at its end.
     in property <bool> full: false;
+    in property <string> monitor-action;
+    in property <int> monitor-tick;
+    changed monitor-tick => {
+        if (root.monitor-action == "monitor-fit") {
+            viewport.fit();
+        } else if (viewport.scale > 0 && viewport.width > 0px && viewport.height > 0px) {
+            if (root.monitor-action == "monitor-actual") {
+                viewport.fit();
+                viewport.zoom-to(1);
+            } else if (root.monitor-action == "monitor-in" || root.monitor-action == "monitor-out") {
+                viewport.zoom-about(root.monitor-action == "monitor-in" ? 1.25 : 0.8,
+                    viewport.width / 2, viewport.height / 2);
+            }
+        }
+    }
     /// The transport's full-screen button, either way.
     callback full-toggled();
     /// A picture is being cropped on the picture, and whether the one

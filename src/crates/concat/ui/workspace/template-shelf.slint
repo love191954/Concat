@@ -1,0 +1,15 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Jareer Abdullah and Concat contributors
+
+import { TextPresetData } from "../inspector/style-picker.slint";
+
+// The original Chinese text templates and the shelf filter. Rust fills
+// `entries` with the templates for `group`, so switching a shelf or a star
+// never leaves holes in the grid's indices.
+export global TemplateShelf {
+    in property <[TextPresetData]> entries;
+    /// 0 all, 1 title, 2 nameplate, 3 emphasis, 4 chapter, 5 favourites.
+    in-out property <int> group: 0;
+    callback refresh();
+    callback favorite(id: string);
+}

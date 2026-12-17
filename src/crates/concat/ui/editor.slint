@@ -365,6 +365,7 @@ export global Editor {
     in-out property <[TimelineTabData]> timeline-tabs;
     in-out property <int> timeline-current-tab;
     in-out property <[TrackData]> tracks;
+    in-out property <int> main-track-row: -1;
     in-out property <[ClipData]> clips;
     in-out property <TimelineTool> tool;
     in-out property <bool> snap;
@@ -377,6 +378,9 @@ export global Editor {
     /// The magnetic timeline: a delete or a trim closes the gap it would
     /// leave. A remembered preference, which Rust owns; the tray's button
     /// and the Settings switch both show it.
+    in-out property <int> placement-mode;
+    callback placement-changed(int);
+    callback close-main-gaps();
     in-out property <bool> magnetic;
     /// Linkage: the other lanes follow an edit that closes up or opens
     /// the main one. The active timeline's, which Rust owns.
@@ -399,6 +403,8 @@ export global Editor {
     /// strip goes, and the monitor draws without its header. Rust owns it;
     /// `shortcut("preview-full")` flips it.
     in-out property <bool> preview-full;
+    in-out property <string> monitor-action;
+    in-out property <int> monitor-tick;
     /// A picture is being cropped on the monitor, and whether the one
     /// thing selected is a picture that can be. Rust owns both;
     /// `shortcut("crop")` flips the first.
@@ -458,6 +464,8 @@ export global Editor {
     callback tab-renamed(index: int, name: string);
     callback tab-close-requested(index: int);
     callback tab-added();
+    in-out property <bool> multicam-available;
+    callback open-multicam();
     callback tool-changed(tool: TimelineTool);
     callback snap-changed(snap: bool);
     callback playhead-snap-changed(on: bool);
@@ -539,7 +547,7 @@ export global Editor {
     /// A ruler diamond was clicked: the Keyframes pane comes up if it is
     /// not in the workspace (#490).
     callback key-mark-opened();
-    callback clip-pressed(id: string, additive: bool, edge: int);
+    callback clip-pressed(id: string, additive: bool, edge: int, pointer: float);
     /// Save Video Frame As, from the picture's right-click menu: the
     /// frame at the playhead, at the output's size, as a PNG.
     callback save-frame();
@@ -552,7 +560,7 @@ export global Editor {
     /// its fade out, to `seconds`.
     callback clip-fade(id: string, out: bool, seconds: float);
     callback clip-dragged(seconds: float, pixels: length);
-    callback clip-released();
+    callback clip-released(cancelled: bool);
     in-out property <[MenuItemData]> menu-items;
     in-out property <length> menu-height;
     in-out property <int> menu-token;

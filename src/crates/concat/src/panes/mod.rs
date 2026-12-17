@@ -17,6 +17,7 @@
 pub mod account;
 pub mod captions;
 pub mod export;
+mod gif;
 pub mod media_bin;
 pub mod monitor;
 pub mod pace;

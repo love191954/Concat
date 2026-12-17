@@ -1,0 +1,72 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+import { Theme } from "../theme/theme.slint";
+import { Select } from "../primitives/select.slint";
+import { Field, Button } from "../primitives/modal.slint";
+import { ScrollView } from "std-widgets.slint";
+
+export global Rough {
+    in-out property <bool> open;
+    in-out property <int> mode;
+    in-out property <bool> vision;
+    in-out property <string> prompt;
+    in property <bool> busy;
+    in property <bool> moving;
+    in property <bool> paused;
+    in property <bool> ready;
+    in property <bool> undoable;
+    in property <string> status;
+    in property <[string]> lines;
+    callback run(string);
+    callback preview(int);
+}
+component Note inherits Text {
+    color: Theme.fg-muted;
+    font-size: Theme.fs-prose;
+    wrap: word-wrap;
+}
+export component RoughPanel inherits Rectangle {
+    clip: true;
+    Button {
+        x: 6px; y: 3px; width: parent.width - 12px; block: true;
+        label: Rough.open ? "收起 AI 剪辑师  ·  返回属性" : "AI 剪辑师    ＋";
+        clicked => { Rough.open = !Rough.open; if (Rough.open && !Rough.busy && !Rough.ready && !Rough.undoable && !Rough.moving) { Rough.run("probe"); } }
+    }
+    if Rough.open: ScrollView {
+        y: 34px; height: root.height - 34px; width: root.width;
+        VerticalLayout {
+            padding: 8px; spacing: 6px;
+            Note { text: "本机粗剪  /  每条前 180 秒 · 保留原声\n先导入视频，用引号指定原话或动作"; }
+            HorizontalLayout {
+                spacing: 4px;
+                Select { options: ["自动","省显存","增强"]; current <=> Rough.mode; enabled: !Rough.busy; }
+                Button { label: Rough.vision ? "逐图分析 ✓" : "逐图分析"; enabled: !Rough.busy; clicked => { Rough.vision = !Rough.vision; } }
+            }
+            Field { value: Rough.prompt; placeholder: "剪 30 秒，优先「扬州」"; edited(v) => { Rough.prompt = v; } }
+            HorizontalLayout {
+                spacing: 4px;
+                Button { label: Rough.busy ? (Rough.paused ? "继续" : "暂停") : "生成方案"; primary: true; enabled: !Rough.moving; clicked => { Rough.run(Rough.busy ? "pause" : "plan"); } }
+                Button { label: Rough.busy ? "取消" : "撤销整批"; enabled: Rough.busy || Rough.undoable; clicked => { Rough.run(Rough.busy ? "cancel" : "undo"); } }
+            }
+            Note { text: Rough.status; }
+            HorizontalLayout {
+                spacing: 4px;
+                Button { label: "选择模型"; enabled: !Rough.busy && !Rough.moving && !Rough.ready; clicked => { Rough.run("config"); } }
+                Button { label: "检测资源"; enabled: !Rough.busy && !Rough.moving && !Rough.ready; clicked => { Rough.run("probe"); } }
+            }
+            for line[i] in Rough.lines: VerticalLayout {
+                spacing: 3px;
+                Button { label: "回看原片  " + (i + 1); block: true; clicked => { Rough.preview(i); } }
+                Text { text: line; color: Theme.fg; font-size: Theme.fs-prose; wrap: word-wrap; }
+            }
+            Button { label: "确认写入时间线"; block: true; primary: true; enabled: Rough.ready && !Rough.busy; clicked => { Rough.run("apply"); } }
+            Note { text: "确认后可输入「替换第二镜」或指定文件名。仅限本次会话内等长替换。播放或导出前请先暂停分析。"; }
+            HorizontalLayout {
+                spacing: 4px;
+                Button { label: "打包迁移"; enabled: !Rough.moving && !Rough.busy && !Rough.ready; clicked => { Rough.run("pack"); } }
+                Button { label: "校验重连"; enabled: !Rough.moving && !Rough.busy && !Rough.ready; clicked => { Rough.run("import"); } }
+            }
+            Note { text: "迁移包含素材、字体与分镜。只接收自己的迁移包。"; }
+            Rectangle { vertical-stretch: 1; }
+        }
+    }
+}

@@ -1,0 +1,32 @@
+id = "concat.zh.name-dark"
+name = "暗底人名条"
+language = "Chinese"
+category = "nameplate"
+order = 105
+offsetY = 0.29
+sample = "王芳"
+fallbackFont = "Noto Sans CJK SC"
+
+[style]
+content = "王芳\n纪录片导演"
+fontFamily = "Noto Sans CJK SC"
+fontWeight = 700
+fontSize = 0.068
+color = "#ffd35c"
+align = "center"
+lineHeight = 1.26
+maxWidth = 0.86
+background = "#14161bee"
+backgroundRadius = 0.004
+backgroundPaddingX = 0.038
+backgroundPaddingY = 0.024
+strokeColor = "#ffd35c"
+strokeWidth = 0.0018
+shadow = false
+
+[[style.runs]]
+start = 3
+end = 8
+color = "#d7dbe2"
+fontScale = 0.54
+strokeColor = "#d7dbe2"

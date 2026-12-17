@@ -13,6 +13,11 @@ impl Studio {
     /// the system's, likewise, less any already listed.
     pub fn font_families(&self) -> Vec<String> {
         let mut out = vec![concat_text::BUNDLED_FAMILY.to_owned()];
+        out.extend(
+            concat_text::SCRIPT_FALLBACK_FAMILIES
+                .iter()
+                .map(|family| (*family).to_owned()),
+        );
         let mut own: Vec<String> = self
             .installed_fonts
             .iter()
@@ -32,6 +37,32 @@ impl Studio {
             }
         }
         out
+    }
+
+    /// Whether a title can be drawn in `family` on this machine: a face the
+    /// app bundles (including the script fallbacks), one brought by a
+    /// preset or imported, or one of the system's. Before the system font
+    /// scan has reported, a family is assumed present so a template is not
+    /// needlessly restyled during the first moments of a session.
+    pub(super) fn font_family_available(&self, family: &str) -> bool {
+        let family = family.trim().trim_matches('"');
+        if family.is_empty() {
+            return true;
+        }
+        let same = |name: &str| name.eq_ignore_ascii_case(family);
+        if same(concat_text::BUNDLED_FAMILY)
+            || concat_text::SCRIPT_FALLBACK_FAMILIES
+                .iter()
+                .any(|name| same(name))
+            || self
+                .installed_fonts
+                .iter()
+                .any(|(name, _)| same(name))
+            || self.doc().fonts.iter().any(|font| same(&font.family))
+        {
+            return true;
+        }
+        self.system_fonts.is_empty() || self.system_fonts.iter().any(|name| same(name))
     }
 
     /// What [`Studio::font_families`] is made of, hashed: the same number

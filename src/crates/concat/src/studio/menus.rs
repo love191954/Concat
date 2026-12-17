@@ -119,6 +119,11 @@ pub(super) fn shifted_mask(mask: &model::Mask, shift: TickDur) -> model::Mask {
 pub(super) fn lay_copy(doc: &Doc, source: &Item, lane: LaneId) -> Option<Command> {
     let start = doc_view::lane_end(doc, lane);
     Some(match &source.content {
+        Content::Media(cut) if cut.take == model::Take::Sound => Command::AddSoundClips {
+            media: vec![cut.media],
+            lane,
+            start,
+        },
         Content::Media(cut) => Command::AddClip {
             media: cut.media,
             lane,

@@ -9,6 +9,11 @@
 // it. The files live with the title painter (concat-text/fonts), which
 // embeds the same five so a title is set in the face the interface is.
 // Licensed under the SIL Open Font License; see LICENSE-HankenGrotesk.txt.
+import { Rough } from "workspace/rough.slint";
+import { Director } from "workspace/director.slint";
+import { PersonalShelf, PersonalData } from "workspace/personal.slint";
+import { TemplateShelf } from "workspace/template-shelf.slint";
+import { MotionBank } from "workspace/motion.slint";
 import { I18n } from "i18n.slint";
 import "../../concat-text/fonts/HankenGrotesk-Regular.ttf";
 import "../../concat-text/fonts/HankenGrotesk-Medium.ttf";
@@ -51,7 +56,7 @@ import {
 } from "dialogs/relink.slint";
 import { ConfirmData, ConfirmDialog } from "dialogs/confirm.slint";
 import { AccountDialog, AccountPhase, AccountSheetData } from "dialogs/account.slint";
-import { CaptionsDialog, CaptionsSheetData } from "dialogs/captions.slint";
+import { ChineseSpeech, CaptionsDialog, CaptionsSheetData } from "dialogs/captions.slint";
 import { Speech, SpeechDialog, SpeechSheetData } from "dialogs/speech.slint";
 import { NewVoiceData, NewVoiceDialog } from "dialogs/new-voice.slint";
 import { AvatarData } from "primitives/avatar.slint";
@@ -114,6 +119,7 @@ import {
 import { SpeedRamp } from "inspector/speed-ramp.slint";
 
 export {
+    ChineseSpeech,
     Curves,
     Fmt,
     Focus,
@@ -189,13 +195,19 @@ export {
     SpeechSheetData,
     Speech,
     VoiceoverData,
+    Director,
+    Rough,
+    MotionBank,
+    PersonalShelf,
+    PersonalData,
+    TemplateShelf,
     SoundCardData,
     Sounds,
     VoiceCardData,
     NewVoiceData,
 }
 export component App inherits Window {
-    title: "Concat";
+    title: "Concat Personal";
     // The taskbar's and Alt-Tab's picture on Windows, and the window
     // list's on X11. A Mac takes its Dock icon from the bundle and ignores
     // this; the .exe's own, for Explorer, is embedded by build.rs.
@@ -381,6 +393,7 @@ export component App inherits Window {
     callback export-closed();
     callback export-name-edited(name: string);
     callback export-browse();
+    callback export-kind-changed(index: int);
     callback export-rate-changed(index: int);
     callback export-codec-changed(index: int);
     callback export-ten-bit-changed(on: bool);
@@ -976,6 +989,7 @@ export component App inherits Window {
         closed => { root.export-closed(); }
         name-edited(name) => { root.export-name-edited(name); }
         browse => { root.export-browse(); }
+        kind-changed(index) => { root.export-kind-changed(index); }
         rate-changed(index) => { root.export-rate-changed(index); }
         codec-changed(index) => { root.export-codec-changed(index); }
         ten-bit-changed(on) => { root.export-ten-bit-changed(on); }

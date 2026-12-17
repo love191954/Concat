@@ -1,0 +1,27 @@
+id = "concat.zh.emphasis-green"
+name = "荧光绿描边"
+language = "Chinese"
+category = "emphasis"
+order = 109
+sample = "强调"
+fallbackFont = "Noto Sans CJK SC"
+
+[style]
+content = "记住这一点\n明天就能用上"
+fontFamily = "Noto Sans CJK SC"
+fontWeight = 700
+fontSize = 0.095
+color = "#ffffff"
+align = "center"
+lineHeight = 1.18
+maxWidth = 0.86
+strokeColor = "#0c1408"
+strokeWidth = 0.011
+shadow = true
+
+[[style.runs]]
+start = 6
+end = 12
+color = "#b8ff4a"
+fontScale = 0.8
+strokeColor = "#0c1408"
