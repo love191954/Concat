@@ -365,6 +365,7 @@ export global Editor {
     in-out property <[TimelineTabData]> timeline-tabs;
     in-out property <int> timeline-current-tab;
     in-out property <[TrackData]> tracks;
+    in-out property <int> main-track-row: -1;
     in-out property <[ClipData]> clips;
     in-out property <TimelineTool> tool;
     in-out property <bool> snap;
@@ -546,7 +547,7 @@ export global Editor {
     /// A ruler diamond was clicked: the Keyframes pane comes up if it is
     /// not in the workspace (#490).
     callback key-mark-opened();
-    callback clip-pressed(id: string, additive: bool, edge: int);
+    callback clip-pressed(id: string, additive: bool, edge: int, pointer: float);
     /// Save Video Frame As, from the picture's right-click menu: the
     /// frame at the playhead, at the output's size, as a PNG.
     callback save-frame();
@@ -559,7 +560,7 @@ export global Editor {
     /// its fade out, to `seconds`.
     callback clip-fade(id: string, out: bool, seconds: float);
     callback clip-dragged(seconds: float, pixels: length);
-    callback clip-released();
+    callback clip-released(cancelled: bool);
     in-out property <[MenuItemData]> menu-items;
     in-out property <length> menu-height;
     in-out property <int> menu-token;

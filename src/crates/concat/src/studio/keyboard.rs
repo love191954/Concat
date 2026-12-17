@@ -145,6 +145,16 @@ impl Studio {
                 ],
             },
         };
+        self.flush_commit();
+        let command = match tracks::detach_to_audio(&self.document, item_id, command, |l| {
+            self.lane_locked(l)
+        }) {
+            Ok(cmd) => cmd,
+            Err(msg) => {
+                self.notify(msg, true);
+                return;
+            }
+        };
         let token = self.toast.token;
         self.apply(command);
         let sounds = self.detached_from(item_id);

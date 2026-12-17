@@ -55,6 +55,8 @@ export enum TrackSize { auto, small, medium, large }
 /// One lane. Deliberately untyped: any media goes on any track, which is why
 /// visibility and mute are separate switches rather than one or the other.
 export struct TrackData {
+    role-name: string,
+    band: int,
     id: string,
     visible: bool,
     muted: bool,

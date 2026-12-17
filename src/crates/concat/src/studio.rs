@@ -80,12 +80,12 @@ mod inspector;
 mod keyboard;
 mod keyframes;
 mod menus;
-mod paste_settings;
 #[cfg(test)]
 mod merge_words_tests;
 mod monitor;
-mod placing;
+mod paste_settings;
 mod placement;
+mod placing;
 mod project_files;
 mod publish;
 mod speech;
@@ -94,6 +94,7 @@ mod speed_curve_tests;
 mod stage;
 mod text;
 mod toast;
+pub(crate) mod tracks;
 pub use toast::ToastState;
 mod vision;
 mod voice;
@@ -516,6 +517,8 @@ pub enum Gesture {
         /// its way, rather than resting against it: it takes a longer pull
         /// back to come down again, so the two never flicker between.
         lifted: bool,
+        pointer: f32,
+        story: Option<Result<Command, &'static str>>,
     },
     Trim {
         clip: String,
@@ -2014,6 +2017,7 @@ fn command_kind(command: &Command) -> &'static str {
         Command::Batch { .. } => "Several edits",
         Command::AddClip { .. }
         | Command::AddClipAtFirstFree { .. }
+        | Command::AddSoundClips { .. }
         | Command::AddClipsInSequence { .. } => "Add to timeline",
         Command::AddTextClip { .. } => "Add text",
         Command::AddShapeClip { .. } => "Add shape",
@@ -2199,7 +2203,8 @@ fn command_words(command: &Command) -> String {
         Command::AddClipAtFirstFree { start, .. }
         | Command::AddTextClip { start, .. }
         | Command::AddShapeClip { start, .. } => format!("{kind} at {:.2} s", secs(start)),
-        Command::AddClipsInSequence { media, start, .. } => {
+        Command::AddSoundClips { media, start, .. }
+        | Command::AddClipsInSequence { media, start, .. } => {
             format!("{kind} {} at {:.2} s", clips_of(media.len()), secs(start))
         }
         Command::AddLayerClip { start, package, .. }

@@ -392,6 +392,15 @@ pub enum Command {
         /// Where; below zero is zero.
         start: Tick,
     },
+    /// Place only the sound of each file, without a picture or reattachment link.
+    AddSoundClips {
+        /// Files in bin order.
+        media: Vec<MediaId>,
+        /// Audio lane, already cleared by the placement planner.
+        lane: LaneId,
+        /// Start of the first cut.
+        start: Tick,
+    },
     /// `addClipsInSequence`: several files end to end. On a lane named,
     /// each lands as [`Command::AddClip`] lands one; with none, the run
     /// goes on the lowest lane free for all of it, or a new one on top.
@@ -960,6 +969,7 @@ impl Command {
             },
             Command::AddClip { .. } | Command::AddClipAtFirstFree { .. } => "Add clip",
             Command::AddClipsInSequence { .. } => "Add clips",
+            Command::AddSoundClips { .. } => "Add audio only",
             Command::AddTextClip { .. } => "Add title",
             Command::AddShapeClip { .. } => "Add shape",
             Command::AddLayerClip { .. } => "Add layer",
@@ -1234,6 +1244,7 @@ impl Ed<'_> {
                 self.created_item(id);
                 Ok(())
             }
+            C::AddSoundClips { media, lane, start } => self.add_sound_clips(media, *lane, *start),
             C::AddClipsInSequence {
                 media,
                 start,

@@ -182,19 +182,14 @@ pub fn sequence_of(doc: &Model, item: &Item) -> Option<SequenceId> {
     lane(doc, item.lane).map(|lane| lane.sequence)
 }
 
-/// A lane's row on the panel: rows count from the top, lanes from the
-/// bottom. `None` for a lane that is not on the sequence showing.
+/// A lane's row on the panel, with audio below picture. `None` for a lane that is not on the sequence showing.
 pub fn row_of(doc: &Model, lane: LaneId) -> Option<usize> {
-    let lanes = lanes(doc);
-    let at = lanes.iter().position(|id| *id == lane)?;
-    Some(lanes.len() - 1 - at)
+    crate::studio::tracks::rows(doc).iter().position(|r|r.id==lane)
 }
 
 /// The lane on a row of the panel.
 pub fn lane_at_row(doc: &Model, row: usize) -> Option<LaneId> {
-    let lanes = lanes(doc);
-    let at = lanes.len().checked_sub(1)?.checked_sub(row)?;
-    lanes.get(at).copied()
+    crate::studio::tracks::rows(doc).get(row).map(|r|r.id)
 }
 
 /// The file an item is cut from, if it is a cut.

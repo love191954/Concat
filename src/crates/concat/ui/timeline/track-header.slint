@@ -10,8 +10,7 @@ import { TrackData, TrackSize } from "model.slint";
 
 // The lane switches, in a fixed column beside the lanes.
 //
-// No label on a row: the lanes are untyped, so there is no kind to name, and
-// a lane's place in the stack is the only handle anything needs on it.
+// Role labels describe the current contents without changing compositing order.
 //
 // Visibility and mute are separate because a track is not typed — the same
 // lane can carry a video clip and an mp3 side by side. The eye is only for
@@ -230,11 +229,26 @@ component Header inherits Rectangle {
         background: Theme.line;
     }
 
+    property <color> stripe: root.track.band == 1 ? #32c9bb :
+        root.track.band == 2 ? #58a6ef : root.track.band == 3 ? #efbd65 :
+        root.track.band == 4 ? #b996f2 : #8897ac;
+    Rectangle {
+        x: 1px; y: 2px; width: 3px; height: Math.max(0px, parent.height - 5px);
+        background: root.stripe;
+    }
+    Text {
+        x: 12px; y: 1px; height: 16px; width: Math.max(0px, parent.width - 18px);
+        text: root.track.role-name;
+        font-size: 11px; font-weight: 600;
+        vertical-alignment: center;
+        overflow: elide;
+        color: Theme.fg;
+    }
     row := TouchArea {
         HorizontalLayout {
             padding-left: 8px;
             padding-right: 4px;
-            padding-top: 6px;
+            padding-top: 17px;
             spacing: 1px;
             // No `alignment: start` here. A start-aligned row gives every
             // child its preferred width and stops stretching altogether — and

@@ -249,10 +249,9 @@ impl Studio {
 
     /// Every lane's height, top-most first.
     pub fn lane_heights(&self) -> Vec<f32> {
-        doc_view::lanes(self.doc())
+        tracks::rows(self.doc())
             .into_iter()
-            .rev()
-            .map(|lane| self.lane_height(lane))
+            .map(|r| self.lane_height(r.id))
             .collect()
     }
 
@@ -440,6 +439,13 @@ impl Studio {
         // Anything but an inspector commit ends the coalescing window; the
         // commit path sets `last_commit` again right after calling here.
         self.last_commit = None;
+        let command = match self.routed(command) {
+            Ok(c) => c,
+            Err(msg) => {
+                self.notify(msg, true);
+                return None;
+            }
+        };
         self.apply_as(None, command, words)
     }
 

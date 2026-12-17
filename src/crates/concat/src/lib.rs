@@ -1404,8 +1404,8 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     editor.on_clip_pressed(on_lanes!(|state,
                                       id: SharedString,
                                       additive: bool,
-                                      edge: i32| {
-        state.clip_pressed(id.as_str(), additive, edge);
+                                      edge: i32, pointer: f32| {
+        state.clip_pressed(id.as_str(), additive, edge, pointer);
     }));
     editor.on_clip_split(on_lanes!(|state, id: SharedString, seconds: f32| {
         state.split_clip_at(&id, seconds);
@@ -1425,8 +1425,8 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     editor.on_clip_dragged(on_lanes!(|state, seconds: f32, pixels: f32| {
         state.clip_dragged(seconds, pixels);
     }));
-    editor.on_clip_released(on_window!(|state| {
-        state.clip_released();
+    editor.on_clip_released(on_window!(|state, cancelled: bool| {
+        state.clip_released(cancelled);
     }));
 
     // ── drag and drop from the library ──

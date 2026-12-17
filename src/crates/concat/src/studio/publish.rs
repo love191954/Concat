@@ -252,13 +252,15 @@ impl Studio {
         );
 
         let mut top = 0.0;
+        let layout = tracks::rows(doc);
+        editor.set_main_track_row(layout.iter().position(|r| r.main).map_or(-1, |i| i as i32));
         sync(
             &models.tracks,
-            doc_view::lanes(doc)
-                .into_iter()
-                .rev()
-                .filter_map(|id| Some((id, doc_view::lane(doc, id)?)))
-                .map(|(id, lane)| {
+            layout
+                .iter()
+                .filter_map(|r| Some((r, doc_view::lane(doc, r.id)?)))
+                .map(|(r, lane)| {
+                    let id = r.id;
                     let height = self.lane_height(id);
                     let key = id.to_string();
                     // Eye drops picture from the composite. Enable it when the
@@ -273,6 +275,8 @@ impl Studio {
                     });
                     let shows_eye = !lane.visible || pictured || empty;
                     let row = TrackData {
+                        role_name: r.label(&layout).into(),
+                        band: r.band(),
                         id: key.as_str().into(),
                         visible: lane.visible,
                         muted: lane.muted,
@@ -319,7 +323,7 @@ impl Studio {
                         id: id.as_str().into(),
                         name: clip.name.as_str().into(),
                         kind: kind_of(doc, clip),
-                        row: self.row_of_lane(clip.lane),
+                        row: layout.iter().position(|r| r.id == clip.lane).unwrap_or(0) as i32,
                         start: doc_view::start_s(clip) as f32,
                         duration: doc_view::len_s(clip) as f32,
                         selected: self.selection.contains(&id),

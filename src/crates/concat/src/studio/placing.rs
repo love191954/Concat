@@ -120,7 +120,20 @@ impl Studio {
         if lanes == 0 {
             return None;
         }
-        plan.row = row.clamp(0, lanes - 1);
+        let row = row.clamp(0, lanes - 1);
+        if plan.kind == ClipKind::Video
+            && tracks::rows(self.doc()).get(row as usize)?.role == tracks::Role::Audio
+        {
+            let id = doc_view::parse::<MediaId>(&plan.media)?;
+            let has_sound = doc_view::media(self.doc(), id)?.has_sound;
+            plan.kind = ClipKind::Audio;
+            plan.label = format!(
+                "{} · {}",
+                if has_sound { "仅音频" } else { "无音轨" },
+                plan.label
+            );
+        }
+        plan.row = self.landing_row(row, plan.kind)?;
         if self
             .row_track(plan.row)
             .is_none_or(|lane| self.lane_locked(lane))
@@ -184,6 +197,39 @@ impl Studio {
             if let Some(id) = created {
                 self.selection = vec![id];
             }
+            return;
+        }
+        if plan.kind == ClipKind::Audio
+            && let Some(id) = doc_view::parse::<MediaId>(&plan.media)
+        {
+            let files = self
+                .dragged_selection(&plan.media)
+                .unwrap_or_else(|| vec![id]);
+            if files.iter().any(|&file| {
+                doc_view::media(self.doc(), file).is_some_and(|m| m.kind == MediaKind::Video)
+            }) {
+                if !tracks::rows(self.doc())
+                    .iter()
+                    .any(|r| r.id == lane && r.role == tracks::Role::Audio)
+                {
+                    self.notify("请拖到音频轨提取声音", true);
+                    return;
+                }
+                if let Some(created) =
+                    self.place_files(lane, doc_view::tick(f64::from(plan.start)), files)
+                {
+                    self.selection = vec![created];
+                }
+                return;
+            }
+        }
+        if let Some(files) = self.dragged_selection(&plan.media)
+            && files.iter().any(|id| {
+                doc_view::media(self.doc(), *id)
+                    .is_some_and(|m| (m.kind == MediaKind::Audio) != (plan.kind == ClipKind::Audio))
+            })
+        {
+            self.notify("请将音频和视频分开添加", true);
             return;
         }
         let start = doc_view::tick(f64::from(plan.start));
@@ -279,10 +325,10 @@ impl Studio {
                 lane: None,
             })
         } else if let Some(media) = doc_view::parse::<MediaId>(&plan.media) {
-            if self.placement == Placement::Auto {
+            if self.placement == Placement::Auto || plan.kind == ClipKind::Audio {
                 self.apply_making(Command::AddClipAtFirstFree { media, start })
             } else {
-                let Some(lane) = doc_view::lanes(self.doc()).first().copied() else {
+                let Some(lane) = tracks::main_lane(self.doc()) else {
                     return;
                 };
                 self.place_files(lane, start, vec![media])

@@ -75,7 +75,7 @@ fn batch(original: &Doc, shots: &[Shot], replace: i32) -> Result<Command> {
         let name = format!("AI 粗剪 {}", sequence);
         step(&mut d, &mut ops, Command::RenameTimeline { sequence, name })?;
     }
-    let lane = *view::lanes(&d).first().ok_or("找不到轨道")?;
+    let lane = crate::studio::tracks::main_lane(&d).ok_or("找不到轨道")?;
     let mut dst = 0.;
     let mut expected = None;
     if replace >= 0 {
@@ -617,7 +617,7 @@ pub(super) fn bind(app: &App) {
                     let mut shots = plan.shots.clone();
                     let mut prior = None;
                     if plan.replace >= 0 {
-                        let lane = *view::lanes(&doc).first().ok_or(stale)?;
+                        let lane = crate::studio::tracks::main_lane(&doc).ok_or(stale)?;
                         if st.lane_locked(lane) {
                             return Err("目标轨道已锁定".into());
                         }

@@ -48,21 +48,176 @@ fn protected(before: &Doc, after: &Doc, locked: impl Fn(LaneId) -> bool) -> bool
         .all(|l| v::on_lane(before, l).eq(v::on_lane(after, l)))
 }
 
+// Plan from the press snapshot. A preview must never become the next drag's input.
+pub(super) fn storyboard(
+    d: &Document<Doc>,
+    main: LaneId,
+    target: LaneId,
+    mut moves: Vec<ClipMove>,
+    pointer: f64,
+    magnetic: bool,
+    locked: impl Fn(LaneId) -> bool,
+) -> Plan {
+    if locked(target) {
+        return Err(LOCKED);
+    }
+    if !magnetic
+        && target == main
+        && v::on_lane(d, main)
+            .any(|(_, c)| !matches!(v::kind(d, c), Kind::Video | Kind::Image | Kind::Other))
+    {
+        return Err("混合轨含非画面素材，请先分轨再覆盖");
+    }
+    moves.sort_by_key(|m| v::item(d, m.item).map(|c| c.start));
+    let ids: Vec<_> = moves.iter().map(|m| m.item).collect();
+    let mut commands = Vec::new();
+    if magnetic {
+        let mut order: Vec<_> = v::on_lane(d, main)
+            .filter(|(id, _)| !ids.contains(id))
+            .collect();
+        if target == main {
+            // Measure in original coordinates so the opening gap cannot flip the drop side.
+            let gap = order.partition_point(|(_, c)| v::start_s(c) + v::len_s(c) * 0.5 <= pointer);
+            let incoming = ids
+                .iter()
+                .map(|&id| Ok((id, v::item(d, id).ok_or(CONFLICT)?)))
+                .collect::<Result<Vec<_>, &str>>()?;
+            order.splice(gap..gap, incoming);
+            moves.clear();
+        }
+        let mut start = Tick::ZERO;
+        for (item, c) in order {
+            if c.start != start || c.lane != main {
+                moves.push(ClipMove {
+                    item,
+                    start,
+                    lane: Some(main),
+                });
+            }
+            start = start.checked_add(c.len.dur()).ok_or(CONFLICT)?;
+        }
+        // Attach secondary items by their original start, never by the moving preview.
+        if v::sequence(d).is_some_and(|s| s.linkage) {
+            let mut anchors: Vec<_> = moves
+                .iter()
+                .filter_map(|m| {
+                    let c = v::item(d, m.item)?;
+                    (c.lane == main).then_some((c.start, v::end(c), m.start))
+                })
+                .collect();
+            anchors.sort_by_key(|a| a.0);
+            for (item, c) in v::items(d) {
+                // Detached sound is independent. The tie only enables Reattach.
+                if c.lane == main
+                    || locked(c.lane)
+                    || ids.contains(&item)
+                    || c.link
+                        .as_ref()
+                        .is_some_and(|link| link.kind == model::LinkKind::SoundOf)
+                {
+                    continue;
+                }
+                let n = anchors.partition_point(|a| a.0 <= c.start);
+                if n > 0 {
+                    let (old, end, new) = anchors[n - 1];
+                    if c.start < end {
+                        let start = new.checked_add(c.start - old).ok_or(CONFLICT)?;
+                        start.checked_add(c.len.dur()).ok_or(CONFLICT)?;
+                        moves.push(ClipMove {
+                            item,
+                            start,
+                            lane: None,
+                        });
+                    }
+                }
+            }
+        }
+    } else if target == main {
+        let mut trial = d.clone();
+        for m in &mut moves {
+            let at = exact_edge(d, main, m.start);
+            m.start = at;
+            let end = at
+                .checked_add(v::item(d, m.item).ok_or(CONFLICT)?.len.dur())
+                .ok_or(CONFLICT)?;
+            for point in [at, end] {
+                let cut = v::on_lane(&trial, main)
+                    .find(|(id, c)| !ids.contains(id) && c.start < point && point < v::end(c))
+                    .map(|(id, _)| id);
+                if let Some(id) = cut {
+                    let split = Command::SplitClips {
+                        items: vec![id],
+                        at: point,
+                    };
+                    let (next, result) = made(&trial, &split).map_err(|_| CONFLICT)?;
+                    result.created.ok_or(CONFLICT)?;
+                    commands.push(split);
+                    trial = next;
+                }
+            }
+            let items: Vec<_> = v::on_lane(&trial, main)
+                .filter(|(id, c)| !ids.contains(id) && c.start >= at && c.start < end)
+                .map(|(id, _)| id)
+                .collect();
+            if !items.is_empty() {
+                let remove = Command::RemoveClips {
+                    items,
+                    ripple: false,
+                };
+                trial = made(&trial, &remove).map_err(|_| CONFLICT)?.0;
+                commands.push(remove);
+            }
+        }
+    }
+    if moves
+        .iter()
+        .all(|m| v::item(d, m.item).is_some_and(|c| Some(c.lane) == m.lane && c.start == m.start))
+    {
+        return Err("");
+    }
+    commands.push(Command::MoveClips { moves });
+    let cmd = Command::Batch { commands };
+    validate_moves(d, cmd, locked, Some((&ids, target, main, magnetic)))
+}
+
 fn validate(d: &Document<Doc>, cmd: Command, locked: impl Fn(LaneId) -> bool) -> Plan {
+    validate_moves(d, cmd, locked, None)
+}
+fn validate_moves(
+    d: &Document<Doc>,
+    cmd: Command,
+    locked: impl Fn(LaneId) -> bool,
+    landing: Option<(&[ItemId], LaneId, LaneId, bool)>,
+) -> Plan {
     let (after, _) = made(d, &cmd).map_err(|_| CONFLICT)?;
     if !protected(d, &after, locked) {
         return Err("操作会影响锁定轨道，已取消");
     }
     for (id, c) in v::items(d) {
         let new = v::item(&after, id);
-        if new.is_some_and(|n| n.lane != c.lane) {
+        if let Some((ids, _, main, magnetic)) = landing
+            && !magnetic
+            && c.lane != main
+            && !ids.contains(&id)
+            && new != Some(c)
+        {
+            return Err(CONFLICT);
+        }
+        if let Some((ids, target, _, _)) = landing
+            && ids.contains(&id)
+        {
+            if new.is_none_or(|n| n.lane != target || n.len != c.len) {
+                return Err(CONFLICT);
+            }
+        } else if new.is_some_and(|n| n.lane != c.lane) {
             return Err(CONFLICT);
         }
         if let Some(link) = &c.link {
             let pair = v::item(d, link.to).ok_or(LINK)?;
             match (new, v::item(&after, link.to)) {
                 (Some(a), Some(b))
-                    if a.start - c.start == b.start - pair.start
+                    if (a.start - c.start == b.start - pair.start
+                        || (link.kind == model::LinkKind::SoundOf && a.link == c.link))
                         && a.len == c.len
                         && b.len == pair.len => {}
                 (None, None) => {}
@@ -84,17 +239,65 @@ fn placement(
     if locked(lane) {
         return Err(LOCKED);
     }
-    if media.is_empty() || mode == Placement::Auto {
+    let sound_only = tracks::rows(d)
+        .iter()
+        .any(|r| r.id == lane && r.role == tracks::Role::Audio)
+        && media
+            .iter()
+            .any(|&id| v::media(d, id).is_some_and(|m| m.kind == model::MediaKind::Video));
+    if media.is_empty() || (mode == Placement::Auto && !sound_only) {
         return Err(CONFLICT);
     }
     let mut end = at;
     for &id in &media {
         let file = v::media(d, id).ok_or("找不到素材")?;
+        if sound_only
+            && !(file.kind == model::MediaKind::Audio
+                || (file.kind == model::MediaKind::Video && file.has_sound))
+        {
+            return Err("素材没有音轨，无法提取声音");
+        }
         let len = match file.kind {
             model::MediaKind::Video | model::MediaKind::Audio => file.length.unwrap_or(STILL_LEN),
             _ => STILL_LEN,
         };
         end = end.checked_add(len.dur()).ok_or(CONFLICT)?;
+    }
+    // Fill a free gap without changing the timing of later audio. Only
+    // make room on collision or when Insert was explicitly selected.
+    if mode == Placement::Auto && v::is_free(d, lane, at, (end - at).to_len().ok_or(CONFLICT)?, &[])
+    {
+        return validate(
+            d,
+            Command::AddSoundClips {
+                media,
+                lane,
+                start: at,
+            },
+            locked,
+        );
+    }
+    let mode = if mode == Placement::Auto {
+        Placement::Insert
+    } else {
+        mode
+    };
+    if mode == Placement::Overwrite
+        && v::on_lane(d, lane).any(|(_, c)| {
+            c.start < end
+                && at < v::end(c)
+                && media.iter().any(|id| {
+                    let audio = sound_only
+                        || v::media(d, *id).is_some_and(|m| m.kind == model::MediaKind::Audio);
+                    if audio {
+                        v::kind(d, c) != Kind::Audio
+                    } else {
+                        !matches!(v::kind(d, c), Kind::Video | Kind::Image | Kind::Other)
+                    }
+                })
+        })
+    {
+        return Err("不能覆盖其他类型的素材");
     }
     let mut trial = d.clone();
     let mut commands = vec![];
@@ -131,7 +334,7 @@ fn placement(
         }
     } else {
         let linked =
-            v::lanes(d).first() == Some(&lane) && v::sequence(d).is_some_and(|s| s.linkage);
+            tracks::main_lane(d) == Some(lane) && v::sequence(d).is_some_and(|s| s.linkage);
         let mut moves = vec![];
         for (item, c) in v::items(&trial) {
             if c.start >= at && (c.lane == lane || (linked && !locked(c.lane))) {
@@ -148,11 +351,19 @@ fn placement(
             commands.push(Command::MoveClips { moves });
         }
     }
-    commands.push(Command::AddClipsInSequence {
-        media: media.clone(),
-        start: at,
-        lane: Some(lane),
-        ripple: false,
+    commands.push(if sound_only {
+        Command::AddSoundClips {
+            media: media.clone(),
+            start: at,
+            lane,
+        }
+    } else {
+        Command::AddClipsInSequence {
+            media: media.clone(),
+            start: at,
+            lane: Some(lane),
+            ripple: false,
+        }
     });
     let cmd = validate(d, Command::Batch { commands }, locked)?;
     let (after, _) = made(d, &cmd).map_err(|_| CONFLICT)?;
@@ -165,7 +376,10 @@ fn placement(
     let mut inserted = v::on_lane(&after, lane).filter(|(_, c)| c.start >= at && c.start < end);
     for id in media {
         let (_, c) = inserted.next().ok_or(CONFLICT)?;
-        if c.start != cursor || v::media_id(c) != Some(id) {
+        if c.start != cursor
+            || v::media_id(c) != Some(id)
+            || (sound_only && v::kind(&after, c) != Kind::Audio)
+        {
             return Err(CONFLICT);
         }
         cursor = v::end(c);
@@ -177,7 +391,7 @@ fn placement(
 }
 
 fn close_gaps(d: &Document<Doc>, locked: impl Fn(LaneId) -> bool) -> Plan {
-    let main = *v::lanes(d).first().ok_or(CONFLICT)?;
+    let main = tracks::main_lane(d).ok_or(CONFLICT)?;
     if locked(main) {
         return Err(LOCKED);
     }
@@ -252,7 +466,7 @@ impl Studio {
         let at = exact_edge(self.doc(), lane, at);
         if self.placement == Placement::Insert
             && self.prefs.magnetic()
-            && v::lanes(self.doc()).first() == Some(&lane)
+            && tracks::main_lane(self.doc()) == Some(lane)
         {
             magnet(self.doc(), lane, at)
         } else {
@@ -302,6 +516,244 @@ impl Studio {
 mod tests {
     use super::*;
     use v::bench::Bench;
+    fn drag(id: ItemId, lane: LaneId, at: f64) -> ClipMove {
+        ClipMove {
+            item: id,
+            lane: Some(lane),
+            start: v::tick(at),
+        }
+    }
+    #[test]
+    fn storyboard_reorders_in_both_directions_and_extracts() {
+        let mut b = Bench::new();
+        let l = b.main_lane();
+        let top = v::lanes(&b.document)[1];
+        let m = b.add_media("a.mp4", model::MediaKind::Video, 3.);
+        let [a, x, c, e] = [0., 3., 6., 9.].map(|t| b.add_clip(m, l, t));
+        for (id, at, order) in [
+            (x, 9.1, [a, c, x, e]),
+            (e, 3.2, [a, e, x, c]),
+            (a, 14., [x, c, e, a]),
+            (c, 0., [c, a, x, e]),
+        ] {
+            let cmd = storyboard(&b.document, l, l, vec![drag(id, l, at)], at, true, |_| {
+                false
+            })
+            .unwrap();
+            let (after, _) = made(&b.document, &cmd).unwrap();
+            assert_eq!(
+                v::on_lane(&after, l)
+                    .map(|(i, c)| (i, v::start_s(c)))
+                    .collect::<Vec<_>>(),
+                order.into_iter().zip([0., 3., 6., 9.]).collect::<Vec<_>>()
+            );
+        }
+        let cmd = storyboard(
+            &b.document,
+            l,
+            top,
+            vec![drag(x, top, 2.)],
+            2.,
+            true,
+            |_| false,
+        )
+        .unwrap();
+        let (after, _) = made(&b.document, &cmd).unwrap();
+        assert_eq!(v::item(&after, x).unwrap().lane, top);
+        assert_eq!(v::start_s(v::item(&after, c).unwrap()), 3.);
+        assert!(
+            storyboard(&b.document, l, top, vec![drag(x, top, 2.)], 2., true, |t| t
+                == top)
+            .is_err()
+        );
+        let cmd = storyboard(&after, l, l, vec![drag(x, l, 0.)], 0., true, |_| false).unwrap();
+        let (back, _) = made(&after, &cmd).unwrap();
+        assert_eq!(
+            v::on_lane(&back, l).map(|(i, _)| i).collect::<Vec<_>>(),
+            [x, a, c, e]
+        );
+    }
+    #[test]
+    fn storyboard_off_overwrites_only_the_destination() {
+        let (mut b, l, m) = setup();
+        let x = b.add_clip(m, l, 22.);
+        let cmd = storyboard(&b.document, l, l, vec![drag(x, l, 4.)], 5., false, |_| {
+            false
+        })
+        .unwrap();
+        let (after, _) = made(&b.document, &cmd).unwrap();
+        assert_eq!(
+            spans(&after, l),
+            vec![(0., 4., 0.), (4., 3., 0.), (7., 3., 7.), (12., 10., 0.)]
+        );
+        assert_eq!(v::start_s(v::item(&after, x).unwrap()), 4.);
+    }
+    #[test]
+    fn storyboard_group_preserves_order_and_respects_locked_overlays() {
+        let mut b = Bench::new();
+        let l = b.main_lane();
+        let top = v::lanes(&b.document)[1];
+        let m = b.add_media("a.mp4", model::MediaKind::Video, 3.);
+        let [a, x, c, e] = [0., 3., 6., 9.].map(|t| b.add_clip(m, l, t));
+        let overlay = b.add_clip(m, top, 3.5);
+        for locked in [true, false] {
+            let cmd = storyboard(
+                &b.document,
+                l,
+                l,
+                vec![drag(c, l, 12.), drag(x, l, 9.)],
+                13.,
+                true,
+                |t| locked && t == top,
+            )
+            .unwrap();
+            let (after, _) = made(&b.document, &cmd).unwrap();
+            assert_eq!(
+                v::on_lane(&after, l).map(|(id, _)| id).collect::<Vec<_>>(),
+                [a, e, x, c]
+            );
+            assert_eq!(
+                v::start_s(v::item(&after, overlay).unwrap()),
+                if locked { 3.5 } else { 6.5 }
+            );
+        }
+        assert!(matches!(
+            storyboard(&b.document, l, l, vec![drag(x, l, 3.)], 4., true, |_| false),
+            Err("")
+        ));
+    }
+    #[test]
+    fn detached_video_can_return_to_main_without_dragging_its_sound() {
+        let mut b = Bench::new();
+        let main = b.main_lane();
+        let upper = v::lanes(&b.document)[2];
+        let src = b.add_media("shot.mp4", model::MediaKind::Video, 3.);
+        b.add_clip(src, main, 0.);
+        let video = b.add_clip(src, upper, 1.);
+        let sound = b
+            .apply(&Command::DetachAudio { item: video })
+            .created
+            .unwrap()
+            .typed::<ItemId>()
+            .unwrap();
+        let audio = v::item(&b.document, sound).unwrap();
+        for magnetic in [true, false] {
+            let cmd = storyboard(
+                &b.document,
+                main,
+                main,
+                vec![drag(video, main, 3.)],
+                4.,
+                magnetic,
+                |_| false,
+            )
+            .unwrap();
+            let (after, _) = made(&b.document, &cmd).unwrap();
+            let picture = v::item(&after, video).unwrap();
+            assert!(picture.sound.muted);
+            assert_eq!(picture.lane, main);
+            assert_eq!(picture.start, v::tick(3.));
+            assert_eq!(v::item(&after, sound), Some(audio));
+        }
+    }
+
+    #[test]
+    fn sound_drop_before_detached_audio_preserves_gap_unless_inserting() {
+        let mut b = Bench::new();
+        let main = b.main_lane();
+        let src = b.add_media("video.mp4", model::MediaKind::Video, 3.);
+        let video = b.add_clip(src, main, 5.);
+        let sound = b
+            .apply(&Command::DetachAudio { item: video })
+            .created
+            .unwrap()
+            .typed::<ItemId>()
+            .unwrap();
+        let audio = v::item(&b.document, sound).unwrap();
+        for (mode, expected) in [(Placement::Auto, 5.), (Placement::Insert, 8.)] {
+            let cmd = placement(&b.document, audio.lane, Tick::ZERO, vec![src], mode, |_| {
+                false
+            })
+            .unwrap();
+            let (after, _) = made(&b.document, &cmd).unwrap();
+            let old = v::item(&after, sound).unwrap();
+            assert_eq!(old.start, v::tick(expected));
+            assert_eq!(old.link, audio.link);
+            assert_eq!(v::item(&after, video), v::item(&b.document, video));
+            assert_eq!(v::on_lane(&after, audio.lane).count(), 2);
+        }
+    }
+    #[test]
+    fn bin_video_on_audio_lane_has_no_picture_or_link() {
+        let mut b = Bench::new();
+        let main = b.main_lane();
+        let audio = v::lanes(&b.document)[1];
+        let file = b.add_media("av.mp4", model::MediaKind::Video, 3.);
+        let voice = b.add_media("sound.wav", model::MediaKind::Audio, 10.);
+        b.add_clip(file, main, 0.);
+        b.add_clip(voice, audio, 0.);
+        for mode in [Placement::Auto, Placement::Insert, Placement::Overwrite] {
+            let cmd = placement(
+                &b.document,
+                audio,
+                v::tick(2.),
+                vec![file, file],
+                mode,
+                |_| false,
+            )
+            .unwrap();
+            let (after, _) = made(&b.document, &cmd).unwrap();
+            assert!(v::on_lane(&b.document, main).eq(v::on_lane(&after, main)));
+            let cuts: Vec<_> = v::on_lane(&after, audio)
+                .filter(|(_, c)| v::media_id(c) == Some(file))
+                .collect();
+            assert_eq!(cuts.len(), 2);
+            assert!(
+                cuts.iter()
+                    .all(|(_, c)| v::kind(&after, c) == Kind::Audio && c.link.is_none())
+            );
+            assert_eq!(
+                v::lane_end(&after, audio),
+                v::tick(if mode == Placement::Overwrite {
+                    10.
+                } else {
+                    16.
+                })
+            );
+        }
+        let mut silent = v::media(&b.document, file).unwrap().clone();
+        silent.path = "silent-video.mp4".into();
+        silent.has_sound = false;
+        let id = b
+            .apply(&Command::AddMedia { media: silent })
+            .created
+            .unwrap()
+            .typed::<MediaId>()
+            .unwrap();
+        assert!(
+            placement(
+                &b.document,
+                audio,
+                Tick::ZERO,
+                vec![id],
+                Placement::Overwrite,
+                |_| false
+            )
+            .is_err()
+        );
+        assert!(
+            placement(
+                &b.document,
+                audio,
+                Tick::ZERO,
+                vec![file],
+                Placement::Auto,
+                |l| l == audio
+            )
+            .is_err()
+        );
+    }
+
     fn setup() -> (Bench, LaneId, MediaId) {
         let mut b = Bench::new();
         let lane = b.main_lane();
@@ -443,6 +895,27 @@ mod tests {
             .unwrap();
         }
         let before = spans(&s.document(), lane);
+        let first = v::on_lane(&s.document(), lane).next().unwrap().0;
+        for magnetic in [true, false] {
+            let cmd = storyboard(
+                &s.document(),
+                lane,
+                lane,
+                vec![drag(first, lane, 14.)],
+                19.,
+                magnetic,
+                |_| false,
+            )
+            .unwrap();
+            s.apply(&cmd).unwrap();
+            let edited = spans(&s.document(), lane);
+            assert_ne!(edited, before);
+            s.undo().unwrap();
+            assert_eq!(spans(&s.document(), lane), before);
+            s.redo().unwrap();
+            assert_eq!(spans(&s.document(), lane), edited);
+            s.undo().unwrap();
+        }
         for mode in [Placement::Insert, Placement::Overwrite] {
             let cmd = placement(&s.document(), lane, v::tick(4.), vec![ids[1]], mode, |_| {
                 false
