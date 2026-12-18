@@ -17,8 +17,13 @@
 //!
 //! Written on the scheduler's proxy lane - one at a time, on two threads,
 //! so the machine stays usable meanwhile - and adopted into the reader
-//! pool as the file's stand-in. A request that asks for the proxy reads
-//! it; the resting monitor and the export never do, and see the original.
+//! pool as the file's stand-in. A 4K-or-larger proxy takes the higher
+//! `ProxyHigh` lane: still background work and still one proxy at a time,
+//! but ahead of filmstrips and cards so a 4K timeline gets its affordable
+//! picture as soon as possible. Its decode prefers the platform decoder
+//! when one is enabled; smaller proxies stay on two software threads so
+//! they do not take the GPU from playback. A request that asks for the proxy
+//! reads it; the resting monitor and the export never do, and see the original.
 //! The copy is named after the file's path, size and modification time, so
 //! a file replaced on disk gets a fresh one and the old copy is swept with
 //! the rest of the cache.
@@ -36,6 +41,51 @@ use concat_media::{ColorRange, EncodeOptions, Encoder, FrameSink, Priority, Rate
 /// shorter than [`SHORTEST_LONG_SIDE`].
 const DIVISOR: u32 = 4;
 const SHORTEST_LONG_SIDE: u32 = 960;
+/// A source whose long side is at least this tall is 4K: its proxy is
+/// queued on [`Priority::ProxyHigh`] and may use the platform decoder.
+const UHD_LONG_SIDE: u32 = 3840;
+
+/// The scheduler lane a proxy for a `width` by `height` file belongs on.
+pub fn priority_for(width: u32, height: u32) -> Priority {
+    if width.max(height) >= UHD_LONG_SIDE {
+        Priority::ProxyHigh
+    } else {
+        Priority::Proxy
+    }
+}
+
+/// Where a source stands on its proxy, as [`prepare`] reports it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum State {
+    /// The file has no picture or cannot be stat'ed, so it gets no proxy.
+    None,
+    /// Queued on the scheduler, waiting for its worker.
+    Queued,
+    /// Being written now.
+    Building,
+    /// Complete and adopted by the reader pool.
+    Ready,
+}
+
+/// What [`prepare`] found after asking for a proxy.
+#[derive(Clone, Debug)]
+pub struct Report {
+    /// Where the proxy stands after the call.
+    pub state: State,
+    /// Whether the copy was already on disk before this call, so the call
+    /// only adopted it - the cache-first path.
+    pub cached: bool,
+    /// The proxy's pixel width; zero when the file gets none.
+    pub width: u32,
+    /// The proxy's pixel height; zero when the file gets none.
+    pub height: u32,
+    /// 0 to 1: 1 when ready, the running fraction while building, 0 when
+    /// queued or unavailable.
+    pub progress: f32,
+    /// Where the copy lives or will live, when the file gets one.
+    pub path: Option<PathBuf>,
+}
 
 /// What a proxy is written as, in its name: a copy written to another
 /// recipe is another copy. Bumped when the recipe changes, so the copies
@@ -146,8 +196,9 @@ pub fn ensure(
     }
     let source = media.to_owned();
     let size = size_for(width, height);
+    let priority = priority_for(width, height);
     set_progress(&source, Some(0.0));
-    crate::scheduler().submit(Priority::Proxy, move || {
+    crate::scheduler().submit(priority, move || {
         let written = write(&source, &target, size, range);
         set_progress(&source, None);
         match written {
@@ -165,6 +216,62 @@ pub fn ensure(
             .remove(&target);
     });
     true
+}
+
+/// Asks for `media`'s proxy and reports where it stands, for callers that
+/// need to tell a cache hit from a build in progress (the headless API's
+/// `proxy.ensure`). A copy already in the cache is adopted immediately and
+/// reports `Ready` with `cached: true`.
+pub fn prepare(
+    project: &Path,
+    media: &str,
+    width: u32,
+    height: u32,
+    range: Option<ColorRange>,
+    hdr: bool,
+) -> Report {
+    let target = if wanted(width, height) {
+        path_for(project, media, range, hdr)
+    } else {
+        None
+    };
+    let existed = target.as_ref().is_some_and(|path| path.is_file());
+    let queued = ensure(project, media, width, height, range, hdr);
+    let Some(target) = target.filter(|_| queued) else {
+        return Report {
+            state: State::None,
+            cached: false,
+            width: 0,
+            height: 0,
+            progress: 0.0,
+            path: None,
+        };
+    };
+    let (proxy_width, proxy_height) = size_for(width, height);
+    if target.is_file() {
+        return Report {
+            state: State::Ready,
+            cached: existed,
+            width: proxy_width,
+            height: proxy_height,
+            progress: 1.0,
+            path: Some(target),
+        };
+    }
+    let (state, progress) = match progress(media) {
+        Some(fraction) if fraction > 0.0 => (State::Building, fraction),
+        Some(_) => (State::Queued, 0.0),
+        // The job failed and removed its partial file between the checks.
+        None => (State::None, 0.0),
+    };
+    Report {
+        state,
+        cached: false,
+        width: proxy_width,
+        height: proxy_height,
+        progress,
+        path: Some(target),
+    }
 }
 
 /// The proxies being written now, by target, so one is never queued
@@ -270,6 +377,10 @@ pub fn write(
         return Err("its picture has an alpha channel, which a proxy would lose".to_owned());
     }
     let hdr = matches!(signal, Signal::Hlg | Signal::Pq);
+    let source_uhd = info
+        .video
+        .as_ref()
+        .is_some_and(|video| video.width.max(video.height) >= UHD_LONG_SIDE);
     if let Some(folder) = target.parent() {
         std::fs::create_dir_all(folder)
             .map_err(|error| format!("{}: {error}", folder.display()))?;
@@ -277,12 +388,17 @@ pub fn write(
     // Written beside the target under a name the muxer still knows the
     // format of, and moved into place only when whole.
     let partial = target.with_extension("part.mp4");
-    let options = DecodeOptions::default()
+    let mut options = DecodeOptions::default()
         .scaled_to(width, height)
-        .in_software()
         .threaded(2)
         .in_range(range)
         .deep(hdr);
+    // HD proxies stay two software threads so they never take the GPU from
+    // playback; a 4K source's proxy prefers the platform decoder (still
+    // falling back to software on failure) so its build finishes sooner.
+    if !source_uhd {
+        options = options.in_software();
+    }
     let mut decoder = Decoder::open(source, &options).map_err(|error| error.to_string())?;
     let encoding = EncodeOptions {
         codec: if hdr {
@@ -506,6 +622,38 @@ mod tests {
         let (w, h) = size_for(3841, 2161);
         assert!(w % 2 == 0 && h % 2 == 0);
         assert_eq!(size_for(1, 1), (2, 2));
+        // 4K and larger proxies take the high lane; HD ones the ordinary one.
+        assert_eq!(priority_for(3840, 2160), Priority::ProxyHigh);
+        assert_eq!(priority_for(2160, 3840), Priority::ProxyHigh);
+        assert_eq!(priority_for(7680, 4320), Priority::ProxyHigh);
+        assert_eq!(priority_for(1920, 1080), Priority::Proxy);
+        assert_eq!(priority_for(2560, 1440), Priority::Proxy);
+    }
+
+    /// A cached copy is adopted at once and reported as a cache hit; a
+    /// file with no picture reports no proxy.
+    #[test]
+    fn prepare_reports_cache_hits_and_missing_pictures() {
+        let dir = std::env::temp_dir().join(format!("concat-proxy-report-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let project = dir.join("project");
+        let media = dir.join("clip.mp4");
+        std::fs::write(&media, b"not a video").expect("writes");
+        let source = media.to_string_lossy().into_owned();
+        let target = path_for(&project, &source, None, false).expect("a path");
+        std::fs::create_dir_all(target.parent().expect("parent")).expect("cache dir");
+        std::fs::write(&target, b"cached").expect("cached proxy");
+        let report = prepare(&project, &source, 1920, 1080, None, false);
+        assert_eq!(report.state, State::Ready);
+        assert!(report.cached);
+        assert_eq!((report.width, report.height), (960, 540));
+        assert_eq!(report.progress, 1.0);
+        let none = prepare(&project, &source, 0, 0, None, false);
+        assert_eq!(none.state, State::None);
+        assert!(!none.cached);
+        assert!(none.path.is_none());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A proxy written from a file larger than HD is a quarter of it, is

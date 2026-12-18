@@ -48,6 +48,11 @@ const CONTINUES: f64 = 1.0;
 pub enum Priority {
     /// The frames the playhead is about to reach.
     Playback,
+    /// A 4K or larger proxy being written: background work, but the
+    /// picture it makes affordable to play is worth finishing ahead of
+    /// filmstrips and cards. Still waits its turn behind playback, keeps
+    /// the reserved worker free, and runs alone among proxies.
+    ProxyHigh,
     /// A clip's filmstrip, drawn on the timeline.
     Filmstrip,
     /// A bin card's picture: one small frame of a file, what an import is
@@ -68,8 +73,9 @@ pub enum Priority {
 
 impl Priority {
     /// Every priority, most urgent first.
-    pub const ALL: [Priority; 6] = [
+    pub const ALL: [Priority; 7] = [
         Priority::Playback,
+        Priority::ProxyHigh,
         Priority::Filmstrip,
         Priority::Poster,
         Priority::Waveform,
@@ -83,8 +89,14 @@ impl Priority {
     fn background(self) -> bool {
         matches!(
             self,
-            Priority::Waveform | Priority::Artwork | Priority::Proxy
+            Priority::Waveform | Priority::Artwork | Priority::Proxy | Priority::ProxyHigh
         )
+    }
+
+    /// Whether this priority writes a proxy: at most one proxy runs at a
+    /// time, whatever the source's size.
+    fn is_proxy(self) -> bool {
+        matches!(self, Priority::Proxy | Priority::ProxyHigh)
     }
 }
 
@@ -175,7 +187,7 @@ impl Lane {
             if priority.background() && queue.background_running + reserve >= self.workers {
                 continue;
             }
-            if priority == Priority::Proxy && queue.proxy_running > 0 {
+            if priority.is_proxy() && queue.proxy_running > 0 {
                 continue;
             }
             if let Some(job) = queue.lanes[priority as usize].pop_front() {
@@ -418,7 +430,7 @@ fn work(lane: &Lane) {
                     if taken.0.background() {
                         queue.background_running += 1;
                     }
-                    if taken.0 == Priority::Proxy {
+                    if taken.0.is_proxy() {
                         queue.proxy_running += 1;
                     }
                     break taken;
@@ -455,7 +467,7 @@ impl Drop for Finished<'_> {
         if self.priority.background() {
             queue.background_running -= 1;
         }
-        if self.priority == Priority::Proxy {
+        if self.priority.is_proxy() {
             queue.proxy_running -= 1;
         }
         drop(queue);
@@ -524,6 +536,7 @@ mod tests {
         for (priority, name) in [
             (Priority::Artwork, "art-1"),
             (Priority::Proxy, "proxy"),
+            (Priority::ProxyHigh, "proxy-high"),
             (Priority::Poster, "poster"),
             (Priority::Filmstrip, "strip"),
             (Priority::Artwork, "art-2"),
@@ -541,8 +554,69 @@ mod tests {
         prefetcher.drain();
         assert_eq!(
             *order.lock().unwrap(),
-            vec!["play", "strip", "poster", "wave", "art-1", "art-2", "proxy"]
+            vec![
+                "play",
+                "proxy-high",
+                "strip",
+                "poster",
+                "wave",
+                "art-1",
+                "art-2",
+                "proxy"
+            ]
         );
+    }
+
+    /// A 4K proxy outranks cards and filmstrips, but is still background:
+    /// with two workers it never takes the worker playback is kept free.
+    #[test]
+    fn proxy_high_yields_to_playback_and_keeps_reserve() {
+        let pool = Arc::new(ReaderPool::new(1024, 1));
+        let prefetcher = Prefetcher::new(pool, 2);
+        prefetcher.submit(Priority::ProxyHigh, move || {
+            // Keeps the one background worker busy while playback queues.
+            std::thread::sleep(std::time::Duration::from_millis(80));
+        });
+        let played = Arc::new(AtomicUsize::new(0));
+        {
+            let played = Arc::clone(&played);
+            prefetcher.submit(Priority::Playback, move || {
+                played.store(1, Ordering::SeqCst);
+            });
+        }
+        // The reserved worker takes playback while the proxy is running.
+        let started = std::time::Instant::now();
+        while played.load(Ordering::SeqCst) == 0 {
+            assert!(
+                started.elapsed() < std::time::Duration::from_millis(40),
+                "playback waited behind a 4K proxy"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        prefetcher.drain();
+    }
+
+    /// Only one proxy, high priority or ordinary, runs at a time.
+    #[test]
+    fn proxies_run_one_at_a_time_across_both_priorities() {
+        let pool = Arc::new(ReaderPool::new(1024, 1));
+        let prefetcher = Prefetcher::new(pool, 4);
+        let running = Arc::new(AtomicUsize::new(0));
+        let most = Arc::new(AtomicUsize::new(0));
+        for priority in [Priority::ProxyHigh, Priority::Proxy] {
+            for _ in 0..3 {
+                let running = Arc::clone(&running);
+                let most = Arc::clone(&most);
+                prefetcher.submit(priority, move || {
+                    let now = running.fetch_add(1, Ordering::SeqCst) + 1;
+                    most.fetch_max(now, Ordering::SeqCst);
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                    running.fetch_sub(1, Ordering::SeqCst);
+                });
+            }
+        }
+        prefetcher.drain();
+        assert_eq!(most.load(Ordering::SeqCst), 1);
     }
 
     /// The posters of an import are not background work: on two workers

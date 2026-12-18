@@ -11,6 +11,10 @@ description = "Concat for AI agents: an MCP server over stdio whose tools are th
 # edit command its JSON Schema, which is what a tool's arguments are.
 concat-api = { workspace = true, features = ["schema"] }
 concat-doc.workspace = true
+# Platform decoder preference for the headless backend: it runs the editor
+# engine in this process, so decode/export must follow the same hardware
+# preference and fallback as the window and worker.
+concat-media.workspace = true
 # The window's server, reached as a client, and the file that says where
 # it is.
 concat-server.workspace = true

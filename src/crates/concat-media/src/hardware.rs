@@ -194,7 +194,9 @@ impl HwPolicy {
     ) -> Option<HwDevice> {
         match self {
             HwPolicy::Preference => hardware_device().filter(|device| {
-                (single && *device != HwDevice::MediaCodec) || hardware_wins(*device, codec, format)
+                !stream_failed(*device, codec, deep(format))
+                    && ((single && *device != HwDevice::MediaCodec)
+                        || hardware_wins(*device, codec, format))
             }),
             HwPolicy::Software | HwPolicy::Device(_) => self.device(),
         }
@@ -890,6 +892,76 @@ pub(crate) fn download(frame: &Video) -> Result<Video, ffmpeg::Error> {
     Ok(copy)
 }
 
+/// One stream kind the platform decoder failed on: the device, codec and
+/// bit depth together, since a GPU often decodes one depth but not another.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct StreamFailure {
+    device: HwDevice,
+    codec: ffmpeg::codec::Id,
+    deep: bool,
+}
+
+/// Which stream kinds have failed on the hardware in this process. Once a
+/// codec and depth fail on a device (open, attach, download, or a stream
+/// the device refuses), readers that follow the preference skip the device
+/// for that kind instead of paying the same failure on every file reopened.
+#[derive(Default)]
+struct Failures {
+    streams: Vec<StreamFailure>,
+}
+
+impl Failures {
+    fn knows(&self, device: HwDevice, codec: ffmpeg::codec::Id, deep: bool) -> bool {
+        self.streams
+            .iter()
+            .any(|failure| failure.device == device && failure.codec == codec && failure.deep == deep)
+    }
+
+    fn remember(&mut self, device: HwDevice, codec: ffmpeg::codec::Id, deep: bool) -> bool {
+        if self.knows(device, codec, deep) {
+            return false;
+        }
+        self.streams.push(StreamFailure {
+            device,
+            codec,
+            deep,
+        });
+        true
+    }
+}
+
+static FAILURES: Mutex<Option<Failures>> = Mutex::new(None);
+
+fn stream_failed(device: HwDevice, codec: ffmpeg::codec::Id, deep: bool) -> bool {
+    FAILURES
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .as_ref()
+        .is_some_and(|failures| failures.knows(device, codec, deep))
+}
+
+fn remember_failure(device: HwDevice, codec: ffmpeg::codec::Id, deep: bool) {
+    FAILURES
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .get_or_insert_with(Failures::default)
+        .remember(device, codec, deep);
+}
+
+/// Writes down that `codec` at this bit depth failed on the hardware, so
+/// later readers following the preference take software directly for that
+/// stream kind. Explicit [`HwPolicy::Device`] readers still ask the device.
+pub(crate) fn note_stream_fallback(
+    device: HwDevice,
+    codec: ffmpeg::codec::Id,
+    deep: bool,
+    stage: &str,
+    detail: &str,
+) {
+    remember_failure(device, codec, deep);
+    note_fallback(device, stage, detail);
+}
+
 /// Writes down, once per process, that a reader gave up on the hardware
 /// and why. Once, because the reason is the same for every file after the
 /// first and the log is a person's, not a profiler's.
@@ -1091,6 +1163,26 @@ mod tests {
         VERDICTS.amend("wedged", true);
         assert!(VERDICTS.works("wedged", try_it(false)));
         assert_eq!(tries.load(Ordering::SeqCst), 2);
+    }
+
+    /// A failed stream kind is remembered by device, codec and bit depth:
+    /// the same stream skips the device next time, another depth or codec
+    /// still tries it, and explicit device policies are not consulted here.
+    #[test]
+    fn a_failed_stream_is_remembered_by_codec_and_depth() {
+        use ffmpeg::codec::Id;
+        let mut failures = Failures::default();
+        assert!(!failures.knows(HwDevice::D3d11va, Id::H264, true));
+        assert!(failures.remember(HwDevice::D3d11va, Id::H264, true));
+        assert!(
+            !failures.remember(HwDevice::D3d11va, Id::H264, true),
+            "a second failure adds nothing"
+        );
+        assert!(failures.knows(HwDevice::D3d11va, Id::H264, true));
+        assert!(!failures.knows(HwDevice::D3d11va, Id::H264, false));
+        assert!(!failures.knows(HwDevice::D3d11va, Id::HEVC, true));
+        assert!(!failures.knows(HwDevice::VideoToolbox, Id::H264, true));
+        assert_eq!(failures.streams.len(), 1);
     }
 
     #[test]

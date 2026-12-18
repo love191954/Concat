@@ -6,7 +6,7 @@
 use std::ffi::OsString;
 use std::path::PathBuf;
 
-const USAGE: &str = "usage: concat [--project <PROJECT_DIRECTORY> | --software | --mcp [auto|window|headless] | --schema | --version | --smoke | --smoke-export <CLIP> | --whisper-cpu]";
+const USAGE: &str = "usage: concat [--project <PROJECT_DIRECTORY> | --software | --mcp [auto|window|headless] | --mcp-config | --schema | --version | --smoke | --smoke-export <CLIP> | --whisper-cpu]";
 
 /// The flag the window starts its encoder helper with.
 pub const PROBE_ENCODERS: &str = concat_media::encode::apart::FLAG;
@@ -31,6 +31,11 @@ pub enum Launch {
     /// server, on its own, or whichever is there; `CONCAT_MCP_MODE`
     /// otherwise, and `auto` without that.
     Mcp(Option<concat_mcp::Mode>),
+    /// Print ready-to-paste MCP client settings for this executable as
+    /// JSON and exit: the executable, `["--mcp", "headless"]`, a JSON
+    /// `mcpServers` block, a TOML block for Codex and a `claude mcp add`
+    /// command line.
+    McpConfig,
     /// Print the Concat API's whole contract as JSON Schema and exit:
     /// every method, its reply, every edit command, event and error. What
     /// a developer generates a client from, and what the docs are built
@@ -82,6 +87,8 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Launch, String>
         Launch::Version
     } else if option == "--schema" {
         Launch::Schema
+    } else if option == "--mcp-config" {
+        Launch::McpConfig
     } else if option == "--smoke" {
         Launch::Smoke
     } else if option == "--software" {
@@ -152,6 +159,10 @@ mod tests {
     fn version_and_smoke_take_no_arguments() {
         assert_eq!(parse_strs(&["--version"]).unwrap(), Launch::Version);
         assert_eq!(parse_strs(&["--schema"]).unwrap(), Launch::Schema);
+        assert_eq!(
+            parse_strs(&["--mcp-config"]).unwrap(),
+            Launch::McpConfig
+        );
         assert_eq!(
             parse_strs(&[WORKER, "export"]).unwrap(),
             Launch::Worker("export".into())

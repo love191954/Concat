@@ -177,6 +177,10 @@ impl Headless {
     /// roots `CONCAT_MCP_ROOTS` names (the platform's path-list syntax),
     /// or the user's home.
     pub fn start() -> Result<Headless, String> {
+        // A headless server runs the engine here, so enable the same
+        // platform decode preference as the window; CONCAT_HARDWARE_DECODE=0
+        // and per-stream failures still fall back to software.
+        concat_media::set_hardware_decode(true);
         Ok(Headless::with_api(Api::new(Arc::new(|_| {}))?))
     }
 

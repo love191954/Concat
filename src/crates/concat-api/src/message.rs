@@ -163,6 +163,30 @@ pub enum Request {
         /// The project folder.
         path: String,
     },
+    /// Trials a batch of edit commands on a copy of the document without
+    /// touching the open project, its undo history or any file. Every
+    /// command runs in order against the result of the one before; the
+    /// batch stops at the first refusal and nothing is applied. The answer
+    /// says how many commands changed something, which ids were minted and
+    /// the length of the resulting timeline; with `time`, it also renders
+    /// the composited frame there, titles included, so the result can be
+    /// judged before committing it with one `edit.apply` batch.
+    #[serde(rename = "edit.preview")]
+    EditPreview {
+        /// The project folder.
+        path: String,
+        /// The edit commands to try, in order.
+        commands: Vec<Command>,
+        /// When set, render the preview frame at this timeline instant.
+        #[serde(default)]
+        time: Option<f64>,
+        /// Preview width; the timeline's fitted within 1280 when absent.
+        #[serde(default)]
+        width: Option<u32>,
+        /// Preview height; the timeline's fitted within 1280 when absent.
+        #[serde(default)]
+        height: Option<u32>,
+    },
 
     /// Reports what is inside a media file without touching any project.
     #[serde(rename = "media.probe")]
@@ -571,6 +595,45 @@ pub enum Request {
         job: String,
     },
 
+    /// The settings an agent client needs to launch this build's MCP
+    /// server: the executable, its arguments, a copy-paste JSON block for
+    /// clients that read `mcpServers` (Claude Desktop, Cursor) and a TOML
+    /// block for Codex, plus the `claude mcp add` command line.
+    #[serde(rename = "mcp.config")]
+    McpConfig,
+
+    /// Runs export quality checks on a finished video or audio file without
+    /// touching any project: black frames, frozen frames, clipping (true
+    /// peak over 0 dBFS) and loudness against a target (default -14 LUFS,
+    /// tolerance ±2 LU). With `contact_sheet`, also writes a 4×3 grid of
+    /// 12 frames there for a person or an agent to inspect.
+    #[serde(rename = "qa.check")]
+    QaCheck {
+        /// The finished video or audio file.
+        file: String,
+        /// Where to write the 12-frame contact sheet; absent writes none.
+        #[serde(default)]
+        contact_sheet: Option<String>,
+        /// Loudness target in LUFS; -14 when absent.
+        #[serde(default)]
+        target_lufs: Option<f64>,
+    },
+
+    /// Ensures the bin file `media_id` in project `path` has a proxy, queuing
+    /// one on the background proxy lane when the cache has none. A cached
+    /// copy is adopted immediately and reported with `cached: true`. Poll
+    /// this method until `state` is `ready` (or `none` when the file gets no
+    /// proxy); `progress` moves from 0 to 1 while it builds. 4K-or-larger
+    /// sources run on the high-priority proxy lane ahead of filmstrips and
+    /// cards; playback keeps its reserved worker either way.
+    #[serde(rename = "proxy.ensure")]
+    ProxyEnsure {
+        /// The project folder.
+        path: String,
+        /// The bin's media id (for example `m2`).
+        media_id: String,
+    },
+
     /// Composites the true frame at one instant. Written as a PNG to
     /// `output` when there is one, and handed back inline as a
     /// [`Picture`] otherwise, for a caller on the far side of a socket.
@@ -589,7 +652,156 @@ pub enum Request {
         /// Frame height; the timeline's when absent.
         #[serde(default)]
         height: Option<u32>,
+        /// Read the proxy copy of moving picture when true; absent or false
+        /// reads the original. A proxy must have been prepared with
+        /// `proxy.ensure` first, or the original is read.
+        #[serde(default)]
+        proxy: Option<bool>,
     },
+}
+
+/// Where a bin file's proxy stands, as [`Reply::Proxy`] reports it.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ProxyState {
+    /// The file has no picture or cannot be read, so it gets no proxy.
+    None,
+    /// Queued on the background proxy lane, waiting for a worker.
+    Queued,
+    /// Being written now; see `progress`.
+    Building,
+    /// Complete and adopted by the reader pool; `cached` says whether it
+    /// was already on disk before this call.
+    Ready,
+}
+
+/// A bin file's proxy after [`Request::ProxyEnsure`].
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProxyInfo {
+    /// Where the proxy stands.
+    pub state: ProxyState,
+    /// True when the copy was already in the project cache before the
+    /// call, so it was adopted without writing anything.
+    pub cached: bool,
+    /// The proxy's pixel width; zero when the file gets no proxy.
+    pub width: u32,
+    /// The proxy's pixel height; zero when the file gets no proxy.
+    pub height: u32,
+    /// `0..=1`: 1 ready, the running fraction while building, 0 queued
+    /// or unavailable.
+    pub progress: f32,
+    /// Where the cache copy lives or will live; null when unavailable.
+    pub path: Option<String>,
+}
+
+/// What [`Request::EditPreview`] found: the outcome of trying a batch on a
+/// copy of the document, never applied to the open project.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EditPreviewInfo {
+    /// How many commands changed the document.
+    pub applied: usize,
+    /// Every id minted while trying the batch, in order, as strings.
+    pub created_ids: Vec<String>,
+    /// How many clips the resulting timeline flattens to.
+    pub clips: usize,
+    /// The resulting timeline's length in seconds.
+    pub duration_seconds: f64,
+    /// The composited frame at the requested instant, when one was asked
+    /// for; the preview is never written to disk.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub preview: Option<Picture>,
+}
+
+/// One span of a file reported by [`Request::QaCheck`].
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QaSpan {
+    /// Start, in seconds.
+    pub start: f64,
+    /// End, in seconds.
+    pub end: f64,
+    /// Length, in seconds.
+    pub duration: f64,
+}
+
+/// The audio summary of [`Request::QaCheck`].
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QaAudio {
+    /// Integrated loudness, LUFS.
+    pub integrated_lufs: f64,
+    /// True peak, dBTP.
+    pub true_peak_db: f64,
+    /// Loudness range, LU.
+    pub loudness_range: f64,
+    /// Loudness target, LUFS.
+    pub target_lufs: f64,
+    /// True peak over 0 dBFS.
+    pub clipping: bool,
+}
+
+/// One QA finding.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QaIssue {
+    /// "black", "freeze", "clipping" or "loudness".
+    pub kind: String,
+    /// "error" fails the report; "warning" is advisory.
+    pub severity: String,
+    /// Start of a span, when the issue is one.
+    pub start: Option<f64>,
+    /// End of a span, when the issue is one.
+    pub end: Option<f64>,
+    /// Plain-language explanation.
+    pub message: String,
+}
+
+/// What [`Request::QaCheck`] found.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QaReport {
+    /// The file checked.
+    pub file: String,
+    /// Duration in seconds.
+    pub duration: f64,
+    /// Whether no error-level issue was found.
+    pub passed: bool,
+    /// Black spans, in time order.
+    pub black_frames: Vec<QaSpan>,
+    /// Frozen spans not already covered by a black span, in time order.
+    pub frozen_frames: Vec<QaSpan>,
+    /// Audio measurement; null when the file has no sound.
+    pub audio: Option<QaAudio>,
+    /// Every finding, in detection order.
+    pub issues: Vec<QaIssue>,
+    /// The contact sheet written, when one was asked for.
+    pub contact_sheet: Option<String>,
+}
+
+/// What [`Request::McpConfig`] returns: ready-to-paste MCP server settings.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct McpConfigInfo {
+    /// The executable to launch.
+    pub command: String,
+    /// The arguments after it: `["--mcp", "headless"]`.
+    pub args: Vec<String>,
+    /// A JSON `mcpServers` block for Claude Desktop, Claude Code and Cursor.
+    pub json: String,
+    /// A TOML `[mcp_servers.concat]` block for Codex.
+    pub toml: String,
+    /// The one-line `claude mcp add` command.
+    pub claude_command: String,
 }
 
 /// One template slot and the file that takes it.
@@ -865,6 +1077,14 @@ pub enum Reply {
     CaptionsEdited(Box<CaptionsEdited>),
     /// [`Request::RoughcutPropose`].
     Roughcut(Box<RoughcutReport>),
+    /// [`Request::ProxyEnsure`].
+    Proxy(ProxyInfo),
+    /// [`Request::EditPreview`].
+    EditPreview(Box<EditPreviewInfo>),
+    /// [`Request::QaCheck`].
+    Qa(Box<QaReport>),
+    /// [`Request::McpConfig`].
+    McpConfig(Box<McpConfigInfo>),
 }
 
 /// One source-time span to remove: into the clip's file, in seconds.

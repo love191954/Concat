@@ -152,6 +152,10 @@ fn main() -> Result<(), Box<dyn Error>> {
     // say nothing. No file, so scripted runs never push the window's own
     // logs out of the folder.
     let _ = concat_host::logs::open_console(None);
+    // Headless API/render commands and export workers follow the same
+    // platform-decoder preference as the window; failures fall back to
+    // software per stream (see concat_media::hardware).
+    concat_media::set_hardware_decode(true);
     // An export of its own API's, in a process of its own: started as
     // `concat-cli --worker export` by the `api` and `serve` commands below,
     // so a crash in the render is an `export.failed` for their caller and
