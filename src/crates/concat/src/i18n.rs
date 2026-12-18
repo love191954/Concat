@@ -229,6 +229,8 @@ pub fn select(code: &str, dirs: &AppDirs) {
     if let Ok(mut slot) = active().write() {
         *slot = catalog;
     }
+    // Data-pack names switch language together with the interface.
+    crate::data_i18n::activate(code, Some(dirs));
 }
 
 /// The code of the language the interface is in.

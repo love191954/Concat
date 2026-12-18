@@ -379,11 +379,18 @@ impl Studio {
         len: TickLen,
         preset: &str,
     ) -> Option<String> {
-        let (title, offset_y, font, note) =
+        let (mut title, offset_y, font, note) =
             match self.text_presets.iter().find(|held| held.id == preset) {
                 Some(found) => self.prepared_title(found),
                 None => (new_title_style(&self.prefs), None, None, None),
             };
+        // The shipped default style carries an English sample word. It is
+        // editable title content rather than a data name, but a person
+        // working in another language should not have to delete "New title"
+        // before typing; language-specific script presets keep their sample.
+        if preset == "default" {
+            title.content = crate::i18n::t("studio.newTitle");
+        }
         // Over the picture, not under it: the first free lane above every
         // occupied one, minted at the top when there is none. A drop onto a
         // lane names its lane and is placed there regardless.

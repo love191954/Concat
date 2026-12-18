@@ -383,6 +383,8 @@ export enum ClipTextField {
 /// for it; `present: false` when none is.
 export struct SelectedTransitionData {
     present: bool,
+    /// 转场包稳定 id，用于数据包译名；为空时按英文名回退。
+    id: string,
     /// its package's name, in the interface's language
     name: string,
     /// seconds it covers

@@ -1724,6 +1724,10 @@ fn shelves(
         // nothing on it would move under the pointer as you typed.
         let name = meta.name.clone();
         let description = meta.description.clone();
+        // The shelf shows the data name in the active language; search has
+        // to match that wording too, or a Chinese query finds nothing even
+        // though the card in front of the user reads Chinese.
+        let local_name = crate::data_i18n::effect(&meta.id, &name);
         let starred = favourites.iter().any(|held| held == &meta.id);
         let shown = if view.favourites {
             starred
@@ -1731,7 +1735,9 @@ fn shelves(
             // Across every shelf while a query is live. Someone typing
             // "echo" wants the echo, not the echo that happens to be filed
             // where they were already looking.
-            name.to_lowercase().contains(&query) || description.to_lowercase().contains(&query)
+            name.to_lowercase().contains(&query)
+                || description.to_lowercase().contains(&query)
+                || local_name.to_lowercase().contains(&query)
         } else if !view.category.is_empty() {
             package.matches_category(&view.category)
         } else if view.group >= 0 {

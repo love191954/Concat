@@ -37,6 +37,13 @@ export global I18n {
     pure callback lookup-upper(lang: string, key: string) -> string;
     lookup-upper(lang, key) => { return key; }
 
+    /// A data catalogue name: `ns` is the table (`fx`, `vcat`, `acat`,
+    /// `tcat`, `param`, `preset`), `id` the stable package id when there is
+    /// one (empty for shared words), and `fallback` the manifest's English,
+    /// which Rust returns when no overlay covers it.
+    pure callback lookup-data(lang: string, ns: string, id: string, fallback: string) -> string;
+    lookup-data(lang, ns, id, fallback) => { return fallback; }
+
     /// `key` in the active language.
     public pure function t(key: string) -> string {
         return lookup(lang, key);
@@ -55,5 +62,11 @@ export global I18n {
     /// `key` in the active language, in capitals.
     public pure function upper(key: string) -> string {
         return lookup-upper(lang, key);
+    }
+
+    /// A data-pack name in the active language, with the manifest text as
+    /// fallback. Reads `lang`, so switching language re-evaluates every card.
+    public pure function dt(ns: string, id: string, fallback: string) -> string {
+        return lookup-data(lang, ns, id, fallback);
     }
 }

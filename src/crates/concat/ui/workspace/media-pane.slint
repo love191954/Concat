@@ -1219,7 +1219,7 @@ component PresetCard inherits Rectangle {
                 y: tile.height + 4px;
                 width: root.width;
                 height: 14px;
-                text: root.preset.name;
+                text: I18n.dt("preset", root.preset.id, root.preset.name);
                 color: Theme.fg-muted;
                 font-size: Theme.fs-sm;
                 vertical-alignment: center;
@@ -1270,7 +1270,7 @@ export component ShelfGrid inherits Rectangle {
         height: root.card-h;
         item: {
             id: entry.id,
-            label: entry.name,
+            label: I18n.dt("fx", entry.id, entry.name),
             enabled: true,
             art: entry.art,
             glyph: root.glyph,
@@ -2254,7 +2254,7 @@ export component MediaPane inherits Rectangle {
                             }
                             for label[index] in root.transition-groups: CategoryRow {
                                 height: 24px;
-                                label: label;
+                                label: I18n.dt("tcat", "", label);
                                 current: Library.view(3).group == index;
                                 clicked => { Library.group-changed(3, index); }
                             }
@@ -2285,7 +2285,7 @@ export component MediaPane inherits Rectangle {
                             }
                             for label[index] in root.effect-groups: CategoryRow {
                                 height: 24px;
-                                label: label;
+                                label: I18n.dt("vcat", "", label);
                                 current: !root.audio-shelf && Library.view(1).group == index;
                                 clicked => {
                                     root.audio-shelf = false;
@@ -2313,7 +2313,7 @@ export component MediaPane inherits Rectangle {
                             }
                             for label[index] in root.audio-groups: CategoryRow {
                                 height: 24px;
-                                label: label;
+                                label: I18n.dt("acat", "", label);
                                 current: root.audio-shelf && Library.view(2).group == index;
                                 clicked => {
                                     root.audio-shelf = true;
@@ -2345,7 +2345,7 @@ export component MediaPane inherits Rectangle {
                             }
                             for label[index] in root.filter-groups: CategoryRow {
                                 height: 24px;
-                                label: label;
+                                label: I18n.dt("vcat", "", label);
                                 current: Library.view(0).group == index;
                                 clicked => { Library.group-changed(0, index); }
                             }
@@ -2456,7 +2456,7 @@ export component MediaPane inherits Rectangle {
 
                             Text {
                                 horizontal-stretch: 1;
-                                text: "\{root.selected-count} selected";
+                                text: I18n.t1("mediaPane.selectedCount", "\{root.selected-count}");
                                 color: Theme.fg-muted;
                                 font-size: Theme.fs-sm;
                                 vertical-alignment: center;
