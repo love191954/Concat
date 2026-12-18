@@ -1317,5 +1317,13 @@
   "voices.styles": "Üslublar",
   "voices.stylesHint": "Üslub effektləri olan səsdir. Onunla yazmaq üçün birini seçin: effektlər nitq klipinə düşür və orada dəyişə bilərsiniz.",
   "voices.voices": "Səslər",
-  "voices.yours": "Sizin səsləriniz"
+  "voices.yours": "Sizin səsləriniz",
+  "paneSwitcher.expandPanel": "Bu paneli aç",
+  "studio.saveLayout": "Düzəni saxla",
+  "studio.restoreLayout": "Saxlanmış düzəni bərpa et",
+  "studio.resetLayout": "Standart düzənə qaytar",
+  "studio.layoutSaved": "Düzən saxlanıldı",
+  "studio.layoutRestored": "Saxlanmış düzən bərpa edildi",
+  "studio.layoutReset": "Standart düzən bərpa edildi",
+  "paneSwitcher.collapsePanel": "Paneli yığ"
 }

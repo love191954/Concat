@@ -1317,5 +1317,13 @@
   "voices.styles": "스타일",
   "voices.stylesHint": "스타일은 효과가 걸린 목소리입니다. 하나를 고르면 그 목소리로 씁니다. 효과는 음성 클립에 들어가며 거기서 바꿀 수 있습니다.",
   "voices.voices": "목소리",
-  "voices.yours": "내 목소리"
+  "voices.yours": "내 목소리",
+  "paneSwitcher.expandPanel": "이 패널 열기",
+  "studio.saveLayout": "레이아웃 저장",
+  "studio.restoreLayout": "저장한 레이아웃 복원",
+  "studio.resetLayout": "기본 레이아웃으로 초기화",
+  "studio.layoutSaved": "레이아웃이 저장됨",
+  "studio.layoutRestored": "저장한 레이아웃을 복원함",
+  "studio.layoutReset": "기본 레이아웃으로 초기화됨",
+  "paneSwitcher.collapsePanel": "패널 접기"
 }

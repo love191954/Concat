@@ -1317,5 +1317,13 @@
   "voices.styles": "الأنماط",
   "voices.stylesHint": "النمط صوت عليه مؤثرات. اختر واحدًا لتكتب به: توضع المؤثرات على مقطع الكلام، حيث يمكنك تغييرها.",
   "voices.voices": "الأصوات البشرية",
-  "voices.yours": "أصواتك"
+  "voices.yours": "أصواتك",
+  "paneSwitcher.expandPanel": "فتح هذه اللوحة",
+  "studio.saveLayout": "حفظ التخطيط",
+  "studio.restoreLayout": "استعادة التخطيط المحفوظ",
+  "studio.resetLayout": "إعادة التخطيط الافتراضي",
+  "studio.layoutSaved": "تم حفظ التخطيط",
+  "studio.layoutRestored": "تمت استعادة التخطيط المحفوظ",
+  "studio.layoutReset": "تمت إعادة التخطيط الافتراضي",
+  "paneSwitcher.collapsePanel": "طي اللوحة"
 }

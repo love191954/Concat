@@ -37,7 +37,27 @@ export struct SeatBox {
 /// side, which is a vertical gutter dragged left and right.
 export struct DockDivider {
     index: int,
+    /// False while a pane on either side of this split is folded: the
+    /// split's ratio is kept, but there is no gutter to drag until the
+    /// pane is opened again.
+    shown: bool,
     columns: bool,
+    x: length,
+    y: length,
+    width: length,
+    height: length,
+}
+
+/// A folded pane's restore strip: a narrow edge of the workspace that
+/// keeps the pane reachable while its body is out of the way. `columns`
+/// and `first` say which edge it occupies and which way the chevron
+/// points - a column split's first pane folds to the left, its second to
+/// the right; a row split's first folds to the top, its second to the
+/// bottom.
+export struct DockFold {
+    kind: PaneKind,
+    columns: bool,
+    first: bool,
     x: length,
     y: length,
     width: length,

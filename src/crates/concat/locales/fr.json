@@ -1317,5 +1317,13 @@
   "voices.styles": "Styles",
   "voices.stylesHint": "Un style est une voix avec des effets. Choisissez-en un pour écrire avec : les effets vont sur le clip de parole, où vous pouvez les modifier.",
   "voices.voices": "Voix",
-  "voices.yours": "Vos voix"
+  "voices.yours": "Vos voix",
+  "paneSwitcher.expandPanel": "Ouvrir ce panneau",
+  "studio.saveLayout": "Enregistrer la disposition",
+  "studio.restoreLayout": "Restaurer la disposition enregistrée",
+  "studio.resetLayout": "Rétablir la disposition par défaut",
+  "studio.layoutSaved": "Disposition enregistrée",
+  "studio.layoutRestored": "Disposition enregistrée restaurée",
+  "studio.layoutReset": "Disposition par défaut rétablie",
+  "paneSwitcher.collapsePanel": "Réduire le panneau"
 }

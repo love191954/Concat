@@ -1317,5 +1317,13 @@
   "voices.styles": "Стилі",
   "voices.stylesHint": "Стиль — це голос з ефектами. Виберіть стиль, щоб писати ним: ефекти ляжуть на мовний кліп, де їх можна змінити.",
   "voices.voices": "Голоси",
-  "voices.yours": "Ваші голоси"
+  "voices.yours": "Ваші голоси",
+  "paneSwitcher.expandPanel": "Відкрити цю панель",
+  "studio.saveLayout": "Зберегти розкладку",
+  "studio.restoreLayout": "Відновити збережену розкладку",
+  "studio.resetLayout": "Скинути до стандартної розкладки",
+  "studio.layoutSaved": "Розкладку збережено",
+  "studio.layoutRestored": "Збережену розкладку відновлено",
+  "studio.layoutReset": "Стандартну розкладку відновлено",
+  "paneSwitcher.collapsePanel": "Згорнути панель"
 }

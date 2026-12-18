@@ -3,7 +3,11 @@
 
 import { Theme } from "../theme/theme.slint";
 import { Editor } from "../editor.slint";
+import { I18n } from "../i18n.slint";
+import { Glyph, Icon } from "../icons.slint";
+import { Tip } from "../primitives/tooltip.slint";
 import { ColSplitter, RowSplitter } from "splitter.slint";
+import { PaneKind, Panes } from "pane-switcher.slint";
 import { Seat } from "seat.slint";
 
 // The editor shell: whatever arrangement of views the layout tree currently
@@ -54,25 +58,90 @@ export component Workspace inherits Rectangle {
     // used; which one a gutter gets is a fact about its split, so it comes
     // down with the box rather than being decided here.
     for divider in Editor.dividers: Rectangle {
-        x: divider.x;
-        y: divider.y;
-        width: divider.width;
-        height: divider.height;
+        if divider.shown: Rectangle {
+            x: divider.x;
+            y: divider.y;
+            width: divider.width;
+            height: divider.height;
 
-        if divider.columns: ColSplitter {
-            width: parent.width;
-            height: parent.height;
+            if divider.columns: ColSplitter {
+                width: parent.width;
+                height: parent.height;
 
-            pressed => { Editor.divider-pressed(divider.index); }
-            moved(delta) => { Editor.divider-dragged(divider.index, delta); }
+                pressed => { Editor.divider-pressed(divider.index); }
+                moved(delta) => { Editor.divider-dragged(divider.index, delta); }
+                folded => { Editor.divider-folded(divider.index); }
+            }
+
+            if !divider.columns: RowSplitter {
+                width: parent.width;
+                height: parent.height;
+
+                pressed => { Editor.divider-pressed(divider.index); }
+                moved(delta) => { Editor.divider-dragged(divider.index, delta); }
+                folded => { Editor.divider-folded(divider.index); }
+            }
+        }
+    }
+
+    // Folded panes: a narrow strip on the edge of the room they gave up.
+    // Clicking it opens the pane again at the ratio it had before folding.
+    for fold in Editor.folds: Rectangle {
+        x: fold.x;
+        y: fold.y;
+        width: fold.width;
+        height: fold.height;
+        border-radius: Theme.r-lg;
+        background: fold-touch.has-hover ? Theme.field-hover : Theme.panel;
+        border-width: 1px;
+        border-color: Theme.line;
+
+        animate background { duration: 100ms; easing: cubic-bezier(0.4, 0, 0.2, 1); }
+
+        if fold.columns: VerticalLayout {
+            alignment: center;
+            spacing: 6px;
+            Icon {
+                glyph: Panes.glyph(fold.kind);
+                size: 14px;
+                tint: Theme.fg-muted;
+            }
+            Icon {
+                glyph: fold.first ? Glyph.chevron-right : Glyph.chevron-left;
+                size: 12px;
+                tint: fold-touch.has-hover ? Theme.accent : Theme.fg-dim;
+            }
         }
 
-        if !divider.columns: RowSplitter {
-            width: parent.width;
-            height: parent.height;
+        if !fold.columns: HorizontalLayout {
+            alignment: center;
+            spacing: 8px;
+            Icon {
+                glyph: Panes.glyph(fold.kind);
+                size: 14px;
+                tint: Theme.fg-muted;
+            }
+            Text {
+                text: Panes.label(fold.kind);
+                color: Theme.fg-muted;
+                font-size: Theme.fs;
+                vertical-alignment: center;
+            }
+            Icon {
+                glyph: fold.first ? Glyph.chevron-down : Glyph.chevron-up;
+                size: 12px;
+                tint: fold-touch.has-hover ? Theme.accent : Theme.fg-dim;
+            }
+        }
 
-            pressed => { Editor.divider-pressed(divider.index); }
-            moved(delta) => { Editor.divider-dragged(divider.index, delta); }
+        fold-touch := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { Editor.dock-expand(fold.kind); }
+        }
+
+        Tip {
+            text: I18n.t("paneSwitcher.expandPanel");
+            active: fold-touch.has-hover;
         }
     }
 }

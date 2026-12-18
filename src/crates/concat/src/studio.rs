@@ -886,6 +886,7 @@ pub struct Models {
     pub version_details: Rc<VecModel<SharedString>>,
     pub seats: Rc<VecModel<SeatBox>>,
     pub dividers: Rc<VecModel<DockDivider>>,
+    pub folds: Rc<VecModel<DockFold>>,
     pub recents: Rc<VecModel<RecentProjectData>>,
     /// The Latin ones, for the Text page's Styles shelf.
     pub style_presets: Rc<VecModel<TextPresetData>>,
@@ -971,6 +972,7 @@ impl Models {
             version_details: Rc::new(VecModel::default()),
             seats: Rc::new(VecModel::default()),
             dividers: Rc::new(VecModel::default()),
+            folds: Rc::new(VecModel::default()),
             recents: Rc::new(VecModel::default()),
             style_presets: Rc::new(VecModel::default()),
             language_presets: Rc::new(VecModel::default()),
@@ -1210,6 +1212,10 @@ pub struct Studio {
     /// the wide one while it is compact. Swapped with `dock` as the
     /// window crosses `COMPACT_WIDTH`, so each keeps its shape.
     pub dock_aside: Dock,
+    /// Views folded to their restore strips in the dock on screen, and in
+    /// the one waiting off screen; swapped with the docks at `COMPACT_WIDTH`.
+    pub folded: Vec<PaneKind>,
+    pub folded_aside: Vec<PaneKind>,
     /// Whether `dock` is the compact one.
     pub compact: bool,
     /// Whether `dock` held the Text to speech pane when last looked at, so
@@ -3021,6 +3027,12 @@ impl Studio {
             .and_then(|layout| layout.compact.as_ref())
             .and_then(Dock::from_saved)
             .unwrap_or_else(crate::dock::compact_dock);
+        let folded = saved
+            .map(|layout| crate::dock::folded_kinds(&layout.wide_folded))
+            .unwrap_or_default();
+        let folded_aside = saved
+            .map(|layout| crate::dock::folded_kinds(&layout.compact_folded))
+            .unwrap_or_default();
         let mut start = crate::panes::start::StartPane::default();
         if let Some(location) = prefs.project_location() {
             start.location = location.to_owned();
@@ -3103,6 +3115,8 @@ impl Studio {
             project_name: t("common.untitledProject"),
             dock,
             dock_aside,
+            folded,
+            folded_aside,
             compact: false,
             speech_docked: false,
             workspace: (0.0, 0.0),

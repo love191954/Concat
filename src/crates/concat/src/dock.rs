@@ -4,7 +4,7 @@
 //! The workspace's arrangement: a tree of splits and views, walked flat
 //! for Slint, which has no recursion.
 
-use crate::ui::{DockDivider, DockSide, PaneKind, SeatBox};
+use crate::ui::{DockDivider, DockFold, DockSide, PaneKind, SeatBox};
 
 pub const SEAT_MIN_W: f32 = 240.0;
 pub const SEAT_MIN_H: f32 = 140.0;
@@ -14,6 +14,10 @@ pub const SEAT_MIN_H: f32 = 140.0;
 pub const SEAT_MIN_GRAB: f32 = 64.0;
 /// The gutter between the halves of a split, and the margin round the lot.
 pub const SEAT_GAP: f32 = 8.0;
+/// The width of a folded pane's restore strip (or its height when it folds
+/// to the top or bottom). Wide enough for the pane's glyph and an arrow,
+/// narrow enough to give the room back to whatever is still open.
+pub const FOLD_SIZE: f32 = 32.0;
 
 pub enum Dock {
     /// One view, filling its box.
@@ -160,6 +164,26 @@ impl Dock {
         }
     }
 
+    /// The first view in this subtree, counted in the same order as
+    /// `leaf_path`. A divider belongs to the view on its far side when it
+    /// folds: the first child's first leaf for a fold toward the leading
+    /// edge, the second child's first leaf for the trailing one.
+    pub fn first_leaf(&self) -> Option<PaneKind> {
+        match self {
+            Dock::Leaf(kind) => Some(*kind),
+            Dock::Split { first, .. } => first.first_leaf(),
+        }
+    }
+
+    /// The view a double-click on the split at `path` folds: the first view
+    /// of its second half. None for a path that is not a split.
+    pub fn fold_target(&self, path: &[bool]) -> Option<PaneKind> {
+        match self.at(path) {
+            Dock::Split { second, .. } => second.first_leaf(),
+            _ => None,
+        }
+    }
+
     /// Turn one leaf into a split, with a new view on the named side of it.
     /// Half and half: the seat being split is the only thing that knows how
     /// much room there is, and half of it is the answer that needs no rule.
@@ -205,6 +229,9 @@ impl Dock {
 pub struct DockLayout {
     pub seats: Vec<SeatBox>,
     pub dividers: Vec<DockDivider>,
+    /// A restore strip for each folded pane, placed on the edge facing the
+    /// room it gave up.
+    pub folds: Vec<DockFold>,
     /// The usable extent of each split — its box less the gutter — in the same
     /// order as `dividers`. A divider drag is a delta in pixels and a ratio is
     /// a fraction, and this is what converts between them.
@@ -230,16 +257,36 @@ pub fn alone(kind: PaneKind, width: f32, height: f32) -> DockLayout {
     out
 }
 
-pub fn lay_out(node: &Dock, (x, y, w, h): (f32, f32, f32, f32), out: &mut DockLayout) {
+/// Whether a direct leaf of a split is folded. Only a leaf can fold; a
+/// subtree in the list is a caller mistake and is ignored rather than
+/// silently removing several panes at once.
+fn leaf_folded(node: &Dock, folded: &[PaneKind]) -> bool {
+    matches!(node, Dock::Leaf(kind) if folded.contains(kind))
+}
+
+pub fn lay_out(
+    node: &Dock,
+    (x, y, w, h): (f32, f32, f32, f32),
+    folded: &[PaneKind],
+    out: &mut DockLayout,
+) {
     match node {
-        Dock::Leaf(kind) => out.seats.push(SeatBox {
-            index: out.seats.len() as i32,
-            kind: *kind,
-            x,
-            y,
-            width: w.max(0.0),
-            height: h.max(0.0),
-        }),
+        Dock::Leaf(kind) => {
+            // A folded leaf is placed by its parent split, which also gives
+            // its room to the sibling. Reaching it here means a root that is
+            // only a folded leaf, which the workspace never builds.
+            if folded.contains(kind) {
+                return;
+            }
+            out.seats.push(SeatBox {
+                index: out.seats.len() as i32,
+                kind: *kind,
+                x,
+                y,
+                width: w.max(0.0),
+                height: h.max(0.0),
+            });
+        }
         Dock::Split {
             columns,
             ratio,
@@ -248,18 +295,117 @@ pub fn lay_out(node: &Dock, (x, y, w, h): (f32, f32, f32, f32), out: &mut DockLa
         } => {
             // The slot is taken before the children are walked, so a gutter's
             // number is its split's position in a parent-first walk — which is
-            // what `split_path` counts and what a drag reports back.
+            // what `split_path` counts and what a drag reports back. A split
+            // with a folded side still takes its slot, marked hidden, so the
+            // numbers of the splits below it never shift when a pane folds.
             let index = out.dividers.len();
             out.dividers.push(DockDivider::default());
             out.extents.push(0.0);
 
             let along = if *columns { w } else { h };
             let usable = (along - SEAT_GAP).max(0.0);
-            let head = (usable * ratio).clamp(0.0, usable);
             out.extents[index] = usable;
+            let first_folded = leaf_folded(first, folded);
+            let second_folded = leaf_folded(second, folded);
+
+            let place = |first_rect: (f32, f32, f32, f32),
+                         second_rect: (f32, f32, f32, f32),
+                         out: &mut DockLayout| {
+                if first_folded && second_folded {
+                    return;
+                }
+                if first_folded {
+                    if let Dock::Leaf(kind) = first.as_ref() {
+                        let (fx, fy, fw, fh) = first_rect;
+                        out.folds.push(DockFold {
+                            kind: *kind,
+                            columns: *columns,
+                            first: true,
+                            x: fx,
+                            y: fy,
+                            width: fw,
+                            height: fh,
+                        });
+                    }
+                    lay_out(second, second_rect, folded, out);
+                } else if second_folded {
+                    lay_out(first, first_rect, folded, out);
+                    if let Dock::Leaf(kind) = second.as_ref() {
+                        let (fx, fy, fw, fh) = second_rect;
+                        out.folds.push(DockFold {
+                            kind: *kind,
+                            columns: *columns,
+                            first: false,
+                            x: fx,
+                            y: fy,
+                            width: fw,
+                            height: fh,
+                        });
+                    }
+                } else {
+                    lay_out(first, first_rect, folded, out);
+                    lay_out(second, second_rect, folded, out);
+                }
+            };
+
+            if first_folded && second_folded {
+                let each = ((usable - SEAT_GAP).max(0.0) / 2.0).min(FOLD_SIZE);
+                let (a, b) = if *columns {
+                    (
+                        (x, y, each, h.max(0.0)),
+                        (x + each + SEAT_GAP, y, each, h.max(0.0)),
+                    )
+                } else {
+                    (
+                        (x, y, w.max(0.0), each),
+                        (x, y + each + SEAT_GAP, w.max(0.0), each),
+                    )
+                };
+                for (leading, node, rect) in [(true, first, a), (false, second, b)] {
+                    if let Dock::Leaf(kind) = node.as_ref() {
+                        let (fx, fy, fw, fh) = rect;
+                        out.folds.push(DockFold {
+                            kind: *kind,
+                            columns: *columns,
+                            first: leading,
+                            x: fx,
+                            y: fy,
+                            width: fw,
+                            height: fh,
+                        });
+                    }
+                }
+                return;
+            }
+
+            if first_folded || second_folded {
+                let fold = FOLD_SIZE.min(usable);
+                let rest = (usable - fold).max(0.0);
+                out.dividers[index] = DockDivider {
+                    index: index as i32,
+                    shown: false,
+                    columns: *columns,
+                    ..DockDivider::default()
+                };
+                if *columns {
+                    if first_folded {
+                        place((x, y, fold, h), (x + fold + SEAT_GAP, y, rest, h), out);
+                    } else {
+                        place((x, y, rest, h), (x + rest + SEAT_GAP, y, fold, h), out);
+                    }
+                } else if first_folded {
+                    place((x, y, w, fold), (x, y + fold + SEAT_GAP, w, rest), out);
+                } else {
+                    place((x, y, w, rest), (x, y + rest + SEAT_GAP, w, fold), out);
+                }
+                return;
+            }
+
+            let head = (usable * ratio).clamp(0.0, usable);
             out.dividers[index] = if *columns {
                 DockDivider {
                     index: index as i32,
+                    shown: true,
                     columns: true,
                     x: x + head,
                     y,
@@ -269,6 +415,7 @@ pub fn lay_out(node: &Dock, (x, y, w, h): (f32, f32, f32, f32), out: &mut DockLa
             } else {
                 DockDivider {
                     index: index as i32,
+                    shown: true,
                     columns: false,
                     x,
                     y: y + head,
@@ -278,42 +425,49 @@ pub fn lay_out(node: &Dock, (x, y, w, h): (f32, f32, f32, f32), out: &mut DockLa
             };
 
             if *columns {
-                lay_out(first, (x, y, head, h), out);
-                lay_out(second, (x + head + SEAT_GAP, y, usable - head, h), out);
+                lay_out(first, (x, y, head, h), folded, out);
+                lay_out(
+                    second,
+                    (x + head + SEAT_GAP, y, usable - head, h),
+                    folded,
+                    out,
+                );
             } else {
-                lay_out(first, (x, y, w, head), out);
-                lay_out(second, (x, y + head + SEAT_GAP, w, usable - head), out);
+                lay_out(first, (x, y, w, head), folded, out);
+                lay_out(
+                    second,
+                    (x, y + head + SEAT_GAP, w, usable - head),
+                    folded,
+                    out,
+                );
             }
         }
     }
 }
 
-/// The arrangement the editor opens with: the inspector a column down the
-/// whole right side, and in the rest the library and the monitor across the
-/// top and the timeline under both of them. The inspector is the tallest
-/// thing in the window - a stack of sections that would otherwise scroll -
-/// and the timeline gives up its right end to it, which is the end with
-/// nothing on it yet. About 0.22 of the width to the inspector and 0.25 to
-/// the library, which is 0.32 of what is left once the inspector has had
-/// its share; the timeline takes the lower 0.4 of the height.
+/// The arrangement the editor opens with, following the operation path
+/// people know from Jianying/CapCut: the library, monitor and inspector
+/// across the top, and the timeline under all three at the full width.
+///
+/// The top row gives the inspector about a quarter of the width, the
+/// library a little under a third of what is left, and the monitor the
+/// larger middle share. The timeline takes the lower 0.4 of the height.
 pub fn default_dock() -> Dock {
     Dock::Split {
-        columns: true,
-        ratio: 0.78,
+        columns: false,
+        ratio: 0.6,
         first: Box::new(Dock::Split {
-            columns: false,
-            ratio: 0.6,
+            columns: true,
+            ratio: 0.76,
             first: Box::new(Dock::Split {
                 columns: true,
-                ratio: 0.32,
+                ratio: 0.3,
                 first: Dock::leaf(PaneKind::Media),
                 second: Dock::leaf(PaneKind::Preview),
             }),
-            // The timeline, whose VU meters are a column at its own right
-            // edge (see vu-meter.slint) rather than a seat of their own.
-            second: Dock::leaf(PaneKind::Timeline),
+            second: Dock::leaf(PaneKind::Inspector),
         }),
-        second: Dock::leaf(PaneKind::Inspector),
+        second: Dock::leaf(PaneKind::Timeline),
     }
 }
 
@@ -357,6 +511,34 @@ fn pane_of(name: &str) -> Option<PaneKind> {
         "speech" => PaneKind::Speech,
         _ => return None,
     })
+}
+
+/// The folded panes as the settings file keeps them: stable names, in
+/// view order and without repeats, so a hand-edited file cannot fold the
+/// same view twice or smuggle in a name this build does not know.
+pub fn folded_names(folded: &[PaneKind]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for kind in folded {
+        let name = pane_name(*kind).to_owned();
+        if !out.contains(&name) {
+            out.push(name);
+        }
+    }
+    out
+}
+
+/// The reverse: unknown names are dropped and repeats collapse, so an old
+/// or damaged settings file still opens.
+pub fn folded_kinds(names: &[String]) -> Vec<PaneKind> {
+    let mut out: Vec<PaneKind> = Vec::new();
+    for name in names {
+        if let Some(kind) = pane_of(name)
+            && !out.contains(&kind)
+        {
+            out.push(kind);
+        }
+    }
+    out
 }
 
 impl Dock {
@@ -498,7 +680,117 @@ mod saved_tests {
             (0, 0.0, 0.0, 1920.0, 1080.0)
         );
         assert!(layout.dividers.is_empty() && layout.extents.is_empty());
+        assert!(layout.folds.is_empty());
         assert!(alone(PaneKind::Preview, 0.0, 1080.0).seats.is_empty());
+    }
+
+    #[test]
+    fn the_default_dock_follows_the_editing_path_and_fits_both_sizes() {
+        // Top row: library, monitor, inspector; timeline below all three.
+        let dock = default_dock();
+        let mut layout = DockLayout::default();
+        lay_out(&dock, (0.0, 0.0, 1920.0, 1040.0), &[], &mut layout);
+        let placed: Vec<(PaneKind, f32, f32, f32, f32)> = layout
+            .seats
+            .iter()
+            .map(|seat| (seat.kind, seat.x, seat.y, seat.width, seat.height))
+            .collect();
+        let of = |kind| placed.iter().find(|row| row.0 == kind).copied().unwrap();
+        let (_, media_x, media_y, media_w, media_h) = of(PaneKind::Media);
+        let (_, preview_x, preview_y, preview_w, preview_h) = of(PaneKind::Preview);
+        let (_, inspector_x, inspector_y, inspector_w, inspector_h) =
+            of(PaneKind::Inspector);
+        let (_, timeline_x, timeline_y, timeline_w, timeline_h) = of(PaneKind::Timeline);
+        assert_eq!(media_y, preview_y);
+        assert_eq!(media_y, inspector_y);
+        assert_eq!(timeline_y, media_y + preview_h + SEAT_GAP);
+        assert!(media_x < preview_x && preview_x < inspector_x);
+        assert!(media_w >= SEAT_MIN_W && preview_w >= SEAT_MIN_W && inspector_w >= SEAT_MIN_W);
+        assert!(timeline_y > media_y + preview_h);
+        assert!(timeline_x == media_x && timeline_w > preview_w + inspector_w);
+        assert!(timeline_w >= SEAT_MIN_W && timeline_h >= SEAT_MIN_H);
+        assert!(media_h > 200.0 && inspector_h == media_h);
+        // Same arrangement at 4K: proportions hold and every pane is larger.
+        let mut big = DockLayout::default();
+        lay_out(&dock, (0.0, 0.0, 3840.0, 2120.0), &[], &mut big);
+        let preview_big = big
+            .seats
+            .iter()
+            .find(|seat| seat.kind == PaneKind::Preview)
+            .unwrap();
+        assert!(preview_big.width > preview_w * 1.9);
+        assert!(preview_big.height > preview_h * 1.9);
+        for seat in &big.seats {
+            assert!(seat.x >= 0.0 && seat.y >= 0.0);
+            assert!(seat.x + seat.width <= 3840.01 && seat.y + seat.height <= 2120.01);
+        }
+    }
+
+    #[test]
+    fn a_folded_pane_gives_its_room_away_and_keeps_a_restore_strip() {
+        let dock = default_dock();
+        let mut layout = DockLayout::default();
+        lay_out(
+            &dock,
+            (0.0, 0.0, 1920.0, 1040.0),
+            &[PaneKind::Inspector],
+            &mut layout,
+        );
+        assert!(layout.seats.iter().all(|seat| seat.kind != PaneKind::Inspector));
+        let fold = layout
+            .folds
+            .iter()
+            .find(|fold| fold.kind == PaneKind::Inspector)
+            .expect("a restore strip");
+        assert!(fold.columns && !fold.first);
+        assert!((fold.width - FOLD_SIZE).abs() < 0.01);
+        let preview = layout
+            .seats
+            .iter()
+            .find(|seat| seat.kind == PaneKind::Preview)
+            .unwrap();
+        let without = {
+            let mut plain = DockLayout::default();
+            lay_out(&dock, (0.0, 0.0, 1920.0, 1040.0), &[], &mut plain);
+            plain
+                .seats
+                .iter()
+                .find(|seat| seat.kind == PaneKind::Preview)
+                .unwrap()
+                .width
+        };
+        assert!(preview.width > without + 100.0);
+        assert!(layout.dividers.iter().any(|divider| !divider.shown));
+
+        // Timeline folds to a strip along the bottom and the top row grows.
+        let mut bottom = DockLayout::default();
+        lay_out(
+            &dock,
+            (0.0, 0.0, 1920.0, 1040.0),
+            &[PaneKind::Timeline],
+            &mut bottom,
+        );
+        assert!(bottom.seats.iter().all(|seat| seat.kind != PaneKind::Timeline));
+        let fold = bottom
+            .folds
+            .iter()
+            .find(|fold| fold.kind == PaneKind::Timeline)
+            .unwrap();
+        assert!(!fold.columns && !fold.first);
+        assert!((fold.height - FOLD_SIZE).abs() < 0.01);
+        assert!(fold.y + fold.height <= 1040.01);
+    }
+
+    #[test]
+    fn a_dock_keeps_its_ratios_and_folds_through_a_snapshot() {
+        let dock = default_dock();
+        let saved = dock.to_saved();
+        let json = serde_json::to_string(&saved).unwrap();
+        let read: SavedDock = serde_json::from_str(&json).unwrap();
+        let restored = Dock::from_saved(&read).unwrap();
+        assert_eq!(restored.to_saved(), saved);
+        let path = restored.split_path(0).unwrap();
+        assert_eq!(restored.fold_target(&path), Some(PaneKind::Timeline));
     }
 
     #[test]

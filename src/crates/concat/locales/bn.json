@@ -1317,5 +1317,13 @@
   "voices.styles": "স্টাইল",
   "voices.stylesHint": "স্টাইল মানে ইফেক্টসহ একটি কণ্ঠ। কোনোটি দিয়ে লিখতে সেটি বেছে নিন: ইফেক্টগুলো স্পিচ ক্লিপে যায়, সেখানে বদলানো যায়।",
   "voices.voices": "কণ্ঠ",
-  "voices.yours": "আপনার কণ্ঠ"
+  "voices.yours": "আপনার কণ্ঠ",
+  "paneSwitcher.expandPanel": "এই প্যানেল খুলুন",
+  "studio.saveLayout": "লেআউট সংরক্ষণ করুন",
+  "studio.restoreLayout": "সংরক্ষিত লেআউট পুনঃস্থাপন করুন",
+  "studio.resetLayout": "ডিফল্ট লেআউটে ফিরুন",
+  "studio.layoutSaved": "লেআউট সংরক্ষিত হয়েছে",
+  "studio.layoutRestored": "সংরক্ষিত লেআউট পুনঃস্থাপিত হয়েছে",
+  "studio.layoutReset": "ডিফল্ট লেআউট পুনঃস্থাপিত হয়েছে",
+  "paneSwitcher.collapsePanel": "প্যানেল সংকুচিত করুন"
 }

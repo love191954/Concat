@@ -1317,5 +1317,13 @@
   "voices.styles": "انداز",
   "voices.stylesHint": "انداز ایفیکٹس والی صوت ہے۔ اس میں لکھنے کے لیے کوئی ایک چنیں: ایفیکٹس تقریر کی کلپ پر لگتے ہیں، جہاں آپ انہیں بدل سکتے ہیں۔",
   "voices.voices": "صوتیں",
-  "voices.yours": "آپ کی صوتیں"
+  "voices.yours": "آپ کی صوتیں",
+  "paneSwitcher.expandPanel": "یہ پینل کھولیں",
+  "studio.saveLayout": "ترتیب محفوظ کریں",
+  "studio.restoreLayout": "محفوظ ترتیب بحال کریں",
+  "studio.resetLayout": "ڈیفالٹ ترتیب پر واپس جائیں",
+  "studio.layoutSaved": "ترتیب محفوظ ہو گئی",
+  "studio.layoutRestored": "محفوظ ترتیب بحال ہو گئی",
+  "studio.layoutReset": "ڈیفالٹ ترتیب بحال ہو گئی",
+  "paneSwitcher.collapsePanel": "پینل سمیٹیں"
 }

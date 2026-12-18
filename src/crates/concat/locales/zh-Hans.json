@@ -1317,5 +1317,13 @@
   "voices.styles": "风格",
   "voices.stylesHint": "风格就是加了效果的嗓音。选一个用它来写：效果会加在语音片段上，之后可以修改。",
   "voices.voices": "嗓音",
-  "voices.yours": "你的嗓音"
+  "voices.yours": "你的嗓音",
+  "paneSwitcher.expandPanel": "展开面板",
+  "studio.saveLayout": "保存当前布局",
+  "studio.restoreLayout": "恢复已保存布局",
+  "studio.resetLayout": "恢复默认布局",
+  "studio.layoutSaved": "布局已保存",
+  "studio.layoutRestored": "已恢复保存的布局",
+  "studio.layoutReset": "已恢复默认布局",
+  "paneSwitcher.collapsePanel": "折叠面板"
 }

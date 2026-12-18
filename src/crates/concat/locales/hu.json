@@ -1317,5 +1317,13 @@
   "voices.styles": "Stílusok",
   "voices.stylesHint": "A stílus egy hang effektekkel. Válassz egyet, hogy azzal írj: az effektek a beszédklipre kerülnek, ahol módosíthatod őket.",
   "voices.voices": "Hangok",
-  "voices.yours": "Saját hangok"
+  "voices.yours": "Saját hangok",
+  "paneSwitcher.expandPanel": "Panel megnyitása",
+  "studio.saveLayout": "Elrendezés mentése",
+  "studio.restoreLayout": "Mentett elrendezés visszaállítása",
+  "studio.resetLayout": "Visszaállítás alapértelmezett elrendezésre",
+  "studio.layoutSaved": "Elrendezés mentve",
+  "studio.layoutRestored": "A mentett elrendezés visszaállítva",
+  "studio.layoutReset": "Az alapértelmezett elrendezés visszaállítva",
+  "paneSwitcher.collapsePanel": "Panel összecsukása"
 }

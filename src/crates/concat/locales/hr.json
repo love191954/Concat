@@ -1317,5 +1317,13 @@
   "voices.styles": "Stilovi",
   "voices.stylesHint": "Stil je glas s efektima. Odaberite jedan da biste njime pisali: efekti idu na govorni isječak, gdje ih možete mijenjati.",
   "voices.voices": "Glasovi",
-  "voices.yours": "Vaši glasovi"
+  "voices.yours": "Vaši glasovi",
+  "paneSwitcher.expandPanel": "Otvori ovu ploču",
+  "studio.saveLayout": "Spremi raspored",
+  "studio.restoreLayout": "Vrati spremljeni raspored",
+  "studio.resetLayout": "Vrati zadani raspored",
+  "studio.layoutSaved": "Raspored spremljen",
+  "studio.layoutRestored": "Spremljeni raspored vraćen",
+  "studio.layoutReset": "Zadani raspored vraćen",
+  "paneSwitcher.collapsePanel": "Sažmi ploču"
 }

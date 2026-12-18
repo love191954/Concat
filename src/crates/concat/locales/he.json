@@ -1317,5 +1317,13 @@
   "voices.styles": "סגנונות",
   "voices.stylesHint": "סגנון הוא קול עם אפקטים. בחרו אחד כדי לכתוב בו: האפקטים נוספים לקליפ הדיבור, ושם אפשר לשנות אותם.",
   "voices.voices": "קולות",
-  "voices.yours": "הקולות שלכם"
+  "voices.yours": "הקולות שלכם",
+  "paneSwitcher.expandPanel": "פתיחת החלונית",
+  "studio.saveLayout": "שמירת פריסה",
+  "studio.restoreLayout": "שחזור פריסה שמורה",
+  "studio.resetLayout": "איפוס לפריסה ברירת המחדל",
+  "studio.layoutSaved": "הפריסה נשמרה",
+  "studio.layoutRestored": "הפריסה השמורה שוחזרה",
+  "studio.layoutReset": "פריסת ברירת המחדל שוחזרה",
+  "paneSwitcher.collapsePanel": "כיווץ החלונית"
 }

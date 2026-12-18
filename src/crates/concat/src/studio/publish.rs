@@ -102,6 +102,7 @@ impl Studio {
         let out = self.dock_layout();
         sync(&models.seats, out.seats);
         sync(&models.dividers, out.dividers);
+        sync(&models.folds, out.folds);
         // A timeline put back while something plays brings its meters
         // with it; one taken away stops them at their next tick.
         self.wake_meters();
@@ -138,14 +139,21 @@ impl Studio {
         if !self.prefs.remembers_layout() {
             return;
         }
-        let (wide, compact) = if self.compact {
-            (&self.dock_aside, &self.dock)
+        let (wide, compact, wide_folded, compact_folded) = if self.compact {
+            (
+                &self.dock_aside,
+                &self.dock,
+                &self.folded_aside,
+                &self.folded,
+            )
         } else {
-            (&self.dock, &self.dock_aside)
+            (&self.dock, &self.dock_aside, &self.folded, &self.folded_aside)
         };
         let mut layout = self.prefs.layout.clone().unwrap_or_default();
         layout.wide = Some(wide.to_saved());
         layout.compact = Some(compact.to_saved());
+        layout.wide_folded = crate::dock::folded_names(wide_folded);
+        layout.compact_folded = crate::dock::folded_names(compact_folded);
         let maximized = crate::platform::is_maximized(window);
         layout.maximized = maximized;
         // A maximised, full-screen or minimised window's size is not the
@@ -166,6 +174,7 @@ impl Studio {
     pub fn set_compact(&mut self, compact: bool) {
         if compact != self.compact {
             std::mem::swap(&mut self.dock, &mut self.dock_aside);
+            std::mem::swap(&mut self.folded, &mut self.folded_aside);
             self.compact = compact;
             // Text to speech moves with the window: open in the wide dock,
             // it is the compact one's sheet, and a sheet open as the window
@@ -203,6 +212,7 @@ impl Studio {
                     width - 2.0 * SEAT_GAP,
                     height - 2.0 * SEAT_GAP,
                 ),
+                &self.folded,
                 &mut out,
             );
         }
@@ -218,6 +228,114 @@ impl Studio {
             Dock::Split { ratio, .. } => Some(*ratio),
             _ => None,
         }
+    }
+
+    /// A gutter was double-clicked: fold the pane on its far side to a
+    /// restore strip, or open it again if it was already folded. The split
+    /// keeps its ratio untouched, so opening the pane puts the boundary
+    /// back exactly where it was. Returns the view that was toggled.
+    pub fn divider_fold(&mut self, index: usize) -> Option<PaneKind> {
+        let path = self.dock.split_path(index)?;
+        let kind = self.dock.fold_target(&path)?;
+        self.toggle_fold(kind);
+        Some(kind)
+    }
+
+    /// Fold or open a view. Folding only hides its body; the view stays in
+    /// the tree with its ratio and state, so one click on the restore strip
+    /// brings it back.
+    pub fn toggle_fold(&mut self, kind: PaneKind) {
+        if let Some(at) = self.folded.iter().position(|held| *held == kind) {
+            self.folded.remove(at);
+        } else {
+            self.folded.push(kind);
+        }
+    }
+
+    /// A restore strip was clicked: open the pane again.
+    pub fn expand_dock_pane(&mut self, kind: PaneKind) {
+        self.folded.retain(|held| *held != kind);
+    }
+
+    /// View > Reset layout: the editing arrangement this build ships with,
+    /// with every pane open again and the window's size untouched.
+    pub fn reset_layout(&mut self) {
+        if self.compact {
+            self.dock = crate::dock::compact_dock();
+        } else {
+            self.dock = default_dock();
+        }
+        self.folded.clear();
+        self.divider_press = None;
+        self.speech_from_dock();
+    }
+
+    /// Put the arrangement on screen, and the one waiting for a resize,
+    /// into a saved layout: both docks and both lists of folded views.
+    fn current_layout_snapshot(&self) -> crate::prefs::SavedLayout {
+        let (wide, compact, wide_folded, compact_folded) = if self.compact {
+            (
+                &self.dock_aside,
+                &self.dock,
+                &self.folded_aside,
+                &self.folded,
+            )
+        } else {
+            (&self.dock, &self.dock_aside, &self.folded, &self.folded_aside)
+        };
+        crate::prefs::SavedLayout {
+            wide: Some(wide.to_saved()),
+            compact: Some(compact.to_saved()),
+            wide_folded: crate::dock::folded_names(wide_folded),
+            compact_folded: crate::dock::folded_names(compact_folded),
+            ..Default::default()
+        }
+    }
+
+    /// View > Save layout: keep a snapshot of both docks and folded panes,
+    /// across restarts, that can be put back after rearranging the window.
+    pub fn save_layout_snapshot(&mut self) {
+        self.prefs.layout_snapshot = Some(self.current_layout_snapshot());
+        self.prefs.save(&self.host.dirs);
+    }
+
+    pub fn has_layout_snapshot(&self) -> bool {
+        self.prefs.layout_snapshot.is_some()
+    }
+
+    /// View > Restore saved layout: put the snapshot's docks and folded
+    /// panes back. A snapshot whose dock this build cannot read leaves the
+    /// arrangement alone and returns false.
+    pub fn restore_layout_snapshot(&mut self) -> bool {
+        let Some(snapshot) = self.prefs.layout_snapshot.clone() else {
+            return false;
+        };
+        let (wide, compact) = match (
+            snapshot.wide.as_ref().and_then(Dock::from_saved),
+            snapshot.compact.as_ref().and_then(Dock::from_saved),
+        ) {
+            (Some(wide), Some(compact)) => (wide, compact),
+            _ => return false,
+        };
+        let (wide_folded, compact_folded) = (
+            crate::dock::folded_kinds(&snapshot.wide_folded),
+            crate::dock::folded_kinds(&snapshot.compact_folded),
+        );
+        if self.compact {
+            self.dock = compact;
+            self.folded = compact_folded;
+            self.dock_aside = wide;
+            self.folded_aside = wide_folded;
+        } else {
+            self.dock = wide;
+            self.folded = wide_folded;
+            self.dock_aside = compact;
+            self.folded_aside = compact_folded;
+        }
+        self.divider_press = None;
+        self.speech_from_dock();
+        self.remember_layout_soon();
+        true
     }
 
     /// The monitor's picture alone: what a frame arriving during playback

@@ -1317,5 +1317,13 @@
   "voices.styles": "Stile",
   "voices.stylesHint": "Ein Stil ist eine Stimme mit Effekten. Wähle einen, um in ihm zu schreiben: Die Effekte landen auf dem Sprachclip, wo du sie ändern kannst.",
   "voices.voices": "Stimmen",
-  "voices.yours": "Deine Stimmen"
+  "voices.yours": "Deine Stimmen",
+  "paneSwitcher.expandPanel": "Dieses Panel öffnen",
+  "studio.saveLayout": "Layout speichern",
+  "studio.restoreLayout": "Gespeichertes Layout wiederherstellen",
+  "studio.resetLayout": "Auf Standardlayout zurücksetzen",
+  "studio.layoutSaved": "Layout gespeichert",
+  "studio.layoutRestored": "Gespeichertes Layout wiederhergestellt",
+  "studio.layoutReset": "Standardlayout wiederhergestellt",
+  "paneSwitcher.collapsePanel": "Panel einklappen"
 }

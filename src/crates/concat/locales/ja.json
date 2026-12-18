@@ -1317,5 +1317,13 @@
   "voices.styles": "スタイル",
   "voices.stylesHint": "スタイルはエフェクト付きのボイスです。選ぶとその声で書けます。エフェクトは音声クリップに付き、あとから変更できます。",
   "voices.voices": "ボイス",
-  "voices.yours": "あなたのボイス"
+  "voices.yours": "あなたのボイス",
+  "paneSwitcher.expandPanel": "このパネルを開く",
+  "studio.saveLayout": "レイアウトを保存",
+  "studio.restoreLayout": "保存したレイアウトを復元",
+  "studio.resetLayout": "既定のレイアウトに戻す",
+  "studio.layoutSaved": "レイアウトを保存しました",
+  "studio.layoutRestored": "保存したレイアウトを復元しました",
+  "studio.layoutReset": "既定のレイアウトに戻しました",
+  "paneSwitcher.collapsePanel": "パネルを折りたたむ"
 }

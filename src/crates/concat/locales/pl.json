@@ -1317,5 +1317,13 @@
   "voices.styles": "Style",
   "voices.stylesHint": "Styl to głos z efektami. Wybierz jeden, aby nim pisać: efekty trafią na klip mowy, gdzie możesz je zmienić.",
   "voices.voices": "Głosy",
-  "voices.yours": "Twoje głosy"
+  "voices.yours": "Twoje głosy",
+  "paneSwitcher.expandPanel": "Otwórz ten panel",
+  "studio.saveLayout": "Zapisz układ",
+  "studio.restoreLayout": "Przywróć zapisany układ",
+  "studio.resetLayout": "Przywróć domyślny układ",
+  "studio.layoutSaved": "Układ zapisany",
+  "studio.layoutRestored": "Zapisany układ przywrócony",
+  "studio.layoutReset": "Domyślny układ przywrócony",
+  "paneSwitcher.collapsePanel": "Zwiń panel"
 }

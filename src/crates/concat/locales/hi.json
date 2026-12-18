@@ -1317,5 +1317,13 @@
   "voices.styles": "स्टाइल",
   "voices.stylesHint": "स्टाइल यानी इफ़ेक्ट वाली आवाज़। उसमें लिखने के लिए कोई एक चुनें: इफ़ेक्ट स्पीच क्लिप पर लगते हैं, जहाँ आप उन्हें बदल सकते हैं।",
   "voices.voices": "आवाज़ें",
-  "voices.yours": "आपकी आवाज़ें"
+  "voices.yours": "आपकी आवाज़ें",
+  "paneSwitcher.expandPanel": "यह पैनल खोलें",
+  "studio.saveLayout": "लेआउट सहेजें",
+  "studio.restoreLayout": "सहेजा गया लेआउट बहाल करें",
+  "studio.resetLayout": "डिफ़ॉल्ट लेआउट पर लौटें",
+  "studio.layoutSaved": "लेआउट सहेजा गया",
+  "studio.layoutRestored": "सहेजा गया लेआउट बहाल किया गया",
+  "studio.layoutReset": "डिफ़ॉल्ट लेआउट बहाल किया गया",
+  "paneSwitcher.collapsePanel": "पैनल संक्षिप्त करें"
 }

@@ -1317,5 +1317,13 @@
   "voices.styles": "Phong cách",
   "voices.stylesHint": "Phong cách là một giọng có hiệu ứng. Chọn một phong cách để viết bằng nó: hiệu ứng được đặt lên clip giọng nói, nơi bạn có thể thay đổi.",
   "voices.voices": "Giọng nói",
-  "voices.yours": "Giọng của bạn"
+  "voices.yours": "Giọng của bạn",
+  "paneSwitcher.expandPanel": "Mở bảng này",
+  "studio.saveLayout": "Lưu bố cục",
+  "studio.restoreLayout": "Khôi phục bố cục đã lưu",
+  "studio.resetLayout": "Đặt lại bố cục mặc định",
+  "studio.layoutSaved": "Đã lưu bố cục",
+  "studio.layoutRestored": "Đã khôi phục bố cục đã lưu",
+  "studio.layoutReset": "Đã khôi phục bố cục mặc định",
+  "paneSwitcher.collapsePanel": "Thu gọn bảng"
 }

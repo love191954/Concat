@@ -256,6 +256,13 @@ pub struct SavedLayout {
     pub wide: Option<crate::dock::SavedDock>,
     /// The dock a narrow one shows; see `studio::COMPACT_WIDTH`.
     pub compact: Option<crate::dock::SavedDock>,
+    /// Views folded to their restore strips, by the names `SavedDock` uses.
+    /// Kept per dock so folding the timeline in a narrow window does not
+    /// also fold it when the window widens again.
+    #[serde(default)]
+    pub wide_folded: Vec<String>,
+    #[serde(default)]
+    pub compact_folded: Vec<String>,
     /// The window's size in logical pixels when it was last not maximised,
     /// so a maximised window restored comes back to that size.
     pub width: Option<f32>,
@@ -481,6 +488,9 @@ pub struct Preferences {
     pub remember_layout: Option<bool>,
     /// The arrangement that is remembered, while the switch is on.
     pub layout: Option<SavedLayout>,
+    /// A named-by-the-user snapshot of the workspace, kept across restarts
+    /// and put back by View > Restore saved layout.
+    pub layout_snapshot: Option<SavedLayout>,
     /// Rebound shortcuts, by action id: the chord each was given, or ""
     /// for an action a rebind left with none. Absent is the shipped
     /// chord — the file holds what moved, not the whole table. Written

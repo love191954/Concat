@@ -1317,5 +1317,13 @@
   "voices.styles": "Gaya",
   "voices.stylesHint": "Gaya adalah suara dengan efek. Pilih satu untuk menulis dengannya: efeknya dipasang di klip ucapan, tempat kamu bisa mengubahnya.",
   "voices.voices": "Suara narator",
-  "voices.yours": "Suaramu"
+  "voices.yours": "Suaramu",
+  "paneSwitcher.expandPanel": "Buka panel ini",
+  "studio.saveLayout": "Simpan tata letak",
+  "studio.restoreLayout": "Pulihkan tata letak tersimpan",
+  "studio.resetLayout": "Atur ulang ke tata letak bawaan",
+  "studio.layoutSaved": "Tata letak disimpan",
+  "studio.layoutRestored": "Tata letak tersimpan dipulihkan",
+  "studio.layoutReset": "Tata letak bawaan dipulihkan",
+  "paneSwitcher.collapsePanel": "Ciutkan panel"
 }
