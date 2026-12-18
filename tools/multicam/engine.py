@@ -34,7 +34,21 @@ class Engine:
         self.p.wait(timeout=15)
 
 
-def export(root, cameras, tabs, video, seconds, master):
+def cut_plan(cameras,cuts,last,fps):
+    try:pairs=sorted({int(f):int(k) for f,k in cuts}.items())
+    except (TypeError,ValueError):raise ValueError('切点无效')
+    if not pairs or pairs[0][0]!=0 or pairs[-1][0]>=last:raise ValueError('切点超出片长')
+    spans=[]
+    for i,(frame,k) in enumerate(pairs):
+        if not 0<=k<len(cameras):raise ValueError('机位不存在')
+        end=pairs[i+1][0] if i+1<len(pairs) else last
+        start=frame/fps
+        length=(end-frame)/fps
+        source=start+cameras[k].get('offset',0)
+        spans.append(dict(frame=frame,end=end,camera=k,start=start,length=length,source=source))
+    return spans
+
+def export(root, cameras, tabs, video, seconds, master, lock_audio=True):
     import time
     from uuid import uuid4
     root=Path(root).resolve()
@@ -42,8 +56,9 @@ def export(root, cameras, tabs, video, seconds, master):
     name=time.strftime('多机位-%Y%m%d-%H%M%S-')+uuid4().hex[:5]
     path=str(root/name)
     fps=video['rateNum']/video['rateDen']
-    last=int(seconds*fps+1e-5)
-    if not 1<=len(tabs)<=50 or last<1:raise ValueError('时间线数量或时长无效')
+    last=int(round(seconds*fps))
+    if not 1<=len(tabs)<=50 or last<1 or not 0<=master<len(cameras):raise ValueError('时间线数量或时长无效')
+    lock_audio=bool(lock_audio)
     e=Engine(root)
     def call(method,**kw):return e.call(method,path=path,**kw)
     def edit(op,**kw):return call('edit_apply',command=dict(op=op,**kw))
@@ -52,7 +67,7 @@ def export(root, cameras, tabs, video, seconds, master):
         first=v['timeline']['id']
         ids=[call('media_import',file=c['path'])['createdId'] for c in cameras]
         audio=None
-        if cameras[master]['audio']:
+        if lock_audio and cameras[master]['audio']:
             wav=Path(path)/'master.flac'
             run(['ffmpeg','-v','error','-nostdin','-ss',str(cameras[master]['offset']),'-i',cameras[master]['path'],'-t',str(last/fps),'-map','0:a:0','-vn','-ar','48000','-c:a','flac',str(wav)])
             audio=call('media_import',file=str(wav))['createdId']
@@ -64,13 +79,8 @@ def export(root, cameras, tabs, video, seconds, master):
             edit('renameTimeline',timelineId=tl['id'],name=tab['name'].strip()[:60] or '时间线 '+str(num+1))
             tracks=tl['tracks']
             if audio:edit('addClip',mediaId=audio,trackId=tracks[-1]['id'],start=0)
-            cuts=sorted({int(f):int(k) for f,k in tab['cuts']}.items())
-            if not cuts or cuts[0][0]!=0 or cuts[-1][0]>=last:raise ValueError('切点超出片长')
-            for i,(frame,k) in enumerate(cuts):
-                if not 0<=k<len(ids):raise ValueError('机位不存在')
-                start=frame/fps
-                length=((cuts[i+1][0] if i+1<len(cuts) else last)-frame)/fps
-                source=start+cameras[k]['offset']
+            for span in cut_plan(cameras,tab['cuts'],last,fps):
+                k=span['camera'];start=span['start'];length=span['length'];source=span['source']
                 added=edit('addClip',mediaId=ids[k],trackId=tracks[-2]['id'],start=start)
                 cid=added['createdId']
                 clip=next(x for x in added['timeline']['clips'] if x['id']==cid)
@@ -80,8 +90,8 @@ def export(root, cameras, tabs, video, seconds, master):
                 if tail< -0.00001:cmds.append(dict(op='trimClip',clipId=cid,edge='end',delta=tail))
                 if source>0.00001:
                     cmds.extend([dict(op='trimClip',clipId=cid,edge='start',delta=source),dict(op='moveClips',moves=[dict(clipId=cid,start=start)])])
-                cmds.append(dict(op='updateClip',clipId=cid,patch={'muted':True}))
-                result=edit('batch',commands=cmds)
+                if lock_audio:cmds.append(dict(op='updateClip',clipId=cid,patch={'muted':True}))
+                result=edit('batch',commands=cmds) if cmds else added
                 out=next(x for x in result['timeline']['clips'] if x['id']==cid)
                 if max(abs(out['start']-start),abs(out['sourceStart']-source),abs(out['duration']-length))>0.51/fps:
                     raise RuntimeError('引擎返回的切点与导播记录不一致')
