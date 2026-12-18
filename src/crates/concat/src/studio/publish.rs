@@ -32,6 +32,7 @@ impl Studio {
     pub fn publish(&self, app: &App, models: &Models) {
         crate::director::reset(app);
         crate::rough::reset(app);
+        crate::speech_cut::reset(app);
         // The tray's three menu labels and the tooltips' bare-letter
         // hints, spelled from the keymap so a rebind moves the words
         // with the key. An action left unbound shows an em dash rather

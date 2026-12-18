@@ -1,0 +1,100 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Jareer Abdullah and Concat contributors
+
+// Speech rough cut in the inspector: the words heard in a spoken clip,
+// the fillers and long pauses found between them, and one confirmed cut
+// that trims the picture, its detached sound and its heard captions
+// together. Mirrors the AI rough cutter's collapsible strip above the
+// inspector's config pane.
+import { Theme } from "../theme/theme.slint";
+import { Button } from "../primitives/modal.slint";
+import { ScrollView } from "std-widgets.slint";
+
+export struct SpeechWord {
+    label: string,
+    start: float,
+}
+
+export struct SpeechSuggestion {
+    id: string,
+    label: string,
+}
+
+export global SpeechCut {
+    in-out property <bool> open;
+    in property <bool> busy;
+    in property <bool> ready;
+    in property <bool> applied;
+    in property <string> status;
+    in property <string> summary;
+    in property <string> note;
+    in property <int> selected;
+    in property <[SpeechWord]> words;
+    in property <[SpeechSuggestion]> suggestions;
+    callback run(string);
+    callback seek(float);
+    callback toggle(string);
+}
+
+component Note inherits Text {
+    color: Theme.fg-muted;
+    font-size: Theme.fs-prose;
+    wrap: word-wrap;
+}
+
+component Line inherits Text {
+    color: Theme.fg;
+    font-size: Theme.fs-prose;
+    wrap: word-wrap;
+}
+
+export component SpeechCutPanel inherits Rectangle {
+    clip: true;
+    Button {
+        x: 6px; y: 3px; width: parent.width - 12px; height: 28px; block: true;
+        label: SpeechCut.open ? "收起口播粗剪  ·  返回属性" : "口播粗剪    ＋";
+        clicked => {
+            SpeechCut.open = !SpeechCut.open;
+            if (SpeechCut.open) {
+                SpeechCut.run("analyze");
+            }
+        }
+    }
+    if SpeechCut.open: ScrollView {
+        y: 34px; height: root.height - 34px; width: root.width;
+        VerticalLayout {
+            padding: 8px; spacing: 6px;
+            Note { text: "复用已听到的字幕与词级时间\n点击词语定位画面，点建议勾选要剪掉的内容"; }
+            HorizontalLayout {
+                spacing: 4px;
+                Button { label: SpeechCut.busy ? "分析中…" : "重新分析"; enabled: !SpeechCut.busy; clicked => { SpeechCut.run("analyze"); } }
+                Button { label: "撤销整批"; enabled: SpeechCut.applied && !SpeechCut.busy; clicked => { SpeechCut.run("undo"); } }
+                Button { label: "全选"; enabled: SpeechCut.suggestions.length > 0 && !SpeechCut.busy; clicked => { SpeechCut.run("select-all"); } }
+                Button { label: "全不选"; enabled: SpeechCut.suggestions.length > 0 && !SpeechCut.busy; clicked => { SpeechCut.run("select-none"); } }
+            }
+            Note { text: SpeechCut.status; }
+            if SpeechCut.summary != "": Line { text: SpeechCut.summary; }
+            if SpeechCut.note != "": Note { text: SpeechCut.note; }
+            if SpeechCut.words.length > 0: Line { text: "逐词定位"; }
+            for word in SpeechCut.words: Button {
+                block: true; ghost: true; label: word.label;
+                enabled: !SpeechCut.busy;
+                clicked => { SpeechCut.seek(word.start); }
+            }
+            if SpeechCut.suggestions.length > 0: Line { text: "建议切除（" + SpeechCut.selected + " / " + SpeechCut.suggestions.length + " 项已选）"; }
+            for item in SpeechCut.suggestions: Button {
+                block: true; label: item.label;
+                enabled: !SpeechCut.busy;
+                clicked => { SpeechCut.toggle(item.id); }
+            }
+            Button {
+                label: "确认粗剪（同步音画字幕）";
+                block: true; primary: true;
+                enabled: SpeechCut.ready && !SpeechCut.busy;
+                clicked => { SpeechCut.run("apply"); }
+            }
+            Note { text: "仅支持恒定速度的正片媒体片段。切除会同步切分其分离音频与 heard 字幕；手动字幕不动，切点两侧保留呼吸余量。"; }
+            Rectangle { vertical-stretch: 1; }
+        }
+    }
+}

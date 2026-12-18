@@ -52,6 +52,7 @@ pub mod projects;
 pub mod proxy;
 pub mod record;
 pub mod reverse;
+pub mod roughcut;
 mod route;
 pub mod session;
 pub mod sounds;

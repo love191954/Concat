@@ -350,6 +350,43 @@ pub enum Request {
         /// The job [`Started`] named.
         job: String,
     },
+    /// Reads the captions already heard in a spoken clip and suggests cuts:
+    /// hesitation fillers, and long pauses between words checked against
+    /// the clip's waveform with a breath margin kept at both sides. Read
+    /// only; [`Request::RoughcutApply`] makes the cuts the caller picks.
+    #[serde(rename = "roughcut.propose")]
+    RoughcutPropose {
+        /// The project folder.
+        path: String,
+        /// The spoken clip; when absent, the earliest clip with captions
+        /// heard in it, or the earliest constant-speed media clip.
+        #[serde(default)]
+        clip_id: Option<String>,
+        /// Shortest gap between words offered as a pause, in timeline
+        /// seconds; 0.65 when absent.
+        #[serde(default)]
+        min_pause: Option<f64>,
+        /// Silence kept at each side of a cut next to speech, in timeline
+        /// seconds; 0.12 when absent.
+        #[serde(default)]
+        breath_pad: Option<f64>,
+        /// Shortest pause cut, in timeline seconds; 0.20 when absent.
+        #[serde(default)]
+        min_cut: Option<f64>,
+    },
+    /// Takes the chosen source-time spans out of a spoken clip in one undo
+    /// step: the picture, any detached sound and the captions heard in it
+    /// are cut and closed together, and the surviving caption words stay.
+    /// Answers with the project after the cut.
+    #[serde(rename = "roughcut.apply")]
+    RoughcutApply {
+        /// The project folder.
+        path: String,
+        /// The spoken clip to tighten.
+        clip_id: String,
+        /// Source-time spans to remove, in seconds into the clip's file.
+        spans: Vec<RoughcutSpan>,
+    },
     /// A strip of `count` pictures from a video file, side by side at
     /// `height` pixels, evenly across `from`..`to` seconds of it (the whole
     /// file when absent): what a clip's body on a timeline is tiled with.
@@ -826,6 +863,94 @@ pub enum Reply {
     Captions(Vec<CaptionInfo>),
     /// [`Request::CaptionsEdit`].
     CaptionsEdited(Box<CaptionsEdited>),
+    /// [`Request::RoughcutPropose`].
+    Roughcut(Box<RoughcutReport>),
+}
+
+/// One source-time span to remove: into the clip's file, in seconds.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RoughcutSpan {
+    /// Where the cut starts in the source, in seconds.
+    pub start: f64,
+    /// Where it ends in the source, in seconds.
+    pub end: f64,
+}
+
+/// One word heard in the spoken clip, for selecting and locating it.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RoughcutWord {
+    /// Its place among the clip's words, earliest first.
+    pub index: usize,
+    /// The caption it belongs to.
+    pub caption_id: String,
+    /// The word, punctuation stripped.
+    pub text: String,
+    /// Where it starts on the timeline, in seconds.
+    pub start: f64,
+    /// Where it ends on the timeline, in seconds.
+    pub end: f64,
+    /// Where it starts in the clip's source, in seconds.
+    pub source_start: f64,
+    /// Where it ends in the clip's source, in seconds.
+    pub source_end: f64,
+    /// Whether its caption marks it as a keyword.
+    pub keyword: bool,
+    /// Whether the word is a hesitation filler.
+    pub filler: bool,
+}
+
+/// One suggested cut from [`RoughcutReport`].
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RoughcutSuggestion {
+    /// Stable id in the report; what the panel ticks and sends back.
+    pub id: String,
+    /// "filler" or "pause".
+    pub kind: String,
+    /// What the panel shows for it.
+    pub text: String,
+    /// Where the cut starts on the timeline, in seconds.
+    pub start: f64,
+    /// Where the cut ends on the timeline, in seconds.
+    pub end: f64,
+    /// Where the cut starts in the clip's source, in seconds.
+    pub cut_start: f64,
+    /// Where the cut ends in the clip's source, in seconds.
+    pub cut_end: f64,
+    /// Timeline seconds the cut saves.
+    pub duration: f64,
+}
+
+/// What [`Request::RoughcutPropose`] found for a clip.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RoughcutReport {
+    /// The clip analyzed.
+    pub clip_id: String,
+    /// Where it starts on the timeline, in seconds.
+    pub clip_start: f64,
+    /// Where it ends on the timeline, in seconds.
+    pub clip_end: f64,
+    /// Its constant playback speed.
+    pub speed: f64,
+    /// Whether the clip (or its detached sound) plays sound.
+    pub has_sound: bool,
+    /// Whether its waveform was read for pause checks.
+    pub waveform: bool,
+    /// Every visible word heard in the clip, in timeline order.
+    pub words: Vec<RoughcutWord>,
+    /// Suggested cuts, in timeline order.
+    pub suggestions: Vec<RoughcutSuggestion>,
+    /// Timeline seconds saved if all suggestions are applied.
+    pub savings: f64,
+    /// Plain-language note for the panel, if any.
+    pub note: Option<String>,
 }
 
 /// One title's or shape's painted block, in fractions of the frame, before

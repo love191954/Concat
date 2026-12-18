@@ -542,6 +542,12 @@ pub(super) fn bind(app: &App) {
         host::Shell::with(|shell, app| {
             let ui = app.global::<Rough>();
             let mut st = shell.studio.borrow_mut();
+            if action == "bar" {
+                if ui.get_open() {
+                    app.global::<crate::ui::SpeechCut>().set_open(false);
+                }
+                return;
+            }
             let result = STATE.with_borrow_mut(|s| -> Result<()> {
                 if ui.get_busy() {
                     if let Some(p) = s.job.clone() {

@@ -409,6 +409,21 @@ pub fn catalogue() -> Vec<Tool> {
             idempotent: false,
             action: Action::Captions,
         },
+        method(
+            "roughcut_propose",
+            "Suggest speech cuts",
+            "Reads the captions already heard in a spoken clip and suggests cuts without changing anything: hesitation fillers, and long pauses between words checked against the clip's waveform with a breath margin kept at both sides. `clipId` defaults to the earliest clip with captions heard in it. Returns every word with its timeline (`start`, `end`) and source (`sourceStart`, `sourceEnd`) seconds for locating it, suggestions with `id`, `kind` (\"filler\" or \"pause\"), `text`, timeline `start`/`end`, source `cutStart`/`cutEnd` and `duration`, plus `savings` in timeline seconds. Optional `minPause` (0.65 s), `breathPad` (0.12 s) and `minCut` (0.20 s) are timeline seconds.",
+            "roughcut.propose",
+            Raw,
+        )
+        .reading(),
+        method(
+            "roughcut_apply",
+            "Apply speech cuts",
+            "Takes the chosen source-time spans out of a spoken clip in one undoable step: the picture, any detached sound and the captions heard in it are cut and closed together, and the surviving caption words stay with their timing. `spans` is a list of {start, end} source seconds into the clip's file, as `roughcut_propose` reports `cutStart`/`cutEnd`; the whole batch is one transaction and one undo. Only a clip at one constant forward speed is accepted, and every span must leave material on both sides of the clip.",
+            "roughcut.apply",
+            Summary,
+        ),
         command(
             "keyframe_set",
             "Set a keyframe",
@@ -1092,6 +1107,14 @@ mod tests {
             (
                 "title_clear_word_styles",
                 json!({ "path": "/tmp/Cut", "clipId": "c1" }),
+            ),
+            (
+                "roughcut_propose",
+                json!({ "path": "/tmp/Cut", "clipId": "c1", "minPause": 0.65, "breathPad": 0.12, "minCut": 0.2 }),
+            ),
+            (
+                "roughcut_apply",
+                json!({ "path": "/tmp/Cut", "clipId": "c1", "spans": [{ "start": 1.0, "end": 1.4 }] }),
             ),
             (
                 "captions_add",

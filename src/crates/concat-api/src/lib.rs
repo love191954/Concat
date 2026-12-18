@@ -62,8 +62,9 @@ pub use message::{
     API_VERSION, ApiError, CaptionEditOp, CaptionInfo, CaptionLayoutChange, CaptionLayoutInfo,
     CaptionSegment, CaptionStyleInfo, CaptionWord, CaptionWordInfo, CaptionsEdited, ClipBounds,
     Dirs, Done, EditorView, ErrorCode, Event, ExportSpec, Fill, JobState, JobStatus, ModelInfo,
-    ModelsInfo, PackageInfo, ParamInfo, PeaksInfo, Picture, Reply, Request, Response, SettingsView,
-    ShapeCard, Started, VersionInfo, VoiceItem, Written,
+    ModelsInfo, PackageInfo, ParamInfo, PeaksInfo, Picture, Reply, Request, Response,
+    RoughcutReport, RoughcutSpan, RoughcutSuggestion, RoughcutWord, SettingsView, ShapeCard,
+    Started, VersionInfo, VoiceItem, Written,
 };
 
 /// The export sheet's middle quality, and what an export gets when the
@@ -595,6 +596,24 @@ impl Api {
                 self.cancel_transcription(&job)?;
                 Ok(Reply::Done(Done {}))
             }
+            Request::RoughcutPropose {
+                path,
+                clip_id,
+                min_pause,
+                breath_pad,
+                min_cut,
+            } => Ok(Reply::Roughcut(Box::new(self.propose_roughcut(
+                &path,
+                clip_id.as_deref(),
+                min_pause,
+                breath_pad,
+                min_cut,
+            )?))),
+            Request::RoughcutApply {
+                path,
+                clip_id,
+                spans,
+            } => view(self.apply_roughcut(&path, &clip_id, &spans)?),
             Request::ModelsList => Ok(Reply::Models(self.models()?)),
             Request::MediaFilmstrip {
                 file,
@@ -1365,6 +1384,101 @@ impl Api {
             return Err(ApiError::invalid("there are no words to place"));
         };
         self.apply_doc(path, command)
+    }
+
+    /// [`Request::RoughcutPropose`]: reads the captions heard in a spoken
+    /// clip and suggests filler and pause cuts, without changing anything.
+    fn propose_roughcut(
+        &self,
+        path: &str,
+        clip_id: Option<&str>,
+        min_pause: Option<f64>,
+        breath_pad: Option<f64>,
+        min_cut: Option<f64>,
+    ) -> Result<RoughcutReport, ApiError> {
+        let session = self.session(path)?;
+        let document = session.document();
+        let clip = clip_id
+            .map(|id| {
+                id.parse::<ItemId>()
+                    .map_err(|_| ApiError::invalid(format!("no clip {id} on the timeline")))
+            })
+            .transpose()?;
+        let defaults = concat_host::roughcut::Options::default();
+        let options = concat_host::roughcut::Options {
+            min_pause: min_pause.unwrap_or(defaults.min_pause),
+            breath_pad: breath_pad.unwrap_or(defaults.breath_pad),
+            min_cut: min_cut.unwrap_or(defaults.min_cut),
+        };
+        let report = concat_host::roughcut::analyze(&document, Some(session.path()), clip, options)
+            .map_err(refused)?;
+        Ok(RoughcutReport {
+            clip_id: report.clip.to_string(),
+            clip_start: report.clip_start,
+            clip_end: report.clip_end,
+            speed: report.speed,
+            has_sound: report.has_sound,
+            waveform: report.waveform,
+            words: report
+                .words
+                .into_iter()
+                .map(|word| RoughcutWord {
+                    index: word.index,
+                    caption_id: word.caption.to_string(),
+                    text: word.text,
+                    start: word.start,
+                    end: word.end,
+                    source_start: word.source_start,
+                    source_end: word.source_end,
+                    keyword: word.keyword,
+                    filler: word.filler,
+                })
+                .collect(),
+            suggestions: report
+                .suggestions
+                .into_iter()
+                .map(|s| RoughcutSuggestion {
+                    id: s.id,
+                    kind: s.kind.as_str().to_owned(),
+                    text: s.text,
+                    start: s.start,
+                    end: s.end,
+                    cut_start: s.cut_start,
+                    cut_end: s.cut_end,
+                    duration: s.duration,
+                })
+                .collect(),
+            savings: report.savings,
+            note: report.note,
+        })
+    }
+
+    /// [`Request::RoughcutApply`]: the chosen source-time spans out of the
+    /// clip as one transaction and one undo step.
+    fn apply_roughcut(
+        &mut self,
+        path: &str,
+        clip_id: &str,
+        spans: &[RoughcutSpan],
+    ) -> Result<EditorView, ApiError> {
+        let clip = clip_id
+            .parse::<ItemId>()
+            .map_err(|_| ApiError::invalid(format!("no clip {clip_id} on the timeline")))?;
+        let mut cuts = Vec::with_capacity(spans.len());
+        for span in spans {
+            if !span.start.is_finite() || !span.end.is_finite() || span.start < 0.0 || span.end < 0.0
+            {
+                return Err(ApiError::invalid(
+                    "a cut span is two source seconds from zero",
+                ));
+            }
+            let from = concat_doc::Tick::from_display_seconds(span.start)
+                .ok_or_else(|| ApiError::invalid("a cut span is outside the timeline range"))?;
+            let to = concat_doc::Tick::from_display_seconds(span.end)
+                .ok_or_else(|| ApiError::invalid("a cut span is outside the timeline range"))?;
+            cuts.push(concat_doc::commands::CutSpan { from, to });
+        }
+        self.apply_doc(path, DocCommand::RoughCut { item: clip, spans: cuts })
     }
 
     /// [`Request::CaptionsList`]: every caption of the timeline showing,

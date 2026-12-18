@@ -2150,6 +2150,7 @@ fn command_kind(command: &Command) -> &'static str {
         Command::SetMediaColorRange { .. } => "Colour range",
         Command::SetMediaBeats { marks: None, .. } => "Beats off",
         Command::SetMediaBeats { .. } => "Beats",
+        Command::RoughCut { .. } => "Rough cut speech",
     }
 }
 

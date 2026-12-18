@@ -35,6 +35,7 @@ mod batch_volume;
 mod chips;
 mod director;
 mod rough;
+mod speech_cut;
 mod doc_view;
 mod dock;
 mod fonts;
@@ -1922,6 +1923,7 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
         studio::personal::bind(&app);
         director::bind(&app);
         rough::bind(&app);
+        speech_cut::bind(&app);
         sounds.on_filter_bank(on_window!(|state, q: SharedString| {
             state.handle(Msg::Sounds(SoundsMsg::Filter(q.to_string())));
         }));

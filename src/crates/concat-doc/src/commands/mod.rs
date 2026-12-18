@@ -48,6 +48,7 @@ mod heard;
 mod look;
 mod place;
 mod project;
+mod roughcut;
 mod speed;
 mod transfer;
 
@@ -211,6 +212,17 @@ pub struct Cue {
     /// a script or a file. A cue that does not fall inside the clip's
     /// window is placed as heard in none.
     pub heard: Option<ItemId>,
+}
+
+/// One source-time span to take out of a spoken clip: `CutSpan` for
+/// [`Command::RoughCut`]. Ticks are into the clip's own file, in the same
+/// time base as [`Heard`](crate::model::Heard).
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub struct CutSpan {
+    /// Where the cut starts in the source.
+    pub from: Tick,
+    /// Where it ends in the source.
+    pub to: Tick,
 }
 
 /// Where one clip of a drag is going: `ClipMove`.
@@ -503,6 +515,19 @@ pub enum Command {
     EditCaptions {
         /// The edits.
         edits: Vec<CaptionEdit>,
+    },
+    /// `roughCut`: take one or more source-time spans out of a spoken
+    /// clip, closing each hole across every lane and cutting any detached
+    /// sound lined up with the clip at the same spans. Captions heard in
+    /// the clip are rebuilt from the words that survive, their timing and
+    /// `heard` links kept. All spans are one transaction, and so one undo
+    /// step. Only a clip at one constant forward speed is accepted, and
+    /// every span must leave material on both sides of the clip.
+    RoughCut {
+        /// The clip whose sound is being tightened.
+        item: ItemId,
+        /// The spans of the source to remove.
+        spans: Vec<CutSpan>,
     },
     /// `setCaptionLook`: a caption lane's look, and every title on it
     /// restyled to it, each keeping its words, runs and timed words. None makes it a
@@ -989,6 +1014,7 @@ impl Command {
             Command::AddTransitionClip { .. } => "Add transition",
             Command::PlaceCaptions { .. } => "Add captions",
             Command::EditCaptions { .. } => "Edit captions",
+            Command::RoughCut { .. } => "Rough cut speech",
             Command::SetCaptionLook { .. } => "Restyle captions",
             Command::SetClipKey { .. }
             | Command::SetEffectKey { .. }
@@ -1313,6 +1339,7 @@ impl Ed<'_> {
                 Ok(())
             }
             C::PlaceCaptions { cues, look, lane } => self.place_captions(cues, look, *lane),
+            C::RoughCut { item, spans } => self.rough_cut(*item, spans),
             C::EditCaptions { edits } => self.edit_captions(edits),
             C::SetCaptionLook { lane, look } => self.set_caption_look(*lane, look.as_ref()),
             C::SetClipKey {
