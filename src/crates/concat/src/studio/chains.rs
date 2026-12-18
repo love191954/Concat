@@ -403,16 +403,29 @@ impl Studio {
         self.set_speed_chosen(Vec::new());
     }
 
+    /// Where the curve's points snap to: the other beat-marked clips'
+    /// beats across this clip, and the reach in shares of the clip. Empty
+    /// when the timeline's magnet is off or nothing else has beats.
+    fn curve_snap_beats(&self) -> (Vec<f64>, f64) {
+        if !self.lanes.snap {
+            return (Vec::new(), 0.0);
+        }
+        self.speed_beat_grid()
+    }
+
     /// A point of the curve moved to `x` across the clip and `y` up the
     /// graph, or put down there when `index` is -1; see
-    /// `speed_ramp::place_point`.
+    /// `speed_ramp::place_point`. When the timeline snaps, a point near a
+    /// beat of another beat-marked clip lands on it.
     pub fn speed_point(&mut self, index: i32, x: f32, y: f32) {
+        let (beats, reach) = self.curve_snap_beats();
+        let across = speed_ramp::snap_to_beat(x.into(), &beats, reach);
         // A point put down is the one chosen, so it can be dragged on or
         // taken straight off again.
         let mut placed = None;
         self.edit_curve_points(|points, _| {
             if let Some(points) = points.as_mut() {
-                let at = speed_ramp::place_point(points, index, x.into(), y.into());
+                let at = speed_ramp::place_point(points, index, across, y.into());
                 if index < 0 {
                     placed = at;
                 }
@@ -554,14 +567,18 @@ impl Studio {
 
     /// The chosen points moved together, `dx` across the clip and `dy` up
     /// the graph from where the drag began; see `speed_ramp::move_selected`.
+    /// When the timeline snaps, one point of the group near a beat of
+    /// another beat-marked clip lands on it.
     pub fn speed_drag_chosen(&mut self, dx: f32, dy: f32) {
         let Some(from) = self.speed_grabbed.clone() else {
             return;
         };
         let chosen = self.speed_chosen_now().to_vec();
+        let (beats, reach) = self.curve_snap_beats();
+        let dx = speed_ramp::snap_dx_to_beat(dx.into(), &from, &chosen, &beats, reach);
         self.edit_curve_points(|points, _| {
             if let Some(points) = points.as_mut() {
-                speed_ramp::move_selected(points, &from, &chosen, dx.into(), dy.into());
+                speed_ramp::move_selected(points, &from, &chosen, dx, dy.into());
             }
         });
     }

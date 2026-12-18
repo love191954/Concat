@@ -1324,6 +1324,10 @@ export component SpeedPanel inherits VerticalLayout {
     /// Inside another section - a sound clip's Playback, with its fades and
     /// pitch - with no header or hairline of its own, always open.
     in property <bool> bare;
+    /// Whether the pitch choice sits here rather than in the Audio tab:
+    /// on a picture's Transform, where its rate is set and its sound rides
+    /// along, the two belong together.
+    in property <bool> show-pitch;
 
     callback set(field: ClipField, value: float);
     callback commit();
@@ -1496,6 +1500,15 @@ export component SpeedPanel inherits VerticalLayout {
                         : v;
                 }
                 changed(v) => { root.set(ClipField.speed, v); root.commit(); }
+            }
+
+            if root.show-pitch: SwitchRow {
+                label: I18n.t("clipInspector.changePitchWithSpeed");
+                checked: !root.selected.preserve-pitch;
+                toggled(on) => {
+                    root.set(ClipField.preserve-pitch, on ? 0 : 1);
+                    root.commit();
+                }
             }
         }
     }
@@ -1796,6 +1809,7 @@ export component VideoPanel inherits VerticalLayout {
 
             if root.with-speed: SpeedPanel {
                 bare: true;
+                show-pitch: true;
                 selected: root.selected;
                 set(field, value) => { root.set(field, value); }
                 commit => { root.commit(); }

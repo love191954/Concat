@@ -4,7 +4,8 @@
 
 use concat_core::Halt;
 use concat_doc::commands::MaskNumber;
-use concat_doc::model::{Ease, Key, Title};
+use concat_doc::model::{Ease, Key, SpeedGraph, SpeedPoint, TimeMap, Title};
+use concat_doc::TickDur;
 
 use super::*;
 
@@ -37,6 +38,160 @@ fn adjust_link(clip: &Item) -> Option<&Effect> {
 /// The key of a run within a hair of `at`, if there is one.
 fn key_here(keys: &[Key<f64>], at: Tick) -> Option<&Key<f64>> {
     doc_view::key_near(keys, at)
+}
+
+/// The content tick a speed curve point at `share` of its graph sits on.
+fn speed_point_tick(graph: &SpeedGraph, share: f64) -> Tick {
+    let span = graph.len.get();
+    let into = (share.clamp(0.0, 1.0) * span as f64).round() as i64;
+    graph.from + TickDur::new(into.clamp(0, span))
+}
+
+/// Whether a speed curve point falls inside the part of the clip that is
+/// showing: a trim or a split can leave points outside its window.
+fn speed_point_visible(clip: &Item, graph: &SpeedGraph, point: &SpeedPoint) -> bool {
+    let at = speed_point_tick(graph, point.at);
+    at >= clip.offset && at <= clip.offset + clip.len
+}
+
+/// The curve a ruler-diamond drag makes: the inner point at `from_at`
+/// moves to `to_at`'s share of the graph, kept a hair inside its
+/// neighbours and the ends. Both ends stay put; a drag that moves no
+/// inner point gives None.
+fn moved_speed_points(clip: &Item, from_at: Tick, to_at: Tick) -> Option<Vec<SpeedPoint>> {
+    let Some(TimeMap::Keyed {
+        drawn: Some(graph), ..
+    }) = doc_view::time_map(clip)
+    else {
+        return None;
+    };
+    if graph.len.get() == 0 || graph.points.len() < 3 {
+        return None;
+    }
+    let mut points = graph.points.clone();
+    let mut moved = false;
+    for slot in 1..points.len().saturating_sub(1) {
+        let at = speed_point_tick(graph, points[slot].at);
+        if !doc_view::near(at, from_at) || doc_view::near(at, to_at) {
+            continue;
+        }
+        let low = points[slot - 1].at + speed_ramp::GAP;
+        let high = points[slot + 1].at - speed_ramp::GAP;
+        if low > high {
+            continue;
+        }
+        let share =
+            ((to_at - graph.from).get() as f64 / graph.len.get() as f64).clamp(low, high);
+        if (points[slot].at - share).abs() > 1e-9 {
+            points[slot].at = share;
+            moved = true;
+        }
+    }
+    moved.then_some(points)
+}
+
+#[test]
+fn speed_curve_points_are_ruler_keys_and_move_without_moving_the_ends() {
+    use concat_doc::commands::Command;
+    use concat_doc::model::MediaKind;
+
+    use crate::doc_view::bench::Bench;
+
+    let mut bench = Bench::new();
+    let media = bench.add_media("clip.mp4", MediaKind::Video, 10.0);
+    let lane = bench.main_lane();
+    let id = bench.add_clip(media, lane, 0.0);
+    let curve = vec![
+        SpeedPoint {
+            at: 0.0,
+            speed: 1.0,
+            slope: Some(0.0),
+        },
+        SpeedPoint {
+            at: 0.2,
+            speed: 2.0,
+            slope: Some(0.0),
+        },
+        SpeedPoint {
+            at: 0.5,
+            speed: 0.5,
+            slope: Some(0.0),
+        },
+        SpeedPoint {
+            at: 1.0,
+            speed: 1.0,
+            slope: Some(0.0),
+        },
+    ];
+    bench.apply(&Command::SetClipSpeedCurve {
+        item: id,
+        curve: Some(curve.clone()),
+        ripple: false,
+    });
+    let clip = doc_view::item(bench.doc(), id)
+        .expect("the clip")
+        .clone();
+    let TimeMap::Keyed {
+        drawn: Some(graph),
+        ..
+    } = doc_view::time_map(&clip).expect("a keyed map")
+    else {
+        panic!("the drawn curve is kept on the clip");
+    };
+    assert_eq!(
+        Studio::key_places(&clip),
+        curve
+            .iter()
+            .map(|point| speed_point_tick(&graph, point.at))
+            .collect::<Vec<_>>()
+    );
+    // Points a trim leaves outside the clip's window are not ruler keys.
+    let mut trimmed = clip.clone();
+    let offset = speed_point_tick(&graph, 0.35);
+    let end = speed_point_tick(&graph, 0.8);
+    trimmed.offset = offset;
+    trimmed.len = concat_doc::TickLen::new((end - offset).get()).expect("a positive window");
+    assert_eq!(
+        Studio::key_places(&trimmed),
+        vec![speed_point_tick(&graph, 0.5)]
+    );
+    // Dragging the point at half the curve to three fifths moves only
+    // that inner point.
+    let moved = moved_speed_points(
+        &clip,
+        speed_point_tick(&graph, 0.5),
+        speed_point_tick(&graph, 0.6),
+    )
+    .expect("an inner point moved");
+    assert_eq!(moved[0], curve[0]);
+    assert_eq!(moved[1], curve[1]);
+    assert_eq!(moved[3], curve[3]);
+    assert!((moved[2].at - 0.6).abs() < 1e-9);
+    // It cannot cross its neighbour: held a hair before the end instead.
+    let held = moved_speed_points(
+        &clip,
+        speed_point_tick(&graph, 0.2),
+        speed_point_tick(&graph, 0.9),
+    )
+    .expect("pulled up to its neighbour");
+    assert!((held[1].at + speed_ramp::GAP - 0.5).abs() < 1e-9);
+    // The ends are fixed and a point that is not there moves nothing.
+    assert!(
+        moved_speed_points(
+            &clip,
+            speed_point_tick(&graph, 0.0),
+            speed_point_tick(&graph, 0.1),
+        )
+        .is_none()
+    );
+    assert!(
+        moved_speed_points(
+            &clip,
+            speed_point_tick(&graph, 0.9),
+            speed_point_tick(&graph, 0.8),
+        )
+        .is_none()
+    );
 }
 
 impl Studio {
@@ -80,6 +235,13 @@ impl Studio {
         ramp.set_peak_speed(extreme(true));
         ramp.set_trough_speed(extreme(false));
         ramp.set_line_path(speed_ramp::curve_path(&points).into());
+        let (beat_shares, _) = self.speed_beat_grid();
+        ramp.set_beat_marks(ModelRc::new(VecModel::from(
+            beat_shares
+                .iter()
+                .map(|share| *share as f32)
+                .collect::<Vec<_>>(),
+        )));
         let across = clip.and_then(|clip| {
             let local = f64::from(self.playhead) - doc_view::start_s(clip);
             let length = doc_view::len_s(clip);
@@ -646,7 +808,8 @@ impl Studio {
     }
 
     /// Every key's place on the selected clip's content time: its own
-    /// numbers', its masks' and its colour link's.
+    /// numbers', its masks', its colour link's and its speed curve's
+    /// points.
     fn key_places(clip: &Item) -> Vec<Tick> {
         let mut ats: Vec<Tick> = doc_view::KEY_PROPERTIES
             .iter()
@@ -666,6 +829,18 @@ impl Studio {
         }
         if let Some(link) = adjust_link(clip) {
             ats.extend(doc_view::param_key_places(link));
+        }
+        if let Some(TimeMap::Keyed {
+            drawn: Some(graph), ..
+        }) = doc_view::time_map(clip)
+        {
+            ats.extend(
+                graph
+                    .points
+                    .iter()
+                    .filter(|point| speed_point_visible(clip, graph, point))
+                    .map(|point| speed_point_tick(graph, point.at)),
+            );
         }
         ats
     }
@@ -755,6 +930,13 @@ impl Studio {
                     ease: key.ease.clone(),
                 });
             }
+        }
+        if let Some(points) = moved_speed_points(clip, from_at, to_at) {
+            commands.push(Command::SetClipSpeedCurve {
+                item,
+                curve: Some(points),
+                ripple: false,
+            });
         }
         if !commands.is_empty() {
             self.apply(Command::Batch { commands });
