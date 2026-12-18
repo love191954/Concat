@@ -287,6 +287,64 @@ pub fn move_selected(
     }
 }
 
+/// The beat a curve point grabs when one is within `reach` of `at` across
+/// the clip, or None. Points only ever pull towards beats, never away from
+/// the place they were put.
+pub fn beat_near(at: f64, beats: &[f64], reach: f64) -> Option<f64> {
+    if !at.is_finite() || !reach.is_finite() || reach <= 0.0 {
+        return None;
+    }
+    beats
+        .iter()
+        .copied()
+        .filter(|beat| beat.is_finite() && (0.0..=1.0).contains(beat))
+        .filter(|beat| (beat - at).abs() <= reach)
+        .min_by(|a, b| (a - at).abs().total_cmp(&(b - at).abs()))
+}
+
+/// `at` pulled onto the nearest beat within `reach`, when there is one.
+pub fn snap_to_beat(at: f64, beats: &[f64], reach: f64) -> f64 {
+    beat_near(at, beats, reach).unwrap_or(at)
+}
+
+/// A group drag's `dx` across the clip, pulled so one of the moving inner
+/// points lands on a beat when it is within `reach` of one. The shift is
+/// measured from where the drag began, as [`move_selected`] takes it; with
+/// no beat in reach the drag is left as it was.
+pub fn snap_dx_to_beat(
+    dx: f64,
+    from: &[SpeedPoint],
+    picked: &[usize],
+    beats: &[f64],
+    reach: f64,
+) -> f64 {
+    if !dx.is_finite() || !reach.is_finite() || reach <= 0.0 || from.is_empty() {
+        return dx;
+    }
+    let final_slot = from.len() - 1;
+    let mut best: Option<(f64, f64)> = None;
+    for &slot in picked {
+        if slot == 0 || slot >= final_slot {
+            continue;
+        }
+        let at = from[slot].at + dx;
+        for &beat in beats {
+            if !beat.is_finite() || !(0.0..=1.0).contains(&beat) {
+                continue;
+            }
+            let distance = (beat - at).abs();
+            if distance > reach {
+                continue;
+            }
+            let shift = beat - from[slot].at;
+            if best.is_none_or(|(nearest, _)| distance < nearest) {
+                best = Some((distance, shift));
+            }
+        }
+    }
+    best.map_or(dx, |(_, shift)| shift)
+}
+
 /// The fastest speed the curve reaches above normal (`upward`), or the
 /// slowest below it; None when it never goes that way. A curve's extremes
 /// are at its points: no stretch between two of them overshoots.

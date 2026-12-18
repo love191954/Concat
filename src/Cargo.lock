@@ -1351,6 +1351,7 @@ version = "0.8.0"
 dependencies = [
  "concat-api",
  "concat-doc",
+ "concat-media",
  "concat-server",
  "serde_json",
  "tempfile",

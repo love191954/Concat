@@ -8,7 +8,11 @@ use super::*;
 /// plays when that is not the file's first.
 fn clip_art_key(clip: &Item) -> Option<String> {
     match &clip.content {
-        Content::Media(cut) => Some(art_key(&cut.media.to_string(), cut.stream)),
+        Content::Media(cut) => Some(wave_key(
+            &cut.media.to_string(),
+            cut.stream,
+            wave_channel_of(&clip.sound.channel_mix),
+        )),
         _ => None,
     }
 }
@@ -86,18 +90,25 @@ impl Studio {
             /// The stream whose waveform alone is wanted, or `None` for
             /// the item's own art: its picture, filmstrip and waveform.
             stream: Option<u32>,
+            /// Which channel view the waveform alone is of. `Mix` is the
+            /// ordinary downmix and the item's own art.
+            channel: concat_media::peaks::WaveChannel,
             /// The levels the file is read as, so the filmstrip reads the
             /// proxy written for that reading.
             range: Option<concat_media::ColorRange>,
         }
         let doc = self.doc();
-        let want_of = |id: MediaId, item: &model::Media, stream: Option<u32>| Want {
+        let want_of = |id: MediaId,
+                       item: &model::Media,
+                       stream: Option<u32>,
+                       channel: concat_media::peaks::WaveChannel| Want {
             id: id.to_string(),
             path: item.path.clone(),
             kind: item.kind.clone(),
             has_audio: item.has_sound,
             duration: item.length.map(doc_view::len_secs),
             stream,
+            channel,
             range: item.range.as_ref().and_then(concat_export::engine_range),
         };
         let mut wanted: Vec<Want> = doc_view::bin(doc)
@@ -106,18 +117,26 @@ impl Studio {
                 self.missing_art(&id.to_string(), &item.kind, item.has_sound)
                     .any()
             })
-            .map(|(id, item)| want_of(id, item, None))
+            .map(|(id, item)| {
+                want_of(
+                    id,
+                    item,
+                    None,
+                    concat_media::peaks::WaveChannel::Mix,
+                )
+            })
             .collect();
-        // The other streams clips have chosen, once each, on every
-        // timeline.
+        // The other streams and channel views clips have chosen, once each,
+        // on every timeline.
         let mut asked: HashSet<String> = HashSet::new();
         for (_, clip) in doc.items.iter() {
             let Content::Media(cut) = &clip.content else {
                 continue;
             };
-            let Some(stream) = cut.stream else {
+            let channel = wave_channel_of(&clip.sound.channel_mix);
+            if cut.stream.is_none() && channel == concat_media::peaks::WaveChannel::Mix {
                 continue;
-            };
+            }
             let Some(item) = doc_view::media(doc, cut.media) else {
                 continue;
             };
@@ -127,7 +146,7 @@ impl Studio {
             {
                 continue;
             }
-            let key = art_key(&cut.media.to_string(), Some(stream));
+            let key = wave_key(&cut.media.to_string(), cut.stream, channel);
             if self.peaks.contains_key(&key)
                 || self.art_pending.contains(&key)
                 || self.art_failed.contains(&key)
@@ -135,7 +154,7 @@ impl Studio {
             {
                 continue;
             }
-            wanted.push(want_of(cut.media, item, Some(stream)));
+            wanted.push(want_of(cut.media, item, cut.stream, channel));
         }
         // Each piece of art is a job of its own, on the scheduler's lane
         // for it (see host.rs): the cards' pictures first and on every
@@ -151,14 +170,15 @@ impl Studio {
                 has_audio,
                 duration,
                 stream,
+                channel,
                 range,
             } = want;
             let project = project_path.clone();
 
-            if let Some(stream) = stream {
-                self.art_pending.insert(art_key(&id, Some(stream)));
+            if stream.is_some() || channel != concat_media::peaks::WaveChannel::Mix {
+                self.art_pending.insert(wave_key(&id, stream, channel));
                 spawn_wave(
-                    move || media_peaks(id, path, project, Some(stream)),
+                    move || media_peaks(id, path, project, stream, channel),
                     Self::peaks_landed,
                 );
                 continue;
@@ -210,7 +230,15 @@ impl Studio {
                 self.art_pending.insert(art_key(&id, None));
                 let (id, path, project) = (id.clone(), path.clone(), project.clone());
                 spawn_wave(
-                    move || media_peaks(id, path, project, None),
+                    move || {
+                        media_peaks(
+                            id,
+                            path,
+                            project,
+                            None,
+                            concat_media::peaks::WaveChannel::Mix,
+                        )
+                    },
                     Self::peaks_landed,
                 );
             }
@@ -263,7 +291,7 @@ impl Studio {
     /// A waveform decoded on a worker, in its place: the drawn envelopes
     /// made from the one before it, if any, go with it.
     fn peaks_landed(&mut self, _: &App, _: &Models, art: MediaArt) {
-        let key = art_key(&art.id, art.stream);
+        let key = wave_key(&art.id, art.stream, art.channel);
         self.art_pending.remove(&key);
         match art.peaks {
             Some(peaks) => {

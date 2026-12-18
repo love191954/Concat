@@ -703,6 +703,9 @@ pub struct Decoder {
     position: Option<Rational>,
     /// What the stream says its colour is.
     color: ColorSignal,
+    /// Whether the decoded stream carries more than eight bits a sample;
+    /// part of the key remembering a failed hardware decode.
+    coded_deep: bool,
 }
 
 impl Decoder {
@@ -752,6 +755,7 @@ impl Decoder {
             )
         };
         let software = || Self::open_codec(path, &stream, options, Codec::Software);
+        let coded_deep = hardware::deep(format);
         // A WebM alpha layer is a plane the built-in VP8 and VP9 decoders
         // do not read, and no hwaccel hands it back either: the picture
         // would arrive opaque and cover the lanes below. libvpx reads it,
@@ -835,7 +839,7 @@ impl Decoder {
                         device.kind(),
                         codec,
                         coded,
-                        hardware::deep(format),
+                        coded_deep,
                         frame_threads,
                     );
                     match hardware::charge(bytes) {
@@ -847,8 +851,10 @@ impl Decoder {
                         ) {
                             Ok(opened) => opened,
                             Err(error) => {
-                                hardware::note_fallback(
+                                hardware::note_stream_fallback(
                                     device.kind(),
+                                    codec,
+                                    coded_deep,
                                     "open the decoder",
                                     &error.to_string(),
                                 );
@@ -932,6 +938,7 @@ impl Decoder {
             produced: 0,
             position: None,
             color,
+            coded_deep,
         };
         if let Some(start) = options.start
             && !start.is_zero()
@@ -1301,7 +1308,13 @@ impl Decoder {
                         feed::Stall::Receive(error) => ("decode a frame", error.to_string()),
                         _ => ("keep decoding", "it stopped taking packets".to_owned()),
                     };
-                    hardware::note_fallback(device, stage, &detail);
+                    hardware::note_stream_fallback(
+                        device,
+                        self.decoder.id(),
+                        self.coded_deep,
+                        stage,
+                        &detail,
+                    );
                     self.resume_in_software(self.last_pts, self.last_pts.is_some())?;
                     continue;
                 }
@@ -1366,8 +1379,10 @@ impl Decoder {
                     frame = match hardware::download(&frame) {
                         Ok(copy) => copy,
                         Err(error) => {
-                            hardware::note_fallback(
+                            hardware::note_stream_fallback(
                                 device,
+                                self.decoder.id(),
+                                self.coded_deep,
                                 "copy a frame back",
                                 &error.to_string(),
                             );
@@ -1381,8 +1396,10 @@ impl Decoder {
                     // itself. The frames are fine, but it runs on the few
                     // threads a device reader is given: it opens again in
                     // software, on all of them, at this frame.
-                    hardware::note_fallback(
+                    hardware::note_stream_fallback(
                         device,
+                        self.decoder.id(),
+                        self.coded_deep,
                         "take this stream",
                         "the codec decoded it in software",
                     );

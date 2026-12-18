@@ -231,18 +231,14 @@ impl Studio {
     }
 
     /// The beats a clip plays, as timeline seconds and whether each starts
-    /// a bar - its file's beats inside its window, through its speed - and
-    /// which of them its file asks to be marked. Empty when the file's
-    /// beats are not asked for, and for a clip with a speed curve until
-    /// the one source-to-timeline map (`reports/Beat detection
-    /// 2026-11-19.md`) carries curves too: no marks rather than marks in
-    /// the wrong place.
+    /// a bar - its file's beats inside its window, through its constant
+    /// speed or its speed curve - and which of them its file asks to be
+    /// marked. Empty when the file's beats are not asked for, and for a
+    /// reversed clip or a kind that has no picture or sound to place them
+    /// on.
     pub(super) fn clip_beats(&self, clip: &Item) -> (Vec<(f64, bool)>, BeatMarks) {
         let none = (Vec::new(), BeatMarks::Zoom);
-        let Some(speed) = doc_view::constant_speed(clip).map(model::Speed::display) else {
-            return none;
-        };
-        if !matches!(self.kind(clip), Kind::Audio | Kind::Video) || speed <= 0.0 {
+        if !matches!(self.kind(clip), Kind::Audio | Kind::Video) {
             return none;
         }
         let Some(media) = doc_view::media_id(clip) else {
@@ -254,13 +250,28 @@ impl Studio {
         let Some(beats) = self.beats.get(&media.to_string()) else {
             return none;
         };
-        let placed = placed(
-            beats,
-            doc_view::start_s(clip),
-            doc_view::in_point_s(clip),
-            doc_view::len_s(clip),
-            speed,
-        );
+        let placed = match doc_view::constant_speed(clip).map(model::Speed::display) {
+            Some(speed) if speed > 0.0 => placed(
+                beats,
+                doc_view::start_s(clip),
+                doc_view::in_point_s(clip),
+                doc_view::len_s(clip),
+                speed,
+            ),
+            None => {
+                let Some(map) = doc_view::time_map(clip) else {
+                    return none;
+                };
+                placed_curve(
+                    beats,
+                    map,
+                    doc_view::start_s(clip),
+                    clip.offset,
+                    clip.len,
+                )
+            }
+            Some(_) => return none,
+        };
         (placed, marks)
     }
 
@@ -383,7 +394,47 @@ impl Studio {
             .flat_map(|(_, clip)| self.clip_beats(clip).0.into_iter().map(|(time, _)| time))
             .collect()
     }
+
+    /// Where the other beat-marked clips put their beats across the
+    /// selected speed-curve clip, as shares of its length, and how near a
+    /// point has to be to one to snap to it (120 ms on the timeline). The
+    /// selected clip's own beats are left out: its curve is what is being
+    /// shaped, so pulling points to beats that move with the curve would
+    /// chase itself.
+    pub(super) fn speed_beat_grid(&self) -> (Vec<f64>, f64) {
+        let Some(id) = self.speed_clip() else {
+            return (Vec::new(), 0.0);
+        };
+        let Some(clip) = self.clip(&id) else {
+            return (Vec::new(), 0.0);
+        };
+        let length = doc_view::len_s(clip);
+        if length <= 0.0 {
+            return (Vec::new(), 0.0);
+        }
+        let start = doc_view::start_s(clip);
+        let end = start + length;
+        let mut shares: Vec<f64> = doc_view::items(self.doc())
+            .into_iter()
+            .filter(|(other, other_clip)| {
+                other.to_string() != id && !other_clip.sound.muted
+            })
+            .flat_map(|(_, other_clip)| self.clip_beats(other_clip).0)
+            .into_iter()
+            .map(|(time, _)| time)
+            .filter(|time| (start..=end).contains(time))
+            .map(|time| (time - start) / length)
+            .filter(|share| (0.0..=1.0).contains(share))
+            .collect();
+        shares.sort_by(f64::total_cmp);
+        shares.dedup_by(|a, b| (*a - *b).abs() <= 1e-6);
+        (shares, SPEED_BEAT_REACH / length)
+    }
 }
+
+/// How near a speed-curve point has to be to a beat on the timeline to
+/// snap onto it, in timeline seconds.
+const SPEED_BEAT_REACH: f64 = 0.12;
 
 /// `beats` of a file as a clip at `start` plays them: those from
 /// `source_start` for `duration` timeline seconds at `speed`, in timeline
@@ -402,6 +453,72 @@ fn placed(
         .filter(|beat| beat.time >= source_start && beat.time < to)
         .map(|beat| (start + (beat.time - source_start) / speed, beat.downbeat))
         .collect()
+}
+
+/// The same as [`placed`] through a curved time map: each beat inside the
+/// source window is found at the content tick whose source time is nearest
+/// it, then placed on the timeline. A map that runs backwards has no
+/// beats to place, as a reversed constant-speed clip does not.
+fn placed_curve(
+    beats: &Beats,
+    map: &concat_doc::model::TimeMap,
+    start: f64,
+    offset: concat_doc::Tick,
+    len: concat_doc::TickLen,
+) -> Vec<(f64, bool)> {
+    let end = offset + len;
+    let (Some(from), Some(to)) = (
+        doc_view::source_at(map, offset),
+        doc_view::source_at(map, end),
+    ) else {
+        return Vec::new();
+    };
+    let (from_s, to_s) = (doc_view::secs(from), doc_view::secs(to));
+    if to_s <= from_s {
+        return Vec::new();
+    }
+    beats
+        .beats
+        .iter()
+        .filter(|beat| beat.time >= from_s && beat.time < to_s)
+        .filter_map(|beat| {
+            let content = content_for_source(map, offset, end, beat.time)?;
+            let time = start + doc_view::dur_secs(content - offset);
+            Some((time, beat.downbeat))
+        })
+        .collect()
+}
+
+/// The content tick between `offset` and `end` whose source time is
+/// nearest `source` seconds, by bisection on a map whose source rises.
+fn content_for_source(
+    map: &concat_doc::model::TimeMap,
+    offset: concat_doc::Tick,
+    end: concat_doc::Tick,
+    source: f64,
+) -> Option<concat_doc::Tick> {
+    let source_at = |tick| {
+        doc_view::source_at(map, concat_doc::Tick::new(tick)).map(doc_view::secs)
+    };
+    let (mut left, mut right) = (offset.get(), end.get());
+    if right <= left {
+        return None;
+    }
+    while right - left > 1 {
+        let mid = left + (right - left) / 2;
+        if source_at(mid)? < source {
+            left = mid;
+        } else {
+            right = mid;
+        }
+    }
+    let near_left = (source_at(left)? - source).abs();
+    let near_right = (source_at(right)? - source).abs();
+    Some(concat_doc::Tick::new(if near_left <= near_right {
+        left
+    } else {
+        right
+    }))
 }
 
 /// The beats Marks asks for of `placed`: all (as the zoom has room for,
@@ -472,6 +589,8 @@ mod tests {
     use concat_doc::model::BeatMarks;
     use concat_speech::beats::{Beat, Beats};
 
+    use crate::doc_view;
+
     fn every_half_second() -> Beats {
         Beats {
             beats: (0..20)
@@ -522,6 +641,109 @@ mod tests {
         let bars = super::chosen(&placed, &BeatMarks::Bar);
         assert_eq!(bars.len(), 5);
         assert!(bars.iter().all(|(_, bar)| *bar));
+    }
+
+    /// A speed-curved clip places its beats through the same source-to-
+    /// timeline map the picture and sound follow: half speed doubles the
+    /// gaps, and a beat found on the timeline reads back its source time.
+    #[test]
+    fn a_clip_places_its_beats_through_a_speed_curve() {
+        use concat_doc::model::{Speed, TimeCurve, TimeMap, TimePoint};
+        use concat_doc::{TICKS_PER_SECOND, Tick, TickLen};
+
+        let beats = every_half_second();
+        let half = Speed::new(1, 2).expect("half speed");
+        let four_seconds = TickLen::new(4 * TICKS_PER_SECOND).expect("four seconds");
+        let half_speed = TimeMap::Keyed {
+            first: TimePoint {
+                at: Tick::ZERO,
+                source: Tick::ZERO,
+            },
+            rest: vec![(
+                TimeCurve::Smooth {
+                    leave: half,
+                    arrive: half,
+                },
+                TimePoint {
+                    at: Tick::new(4 * TICKS_PER_SECOND),
+                    source: Tick::new(2 * TICKS_PER_SECOND),
+                },
+            )],
+            drawn: None,
+        };
+        let placed = super::placed_curve(&beats, &half_speed, 10.0, Tick::ZERO, four_seconds);
+        let wanted = [(10.5, true), (11.5, false), (12.5, false), (13.5, false)];
+        assert_eq!(placed.len(), wanted.len());
+        for ((got, bar), (time, downbeat)) in placed.iter().zip(wanted) {
+            assert!((got - time).abs() < 1e-5, "beat at {got}, wanted {time}");
+            assert_eq!(*bar, downbeat);
+        }
+
+        // A curved map whose rate rises from 1x to 2x: every beat in the
+        // source window stays in order, gets closer in time, and maps back
+        // to its source second.
+        let one = [0.5, 1.5, 2.5];
+        let beat_set = Beats {
+            beats: one
+                .iter()
+                .enumerate()
+                .map(|(index, time)| Beat {
+                    time: *time,
+                    confidence: 1.0,
+                    downbeat: index == 0,
+                })
+                .collect(),
+            tempo: Some(60.0),
+            seconds: 4.0,
+        };
+        let two_seconds = TickLen::new(2 * TICKS_PER_SECOND).expect("two seconds");
+        let rising = TimeMap::Keyed {
+            first: TimePoint {
+                at: Tick::ZERO,
+                source: Tick::ZERO,
+            },
+            rest: vec![
+                (
+                    TimeCurve::Smooth {
+                        leave: Speed::NORMAL,
+                        arrive: Speed::new(3, 2).expect("1.5x"),
+                    },
+                    TimePoint {
+                        at: Tick::new(TICKS_PER_SECOND),
+                        source: Tick::new(TICKS_PER_SECOND),
+                    },
+                ),
+                (
+                    TimeCurve::Smooth {
+                        leave: Speed::new(3, 2).expect("1.5x"),
+                        arrive: Speed::new(2, 1).expect("2x"),
+                    },
+                    TimePoint {
+                        at: Tick::new(2 * TICKS_PER_SECOND),
+                        source: Tick::new(3 * TICKS_PER_SECOND),
+                    },
+                ),
+            ],
+            drawn: None,
+        };
+        let placed = super::placed_curve(&beat_set, &rising, 0.0, Tick::ZERO, two_seconds);
+        assert_eq!(placed.len(), 3);
+        assert!(placed[0].1, "the downbeat keeps its bar flag");
+        for pair in placed.windows(2) {
+            assert!(pair[1].0 > pair[0].0, "beats stay in order");
+            assert!(pair[1].0 - pair[0].0 < 1.0, "the rate quickens");
+        }
+        for (time, _) in &placed {
+            let content = doc_view::tick(*time);
+            let source = doc_view::source_at(&rising, content)
+                .map(doc_view::secs)
+                .expect("the curve reaches this part of the clip");
+            assert!(
+                one.iter()
+                    .any(|beat| (beat - source).abs() < 1.0 / TICKS_PER_SECOND as f64),
+                "beat mapped back to its source: {time} -> {source}"
+            );
+        }
     }
 
     /// The marks thin out with the zoom: every beat when beats are six

@@ -27,9 +27,9 @@ component Note inherits Text {
 export component RoughPanel inherits Rectangle {
     clip: true;
     Button {
-        x: 6px; y: 3px; width: parent.width - 12px; block: true;
+        x: 6px; y: 3px; width: parent.width - 12px; height: 28px; block: true;
         label: Rough.open ? "收起 AI 剪辑师  ·  返回属性" : "AI 剪辑师    ＋";
-        clicked => { Rough.open = !Rough.open; if (Rough.open && !Rough.busy && !Rough.ready && !Rough.undoable && !Rough.moving) { Rough.run("probe"); } }
+        clicked => { Rough.open = !Rough.open; Rough.run("bar"); if (Rough.open && !Rough.busy && !Rough.ready && !Rough.undoable && !Rough.moving) { Rough.run("probe"); } }
     }
     if Rough.open: ScrollView {
         y: 34px; height: root.height - 34px; width: root.width;

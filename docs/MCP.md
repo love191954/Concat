@@ -61,10 +61,11 @@ Tools are named for what they do, and their argument schemas are generated from 
 | Picture | `clip_masks`, `mask_key_set`, `clip_stabilize`, `timeline_background` |
 | Titles and captions | `title_add`, `shapes_list` (the Stickers cards and the style each places), `title_style_words` (some words in another colour, weight, size...), `title_clear_word_styles`, `captions_add` (on a caption lane of their own; restyle them all with `edit_apply` and `setCaptionLook`) |
 | Keyframes and effects | `keyframe_set`, `keyframe_clear`, `effects_list`, `effect_layer_add`, `effect_key_set` |
-| Anything else | `edit_apply` (any edit command, or a batch of them as one undo step), `edit_undo`, `edit_redo` |
+| Anything else | `edit_apply` (any edit command, or a batch of them as one undo step), `edit_preview` (tries a batch on a copy without changing the project and returns the resulting frame), `edit_undo`, `edit_redo` |
 | Templates | `template_list`, `template_instantiate` |
-| Export | `export_start`, `export_status`, `export_wait` (with progress), `export_cancel` |
+| Export | `export_start`, `export_status`, `export_wait` (with progress), `export_cancel`, `qa_check` (black and frozen frames, clipping, loudness, contact sheet) |
 | Looking | `preview_frame` (the composited frame as an image), `project_cover` (the project's cover as a PNG), `clips_bounds` (where each title and shape is drawn) |
+| Setup | `mcp_config` (ready-to-paste settings for Claude Code, Cursor and Codex; also printed by `concat --mcp-config`) |
 
 Edits stay in memory until `project_save`, as in the window. Times are seconds; a keyframe's position is a fraction of its clip (0 to 1); sizes and offsets are fractions of the frame.
 

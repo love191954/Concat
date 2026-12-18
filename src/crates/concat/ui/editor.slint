@@ -13,7 +13,7 @@ import {
     MediaFilter, MediaItemData, TemplateCardData, TextPresetData,
 } from "workspace/media-pane.slint";
 import { CaptionsSheetData } from "dialogs/captions.slint";
-import { DockDivider, DockSide, SeatBox } from "dock.slint";
+import { DockDivider, DockFold, DockSide, SeatBox } from "dock.slint";
 import { PaneKind } from "workspace/pane-switcher.slint";
 import { MenuItemData } from "primitives/context-menu.slint";
 import {
@@ -46,6 +46,9 @@ export global Editor {
     // it draws out of them.
     in-out property <[SeatBox]> seats;
     in-out property <[DockDivider]> dividers;
+    /// Restore strips for folded panes; laid out like the seats and
+    /// dividers so the workspace only draws what Rust placed.
+    in-out property <[DockFold]> folds;
 
     /// The workspace's own box, on the way *up*. Rust lays out in pixels
     /// because the minimum a pane may be squeezed to is a number of pixels,
@@ -70,6 +73,11 @@ export global Editor {
     /// started from — see the pane splitters, which have the same shape.
     callback divider-pressed(index: int);
     callback divider-dragged(index: int, delta: length);
+    /// A gutter was double-clicked: fold the pane on its far side to a
+    /// restore strip, giving the room to the side still open.
+    callback divider-folded(index: int);
+    /// A folded pane's restore strip was clicked: open it again.
+    callback dock-expand(kind: PaneKind);
 
     // ── the library ──
     in-out property <[MediaItemData]> media;
@@ -464,6 +472,7 @@ export global Editor {
     callback tab-renamed(index: int, name: string);
     callback tab-close-requested(index: int);
     callback tab-added();
+    callback tab-import-requested();
     in-out property <bool> multicam-available;
     callback open-multicam();
     callback tool-changed(tool: TimelineTool);

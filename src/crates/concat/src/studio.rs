@@ -886,6 +886,7 @@ pub struct Models {
     pub version_details: Rc<VecModel<SharedString>>,
     pub seats: Rc<VecModel<SeatBox>>,
     pub dividers: Rc<VecModel<DockDivider>>,
+    pub folds: Rc<VecModel<DockFold>>,
     pub recents: Rc<VecModel<RecentProjectData>>,
     /// The Latin ones, for the Text page's Styles shelf.
     pub style_presets: Rc<VecModel<TextPresetData>>,
@@ -971,6 +972,7 @@ impl Models {
             version_details: Rc::new(VecModel::default()),
             seats: Rc::new(VecModel::default()),
             dividers: Rc::new(VecModel::default()),
+            folds: Rc::new(VecModel::default()),
             recents: Rc::new(VecModel::default()),
             style_presets: Rc::new(VecModel::default()),
             language_presets: Rc::new(VecModel::default()),
@@ -1210,6 +1212,10 @@ pub struct Studio {
     /// the wide one while it is compact. Swapped with `dock` as the
     /// window crosses `COMPACT_WIDTH`, so each keeps its shape.
     pub dock_aside: Dock,
+    /// Views folded to their restore strips in the dock on screen, and in
+    /// the one waiting off screen; swapped with the docks at `COMPACT_WIDTH`.
+    pub folded: Vec<PaneKind>,
+    pub folded_aside: Vec<PaneKind>,
     /// Whether `dock` is the compact one.
     pub compact: bool,
     /// Whether `dock` held the Text to speech pane when last looked at, so
@@ -1464,6 +1470,35 @@ fn art_key(media_id: &str, stream: Option<u32>) -> String {
     match stream {
         None => media_id.to_owned(),
         Some(index) => format!("{media_id}#{index}"),
+    }
+}
+
+/// The key a clip's waveform is held under: its file's ordinary downmix
+/// key, with the channel view added when a clip selects one side. The
+/// default view keeps the plain key so existing jobs match.
+fn wave_key(
+    media_id: &str,
+    stream: Option<u32>,
+    channel: concat_media::peaks::WaveChannel,
+) -> String {
+    let base = art_key(media_id, stream);
+    if channel == concat_media::peaks::WaveChannel::Mix {
+        base
+    } else {
+        format!("{base}#{}", channel.suffix().trim_start_matches('-'))
+    }
+}
+
+/// Which waveform view a clip's channel settings ask for.
+fn wave_channel_of(mix: &model::ChannelMix) -> concat_media::peaks::WaveChannel {
+    use concat_media::peaks::WaveChannel;
+    use model::ChannelSource as Source;
+    match (mix.source.clone(), mix.mono_to_stereo) {
+        (Source::Left, false) => WaveChannel::Left,
+        (Source::Right, false) => WaveChannel::Right,
+        (Source::Left, true) => WaveChannel::LeftBoth,
+        (Source::Right, true) => WaveChannel::RightBoth,
+        (Source::Stereo | Source::Unknown(_), _) => WaveChannel::Mix,
     }
 }
 
@@ -2100,6 +2135,7 @@ fn command_kind(command: &Command) -> &'static str {
         Command::SetCover { cover: Some(_) } => "Set cover",
         Command::SetCover { cover: None } => "Cover from the edit",
         Command::AddTimeline => "New timeline",
+        Command::ImportTimeline { .. } => "Import timeline",
         Command::RemoveTimeline { .. } => "Delete timeline",
         Command::SetTimelineVideo { .. } => "Project settings",
         Command::SetTimelineBackground { .. } => "Canvas background",
@@ -2114,6 +2150,7 @@ fn command_kind(command: &Command) -> &'static str {
         Command::SetMediaColorRange { .. } => "Colour range",
         Command::SetMediaBeats { marks: None, .. } => "Beats off",
         Command::SetMediaBeats { .. } => "Beats",
+        Command::RoughCut { .. } => "Rough cut speech",
     }
 }
 
@@ -2126,6 +2163,7 @@ fn patch_words(patch: &ItemPatch) -> String {
         (patch.fade_in.is_some() || patch.fade_out.is_some(), "fade"),
         (patch.opacity.is_some(), "opacity"),
         (patch.keep_pitch.is_some(), "keep pitch"),
+        (patch.channel_mix.is_some(), "channel mix"),
         (patch.muted.is_some(), "mute"),
         (patch.flip_h.is_some() || patch.flip_v.is_some(), "flip"),
         (patch.blend.is_some(), "blend mode"),
@@ -2345,6 +2383,9 @@ fn clip_edit_commands(item: ItemId, before: &Item, after: &Item, magnetic: bool)
     }
     if after.sound.keep_pitch != before.sound.keep_pitch {
         patch.keep_pitch = Some(after.sound.keep_pitch);
+    }
+    if after.sound.channel_mix != before.sound.channel_mix {
+        patch.channel_mix = Some(after.sound.channel_mix.clone());
     }
     if let (Content::Media(cut), Content::Media(old)) = (&after.content, &before.content)
         && cut.stream != old.stream
@@ -2988,6 +3029,12 @@ impl Studio {
             .and_then(|layout| layout.compact.as_ref())
             .and_then(Dock::from_saved)
             .unwrap_or_else(crate::dock::compact_dock);
+        let folded = saved
+            .map(|layout| crate::dock::folded_kinds(&layout.wide_folded))
+            .unwrap_or_default();
+        let folded_aside = saved
+            .map(|layout| crate::dock::folded_kinds(&layout.compact_folded))
+            .unwrap_or_default();
         let mut start = crate::panes::start::StartPane::default();
         if let Some(location) = prefs.project_location() {
             start.location = location.to_owned();
@@ -3070,6 +3117,8 @@ impl Studio {
             project_name: t("common.untitledProject"),
             dock,
             dock_aside,
+            folded,
+            folded_aside,
             compact: false,
             speech_docked: false,
             workspace: (0.0, 0.0),

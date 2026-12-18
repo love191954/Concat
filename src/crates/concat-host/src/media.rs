@@ -346,9 +346,22 @@ pub fn peaks(
     stream: Option<u32>,
     project: Option<&str>,
 ) -> Result<concat_media::peaks::Peaks, String> {
+    peaks_channel(path, stream, project, concat_media::peaks::WaveChannel::Mix)
+}
+
+/// Like [`peaks`], for one channel view of the source. The view rides in
+/// the cache key, so the ordinary mono downmix keeps its existing cache and
+/// left-only, right-only or duplicated-channel waveforms sit beside it.
+pub fn peaks_channel(
+    path: &str,
+    stream: Option<u32>,
+    project: Option<&str>,
+    channel: concat_media::peaks::WaveChannel,
+) -> Result<concat_media::peaks::Peaks, String> {
     use concat_media::peaks::Peaks;
 
-    let cached = project.and_then(|project| artwork_file(project, &peaks_key(path, stream)).ok());
+    let cached =
+        project.and_then(|project| artwork_file(project, &peaks_key(path, stream, channel)).ok());
     if let Some(file) = &cached
         && let Ok(bytes) = std::fs::read(file)
         && let Some(peaks) = Peaks::decode(&bytes)
@@ -358,10 +371,11 @@ pub fn peaks(
         return Ok(peaks);
     }
 
-    let peaks = concat_media::peaks::extract(
+    let peaks = concat_media::peaks::extract_channel(
         Path::new(path),
         PEAKS_BUCKETS_PER_SECOND,
         stream.map(|index| index as usize),
+        channel,
     )
     .map_err(describe)?;
 
@@ -382,13 +396,15 @@ pub fn peaks(
 /// same reason: these keys name files that outlive the process, and
 /// `DefaultHasher` is free to change between Rust releases. The bucket rate
 /// rides in the name so a resolution change regenerates instead of serving
-/// yesterday's shape. A named stream rides in it too; the default stream's
-/// name is unchanged from before streams were named, so every cache written
-/// until then is still served.
-fn peaks_key(path: &str, stream: Option<u32>) -> String {
+/// yesterday's shape. A named stream rides in it too; every channel view
+/// carries its suffix, including the ordinary downmix, so a change to how
+/// the waveform folds the channels can never serve an old cache at a
+/// different scale.
+fn peaks_key(path: &str, stream: Option<u32>, channel: concat_media::peaks::WaveChannel) -> String {
     let stream = stream.map(|index| format!("-s{index}")).unwrap_or_default();
+    let channel = channel.suffix();
     format!(
-        "{:016x}{stream}-b{PEAKS_BUCKETS_PER_SECOND}.peaks",
+        "{:016x}{stream}{channel}-b{PEAKS_BUCKETS_PER_SECOND}.peaks",
         fnv1a(path.as_bytes())
     )
 }
@@ -1194,13 +1210,22 @@ mod tests {
     fn cache_keys_are_stable() {
         // Pinned: a changed hash would orphan every project's caches.
         assert_eq!(fnv1a(b""), 0xcbf2_9ce4_8422_2325);
+        use concat_media::peaks::WaveChannel;
         assert_eq!(
-            peaks_key("/a.mp4", None),
-            format!("{:016x}-b1000.peaks", fnv1a(b"/a.mp4"))
+            peaks_key("/a.mp4", None, WaveChannel::Mix),
+            format!("{:016x}-wM-b1000.peaks", fnv1a(b"/a.mp4"))
         );
         assert_eq!(
-            peaks_key("/a.mp4", Some(2)),
-            format!("{:016x}-s2-b1000.peaks", fnv1a(b"/a.mp4"))
+            peaks_key("/a.mp4", Some(2), WaveChannel::Mix),
+            format!("{:016x}-s2-wM-b1000.peaks", fnv1a(b"/a.mp4"))
+        );
+        assert_eq!(
+            peaks_key("/a.mp4", None, WaveChannel::Left),
+            format!("{:016x}-wL-b1000.peaks", fnv1a(b"/a.mp4"))
+        );
+        assert_eq!(
+            peaks_key("/a.mp4", Some(2), WaveChannel::RightBoth),
+            format!("{:016x}-s2-wR2-b1000.peaks", fnv1a(b"/a.mp4"))
         );
     }
 

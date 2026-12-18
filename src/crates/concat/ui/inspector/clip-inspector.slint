@@ -1324,6 +1324,10 @@ export component SpeedPanel inherits VerticalLayout {
     /// Inside another section - a sound clip's Playback, with its fades and
     /// pitch - with no header or hairline of its own, always open.
     in property <bool> bare;
+    /// Whether the pitch choice sits here rather than in the Audio tab:
+    /// on a picture's Transform, where its rate is set and its sound rides
+    /// along, the two belong together.
+    in property <bool> show-pitch;
 
     callback set(field: ClipField, value: float);
     callback commit();
@@ -1496,6 +1500,15 @@ export component SpeedPanel inherits VerticalLayout {
                         : v;
                 }
                 changed(v) => { root.set(ClipField.speed, v); root.commit(); }
+            }
+
+            if root.show-pitch: SwitchRow {
+                label: I18n.t("clipInspector.changePitchWithSpeed");
+                checked: !root.selected.preserve-pitch;
+                toggled(on) => {
+                    root.set(ClipField.preserve-pitch, on ? 0 : 1);
+                    root.commit();
+                }
             }
         }
     }
@@ -1796,6 +1809,7 @@ export component VideoPanel inherits VerticalLayout {
 
             if root.with-speed: SpeedPanel {
                 bare: true;
+                show-pitch: true;
                 selected: root.selected;
                 set(field, value) => { root.set(field, value); }
                 commit => { root.commit(); }
@@ -3075,6 +3089,64 @@ export component AudioPanel inherits VerticalLayout {
                 fade-out <=> root.fade-out;
                 in-changed(v) => { root.set(ClipField.fade-in, v); root.commit(); }
                 out-changed(v) => { root.set(ClipField.fade-out, v); root.commit(); }
+            }
+        }
+    }
+
+    // Channel selection and mapping: which source channel is heard, where
+    // it lands on the two outputs, and whether a mono result is copied to
+    // both sides. The timeline draws the same mapping's envelope.
+    if !root.selected.batch-volume: Section {
+        SectionBody {
+            Row {
+                label: I18n.t("clipInspector.channelSource");
+                label-width: 108px;
+                Select {
+                    options: [
+                        I18n.t("clipInspector.channelSourceStereo"),
+                        I18n.t("clipInspector.channelSourceLeft"),
+                        I18n.t("clipInspector.channelSourceRight"),
+                    ];
+                    current: root.selected.channel-source;
+                    changed(index) => {
+                        root.set(ClipField.channel-source, index);
+                        root.commit();
+                    }
+                }
+            }
+            Row {
+                label: I18n.t("clipInspector.channelMapping");
+                label-width: 108px;
+                Select {
+                    options: [
+                        I18n.t("clipInspector.channelMappingNormal"),
+                        I18n.t("clipInspector.channelMappingSwap"),
+                    ];
+                    current: root.selected.channel-swap ? 1 : 0;
+                    changed(index) => {
+                        root.set(ClipField.channel-swap, index == 1 ? 1 : 0);
+                        root.commit();
+                    }
+                }
+            }
+            SwitchRow {
+                label: I18n.t("clipInspector.monoToStereo");
+                checked: root.selected.mono-to-stereo;
+                toggled(on) => {
+                    root.set(ClipField.mono-to-stereo, on ? 1 : 0);
+                    root.commit();
+                }
+            }
+            VerticalLayout {
+                padding-left: Theme.pad;
+                padding-right: Theme.pad;
+                padding-bottom: 6px;
+                Text {
+                    text: I18n.t("clipInspector.channelHint");
+                    color: Theme.fg-muted;
+                    font-size: Theme.fs;
+                    wrap: word-wrap;
+                }
             }
         }
     }

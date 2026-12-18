@@ -1184,6 +1184,7 @@ impl Runner<'_> {
             output: None,
             width: None,
             height: None,
+            proxy: None,
         })?;
         let Reply::Picture(picture) = reply else {
             return Err("preview.frame did not answer with a picture".to_owned());

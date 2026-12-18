@@ -2,6 +2,9 @@
 // SPDX-FileCopyrightText: 2026 Jareer Abdullah
 
 import { Theme } from "../theme/theme.slint";
+import { I18n } from "../i18n.slint";
+import { Glyph, Icon } from "../icons.slint";
+import { Tip } from "../primitives/tooltip.slint";
 
 // The drag handles between panes.
 //
@@ -25,6 +28,8 @@ import { Theme } from "../theme/theme.slint";
 export component ColSplitter inherits Rectangle {
     callback pressed();
     callback moved(delta: length);
+    /// The gutter was double-clicked: fold the pane beside it.
+    callback folded();
 
     property <length> origin;
 
@@ -58,12 +63,50 @@ export component ColSplitter inherits Rectangle {
         moved => {
             root.moved(self.absolute-position.x + self.mouse-x - root.origin);
         }
+        double-clicked => { root.folded(); }
+    }
+
+    // The fold button appears with the gutter, at its midpoint: a small
+    // chevron pill that closes the pane on the gutter's trailing side with
+    // one click. The rest of the gutter stays free for dragging.
+    Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        width: 18px;
+        height: 32px;
+        border-radius: 9px;
+        background: fold-touch.has-hover ? Theme.field-hover : Theme.panel;
+        border-width: 1px;
+        border-color: fold-touch.has-hover ? Theme.accent : Theme.line;
+        opacity: (touch.has-hover || touch.pressed || fold-touch.has-hover) ? 1.0 : 0.0;
+
+        animate opacity { duration: 100ms; easing: cubic-bezier(0.4, 0, 0.2, 1); }
+
+        Icon {
+            glyph: Glyph.chevron-right;
+            size: 10px;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            tint: fold-touch.has-hover ? Theme.accent : Theme.fg-muted;
+        }
+
+        fold-touch := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.folded(); }
+        }
+
+        Tip {
+            text: I18n.t("paneSwitcher.collapsePanel");
+            active: fold-touch.has-hover;
+        }
     }
 }
 
 export component RowSplitter inherits Rectangle {
     callback pressed();
     callback moved(delta: length);
+    /// The gutter was double-clicked: fold the pane below it.
+    callback folded();
 
     property <length> origin;
 
@@ -92,6 +135,41 @@ export component RowSplitter inherits Rectangle {
         }
         moved => {
             root.moved(self.absolute-position.y + self.mouse-y - root.origin);
+        }
+        double-clicked => { root.folded(); }
+    }
+
+    // The fold button for the horizontal gutter: the same pill turned on
+    // its side, closing the pane below.
+    Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        width: 32px;
+        height: 18px;
+        border-radius: 9px;
+        background: fold-touch.has-hover ? Theme.field-hover : Theme.panel;
+        border-width: 1px;
+        border-color: fold-touch.has-hover ? Theme.accent : Theme.line;
+        opacity: (touch.has-hover || touch.pressed || fold-touch.has-hover) ? 1.0 : 0.0;
+
+        animate opacity { duration: 100ms; easing: cubic-bezier(0.4, 0, 0.2, 1); }
+
+        Icon {
+            glyph: Glyph.chevron-down;
+            size: 10px;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            tint: fold-touch.has-hover ? Theme.accent : Theme.fg-muted;
+        }
+
+        fold-touch := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.folded(); }
+        }
+
+        Tip {
+            text: I18n.t("paneSwitcher.collapsePanel");
+            active: fold-touch.has-hover;
         }
     }
 }

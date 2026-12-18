@@ -61,9 +61,11 @@ pub use wire::{Command, VideoSettings};
 pub use message::{
     API_VERSION, ApiError, CaptionEditOp, CaptionInfo, CaptionLayoutChange, CaptionLayoutInfo,
     CaptionSegment, CaptionStyleInfo, CaptionWord, CaptionWordInfo, CaptionsEdited, ClipBounds,
-    Dirs, Done, EditorView, ErrorCode, Event, ExportSpec, Fill, JobState, JobStatus, ModelInfo,
-    ModelsInfo, PackageInfo, ParamInfo, PeaksInfo, Picture, Reply, Request, Response, SettingsView,
-    ShapeCard, Started, VersionInfo, VoiceItem, Written,
+    Dirs, Done, EditPreviewInfo, EditorView, ErrorCode, Event, ExportSpec, Fill, JobState,
+    JobStatus, McpConfigInfo, ModelInfo, ModelsInfo, PackageInfo, ParamInfo, PeaksInfo, Picture,
+    ProxyInfo, ProxyState, QaAudio, QaIssue, QaReport, QaSpan, Reply, Request, Response,
+    RoughcutReport, RoughcutSpan, RoughcutSuggestion, RoughcutWord, SettingsView, ShapeCard,
+    Started, VersionInfo, VoiceItem, Written,
 };
 
 /// The export sheet's middle quality, and what an export gets when the
@@ -71,10 +73,21 @@ pub use message::{
 const DEFAULT_CRF: u8 = 20;
 /// The x264 preset every export uses unless told otherwise.
 const DEFAULT_PRESET: &str = "medium";
+/// The longest side of a draft-preview frame when no size is given.
+const PREVIEW_SIDE: f64 = 1280.0;
 
 /// What every build of the API serves, before what is decided by the
 /// build or the embedder is added; see [`VersionInfo::capabilities`].
-const CAPABILITIES: &[&str] = &["events", "captions", "models", "speech"];
+const CAPABILITIES: &[&str] = &[
+    "events",
+    "captions",
+    "models",
+    "speech",
+    "proxy",
+    "qa",
+    "draft-preview",
+    "mcp-config",
+];
 
 /// The JSON Schema of [`Request`]: one alternative per method, each the
 /// object its params are with `method` naming it, and every type a request
@@ -462,6 +475,16 @@ impl Api {
         let view = |view: EditorView| Ok(Reply::View(Box::new(view)));
         match request {
             Request::Version => Ok(Reply::Version(self.version())),
+            Request::McpConfig => Ok(Reply::McpConfig(Box::new(mcp_config_info()))),
+            Request::QaCheck {
+                file,
+                contact_sheet,
+                target_lufs,
+            } => Ok(Reply::Qa(Box::new(self.qa_check(
+                &file,
+                contact_sheet.as_deref(),
+                target_lufs.unwrap_or(-14.0),
+            )?))),
             Request::ProjectCreate {
                 location,
                 name,
@@ -489,6 +512,27 @@ impl Api {
                 })?;
                 view(self.apply_doc(&path, DocCommand::SetTimelineVideo { sequence, frame })?)
             }
+            Request::ProjectImportTimeline {
+                path,
+                source,
+                timeline,
+                name,
+            } => {
+                self.session(&path)?;
+                let imported = concat_host::timeline_import::read_for(
+                    &path,
+                    &source,
+                    timeline.as_deref(),
+                    name.as_deref(),
+                )
+                .map_err(ApiError::failed)?;
+                view(self.apply_doc(
+                    &path,
+                    DocCommand::ImportTimeline {
+                        timeline: Box::new(imported),
+                    },
+                )?)
+            }
             Request::EditApply { path, command } => view(self.apply(&path, *command)?),
             Request::EditUndo { path } => {
                 let session = self.session_mut(&path)?;
@@ -500,6 +544,15 @@ impl Api {
                 session.redo();
                 view(view_of(session, None))
             }
+            Request::EditPreview {
+                path,
+                commands,
+                time,
+                width,
+                height,
+            } => Ok(Reply::EditPreview(Box::new(self.edit_preview(
+                &path, &commands, time, width, height,
+            )?))),
             Request::MediaProbe { path } => {
                 Ok(Reply::Media(media::probe(&path).map_err(ApiError::failed)?))
             }
@@ -574,6 +627,24 @@ impl Api {
                 self.cancel_transcription(&job)?;
                 Ok(Reply::Done(Done {}))
             }
+            Request::RoughcutPropose {
+                path,
+                clip_id,
+                min_pause,
+                breath_pad,
+                min_cut,
+            } => Ok(Reply::Roughcut(Box::new(self.propose_roughcut(
+                &path,
+                clip_id.as_deref(),
+                min_pause,
+                breath_pad,
+                min_cut,
+            )?))),
+            Request::RoughcutApply {
+                path,
+                clip_id,
+                spans,
+            } => view(self.apply_roughcut(&path, &clip_id, &spans)?),
             Request::ModelsList => Ok(Reply::Models(self.models()?)),
             Request::MediaFilmstrip {
                 file,
@@ -649,17 +720,24 @@ impl Api {
                 Ok(Reply::Done(Done {}))
             }
             Request::ExportStatus { job } => Ok(Reply::Job(self.job_status(&job)?)),
+            Request::ProxyEnsure { path, media_id } => Ok(Reply::Proxy(self.proxy_ensure(&path, &media_id)?)),
             Request::PreviewFrame {
                 path,
                 time,
                 output,
                 width,
                 height,
+                proxy,
             } => {
                 let size = width.zip(height);
+                let proxy = proxy.unwrap_or(false);
                 match output {
-                    Some(output) => Ok(Reply::Written(self.frame(&path, time, &output, size)?)),
-                    None => Ok(Reply::Picture(self.picture(&path, time, size)?)),
+                    Some(output) => Ok(Reply::Written(self.frame_with_proxy(
+                        &path, time, &output, size, proxy,
+                    )?)),
+                    None => Ok(Reply::Picture(self.picture_with_proxy(
+                        &path, time, size, proxy,
+                    )?)),
                 }
             }
         }
@@ -817,6 +895,203 @@ impl Api {
         let session = self.session_mut(path)?;
         let change = session.apply(&command).map_err(refused)?;
         Ok(view_of(session, change.applied.created))
+    }
+
+    /// [`Request::EditPreview`]: runs a batch on a copy of the document.
+    /// Nothing in the open project, its history or its files changes; the
+    /// real commit is one `edit.apply` batch of the same commands.
+    pub fn edit_preview(
+        &mut self,
+        path: &str,
+        commands: &[Command],
+        time: Option<f64>,
+        width: Option<u32>,
+        height: Option<u32>,
+    ) -> Result<EditPreviewInfo, ApiError> {
+        let (base, fallback) = {
+            let session = self.session(path)?;
+            (session.document(), session.frame())
+        };
+        let mut candidate = base;
+        let mut applied = 0usize;
+        let mut created_ids = Vec::new();
+        for command in commands {
+            let doc_command = wire::to_doc(&candidate, command).map_err(ApiError::invalid)?;
+            let (after, outcome) = concat_doc::commands::made(&candidate, &doc_command)
+                .map_err(|error| refused(error.to_string()))?;
+            if !Document::ptr_eq(&candidate, &after) {
+                applied += 1;
+            }
+            created_ids.extend(outcome.minted.into_iter().map(|id| id.to_string()));
+            candidate = after;
+        }
+        let clips = candidate
+            .view
+            .showing
+            .map(|sequence| {
+                concat_export::flatten::clips(&candidate, sequence, Some(Path::new(path))).len()
+            })
+            .unwrap_or(0);
+        let duration_seconds = candidate.showing_end().display_seconds();
+        let preview = match time {
+            Some(time) => {
+                let size = match width.zip(height) {
+                    Some((width, height)) => Some((width, height)),
+                    None => {
+                        let frame = candidate
+                            .view
+                            .showing
+                            .and_then(|sequence| candidate.sequences.get(sequence))
+                            .map(|sequence| sequence.frame.clone())
+                            .unwrap_or_else(|| fallback.clone());
+                        let scale =
+                            (PREVIEW_SIDE / f64::from(frame.width.get().max(frame.height.get())))
+                                .min(1.0);
+                        Some((
+                            (f64::from(frame.width.get()) * scale).round().max(1.0) as u32,
+                            (f64::from(frame.height.get()) * scale).round().max(1.0) as u32,
+                        ))
+                    }
+                };
+                Some(self.picture_of_document(&candidate, path, time, size, &fallback)?)
+            }
+            None => None,
+        };
+        Ok(EditPreviewInfo {
+            applied,
+            created_ids,
+            clips,
+            duration_seconds,
+            preview,
+        })
+    }
+
+    /// [`Request::QaCheck`]: export quality checks on a finished file.
+    pub fn qa_check(
+        &self,
+        file: &str,
+        contact_sheet: Option<&str>,
+        target_lufs: f64,
+    ) -> Result<QaReport, ApiError> {
+        if !target_lufs.is_finite() || !(-70.0..=-5.0).contains(&target_lufs) {
+            return Err(ApiError::invalid(format!(
+                "target LUFS {target_lufs} is outside -70..-5"
+            )));
+        }
+        if let Some(sheet) = contact_sheet {
+            if same_file(sheet, file) {
+                return Err(ApiError::invalid(
+                    "the contact sheet path must differ from the checked file",
+                ));
+            }
+            self.writable(sheet)?;
+        }
+        let report =
+            concat_host::qa::check(file, contact_sheet, target_lufs).map_err(ApiError::failed)?;
+        Ok(QaReport {
+            file: report.file,
+            duration: report.duration,
+            passed: report.passed,
+            black_frames: report
+                .black_frames
+                .into_iter()
+                .map(|span| QaSpan {
+                    start: span.start,
+                    end: span.end,
+                    duration: span.duration,
+                })
+                .collect(),
+            frozen_frames: report
+                .frozen_frames
+                .into_iter()
+                .map(|span| QaSpan {
+                    start: span.start,
+                    end: span.end,
+                    duration: span.duration,
+                })
+                .collect(),
+            audio: report.audio.map(|audio| QaAudio {
+                integrated_lufs: audio.integrated_lufs,
+                true_peak_db: audio.true_peak_db,
+                loudness_range: audio.loudness_range,
+                target_lufs: audio.target_lufs,
+                clipping: audio.clipping,
+            }),
+            issues: report
+                .issues
+                .into_iter()
+                .map(|issue| QaIssue {
+                    kind: issue.kind,
+                    severity: issue.severity,
+                    start: issue.start,
+                    end: issue.end,
+                    message: issue.message,
+                })
+                .collect(),
+            contact_sheet: report.contact_sheet,
+        })
+    }
+
+    /// A picture from a document that is not the open session's (a draft
+    /// preview), composited with its titles but never written to disk.
+    fn picture_of_document(
+        &mut self,
+        document: &Document<Model>,
+        project_path: &str,
+        time: f64,
+        size: Option<(u32, u32)>,
+        fallback: &dm::Frame,
+    ) -> Result<Picture, ApiError> {
+        let settings = document
+            .view
+            .showing
+            .and_then(|sequence| document.sequences.get(sequence))
+            .map(|sequence| sequence.frame.clone())
+            .unwrap_or_else(|| fallback.clone());
+        let (width, height) = size.unwrap_or((settings.width.get(), settings.height.get()));
+        let (width, height) = checked_size(width, height)?;
+        let mut clips = match document.view.showing {
+            Some(sequence) => {
+                concat_export::flatten::clips(document, sequence, Some(Path::new(project_path)))
+            }
+            None => Vec::new(),
+        };
+        clips.extend(
+            self.titles
+                .clips(document, width, height)
+                .into_iter()
+                .map(|title| title.clip),
+        );
+        let pixels = self
+            .monitor
+            .frame(
+                Arc::new(clips),
+                &settings,
+                FrameSpec {
+                    time,
+                    width,
+                    height,
+                    moving: false,
+                    proxy: false,
+                    color_space: concat_export::ColorSpace::of(&settings.color),
+                    canvas: [
+                        settings.canvas.r,
+                        settings.canvas.g,
+                        settings.canvas.b,
+                        settings.canvas.a,
+                    ],
+                    nearest: false,
+                },
+            )
+            .map_err(ApiError::failed)?;
+        let mut png = Vec::new();
+        encode_png(&mut png, width, height, &pixels)
+            .map_err(|error| ApiError::failed(format!("could not encode the frame: {error}")))?;
+        Ok(Picture {
+            width,
+            height,
+            png: base64::engine::general_purpose::STANDARD.encode(png),
+        })
     }
 
     /// Probes `file` and adds it to the bin of the project at `path`.
@@ -1079,8 +1354,19 @@ impl Api {
         output: &str,
         size: Option<(u32, u32)>,
     ) -> Result<Written, ApiError> {
+        self.frame_with_proxy(path, time, output, size, false)
+    }
+
+    fn frame_with_proxy(
+        &mut self,
+        path: &str,
+        time: f64,
+        output: &str,
+        size: Option<(u32, u32)>,
+        proxy: bool,
+    ) -> Result<Written, ApiError> {
         self.writable(output)?;
-        let (width, height, pixels) = self.pixels(path, time, size)?;
+        let (width, height, pixels) = self.pixels_with_proxy(path, time, size, proxy)?;
         write_png(Path::new(output), width, height, &pixels)?;
         Ok(Written {
             path: output.to_owned(),
@@ -1140,7 +1426,17 @@ impl Api {
         time: f64,
         size: Option<(u32, u32)>,
     ) -> Result<Picture, ApiError> {
-        let (width, height, pixels) = self.pixels(path, time, size)?;
+        self.picture_with_proxy(path, time, size, false)
+    }
+
+    fn picture_with_proxy(
+        &mut self,
+        path: &str,
+        time: f64,
+        size: Option<(u32, u32)>,
+        proxy: bool,
+    ) -> Result<Picture, ApiError> {
+        let (width, height, pixels) = self.pixels_with_proxy(path, time, size, proxy)?;
         let mut png = Vec::new();
         encode_png(&mut png, width, height, &pixels)
             .map_err(|error| ApiError::failed(format!("could not encode the frame: {error}")))?;
@@ -1151,12 +1447,78 @@ impl Api {
         })
     }
 
+    /// [`Request::ProxyEnsure`]: queues or adopts `media_id`'s proxy and
+    /// reports whether this call hit the cache or started a build.
+    pub fn proxy_ensure(&mut self, path: &str, media_id: &str) -> Result<ProxyInfo, ApiError> {
+        let session = self.session(path)?;
+        let id: dm::MediaId = media_id.parse().map_err(|error| {
+            ApiError::invalid(format!("{media_id:?} is no file's id: {error}"))
+        })?;
+        let document = session.document();
+        let media = document
+            .media
+            .get(id)
+            .ok_or_else(|| ApiError::invalid(format!("no file {media_id} in this project")))?;
+        let unavailable = |cached: bool| ProxyInfo {
+            state: ProxyState::None,
+            cached,
+            width: 0,
+            height: 0,
+            progress: 0.0,
+            path: None,
+        };
+        if media.placeholder || media.kind != dm::MediaKind::Video {
+            return Ok(unavailable(false));
+        }
+        let Some(size) = media.size else {
+            return Ok(unavailable(false));
+        };
+        let range = media.range.as_ref().and_then(concat_export::engine_range);
+        let hdr = matches!(media.color, dm::ColorSpace::Hlg | dm::ColorSpace::Pq);
+        let report = concat_host::proxy::prepare(
+            Path::new(session.path()),
+            &media.path,
+            size.width.get(),
+            size.height.get(),
+            range,
+            hdr,
+        );
+        let state = match report.state {
+            concat_host::proxy::State::None => ProxyState::None,
+            concat_host::proxy::State::Queued => ProxyState::Queued,
+            concat_host::proxy::State::Building => ProxyState::Building,
+            concat_host::proxy::State::Ready => ProxyState::Ready,
+        };
+        Ok(ProxyInfo {
+            state,
+            cached: report.cached,
+            width: report.width,
+            height: report.height,
+            progress: report.progress,
+            path: report
+                .path
+                .map(|path| path.to_string_lossy().into_owned()),
+        })
+    }
+
     /// The composited RGBA frame at `time`.
     fn pixels(
         &mut self,
         path: &str,
         time: f64,
         size: Option<(u32, u32)>,
+    ) -> Result<(u32, u32, Vec<u8>), ApiError> {
+        self.pixels_with_proxy(path, time, size, false)
+    }
+
+    /// The composited RGBA frame at `time`, reading the proxy copy when
+    /// `proxy` is true (and present).
+    fn pixels_with_proxy(
+        &mut self,
+        path: &str,
+        time: f64,
+        size: Option<(u32, u32)>,
+        proxy: bool,
     ) -> Result<(u32, u32, Vec<u8>), ApiError> {
         let session = self.session(path)?;
         let settings = session.frame();
@@ -1176,7 +1538,7 @@ impl Api {
                     width,
                     height,
                     moving: false,
-                    proxy: false,
+                    proxy,
                     color_space: concat_export::ColorSpace::of(&settings.color),
                     canvas: [
                         settings.canvas.r,
@@ -1344,6 +1706,101 @@ impl Api {
             return Err(ApiError::invalid("there are no words to place"));
         };
         self.apply_doc(path, command)
+    }
+
+    /// [`Request::RoughcutPropose`]: reads the captions heard in a spoken
+    /// clip and suggests filler and pause cuts, without changing anything.
+    fn propose_roughcut(
+        &self,
+        path: &str,
+        clip_id: Option<&str>,
+        min_pause: Option<f64>,
+        breath_pad: Option<f64>,
+        min_cut: Option<f64>,
+    ) -> Result<RoughcutReport, ApiError> {
+        let session = self.session(path)?;
+        let document = session.document();
+        let clip = clip_id
+            .map(|id| {
+                id.parse::<ItemId>()
+                    .map_err(|_| ApiError::invalid(format!("no clip {id} on the timeline")))
+            })
+            .transpose()?;
+        let defaults = concat_host::roughcut::Options::default();
+        let options = concat_host::roughcut::Options {
+            min_pause: min_pause.unwrap_or(defaults.min_pause),
+            breath_pad: breath_pad.unwrap_or(defaults.breath_pad),
+            min_cut: min_cut.unwrap_or(defaults.min_cut),
+        };
+        let report = concat_host::roughcut::analyze(&document, Some(session.path()), clip, options)
+            .map_err(refused)?;
+        Ok(RoughcutReport {
+            clip_id: report.clip.to_string(),
+            clip_start: report.clip_start,
+            clip_end: report.clip_end,
+            speed: report.speed,
+            has_sound: report.has_sound,
+            waveform: report.waveform,
+            words: report
+                .words
+                .into_iter()
+                .map(|word| RoughcutWord {
+                    index: word.index,
+                    caption_id: word.caption.to_string(),
+                    text: word.text,
+                    start: word.start,
+                    end: word.end,
+                    source_start: word.source_start,
+                    source_end: word.source_end,
+                    keyword: word.keyword,
+                    filler: word.filler,
+                })
+                .collect(),
+            suggestions: report
+                .suggestions
+                .into_iter()
+                .map(|s| RoughcutSuggestion {
+                    id: s.id,
+                    kind: s.kind.as_str().to_owned(),
+                    text: s.text,
+                    start: s.start,
+                    end: s.end,
+                    cut_start: s.cut_start,
+                    cut_end: s.cut_end,
+                    duration: s.duration,
+                })
+                .collect(),
+            savings: report.savings,
+            note: report.note,
+        })
+    }
+
+    /// [`Request::RoughcutApply`]: the chosen source-time spans out of the
+    /// clip as one transaction and one undo step.
+    fn apply_roughcut(
+        &mut self,
+        path: &str,
+        clip_id: &str,
+        spans: &[RoughcutSpan],
+    ) -> Result<EditorView, ApiError> {
+        let clip = clip_id
+            .parse::<ItemId>()
+            .map_err(|_| ApiError::invalid(format!("no clip {clip_id} on the timeline")))?;
+        let mut cuts = Vec::with_capacity(spans.len());
+        for span in spans {
+            if !span.start.is_finite() || !span.end.is_finite() || span.start < 0.0 || span.end < 0.0
+            {
+                return Err(ApiError::invalid(
+                    "a cut span is two source seconds from zero",
+                ));
+            }
+            let from = concat_doc::Tick::from_display_seconds(span.start)
+                .ok_or_else(|| ApiError::invalid("a cut span is outside the timeline range"))?;
+            let to = concat_doc::Tick::from_display_seconds(span.end)
+                .ok_or_else(|| ApiError::invalid("a cut span is outside the timeline range"))?;
+            cuts.push(concat_doc::commands::CutSpan { from, to });
+        }
+        self.apply_doc(path, DocCommand::RoughCut { item: clip, spans: cuts })
     }
 
     /// [`Request::CaptionsList`]: every caption of the timeline showing,
@@ -2715,6 +3172,45 @@ fn refused(message: String) -> ApiError {
     ApiError::new(ErrorCode::Refused, message)
 }
 
+/// Whether two paths name the same existing file, after resolving as far
+/// as the filesystem can.
+fn same_file(a: &str, b: &str) -> bool {
+    match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => Path::new(a) == Path::new(b),
+    }
+}
+
+/// Ready-to-paste MCP client settings for this executable.
+pub fn mcp_config_info() -> McpConfigInfo {
+    let command = std::env::current_exe()
+        .ok()
+        .and_then(|path| path.to_str().map(str::to_owned))
+        .unwrap_or_else(|| "concat".to_owned());
+    let args = vec!["--mcp".to_owned(), "headless".to_owned()];
+    let json = serde_json::to_string_pretty(&serde_json::json!({
+        "mcpServers": {
+            "concat": {
+                "command": command,
+                "args": args,
+            }
+        }
+    }))
+    .unwrap_or_default();
+    let quoted_command = serde_json::to_string(&command).unwrap_or_else(|_| "\"concat\"".to_owned());
+    let toml = format!(
+        "[mcp_servers.concat]\ncommand = {quoted_command}\nargs = [\"--mcp\", \"headless\"]\n"
+    );
+    let claude_command = format!("claude mcp add concat -- \"{command}\" --mcp headless");
+    McpConfigInfo {
+        command,
+        args,
+        json,
+        toml,
+        claude_command,
+    }
+}
+
 /// Writes RGBA pixels as a PNG, creating the folder above the file.
 fn write_png(output: &Path, width: u32, height: u32, pixels: &[u8]) -> Result<(), ApiError> {
     let could_not = |error: &dyn std::fmt::Display| {
@@ -2869,7 +3365,17 @@ mod tests {
         assert_eq!(base.api_version, API_VERSION);
         assert_eq!(
             base.capabilities,
-            ["events", "captions", "models", "speech"].map(str::to_owned)
+            [
+                "events",
+                "captions",
+                "models",
+                "speech",
+                "proxy",
+                "qa",
+                "draft-preview",
+                "mcp-config"
+            ]
+            .map(str::to_owned)
         );
         assert!(!base.capabilities.iter().any(|name| name == "gpu"));
 
@@ -2884,6 +3390,10 @@ mod tests {
                 "captions",
                 "models",
                 "speech",
+                "proxy",
+                "qa",
+                "draft-preview",
+                "mcp-config",
                 "json-rpc",
                 "unix-socket"
             ]),
@@ -3868,6 +4378,113 @@ mod tests {
     }
 
     #[test]
+    fn edit_preview_tries_a_batch_without_touching_the_project() {
+        let (mut api, scratch, _) = api();
+        let path = project(&mut api, &scratch, "DraftPreview");
+        let video = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../concat-media/fixtures/keyframes-3s-apart.mkv"
+        );
+        let added = view(ok(api.dispatch(Request::MediaImport {
+            path: path.clone(),
+            file: video.to_owned(),
+        })));
+        let media_id = added.created_id.expect("minted");
+        ok(api.dispatch(Request::EditApply {
+            path: path.clone(),
+            command: Box::new(Command::AddClipAtFirstFree {
+                media_id: media_id.clone(),
+                start: 0.0,
+            }),
+        }));
+        let before = doc(&api, &path);
+        let batch = vec![Command::AddClipAtFirstFree {
+            media_id: media_id.clone(),
+            start: 5.0,
+        }];
+        let info = match ok(api.dispatch(Request::EditPreview {
+            path: path.clone(),
+            commands: batch.clone(),
+            time: Some(0.5),
+            width: Some(160),
+            height: Some(90),
+        })) {
+            Reply::EditPreview(info) => *info,
+            _ => panic!("not an edit preview"),
+        };
+        assert_eq!(info.applied, 1);
+        assert_eq!(info.created_ids.len(), 1, "a new clip id was minted");
+        assert_eq!(info.clips, 2);
+        assert!(info.duration_seconds > 5.0);
+        let picture = info.preview.expect("a preview frame");
+        assert_eq!((picture.width, picture.height), (160, 90));
+        assert!(!picture.png.is_empty());
+        let after = doc(&api, &path);
+        assert!(
+            Document::ptr_eq(&before, &after),
+            "the open project's document must not change"
+        );
+        assert_eq!(clips(&api, &path).len(), 1);
+
+        let refused = err(api.dispatch(Request::EditPreview {
+            path: path.clone(),
+            commands: vec![
+                batch[0].clone(),
+                Command::AddClipAtFirstFree {
+                    media_id: "m999".to_owned(),
+                    start: 9.0,
+                },
+            ],
+            time: None,
+            width: None,
+            height: None,
+        }));
+        assert_eq!(refused.code, ErrorCode::Refused);
+
+        // The same commands committed as one batch land together and undo
+        // in one step, as edit_preview promised.
+        ok(api.dispatch(Request::EditApply {
+            path: path.clone(),
+            command: Box::new(Command::Batch { commands: batch }),
+        }));
+        assert_eq!(clips(&api, &path).len(), 2);
+        ok(api.dispatch(Request::EditUndo { path: path.clone() }));
+        assert_eq!(clips(&api, &path).len(), 1);
+    }
+
+    #[test]
+    fn qa_check_refuses_bad_inputs_before_running() {
+        let (api, scratch, _) = api();
+        let file = scratch.path().join("clip.mp4").to_string_lossy().into_owned();
+        let invalid = api
+            .qa_check(&file, None, -100.0)
+            .expect_err("out-of-range loudness target");
+        assert_eq!(invalid.code, ErrorCode::Invalid);
+        let same = api
+            .qa_check(&file, Some(&file), -14.0)
+            .expect_err("contact sheet over the source");
+        assert_eq!(same.code, ErrorCode::Invalid);
+        assert!(same.message.contains("differ"), "{}", same.message);
+        let missing = api.qa_check(&file, None, -14.0).expect_err("absent file");
+        assert_eq!(missing.code, ErrorCode::Failed);
+    }
+
+    #[test]
+    fn mcp_config_has_blocks_for_claude_cursor_codex_and_cli() {
+        let (mut api, _scratch, _) = api();
+        let info = match ok(api.dispatch(Request::McpConfig)) {
+            Reply::McpConfig(info) => *info,
+            _ => panic!("not MCP config"),
+        };
+        assert_eq!(info.args, ["--mcp", "headless"]);
+        assert!(info.json.contains("\"mcpServers\""));
+        assert!(info.json.contains("\"concat\""));
+        assert!(info.toml.contains("[mcp_servers.concat]"));
+        assert!(info.toml.contains("args = [\"--mcp\", \"headless\"]"));
+        assert!(info.claude_command.starts_with("claude mcp add concat -- "));
+    }
+
+    #[test]
     fn a_frame_comes_back_inline_when_no_output_is_named() {
         let (mut api, scratch, _) = api();
         let path = project(&mut api, &scratch, "Frame");
@@ -3877,6 +4494,7 @@ mod tests {
             output: None,
             width: Some(16),
             height: Some(9),
+            proxy: None,
         })) {
             Reply::Picture(picture) => picture,
             _ => panic!("not a picture"),
@@ -3895,8 +4513,104 @@ mod tests {
             output: None,
             width: Some(0),
             height: Some(9),
+            proxy: None,
         }));
         assert_eq!(refused.code, ErrorCode::Invalid);
+    }
+
+    #[test]
+    fn proxy_ensure_reports_build_then_cache_hit_and_preview_can_read_proxy() {
+        let (mut api, scratch, _) = api();
+        let path = project(&mut api, &scratch, "Proxy");
+        let video = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../concat-media/fixtures/keyframes-3s-apart.mkv"
+        );
+        let added = view(ok(api.dispatch(Request::MediaImport {
+            path: path.clone(),
+            file: video.to_owned(),
+        })));
+        let media_id = added.created_id.expect("minted");
+        let mut last = match ok(api.dispatch(Request::ProxyEnsure {
+            path: path.clone(),
+            media_id: media_id.clone(),
+        })) {
+            Reply::Proxy(info) => info,
+            _ => panic!("not proxy info"),
+        };
+        assert!(
+            matches!(
+                last.state,
+                ProxyState::Queued | ProxyState::Building | ProxyState::Ready
+            ),
+            "{last:?}"
+        );
+        assert!(!last.cached, "the first call had no copy to adopt");
+        for _ in 0..2000 {
+            if last.state == ProxyState::Ready {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            last = match ok(api.dispatch(Request::ProxyEnsure {
+                path: path.clone(),
+                media_id: media_id.clone(),
+            })) {
+                Reply::Proxy(info) => info,
+                _ => panic!("not proxy info"),
+            };
+        }
+        assert_eq!(last.state, ProxyState::Ready, "{last:?}");
+        assert!(last.width > 0 && last.height > 0);
+        assert_eq!(last.progress, 1.0);
+        let cache_file = last.path.clone().expect("cache path");
+        assert!(Path::new(&cache_file).is_file(), "{cache_file}");
+        let cached = match ok(api.dispatch(Request::ProxyEnsure {
+            path: path.clone(),
+            media_id: media_id.clone(),
+        })) {
+            Reply::Proxy(info) => info,
+            _ => panic!("not proxy info"),
+        };
+        assert_eq!(cached.state, ProxyState::Ready);
+        assert!(cached.cached, "second call was a cache hit");
+        assert_eq!(cached.path.as_deref(), Some(cache_file.as_str()));
+
+        let clip = view(ok(api.dispatch(Request::EditApply {
+            path: path.clone(),
+            command: Box::new(Command::AddClipAtFirstFree {
+                media_id,
+                start: 0.0,
+            }),
+        })));
+        assert!(clip.created_id.is_some());
+        let from_proxy = ok(api.dispatch(Request::PreviewFrame {
+            path: path.clone(),
+            time: 0.1,
+            output: None,
+            width: Some(320),
+            height: Some(180),
+            proxy: Some(true),
+        }));
+        let from_original = ok(api.dispatch(Request::PreviewFrame {
+            path,
+            time: 0.1,
+            output: None,
+            width: Some(320),
+            height: Some(180),
+            proxy: Some(false),
+        }));
+        let Reply::Picture(proxy_picture) = from_proxy else {
+            panic!("not a picture");
+        };
+        let Reply::Picture(original_picture) = from_original else {
+            panic!("not a picture");
+        };
+        assert_eq!((proxy_picture.width, proxy_picture.height), (320, 180));
+        assert_eq!(
+            (original_picture.width, original_picture.height),
+            (320, 180)
+        );
+        let _ = scratch;
     }
 
     #[test]
@@ -3934,6 +4648,7 @@ mod tests {
                 output: Some(output.clone()),
                 width: None,
                 height: None,
+                proxy: None,
             }));
             assert_eq!(refused.code, ErrorCode::Refused, "{output}");
         }
@@ -3944,6 +4659,7 @@ mod tests {
             output: Some(format!("{inside}/frames/first.png")),
             width: Some(16),
             height: Some(9),
+            proxy: None,
         })))
         .expect("JSON");
         assert!(
@@ -3963,6 +4679,7 @@ mod tests {
             output: None,
             width: Some(65_535),
             height: Some(65_535),
+            proxy: None,
         }));
         assert_eq!(refused.code, ErrorCode::Invalid);
     }

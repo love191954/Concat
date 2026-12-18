@@ -7,6 +7,7 @@ import { DockSide } from "../dock.slint";
 import { PaneGrip, PaneKind } from "pane-switcher.slint";
 import { Editor } from "../editor.slint";
 import { Rough, RoughPanel } from "rough.slint";
+import { SpeechCut, SpeechCutPanel } from "speech-cut.slint";
 import { ConfigPane } from "config-pane.slint";
 import { MediaPane, SourcePreview } from "media-pane.slint";
 import { PreviewPane } from "preview-pane.slint";
@@ -274,11 +275,15 @@ export component Seat inherits Rectangle {
         x: 0; y: 0; width: root.width;
         height: Rough.open ? root.height : 34px;
     }
-    if root.kind == PaneKind.inspector && !Rough.open: ConfigPane {
+    if root.kind == PaneKind.inspector && !Rough.open: SpeechCutPanel {
+        x: 0; y: 34px; width: root.width;
+        height: SpeechCut.open ? root.height - 34px : 34px;
+    }
+    if root.kind == PaneKind.inspector && !Rough.open && !SpeechCut.open: ConfigPane {
             x: 0;
-            y: 34px;
+            y: 68px;
             width: root.width;
-            height: max(0px, root.height - 34px);
+            height: max(0px, root.height - 68px);
 
             pane-picked(kind) => { root.picked(kind); }
             pane-seat: root.index;
@@ -497,6 +502,7 @@ export component Seat inherits Rectangle {
             tab-renamed(index, name) => { Editor.tab-renamed(index, name); }
             tab-close-requested(index) => { Editor.tab-close-requested(index); }
             tab-added => { Editor.tab-added(); }
+            tab-import-requested => { Editor.tab-import-requested(); }
             tab-moved(from, to) => { Editor.tab-moved(from, to); }
             tool-changed(tool) => { Editor.tool-changed(tool); }
             snap-changed(snap) => { Editor.snap-changed(snap); }

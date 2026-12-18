@@ -13,9 +13,9 @@ use concat_doc::model::{Item, ItemId, MediaKind};
 use super::chains::{curve_preview, speed_commands, time_map_mut};
 use crate::doc_view::{self, bench::Bench};
 use crate::speed_ramp::{
-    apply_easing, curve_path, drop_point, extreme_of, height_for, is_eased, level_curve,
-    move_selected, place_point, preset_by_index, preset_index, preset_labels, speed_at_height,
-    stretch_extreme,
+    apply_easing, beat_near, curve_path, drop_point, extreme_of, height_for, is_eased, level_curve,
+    move_selected, place_point, preset_by_index, preset_index, preset_labels, snap_dx_to_beat,
+    snap_to_beat, speed_at_height, stretch_extreme,
 };
 
 const TIGHT: f64 = 1e-9;
@@ -363,6 +363,43 @@ fn the_presets_are_listed_by_their_english_names() {
     let at = shaped[1].at;
     place_point(&mut shaped, 1, at, 0.6);
     assert_eq!(preset_index(&shaped), -1, "shaped by hand, custom");
+}
+
+#[test]
+fn points_snap_to_nearby_beats_and_leave_far_ones_alone() {
+    let beats = [0.1, 0.5, 0.9];
+    assert_eq!(beat_near(0.51, &beats, 0.02), Some(0.5));
+    assert_eq!(beat_near(0.3, &beats, 0.02), None);
+    close(snap_to_beat(0.516, &beats, 0.02), 0.5, "pulled in");
+    close(snap_to_beat(0.3, &beats, 0.02), 0.3, "left alone");
+    assert!(snap_to_beat(f64::NAN, &beats, 0.02).is_nan(), "nonsense");
+    close(snap_to_beat(0.51, &beats, 0.0), 0.51, "no reach");
+    // Out-of-range beats are not targets.
+    assert_eq!(beat_near(1.01, &[1.1], 0.2), None);
+
+    // A group drag snaps the nearest moving inner point, not the ends.
+    let from = five();
+    let picked = [1, 2];
+    close(
+        snap_dx_to_beat(0.045, &from, &picked, &[0.45], 0.02),
+        0.05,
+        "second point pulled from 0.445 to 0.450",
+    );
+    close(
+        snap_dx_to_beat(0.045, &from, &picked, &[0.25], 0.02),
+        0.05,
+        "first point pulled from 0.245 to 0.250",
+    );
+    close(
+        snap_dx_to_beat(0.045, &from, &picked, &[0.8], 0.02),
+        0.045,
+        "no beat in reach",
+    );
+    close(
+        snap_dx_to_beat(0.045, &from, &[0, 4], &[0.045], 0.2),
+        0.045,
+        "ends do not snap across",
+    );
 }
 
 /// A ten-second video clip on a bench, and its id.

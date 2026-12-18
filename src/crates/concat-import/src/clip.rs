@@ -10,7 +10,8 @@ use std::collections::{BTreeMap, HashMap};
 
 use concat_doc::commands::{self, Command, MIN_LEN, speed_from_decimal};
 use concat_doc::model::{
-    Animated, Background, Blend, BrushTool, Content, Crop, CutIn, Cutout, CutoutMode, Effect,
+    Animated, Background, Blend, BrushTool, ChannelMix, ChannelSource, Content, Crop, CutIn, Cutout,
+    CutoutMode, Effect,
     Enhanced, Entry, Frame, Item, ItemId, Key, Lane, LaneId, Loop, Mask, MaskId, MaskMode,
     MaskShape, MaskSource, Media, MediaCut, MediaId, MediaKind, Model, Motion, Move, OrderKey,
     Param, Picture, Sequence, Sound, Speed, SpeedPoint, Stabilize, Stroke, Subject, Take, TimeMap,
@@ -610,6 +611,27 @@ fn sound(build: &mut Build, place: &str, f: &mut Fields<'_>, kept: &mut Kept) ->
         kept.rest("voice", &v);
         mix
     });
+    let channel_mix = f
+        .object("channelMix")
+        .map(|value| {
+            let mut v = Fields::of(value);
+            let source = match v.str("source") {
+                None | Some("stereo") => ChannelSource::Stereo,
+                Some("left") => ChannelSource::Left,
+                Some("right") => ChannelSource::Right,
+                Some(other) => {
+                    ChannelSource::Unknown(build.raw(&Value::String(other.to_owned())))
+                }
+            };
+            let mix = ChannelMix {
+                source,
+                swap: v.bool_or("swap", false),
+                mono_to_stereo: v.bool_or("monoToStereo", false),
+            };
+            kept.rest("channelMix", &v);
+            mix
+        })
+        .unwrap_or_default();
     Sound {
         volume: Animated::fixed(f.f64_or("volume", 1.0)),
         fade_in,
@@ -617,6 +639,7 @@ fn sound(build: &mut Build, place: &str, f: &mut Fields<'_>, kept: &mut Kept) ->
         muted: f.bool_or("muted", false),
         keep_pitch: f.bool_or("preservePitch", true),
         voice,
+        channel_mix,
     }
 }
 
@@ -1251,5 +1274,34 @@ mod tests {
             crate::build::at_share(Tick::new(10), len, 1.0),
             Some(Tick::new(1_411_200_010))
         );
+    }
+
+    #[test]
+    fn an_earlier_projects_channel_mix_is_read_and_old_sounds_default_to_stereo() {
+        let mut build = Build::new();
+        let value = serde_json::json!({
+            "volume": 0.5,
+            "channelMix": {"source": "right", "swap": true, "monoToStereo": true}
+        });
+        let mut fields = Fields::of(&value);
+        let mut kept = Kept::default();
+        let parsed = sound(&mut build, "clip.sound", &mut fields, &mut kept);
+        assert_eq!(parsed.volume, Animated::fixed(0.5));
+        assert_eq!(
+            parsed.channel_mix,
+            ChannelMix {
+                source: ChannelSource::Right,
+                swap: true,
+                mono_to_stereo: true,
+            }
+        );
+        assert!(build.notes.is_empty(), "{:?}", build.notes);
+
+        let old = serde_json::json!({"volume": 1.0});
+        let mut fields = Fields::of(&old);
+        let mut kept = Kept::default();
+        let parsed = sound(&mut build, "clip.sound", &mut fields, &mut kept);
+        assert_eq!(parsed.channel_mix, ChannelMix::default());
+        assert!(build.notes.is_empty(), "{:?}", build.notes);
     }
 }

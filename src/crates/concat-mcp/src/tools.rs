@@ -79,6 +79,8 @@ pub enum Action {
     Mask,
     /// `preview.frame`, as an image.
     PreviewFrame,
+    /// `edit.preview`, as an image when a time was asked for.
+    EditPreview,
 }
 
 /// How a reply is shown to the agent.
@@ -239,6 +241,13 @@ pub fn catalogue() -> Vec<Tool> {
             Summary,
         ),
         method(
+            "project_import_timeline",
+            "Import a draft timeline",
+            "Copies a timeline from another saved Concat draft into the open project as a new, independent timeline in its own tab, as one undoable edit. `source` is the source project folder or its project.concat file; `timeline` picks a timeline id from it (default: its showing timeline) and `name` renames the copy. Every id is fresh, media entries are copied by path rather than matched by file name, missing files keep their path for relinking, and the source draft is read only and never changed. Nested timelines and importing the project's own draft are refused.",
+            "project.importTimeline",
+            Summary,
+        ),
+        method(
             "media_probe",
             "Probe a media file",
             "Reports what is inside a video, audio or image file - duration in seconds, streams, frame size and rate, codecs - without changing any project.",
@@ -275,6 +284,15 @@ pub fn catalogue() -> Vec<Tool> {
             "edit.redo",
             Summary,
         ),
+        Tool {
+            name: "edit_preview",
+            title: "Preview a batch edit",
+            description: "Tries a batch of edit commands on a copy of the open project's document and returns what would happen without changing the project, its undo history or any file: `applied` counts commands that changed something, `createdIds` lists ids minted in order, `clips` and `durationSeconds` describe the resulting timeline. `commands` is a list of edit command objects, the same shapes `edit_apply` takes, applied in order; the batch stops at the first refusal. With `time` (seconds) it also returns the composited preview frame as an image (titles included), fitted to 1280 px unless `width` and `height` are both given. Call this before a risky batch, look at the frame, then commit the same commands with `edit_apply` and a `batch` command, or do nothing at all.",
+            read_only: true,
+            destructive: false,
+            idempotent: true,
+            action: Action::EditPreview,
+        },
         command(
             "clip_add",
             "Place a clip",
@@ -402,6 +420,21 @@ pub fn catalogue() -> Vec<Tool> {
             idempotent: false,
             action: Action::Captions,
         },
+        method(
+            "roughcut_propose",
+            "Suggest speech cuts",
+            "Reads the captions already heard in a spoken clip and suggests cuts without changing anything: hesitation fillers, and long pauses between words checked against the clip's waveform with a breath margin kept at both sides. `clipId` defaults to the earliest clip with captions heard in it. Returns every word with its timeline (`start`, `end`) and source (`sourceStart`, `sourceEnd`) seconds for locating it, suggestions with `id`, `kind` (\"filler\" or \"pause\"), `text`, timeline `start`/`end`, source `cutStart`/`cutEnd` and `duration`, plus `savings` in timeline seconds. Optional `minPause` (0.65 s), `breathPad` (0.12 s) and `minCut` (0.20 s) are timeline seconds.",
+            "roughcut.propose",
+            Raw,
+        )
+        .reading(),
+        method(
+            "roughcut_apply",
+            "Apply speech cuts",
+            "Takes the chosen source-time spans out of a spoken clip in one undoable step: the picture, any detached sound and the captions heard in it are cut and closed together, and the surviving caption words stay with their timing. `spans` is a list of {start, end} source seconds into the clip's file, as `roughcut_propose` reports `cutStart`/`cutEnd`; the whole batch is one transaction and one undo. Only a clip at one constant forward speed is accepted, and every span must leave material on both sides of the clip.",
+            "roughcut.apply",
+            Summary,
+        ),
         command(
             "keyframe_set",
             "Set a keyframe",
@@ -511,10 +544,26 @@ pub fn catalogue() -> Vec<Tool> {
             Raw,
         )
         .destroying(),
+        method(
+            "qa_check",
+            "Check an exported file",
+            "Runs quality checks on a finished video or audio file (`file`) without touching any project: black frames, frozen frames, audio clipping (true peak above 0 dBFS) and loudness against a target (default -14 LUFS, ±2 LU tolerance). Returns `passed`, `duration`, `blackFrames` and `frozenFrames` spans, `audio` (integratedLufs, truePeakDb, loudnessRange, clipping) and an `issues` list with `kind` (black, freeze, clipping, loudness), `severity` (error fails the report, warning is advisory) and a plain-language `message`. With `contactSheet` (a .jpg/.png path) it also writes a 4×3 grid of 12 frames for visual review.",
+            "qa.check",
+            Raw,
+        )
+        .reading(),
+        method(
+            "mcp_config",
+            "Get MCP client config",
+            "Returns ready-to-paste MCP settings for connecting Claude Code, Claude Desktop, Cursor or Codex to this Concat executable: `command`, `args`, a JSON `mcpServers` block (`json`), a TOML `[mcp_servers.concat]` block (`toml`) and a one-line `claude mcp add` command (`claudeCommand`).",
+            "mcp.config",
+            Raw,
+        )
+        .reading(),
         Tool {
             name: "preview_frame",
             title: "Preview a frame",
-            description: "Renders the true composited frame at `time` seconds on an open project's timeline and returns it as an image to look at - titles, effects and transforms included. Without `width` and `height` it fits within 1280 pixels; give both for another size (8192 at most). With `output` (a .png path) it is written there instead, replacing any file already at that path.",
+            description: "Renders the true composited frame at `time` seconds on an open project's timeline and returns it as an image to look at - titles, effects and transforms included. Without `width` and `height` it fits within 1280 pixels; give both for another size (8192 at most). With `output` (a .png path) it is written there instead, replacing any file already at that path. Set `proxy` true to read the prepared proxy copy of moving picture (call `proxy_ensure` first) instead of the original.",
             // Not read-only: with `output` it writes a file, over one that
             // is there. A client that trusts the hint to skip asking would
             // let an agent overwrite anything under home.
@@ -523,6 +572,14 @@ pub fn catalogue() -> Vec<Tool> {
             idempotent: true,
             action: Action::PreviewFrame,
         },
+        method(
+            "proxy_ensure",
+            "Prepare a video's proxy",
+            "Asks for the small all-keyframe proxy of a bin video (`mediaId`) on an open project (`path`) and returns where it stands: `state` is \"ready\", \"queued\", \"building\" or \"none\"; `cached` is true when the copy was already on disk and adopted at once; `width`/`height` give the proxy's size; `progress` is 0-1; `path` is the cache file. 4K-and-larger sources build ahead of filmstrips and cards on a high-priority lane while playback keeps its worker. Call again until `ready` or `none` before previewing with `proxy` true; the resting monitor and exports keep reading the original.",
+            "proxy.ensure",
+            Raw,
+        )
+        .idempotent(),
     ]
 }
 
@@ -667,6 +724,29 @@ fn input_schema(schemas: &Schemas, tool: &Tool) -> Option<Value> {
             Some(schema)
         }
         Action::PreviewFrame => schemas.method("preview.frame"),
+        Action::EditPreview => {
+            // The batch's commands are edit_apply's `command` objects in an
+            // array. Inlining the whole edit vocabulary a second time would
+            // blow the agent's tool-context budget, so the array keeps one
+            // compact object as its item schema and edit_apply remains the
+            // place every command shape is documented.
+            let mut schema = schemas.method("edit.preview")?;
+            if let Some(properties) = schema.get_mut("properties").and_then(Value::as_object_mut) {
+                properties.insert(
+                    "commands".to_owned(),
+                    json!({
+                        "type": "array",
+                        "description": "Edit commands in order, each an object shaped like edit_apply's `command` (tagged by `op`, for example {\"op\": \"removeClips\", \"clipIds\": [\"c1\"]}). See edit_apply and the typed tools for every op and field.",
+                        "items": { "type": "object" },
+                    }),
+                );
+            }
+            if let Some(defs) = schema.get_mut("$defs").and_then(Value::as_object_mut) {
+                defs.clear();
+            }
+            Some(schema)
+        }
+        Action::EditPreview => schemas.method("edit.preview"),
         Action::Mask => {
             let update = schemas.command("updateClip")?;
             let mut masks = update
@@ -777,6 +857,7 @@ fn run(tool: &Tool, arguments: Value, context: Context<'_>) -> Result<Outcome, A
         }
         Action::ExportWait => export_wait(arguments, backend, context.cancelled, context.progress),
         Action::PreviewFrame => preview(arguments, backend),
+        Action::EditPreview => edit_preview(arguments, backend),
         Action::Mask => {
             let result = backend.call(mask(arguments)?)?;
             Ok(Outcome::json(summary::view(&result)))
@@ -1000,6 +1081,79 @@ fn preview(mut arguments: Value, backend: &mut dyn Backend) -> Result<Outcome, A
     })
 }
 
+/// `edit.preview`: a batch tried on a copy, with its frame when `time` was
+/// given, handed back as an image beside the summary.
+fn edit_preview(mut arguments: Value, backend: &mut dyn Backend) -> Result<Outcome, ApiError> {
+    // Fit the preview frame to PREVIEW_SIDE when a time is asked for and no
+    // size is given, the same way `preview_frame` does.
+    let wants_picture = arguments
+        .get("time")
+        .is_some_and(|value| !value.is_null());
+    let sized = ["width", "height"]
+        .iter()
+        .all(|key| arguments.get(*key).is_some_and(|value| !value.is_null()));
+    if wants_picture && !sized {
+        let path = arguments.get("path").cloned().unwrap_or(Value::Null);
+        let view = backend.call(request("project.get", json!({ "path": path }))?)?;
+        let width = view
+            .pointer("/settings/width")
+            .and_then(Value::as_f64)
+            .unwrap_or(1920.0);
+        let height = view
+            .pointer("/settings/height")
+            .and_then(Value::as_f64)
+            .unwrap_or(1080.0);
+        let scale = (PREVIEW_SIDE / width.max(height)).min(1.0);
+        if let Some(fields) = arguments.as_object_mut() {
+            fields.insert(
+                "width".to_owned(),
+                json!(((width * scale).round() as u32).max(1)),
+            );
+            fields.insert(
+                "height".to_owned(),
+                json!(((height * scale).round() as u32).max(1)),
+            );
+        }
+    }
+    let time = arguments.get("time").cloned().unwrap_or(Value::Null);
+    let mut result = backend.call(request("edit.preview", arguments)?)?;
+    let preview = result
+        .as_object_mut()
+        .and_then(|fields| fields.remove("preview"));
+    let png = preview
+        .as_ref()
+        .and_then(|picture| picture.get("png"))
+        .and_then(Value::as_str);
+    let Some(png) = png else {
+        return Ok(Outcome::json(result));
+    };
+    let width = preview
+        .as_ref()
+        .and_then(|picture| picture.get("width"))
+        .cloned()
+        .unwrap_or(Value::Null);
+    let height = preview
+        .as_ref()
+        .and_then(|picture| picture.get("height"))
+        .cloned()
+        .unwrap_or(Value::Null);
+    result["previewSize"] = json!({ "width": width, "height": height, "time": time });
+    Ok(Outcome {
+        content: vec![
+            json!({ "type": "image", "data": png, "mimeType": "image/png" }),
+            json!({
+                "type": "text",
+                "text": format!(
+                    "Preview ready: {} command(s) applied; resulting timeline {} s, {} clip(s).",
+                    result["applied"], result["durationSeconds"], result["clips"]
+                ),
+            }),
+        ],
+        structured: Some(result),
+        is_error: false,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1022,6 +1176,10 @@ mod tests {
             (
                 "project_set_video",
                 json!({ "path": "/tmp/Cut", "video": { "width": 1920, "height": 1080, "rateNum": 30000, "rateDen": 1001 } }),
+            ),
+            (
+                "project_import_timeline",
+                json!({ "path": "/tmp/Cut", "source": "/tmp/Source", "timeline": "tl2", "name": "Imported" }),
             ),
             ("media_probe", json!({ "path": "/tmp/a.mp4" })),
             (
@@ -1081,6 +1239,14 @@ mod tests {
             (
                 "title_clear_word_styles",
                 json!({ "path": "/tmp/Cut", "clipId": "c1" }),
+            ),
+            (
+                "roughcut_propose",
+                json!({ "path": "/tmp/Cut", "clipId": "c1", "minPause": 0.65, "breathPad": 0.12, "minCut": 0.2 }),
+            ),
+            (
+                "roughcut_apply",
+                json!({ "path": "/tmp/Cut", "clipId": "c1", "spans": [{ "start": 1.0, "end": 1.4 }] }),
             ),
             (
                 "captions_add",
@@ -1151,8 +1317,21 @@ mod tests {
             ("export_wait", json!({ "job": "j1", "timeoutSeconds": 5 })),
             ("export_cancel", json!({ "job": "j1" })),
             (
+                "edit_preview",
+                json!({ "path": "/tmp/Cut", "commands": [{ "op": "removeClips", "clipIds": ["c1"] }], "time": 1.0, "width": 320, "height": 180 }),
+            ),
+            (
+                "qa_check",
+                json!({ "file": "/tmp/cut.mp4", "contactSheet": "/tmp/sheet.jpg", "targetLufs": -14.0 }),
+            ),
+            ("mcp_config", json!({})),
+            (
                 "preview_frame",
-                json!({ "path": "/tmp/Cut", "time": 1.5, "width": 320, "height": 180 }),
+                json!({ "path": "/tmp/Cut", "time": 1.5, "width": 320, "height": 180, "proxy": true }),
+            ),
+            (
+                "proxy_ensure",
+                json!({ "path": "/tmp/Cut", "mediaId": "m1" }),
             ),
         ]
     }
@@ -1208,6 +1387,7 @@ mod tests {
                     request("export.status", sample)
                 }
                 Action::PreviewFrame => request("preview.frame", sample.clone()),
+                Action::EditPreview => request("edit.preview", sample.clone()),
                 Action::Mask => mask(sample.clone()),
             };
             let built = built.unwrap_or_else(|error| panic!("{name}: {error}"));

@@ -273,7 +273,7 @@ jobs:
         $py = "$base\speech-zh\python\python.exe"
         $desk = "$base\multicam"
         New-Item -ItemType Directory -Force $desk | Out-Null
-        foreach ($file in 'desk.py','engine.py','desk.html','README.md') {
+        foreach ($file in 'desk.py','engine.py','desk.html','desk-core.js','README.md') {
           Copy-Item -LiteralPath "tools\multicam\$file" -Destination $desk
         }
         foreach ($file in 'speech-zh\python\pythonw.exe','motion\ffmpeg.exe','motion\ffprobe.exe') {

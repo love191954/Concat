@@ -36,6 +36,21 @@ fn main() -> Result<(), slint::PlatformError> {
         let _ = writeln!(std::io::stdout(), "{text}");
         return Ok(());
     }
+    // Ready-to-paste MCP client settings for this exact executable: no
+    // log and nothing on standard output but the JSON.
+    if launch == Ok(Launch::McpConfig) {
+        use std::io::Write;
+        let text = serde_json::to_string_pretty(&concat_api::mcp_config_info())
+            .map_err(|error| slint::PlatformError::Other(error.to_string()))?;
+        let _ = writeln!(std::io::stdout(), "{text}");
+        return Ok(());
+    }
+    // Hardware decode on wherever the platform has a device, for every
+    // process that decodes: the window, export workers (their main runs
+    // before the settings pane ever restores), the MCP server and helper
+    // probes. CONCAT_HARDWARE_DECODE=0 and non-desktop platforms still mean
+    // software; every stream that fails on the device falls back.
+    concat_media::set_hardware_decode(true);
     // The window's own helper: it opens the system's encoders so the
     // window does not have to, and a driver that crashes under one takes
     // this process down instead. No log, so a helper that dies leaves no
@@ -136,6 +151,7 @@ fn main() -> Result<(), slint::PlatformError> {
         // Answered above, before the log was opened.
         Launch::Version
         | Launch::Schema
+        | Launch::McpConfig
         | Launch::WhisperCpu
         | Launch::Mcp(_)
         | Launch::ProbeEncoders

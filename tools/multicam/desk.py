@@ -51,16 +51,26 @@ def lag(a,b):
         raise ValueError('未找到可靠的共同声音，请手动对齐')
     return round(x/2000,4)
 
-def sync(cams,master):
+def sync_details(cams,master):
+    if not 0<=master<len(cams):raise ValueError('主机位无效')
+    fps=cams[master]['video']['rateNum']/cams[master]['video']['rateDen']
     a=samples(cams[master])
-    return [0 if i==master else lag(a,samples(c)) for i,c in enumerate(cams)]
+    raw=[0.0 if i==master else lag(a,samples(c)) for i,c in enumerate(cams)]
+    frames=[int(round(x*fps)) for x in raw]
+    offsets=[f/fps for f in frames]
+    residual=max(abs(x*fps-f) for x,f in zip(raw,frames))
+    return dict(offsets=offsets,frames=frames,residualFrames=round(residual,3),residualMs=round(residual/fps*1000,1))
+
+def sync(cams,master):
+    return sync_details(cams,master)['offsets']
 
 def prepare(cams,offsets,master):
     if not 2<=len(cams)<=9 or len(cams)!=len(offsets) or not 0<=master<len(cams):raise ValueError('请选择 2 至 9 个机位')
     if not all(math.isfinite(x) for x in offsets):raise ValueError('偏移无效')
     v=cams[master]['video']
     fps=v['rateNum']/v['rateDen']
-    adjusted=[round((x-min(offsets))*fps)/fps for x in offsets]
+    base=min(offsets)
+    adjusted=[round((x-base)*fps)/fps for x in offsets]
     seconds=math.floor(min(c['duration']-o for c,o in zip(cams,adjusted))*fps+1e-6)/fps
     if seconds<.2:raise ValueError('没有足够的共同画面，请检查偏移量')
     return [dict(c,offset=o) for c,o in zip(cams,adjusted)],seconds,v
@@ -68,11 +78,13 @@ def prepare(cams,offsets,master):
 def preview(cams,master,seconds,target):
     side=2 if len(cams)<=4 else 3
     w,h=960//side,540//side
+    video=cams[master]['video']
+    rate=f"{video['rateNum']}/{video['rateDen']}"
     args=['ffmpeg','-v','error','-nostdin','-y']
     filters=[]
     for i,c in enumerate(cams):
         args+=['-threads','2','-ss',str(c['offset']),'-i',c['path']]
-        filters.append(f'[{i}:v:0]setpts=PTS-STARTPTS,fps=25,scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,setsar=1[v{i}]')
+        filters.append(f'[{i}:v:0]setpts=PTS-STARTPTS,fps={rate},scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,setsar=1[v{i}]')
     layout='|'.join(f'{i%side*w}_{i//side*h}' for i in range(len(cams)))
     filters.append(''.join(f'[v{i}]' for i in range(len(cams)))+f'xstack=inputs={len(cams)}:layout={layout}:fill=black,pad=960:540:0:0[out]')
     args+=['-filter_complex',';'.join(filters),'-map','[out]','-map',f'{master}:a:0?','-t',str(seconds),'-c:v','libx264','-threads','4','-preset','veryfast','-crf','24','-pix_fmt','yuv420p','-c:a','aac','-movflags','+faststart',str(target)]
@@ -104,7 +116,9 @@ class Desk:
         self.project=None
         self.lock=threading.Lock()
         if self.file.exists():
-            try:self.saved=json.loads(self.file.read_text('utf8'))
+            try:
+                self.saved=json.loads(self.file.read_text('utf8'))
+                if isinstance(self.saved,dict):self.saved.setdefault('lock_audio',True)
             except (OSError,ValueError):pass
     def public(self):
         return dict(cams=self.cams,session=self.saved,ready=self.proxy.is_file() and bool(self.saved))
@@ -118,25 +132,27 @@ class Desk:
                 if not 2<=len(paths)<=9:raise ValueError('一次选择 2 至 9 条视频')
                 self.cams=[probe(p) for p in paths]
             return self.public()
-        if op=='sync':return sync(self.cams,int(d['master']))
+        if op=='sync':return sync_details(self.cams,int(d['master']))
         if op=='prepare':
             master=int(d['master'])
             cams,seconds,video=prepare(self.cams,d['offsets'],master)
             temp=ROOT/'rendering.mp4'
             preview(cams,master,seconds,temp)
             temp.replace(self.proxy)
-            self.saved=dict(cams=cams,seconds=seconds,video=video,master=master,tabs=[dict(name='主剪',cuts=[[0,master]])],active=0)
+            self.saved=dict(cams=cams,seconds=seconds,video=video,master=master,tabs=[dict(name='主剪',cuts=[[0,master]])],active=0,lock_audio=True)
             self.project=None
             self.save()
             return self.public()
         if op=='save':
             if not self.saved or not 1<=len(d['tabs'])<=50:raise ValueError('时间线无效')
             self.saved.update(tabs=d['tabs'],active=int(d['active']))
+            if 'lock_audio' in d:self.saved['lock_audio']=bool(d['lock_audio'])
+            self.saved.setdefault('lock_audio',True)
             self.save()
             return True
         if op=='export':
             s=self.saved
-            self.project=export(ROOT,s['cams'],s['tabs'],s['video'],s['seconds'],s['master'])
+            self.project=export(ROOT,s['cams'],s['tabs'],s['video'],s['seconds'],s['master'],bool(s.get('lock_audio',True)))
             return self.project
         if op=='open' and self.project:
             subprocess.Popen([str(EXE),'--project',self.project],cwd=str(EXE.parent))
@@ -175,8 +191,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if not self.valid():return self.send_error(403)
         key=self.path.split('?')[0].split('/')[-1]
-        if key not in ('','preview.mp4'):return self.send_error(404)
-        path=desk.proxy if key else HERE/'desk.html'
+        if key not in ('','preview.mp4','desk-core.js'):return self.send_error(404)
+        path=desk.proxy if key=='preview.mp4' else HERE/('desk.html' if not key else key)
         if not path.is_file():return self.send_error(404)
         size=path.stat().st_size
         r=self.headers.get('Range','')
@@ -188,7 +204,8 @@ class Handler(BaseHTTPRequestHandler):
                 if not 0<=a<=b:raise ValueError()
             except ValueError:return self.send_error(416)
         self.send_response(206 if r else 200)
-        self.send_header('Content-Type','video/mp4' if key else 'text/html; charset=utf-8')
+        ctype='video/mp4' if key=='preview.mp4' else ('text/javascript; charset=utf-8' if key=='desk-core.js' else 'text/html; charset=utf-8')
+        self.send_header('Content-Type',ctype)
         self.send_header('Cache-Control','no-store')
         self.send_header('Referrer-Policy','no-referrer')
         self.send_header('X-Frame-Options','DENY')

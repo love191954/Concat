@@ -35,6 +35,7 @@ mod batch_volume;
 mod chips;
 mod director;
 mod rough;
+mod speech_cut;
 mod doc_view;
 mod dock;
 mod fonts;
@@ -690,6 +691,7 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
         app.set_version_details(ModelRc::from(models.version_details.clone()));
         editor.set_seats(ModelRc::from(models.seats.clone()));
         editor.set_dividers(ModelRc::from(models.dividers.clone()));
+        editor.set_folds(ModelRc::from(models.folds.clone()));
         app.set_recents(ModelRc::from(models.recents.clone()));
         editor.set_style_presets(ModelRc::from(models.style_presets.clone()));
         editor.set_language_presets(ModelRc::from(models.language_presets.clone()));
@@ -1029,6 +1031,7 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
         if let Dock::Leaf(held) = state.dock.at_mut(&path) {
             *held = kind;
         }
+        state.expand_dock_pane(kind);
         state.speech_from_dock();
         state.remember_layout_soon();
     }));
@@ -1061,6 +1064,7 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
         state.dock.remove_leaf(&from_path);
     }));
     editor.on_dock_add(on_window!(|state, kind: PaneKind| {
+        state.expand_dock_pane(kind);
         add_pane(&mut state, kind);
         state.speech_from_dock();
         state.remember_layout_soon();
@@ -1076,6 +1080,9 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
         let Some(path) = state.dock.leaf_path(seat.max(0) as usize) else {
             return;
         };
+        if let Some(kind) = state.dock.kind_at(seat.max(0) as usize) {
+            state.folded.retain(|held| *held != kind);
+        }
         state.dock.remove_leaf(&path);
         state.speech_from_dock();
         state.remember_layout_soon();
@@ -1107,6 +1114,15 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
             SEAT_MIN_GRAB.min(extent / 2.0)
         } / extent;
         *ratio = (from + delta / extent).clamp(floor, 1.0 - floor);
+    }));
+    // A gutter double-clicked: fold the pane on its far side to a restore
+    // strip; clicking that strip opens it again. Both go through the same
+    // remembered-layout path as a drag, so the fold survives a restart.
+    editor.on_divider_folded(on_dock!(|state, index: i32| {
+        state.divider_fold(index.max(0) as usize);
+    }));
+    editor.on_dock_expand(on_dock!(|state, kind: PaneKind| {
+        state.expand_dock_pane(kind);
     }));
 
     // ── the bin ──
@@ -1291,6 +1307,42 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
         if state.apply(Command::AddTimeline).is_some() {
             state.selection.clear();
         }
+    }));
+    // A saved Concat draft picked from disk becomes a new timeline of its
+    // own in this project. The source is read on the dialog's turn, with
+    // the studio unborrowed; only the copy is edited in.
+    editor.on_tab_import_requested(on_window!(|state| {
+        let Some(project) = state.session.as_ref().map(|session| session.path().to_owned()) else {
+            return;
+        };
+        let title = crate::i18n::t("studio.importTimeline");
+        crate::host::after_dialog(
+            move || crate::platform::pick_folder(&title, ""),
+            move |studio, _, _, folder| {
+                let source = folder.to_string_lossy().into_owned();
+                let imported = match concat_host::timeline_import::read_for(
+                    &project, &source, None, None,
+                ) {
+                    Ok(imported) => imported,
+                    Err(error) => {
+                        studio.notify(
+                            &crate::i18n::tf("studio.couldNotImport", &[&source, &error]),
+                            true,
+                        );
+                        return;
+                    }
+                };
+                if studio
+                    .apply(Command::ImportTimeline {
+                        timeline: Box::new(imported),
+                    })
+                    .is_some()
+                {
+                    studio.selection.clear();
+                    studio.check_missing_media();
+                }
+            },
+        );
     }));
     editor.on_tab_close_requested(on_window!(|state, index: i32| {
         let Some(sequence) = state.doc().view.tabs.get(index.max(0) as usize).copied() else {
@@ -1871,6 +1923,7 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
         studio::personal::bind(&app);
         director::bind(&app);
         rough::bind(&app);
+        speech_cut::bind(&app);
         sounds.on_filter_bank(on_window!(|state, q: SharedString| {
             state.handle(Msg::Sounds(SoundsMsg::Filter(q.to_string())));
         }));
@@ -2893,6 +2946,20 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
                             );
                         }
                         "magnetic" => state.handle(Msg::Timeline(TimelineMsg::MagneticToggled)),
+                        "save-layout" => {
+                            state.save_layout_snapshot();
+                            state.notify(&i18n::t("studio.layoutSaved"), false);
+                        }
+                        "restore-layout" => {
+                            if state.restore_layout_snapshot() {
+                                state.notify(&i18n::t("studio.layoutRestored"), false);
+                            }
+                        }
+                        "reset-layout" => {
+                            state.reset_layout();
+                            state.remember_layout_soon();
+                            state.notify(&i18n::t("studio.layoutReset"), false);
+                        }
                         "linkage" => {
                             let on = !doc_view::sequence(state.doc())
                                 .is_some_and(|sequence| sequence.linkage);

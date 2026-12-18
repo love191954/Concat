@@ -50,8 +50,10 @@ pub mod preview;
 mod project_save_tests;
 pub mod projects;
 pub mod proxy;
+pub mod qa;
 pub mod record;
 pub mod reverse;
+pub mod roughcut;
 mod route;
 pub mod session;
 pub mod sounds;
@@ -60,6 +62,7 @@ pub mod stabilize;
 pub mod templates;
 #[cfg(test)]
 mod test_doc;
+pub mod timeline_import;
 pub mod titles;
 pub mod updates;
 pub mod voices;

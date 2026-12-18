@@ -48,7 +48,9 @@ mod heard;
 mod look;
 mod place;
 mod project;
+mod roughcut;
 mod speed;
+mod transfer;
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -66,6 +68,7 @@ use crate::time::{Tick, TickDur, TickLen};
 
 pub use captions::{CaptionEdit, caption_matches};
 pub use speed::{speed_from_decimal, speed_graph};
+pub use transfer::{TimelineImport, capture_timeline};
 
 /// The shortest a trim, a split or a speed change leaves a clip: a
 /// sixtieth of a second.
@@ -211,6 +214,17 @@ pub struct Cue {
     pub heard: Option<ItemId>,
 }
 
+/// One source-time span to take out of a spoken clip: `CutSpan` for
+/// [`Command::RoughCut`]. Ticks are into the clip's own file, in the same
+/// time base as [`Heard`](crate::model::Heard).
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub struct CutSpan {
+    /// Where the cut starts in the source.
+    pub from: Tick,
+    /// Where it ends in the source.
+    pub to: Tick,
+}
+
 /// Where one clip of a drag is going: `ClipMove`.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct ClipMove {
@@ -287,6 +301,8 @@ pub struct ItemPatch {
     pub opacity: Option<f64>,
     /// Voices kept at their pitch.
     pub keep_pitch: Option<bool>,
+    /// Which channels a sound takes and how they map to the speakers.
+    pub channel_mix: Option<crate::model::ChannelMix>,
     /// A shape's figure and paint; only a shape takes it.
     pub shape: Option<ShapeStyle>,
     /// A title's words and look, which also name it after their first
@@ -499,6 +515,19 @@ pub enum Command {
     EditCaptions {
         /// The edits.
         edits: Vec<CaptionEdit>,
+    },
+    /// `roughCut`: take one or more source-time spans out of a spoken
+    /// clip, closing each hole across every lane and cutting any detached
+    /// sound lined up with the clip at the same spans. Captions heard in
+    /// the clip are rebuilt from the words that survive, their timing and
+    /// `heard` links kept. All spans are one transaction, and so one undo
+    /// step. Only a clip at one constant forward speed is accepted, and
+    /// every span must leave material on both sides of the clip.
+    RoughCut {
+        /// The clip whose sound is being tightened.
+        item: ItemId,
+        /// The spans of the source to remove.
+        spans: Vec<CutSpan>,
     },
     /// `setCaptionLook`: a caption lane's look, and every title on it
     /// restyled to it, each keeping its words, runs and timed words. None makes it a
@@ -880,6 +909,15 @@ pub enum Command {
     /// highest in use, in the frame of the one showing, shown in a tab
     /// of its own. Answers with the sequence.
     AddTimeline,
+    /// `importTimeline`: a timeline captured from another document as a
+    /// new, independent timeline here, with fresh ids for its sequence,
+    /// lanes, clips, files and nested effects, masks and markers, shown in
+    /// a tab of its own. Nested timelines are refused. Answers with the
+    /// new sequence.
+    ImportTimeline {
+        /// The captured timeline.
+        timeline: Box<TimelineImport>,
+    },
     /// `removeTimeline`: a sequence with its lanes and clips; the tab
     /// showing moves to a neighbour. A project keeps one, and a sequence
     /// placed inside another is not taken out.
@@ -976,6 +1014,7 @@ impl Command {
             Command::AddTransitionClip { .. } => "Add transition",
             Command::PlaceCaptions { .. } => "Add captions",
             Command::EditCaptions { .. } => "Edit captions",
+            Command::RoughCut { .. } => "Rough cut speech",
             Command::SetCaptionLook { .. } => "Restyle captions",
             Command::SetClipKey { .. }
             | Command::SetEffectKey { .. }
@@ -1027,6 +1066,7 @@ impl Command {
                 ..
             } => "Mute lane",
             Command::AddTimeline => "New timeline",
+            Command::ImportTimeline { .. } => "Import timeline",
             Command::RemoveTimeline { .. } => "Delete timeline",
             Command::SetTimelineVideo { .. } => "Timeline format",
             Command::SetTimelineBackground { .. } => "Timeline background",
@@ -1299,6 +1339,7 @@ impl Ed<'_> {
                 Ok(())
             }
             C::PlaceCaptions { cues, look, lane } => self.place_captions(cues, look, *lane),
+            C::RoughCut { item, spans } => self.rough_cut(*item, spans),
             C::EditCaptions { edits } => self.edit_captions(edits),
             C::SetCaptionLook { lane, look } => self.set_caption_look(*lane, look.as_ref()),
             C::SetClipKey {
@@ -1430,6 +1471,7 @@ impl Ed<'_> {
             C::RemoveTrack { lane } => self.remove_lane(*lane),
             C::SetTrackFlag { lane, flag, value } => self.set_lane_flag(*lane, *flag, *value),
             C::AddTimeline => self.add_timeline(),
+            C::ImportTimeline { timeline } => self.import_timeline(timeline),
             C::RemoveTimeline { sequence } => self.remove_timeline(*sequence),
             C::SetTimelineVideo { sequence, frame } => {
                 self.sequence_mut(*sequence, |s| s.frame = frame.clone())

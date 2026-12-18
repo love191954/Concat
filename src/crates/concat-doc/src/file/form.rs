@@ -29,16 +29,16 @@ use std::num::NonZeroU32;
 
 use crate::id::TypedId;
 use crate::model::{
-    Animated, Background, BeatMarks, Blend, BrushTool, CaptionLook, Color, ColorRange, ColorSpace,
-    Content, Cover, Crop, CutIn, Cutout, CutoutMode, Derived, Ease, Effect, EffectId, Enhanced,
-    Entry, Font, Frame, Gradient, GraphFault, Heard, HeldId, Item, ItemId, Key, Lane, LaneId,
-    LineHead, Link, LinkKind, Loop, Marker, MarkerId, Mask, MaskId, MaskMode, MaskShape,
-    MaskSource, Media, MediaCut, MediaId, MediaKind, MediaOrigin, Motion, Move, Nest, OrderKey,
-    Param, Picture, Raw, Residual, Sequence, SequenceId, ShapeKind, ShapeShadow, ShapeStyle, Size,
-    Sound, SoundStream, Speed, SpeedGraph, SpeedPoint, Stabilize, Stroke, StrokeAlign, StrokeDash,
-    Subject, Take, TextAlign, TextCase, TextRun, TimeCurve, TimeMap, TimePoint, TimedWord, Title,
-    VarietyOrder, VoiceKind, VoiceMix, WordLook, WordLooks, WordMotion, WordMotionKind,
-    WordVariety,
+    Animated, Background, BeatMarks, Blend, BrushTool, CaptionLook, ChannelMix, ChannelSource,
+    Color, ColorRange, ColorSpace, Content, Cover, Crop, CutIn, Cutout, CutoutMode, Derived, Ease,
+    Effect, EffectId, Enhanced, Entry, Font, Frame, Gradient, GraphFault, Heard, HeldId, Item,
+    ItemId, Key, Lane, LaneId, LineHead, Link, LinkKind, Loop, Marker, MarkerId, Mask, MaskId,
+    MaskMode, MaskShape, MaskSource, Media, MediaCut, MediaId, MediaKind, MediaOrigin, Motion,
+    Move, Nest, OrderKey, Param, Picture, Raw, Residual, Sequence, SequenceId, ShapeKind,
+    ShapeShadow, ShapeStyle, Size, Sound, SoundStream, Speed, SpeedGraph, SpeedPoint, Stabilize,
+    Stroke, StrokeAlign, StrokeDash, Subject, Take, TextAlign, TextCase, TextRun, TimeCurve,
+    TimeMap, TimePoint, TimedWord, Title, VarietyOrder, VoiceKind, VoiceMix, WordLook, WordLooks,
+    WordMotion, WordMotionKind, WordVariety,
 };
 use crate::time::{Rate, Tick, TickDur, TickLen};
 
@@ -489,6 +489,7 @@ names!(BrushTool {
     Eraser = "eraser",
 });
 names!(VoiceKind { Vocals = "vocals", Speech = "speech" });
+names!(ChannelSource { Stereo = "stereo", Left = "left", Right = "right" });
 names!(LinkKind { SoundOf = "sound_of" });
 names!(MaskMode { Add = "add", Subtract = "subtract", Intersect = "intersect", None = "none" });
 names!(MaskShape {
@@ -1168,7 +1169,8 @@ part!(SoundStream {
 });
 
 over!(Motion = Motion::default(); enter, exit, repeat);
-over!(Sound = Sound::default(); volume, fade_in, fade_out, muted, keep_pitch, voice);
+over!(Sound = Sound::default(); volume, fade_in, fade_out, muted, keep_pitch, voice, channel_mix);
+over!(ChannelMix = ChannelMix::default(); source, swap, mono_to_stereo);
 over!(Picture = Picture::default();
     offset_x, offset_y, scale, rotation, stretch_x, stretch_y, opacity, flip_h, flip_v, blend,
     crop, cutout, stabilize, background, motion);

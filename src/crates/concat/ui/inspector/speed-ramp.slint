@@ -43,6 +43,9 @@ export global SpeedRamp {
     in property <string> line-path;
     /// Where the playhead crosses the clip, 0..1; -1 when it is elsewhere.
     in property <float> playhead-at: -1;
+    /// Where other beat-marked clips put their beats across this clip,
+    /// 0..1: hairlines on the graph, and what points snap to.
+    in property <[float]> beat-marks;
     /// The controls act: exactly one video or sound clip is selected.
     in property <bool> usable;
 
@@ -282,6 +285,16 @@ export component SpeedGraph inherits VerticalLayout {
                     height: parent.height;
                     background: Theme.line;
                     opacity: Math.mod(column, 5) == 0 ? 0.75 : 0.3;
+                }
+
+                // The beats of the timeline's other beat-marked clips:
+                // speed points put near one land on it while snapping is on.
+                for share in SpeedRamp.beat-marks: Rectangle {
+                    x: share * parent.width - 0.5px;
+                    width: 1px;
+                    height: parent.height;
+                    background: Theme.fg-muted;
+                    opacity: 0.55;
                 }
 
                 // A press on the graph away from every point: let go where
