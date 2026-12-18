@@ -383,6 +383,8 @@ export component PresetStack inherits VerticalLayout {
 
             for item[index] in root.applied: link := VerticalLayout {
                 property <bool> hidden: root.is-hidden(item.id);
+                /// 数据包名按界面语言显示；工程与无障碍动作仍可用原文兜底。
+                property <string> display-name: I18n.dt("fx", item.id, item.name);
                 /// Folded to its header: a long chain stays scannable, and
                 /// what is dialled in stays put.
                 property <bool> open: true;
@@ -425,7 +427,7 @@ export component PresetStack inherits VerticalLayout {
 
                                 Text {
                                     horizontal-stretch: 1;
-                                    text: item.name;
+                                    text: link.display-name;
                                     color: !item.known ? Theme.fg-dim
                                         : item.on ? Theme.fg : Theme.fg-muted;
                                     font-size: Theme.fs;
@@ -445,7 +447,7 @@ export component PresetStack inherits VerticalLayout {
                                 // name; a chain of one has no order.
                                 if root.applied.length > 1: IconButton {
                                     glyph: Glyph.chevron-up;
-                                    label: I18n.t1("clipInspector.moveUp", "\{item.name}");
+                                    label: I18n.t1("clipInspector.moveUp", "\{link.display-name}");
                                     enabled: index > 0;
                                     idle: Theme.fg-dim;
                                     clicked => { root.move-by(index, -1); }
@@ -453,7 +455,7 @@ export component PresetStack inherits VerticalLayout {
 
                                 if root.applied.length > 1: IconButton {
                                     glyph: Glyph.chevron-down;
-                                    label: I18n.t1("clipInspector.moveDown", "\{item.name}");
+                                    label: I18n.t1("clipInspector.moveDown", "\{link.display-name}");
                                     enabled: index < root.applied.length - 1;
                                     idle: Theme.fg-dim;
                                     clicked => { root.move-by(index, 1); }
@@ -461,7 +463,7 @@ export component PresetStack inherits VerticalLayout {
 
                                 IconButton {
                                     glyph: Glyph.trash;
-                                    label: I18n.t1("clipInspector.remove", "\{item.name}");
+                                    label: I18n.t1("clipInspector.remove", "\{link.display-name}");
                                     idle: Theme.fg-dim;
                                     danger: true;
                                     clicked => { root.remove(index); }
@@ -500,7 +502,7 @@ export component PresetStack inherits VerticalLayout {
                                 // A slider and the number, rather than the
                                 // number alone: an effect is dialled by eye.
                                 rail: true;
-                                label: p.label;
+                                label: I18n.dt("param", "", p.label);
                                 value: p.value;
                                 minimum: p.min;
                                 maximum: p.max;
@@ -787,7 +789,7 @@ export component PresetStack inherits VerticalLayout {
                     }
 
                     Text {
-                        text: entry.name;
+                        text: I18n.dt("fx", entry.id, entry.name);
                         color: tile.in-chain ? Theme.accent : Theme.fg;
                         font-size: Theme.fs-sm;
                         horizontal-alignment: center;
@@ -894,7 +896,7 @@ component Processor inherits VerticalLayout {
         changed data => { knob.value = self.data.value; }
 
         knob := Param {
-            label: p.label;
+            label: I18n.dt("param", "", p.label);
             value: p.value;
             minimum: p.min;
             maximum: p.max;
@@ -2162,7 +2164,7 @@ export component VideoPanel inherits VerticalLayout {
                 changed data => { knob.value = self.data.value; }
 
                 knob := Param {
-                    label: p.label;
+                    label: I18n.dt("param", "", p.label);
                     value: p.value;
                     minimum: p.min;
                     maximum: p.max;
@@ -2863,6 +2865,8 @@ export component TransitionPanel inherits VerticalLayout {
     callback param-set(key: string, value: float);
 
     property <float> duration;
+    /// 转场包名按界面语言显示，未覆盖时回退清单原文。
+    property <string> display-name: I18n.dt("fx", root.transition.id, root.transition.name);
 
     init => { root.duration = root.transition.duration; }
     changed transition => { root.duration = root.transition.duration; }
@@ -2870,7 +2874,7 @@ export component TransitionPanel inherits VerticalLayout {
     Section {
         SectionHeader {
             title: I18n.t("clipInspector.transition");
-            summary: root.transition.name + " · "
+            summary: root.display-name + " · "
                 + InspectorFmt.format(ParamFormat.seconds2, root.transition.duration);
         }
 
@@ -2886,7 +2890,7 @@ export component TransitionPanel inherits VerticalLayout {
                     alignment: center;
 
                     Text {
-                        text: root.transition.name;
+                        text: root.display-name;
                         color: Theme.fg;
                         font-size: Theme.fs;
                         font-weight: Theme.weight-title;
@@ -2905,7 +2909,7 @@ export component TransitionPanel inherits VerticalLayout {
                     alignment: center;
                     IconButton {
                         glyph: Glyph.trash;
-                        label: I18n.t1("clipInspector.remove", root.transition.name);
+                        label: I18n.t1("clipInspector.remove", root.display-name);
                         danger: true;
                         clicked => { root.remove(); }
                     }
@@ -2949,7 +2953,7 @@ export component TransitionPanel inherits VerticalLayout {
 
                 knob := Param {
                     unit: p.unit;
-                    label: p.label;
+                    label: I18n.dt("param", "", p.label);
                     value: p.value;
                     minimum: p.min;
                     maximum: p.max;
@@ -3297,7 +3301,7 @@ export component AdjustPanel inherits VerticalLayout {
 
                     knob := Param {
                         unit: p.unit;
-                        label: p.label;
+                        label: I18n.dt("param", "", p.label);
                         value: p.value;
                         minimum: p.min;
                         maximum: p.max;

@@ -7,6 +7,7 @@ import { Fmt, Payload } from "../util.slint";
 import { Glyph, Icon } from "../icons.slint";
 import { ClipData, ClipKind, DropData, TimelineTool, TrackData } from "model.slint";
 import { ContextMenu, MenuItemData } from "../primitives/context-menu.slint";
+import { I18n } from "../i18n.slint";
 
 // The lanes: the ruler, the banded track stack, the clips on it, the playhead
 // and the two band gestures.
@@ -523,7 +524,13 @@ component Clip inherits Rectangle {
             width: parent.width - root.text-x - 7px
                 - (root.item.fx && root.width > 60px ? root.chip-w + 6px : 0px);
             height: parent.height;
-            text: root.item.name;
+            // 特效/滤镜/调节层的块名来自内置数据包，按当前语言显示；
+            // 普通素材、文本与声音块保留用户自己的名称。
+            text: (root.item.kind == ClipKind.effect
+                    || root.item.kind == ClipKind.filter
+                    || root.item.kind == ClipKind.adjustment)
+                ? I18n.dt("fx", "", root.item.name)
+                : root.item.name;
             color: Theme.clip-ink;
             font-size: Theme.fs-sm;
             vertical-alignment: center;

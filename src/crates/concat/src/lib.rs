@@ -33,9 +33,8 @@ mod ui {
 
 mod batch_volume;
 mod chips;
+mod data_i18n;
 mod director;
-mod rough;
-mod speech_cut;
 mod doc_view;
 mod dock;
 mod fonts;
@@ -49,6 +48,8 @@ mod meters;
 mod motion_bank;
 mod motion_tiles;
 mod platform;
+mod rough;
+mod speech_cut;
 /// What a backend's hooks say of the window, for safe start: it drew a
 /// frame, or the person used it. On a desktop `DropHandler` says it. See
 /// `start_watch`.
@@ -776,6 +777,10 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
         words.on_lookup(|_, key| i18n::t(&key).into());
         words.on_lookup1(|_, key, a| i18n::tf(&key, &[&a]).into());
         words.on_lookup2(|_, key, a, b| i18n::tf(&key, &[&a, &b]).into());
+        // Data catalogue names (effects, categories, params, presets) are
+        // partial id/word overlays on the English manifests; see data_i18n.rs.
+        words
+            .on_lookup_data(|_, ns, id, fallback| data_i18n::translate(&ns, &id, &fallback).into());
         // Uppercased here rather than in the tree: Slint has no text
         // transform, and casing is the language's rule and not the
         // interface's to guess at.
@@ -1312,7 +1317,11 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     // own in this project. The source is read on the dialog's turn, with
     // the studio unborrowed; only the copy is edited in.
     editor.on_tab_import_requested(on_window!(|state| {
-        let Some(project) = state.session.as_ref().map(|session| session.path().to_owned()) else {
+        let Some(project) = state
+            .session
+            .as_ref()
+            .map(|session| session.path().to_owned())
+        else {
             return;
         };
         let title = crate::i18n::t("studio.importTimeline");
@@ -1320,18 +1329,17 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
             move || crate::platform::pick_folder(&title, ""),
             move |studio, _, _, folder| {
                 let source = folder.to_string_lossy().into_owned();
-                let imported = match concat_host::timeline_import::read_for(
-                    &project, &source, None, None,
-                ) {
-                    Ok(imported) => imported,
-                    Err(error) => {
-                        studio.notify(
-                            &crate::i18n::tf("studio.couldNotImport", &[&source, &error]),
-                            true,
-                        );
-                        return;
-                    }
-                };
+                let imported =
+                    match concat_host::timeline_import::read_for(&project, &source, None, None) {
+                        Ok(imported) => imported,
+                        Err(error) => {
+                            studio.notify(
+                                &crate::i18n::tf("studio.couldNotImport", &[&source, &error]),
+                                true,
+                            );
+                            return;
+                        }
+                    };
                 if studio
                     .apply(Command::ImportTimeline {
                         timeline: Box::new(imported),
@@ -1453,12 +1461,11 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     }));
 
     // ── the gestures ──
-    editor.on_clip_pressed(on_lanes!(|state,
-                                      id: SharedString,
-                                      additive: bool,
-                                      edge: i32, pointer: f32| {
-        state.clip_pressed(id.as_str(), additive, edge, pointer);
-    }));
+    editor.on_clip_pressed(on_lanes!(
+        |state, id: SharedString, additive: bool, edge: i32, pointer: f32| {
+            state.clip_pressed(id.as_str(), additive, edge, pointer);
+        }
+    ));
     editor.on_clip_split(on_lanes!(|state, id: SharedString, seconds: f32| {
         state.split_clip_at(&id, seconds);
     }));

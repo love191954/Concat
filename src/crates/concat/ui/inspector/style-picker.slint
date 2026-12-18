@@ -115,7 +115,7 @@ export component StylePicker inherits Rectangle {
 
         Text {
             horizontal-stretch: 1;
-            text: root.current.name;
+            text: I18n.dt("preset", root.current.id, root.current.name);
             color: Theme.fg;
             font-size: Theme.fs;
             vertical-alignment: center;
@@ -191,7 +191,7 @@ export component StylePicker inherits Rectangle {
 
                             Text {
                                 horizontal-stretch: 1;
-                                text: preset.name;
+                                text: I18n.dt("preset", preset.id, preset.name);
                                 color: preset.id == root.current.id ? Theme.accent : Theme.fg;
                                 font-size: Theme.fs;
                                 vertical-alignment: center;

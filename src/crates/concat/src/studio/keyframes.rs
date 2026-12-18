@@ -3,9 +3,9 @@
 //! Keyframes.
 
 use concat_core::Halt;
+use concat_doc::TickDur;
 use concat_doc::commands::MaskNumber;
 use concat_doc::model::{Ease, Key, SpeedGraph, SpeedPoint, TimeMap, Title};
-use concat_doc::TickDur;
 
 use super::*;
 
@@ -80,8 +80,7 @@ fn moved_speed_points(clip: &Item, from_at: Tick, to_at: Tick) -> Option<Vec<Spe
         if low > high {
             continue;
         }
-        let share =
-            ((to_at - graph.from).get() as f64 / graph.len.get() as f64).clamp(low, high);
+        let share = ((to_at - graph.from).get() as f64 / graph.len.get() as f64).clamp(low, high);
         if (points[slot].at - share).abs() > 1e-9 {
             points[slot].at = share;
             moved = true;
@@ -128,12 +127,9 @@ fn speed_curve_points_are_ruler_keys_and_move_without_moving_the_ends() {
         curve: Some(curve.clone()),
         ripple: false,
     });
-    let clip = doc_view::item(bench.doc(), id)
-        .expect("the clip")
-        .clone();
+    let clip = doc_view::item(bench.doc(), id).expect("the clip").clone();
     let TimeMap::Keyed {
-        drawn: Some(graph),
-        ..
+        drawn: Some(graph), ..
     } = doc_view::time_map(&clip).expect("a keyed map")
     else {
         panic!("the drawn curve is kept on the clip");
@@ -1232,6 +1228,7 @@ impl Studio {
             .unwrap_or_else(|| label_of(&cut.effect.package));
         crate::ui::SelectedTransitionData {
             present: true,
+            id: cut.effect.package.as_str().into(),
             name: name.into(),
             duration: doc_view::len_secs(cut.len) as f32,
             into: clip.name.as_str().into(),
@@ -3014,13 +3011,7 @@ impl Studio {
                     checked: self.preview_full(),
                 },
                 rule(),
-                row(
-                    "save-layout",
-                    t("studio.saveLayout"),
-                    Glyph::None,
-                    "",
-                    true,
-                ),
+                row("save-layout", t("studio.saveLayout"), Glyph::None, "", true),
                 row(
                     "restore-layout",
                     t("studio.restoreLayout"),
