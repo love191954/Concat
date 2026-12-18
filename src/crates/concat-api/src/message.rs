@@ -117,6 +117,29 @@ pub enum Request {
         /// The frame and rate.
         video: VideoSettings,
     },
+    /// Imports a saved Concat draft's timeline into an open project as a
+    /// new, independent timeline: fresh ids for every timeline, clip, file
+    /// and nested effect, mask or marker, with the source draft untouched.
+    /// Media entries are copied by what they point at, never matched by
+    /// file name, so same-named files in different folders stay separate;
+    /// a missing file keeps its path for relinking. Nested timelines and
+    /// importing the project's own draft are refused. One undo step.
+    #[serde(rename = "project.importTimeline")]
+    ProjectImportTimeline {
+        /// The open project folder to import into.
+        path: String,
+        /// The source draft: a project folder with `project.concat`, or a
+        /// `project.concat` file directly.
+        source: String,
+        /// A timeline id in the source draft; omitted takes its showing
+        /// timeline.
+        #[serde(default)]
+        timeline: Option<String>,
+        /// A name for the imported timeline; omitted keeps the source
+        /// timeline's name.
+        #[serde(default)]
+        name: Option<String>,
+    },
 
     /// Applies one edit command. The command's own notes say what each
     /// does; a refusal comes back as the sentence the window would show.

@@ -1076,6 +1076,7 @@
   "studio.frameSaved": "フレームを {0} に保存しました",
   "studio.freezeFrame": "フリーズフレーム",
   "studio.importLut": "LUT を読み込む",
+  "studio.importTimeline": "タイムラインを読み込む",
   "studio.importMedia": "メディアを読み込む…",
   "studio.importedLutsFindThem": "{0} 個の LUT を読み込みました。「調整 › LUT 一覧」にあります",
   "studio.intensity": "強さ",

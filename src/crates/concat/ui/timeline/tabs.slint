@@ -4,6 +4,8 @@
 import { Theme } from "../theme/theme.slint";
 import { Focus, Payload } from "../util.slint";
 import { Glyph, Icon } from "../icons.slint";
+import { Tip } from "../primitives/tooltip.slint";
+import { I18n } from "../i18n.slint";
 import { TimelineTabData } from "model.slint";
 
 // The timeline tabs, one per timeline in the project — sequences, in the
@@ -180,6 +182,7 @@ export component TimelineTabs inherits Rectangle {
     callback renamed(index: int, name: string);
     callback close-requested(index: int);
     callback added();
+    callback import-requested();
     /// Tab `from` was dropped at `to`, a slot counted over the strip as it
     /// stands - so `to` may be one past the end, and may sit either side
     /// of `from` itself. Rust discounts the moving tab.
@@ -376,17 +379,17 @@ export component TimelineTabs inherits Rectangle {
         }
     }
 
-    // The add button, pinned to the viewport's trailing edge: beside the last
-    // tab when they all fit, at the pane's edge when they do not. Placed by
-    // hand for the same reason the viewport is.
-    adder := VerticalLayout {
+    // The add and import buttons, pinned to the viewport's trailing edge:
+    // beside the last tab when they all fit, at the pane's edge when they do
+    // not. Placed by hand for the same reason the viewport is.
+    adder := HorizontalLayout {
         x: viewport.x + viewport.width + 2px;
         y: 0;
-        width: 26px;
+        width: 48px;
         height: root.height;
         alignment: end;
-        padding-left: 2px;
-        padding-right: 2px;
+        padding-left: 1px;
+        padding-right: 1px;
         padding-bottom: 4px;
 
         add := Rectangle {
@@ -408,6 +411,33 @@ export component TimelineTabs inherits Rectangle {
             plus := TouchArea {
                 mouse-cursor: pointer;
                 clicked => { root.added(); }
+            }
+        }
+
+        import-button := Rectangle {
+            width: 22px;
+            height: 22px;
+            border-radius: Theme.r-xs;
+            background: import-touch.has-hover ? Theme.field : Colors.transparent;
+
+            animate background { duration: 100ms; easing: cubic-bezier(0.4, 0, 0.2, 1); }
+
+            Icon {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                glyph: Glyph.import;
+                size: 12px;
+                tint: import-touch.has-hover ? Theme.fg : Theme.fg-dim;
+            }
+
+            import-touch := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.import-requested(); }
+            }
+
+            Tip {
+                text: I18n.t("studio.importTimeline");
+                active: import-touch.has-hover;
             }
         }
     }

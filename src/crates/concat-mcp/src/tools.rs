@@ -239,6 +239,13 @@ pub fn catalogue() -> Vec<Tool> {
             Summary,
         ),
         method(
+            "project_import_timeline",
+            "Import a draft timeline",
+            "Copies a timeline from another saved Concat draft into the open project as a new, independent timeline in its own tab, as one undoable edit. `source` is the source project folder or its project.concat file; `timeline` picks a timeline id from it (default: its showing timeline) and `name` renames the copy. Every id is fresh, media entries are copied by path rather than matched by file name, missing files keep their path for relinking, and the source draft is read only and never changed. Nested timelines and importing the project's own draft are refused.",
+            "project.importTimeline",
+            Summary,
+        ),
+        method(
             "media_probe",
             "Probe a media file",
             "Reports what is inside a video, audio or image file - duration in seconds, streams, frame size and rate, codecs - without changing any project.",
@@ -1022,6 +1029,10 @@ mod tests {
             (
                 "project_set_video",
                 json!({ "path": "/tmp/Cut", "video": { "width": 1920, "height": 1080, "rateNum": 30000, "rateDen": 1001 } }),
+            ),
+            (
+                "project_import_timeline",
+                json!({ "path": "/tmp/Cut", "source": "/tmp/Source", "timeline": "tl2", "name": "Imported" }),
             ),
             ("media_probe", json!({ "path": "/tmp/a.mp4" })),
             (

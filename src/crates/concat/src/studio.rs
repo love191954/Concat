@@ -2135,6 +2135,7 @@ fn command_kind(command: &Command) -> &'static str {
         Command::SetCover { cover: Some(_) } => "Set cover",
         Command::SetCover { cover: None } => "Cover from the edit",
         Command::AddTimeline => "New timeline",
+        Command::ImportTimeline { .. } => "Import timeline",
         Command::RemoveTimeline { .. } => "Delete timeline",
         Command::SetTimelineVideo { .. } => "Project settings",
         Command::SetTimelineBackground { .. } => "Canvas background",

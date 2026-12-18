@@ -1076,6 +1076,7 @@
   "studio.frameSaved": "הפריים נשמר אל {0}",
   "studio.freezeFrame": "הקפאת פריים",
   "studio.importLut": "ייבוא LUT",
+  "studio.importTimeline": "ייבוא ציר זמן",
   "studio.importMedia": "ייבוא מדיה…",
   "studio.importedLutsFindThem": "יובאו {0} טבלאות LUT; אפשר למצוא אותן תחת התאמות › טבלאות LUT",
   "studio.intensity": "עוצמה",

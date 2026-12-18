@@ -1076,6 +1076,7 @@
   "studio.frameSaved": "Fotogramma salvato in {0}",
   "studio.freezeFrame": "Blocca fotogramma",
   "studio.importLut": "Importa LUT",
+  "studio.importTimeline": "Importa sequenza temporale",
   "studio.importMedia": "Importa media…",
   "studio.importedLutsFindThem": "{0} LUT importate; le trovi in Regolazioni › LUT",
   "studio.intensity": "Intensità",

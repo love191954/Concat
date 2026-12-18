@@ -1076,6 +1076,7 @@
   "studio.frameSaved": "फ़्रेम {0} में सेव हुआ",
   "studio.freezeFrame": "फ़्रीज़ फ़्रेम",
   "studio.importLut": "LUT इंपोर्ट करें",
+  "studio.importTimeline": "टाइमलाइन आयात करें",
   "studio.importMedia": "मीडिया इंपोर्ट करें…",
   "studio.importedLutsFindThem": "{0} LUT इंपोर्ट हुए; ये एडजस्टमेंट › LUTs में मिलेंगे",
   "studio.intensity": "प्रबलता",

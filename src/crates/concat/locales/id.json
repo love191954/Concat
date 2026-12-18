@@ -1076,6 +1076,7 @@
   "studio.frameSaved": "Bingkai disimpan ke {0}",
   "studio.freezeFrame": "Bekukan bingkai",
   "studio.importLut": "Impor LUT",
+  "studio.importTimeline": "Impor linimasa",
   "studio.importMedia": "Impor media…",
   "studio.importedLutsFindThem": "{0} LUT diimpor; temukan di Penyesuaian › LUT",
   "studio.intensity": "Intensitas",

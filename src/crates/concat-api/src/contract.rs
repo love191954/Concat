@@ -70,6 +70,7 @@ fn reply_schema(method: &str, generator: &mut SchemaGenerator) -> Option<Value> 
         | "project.open"
         | "project.get"
         | "project.setVideo"
+        | "project.importTimeline"
         | "edit.apply"
         | "edit.undo"
         | "edit.redo"

@@ -35,6 +35,7 @@ export component TimelinePane inherits Rectangle {
     callback tab-renamed(index: int, name: string);
     callback tab-close-requested(index: int);
     callback tab-added();
+    callback tab-import-requested();
     callback tab-moved(from: int, to: int);
 
     // ── the tray ─────────────────────────────────────────────────────────
@@ -431,6 +432,7 @@ export component TimelinePane inherits Rectangle {
             renamed(index, name) => { root.tab-renamed(index, name); }
             close-requested(index) => { root.tab-close-requested(index); }
             added => { root.tab-added(); }
+            import-requested => { root.tab-import-requested(); }
             moved(from, to) => { root.tab-moved(from, to); }
 
             HorizontalLayout {

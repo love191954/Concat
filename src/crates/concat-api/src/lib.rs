@@ -489,6 +489,27 @@ impl Api {
                 })?;
                 view(self.apply_doc(&path, DocCommand::SetTimelineVideo { sequence, frame })?)
             }
+            Request::ProjectImportTimeline {
+                path,
+                source,
+                timeline,
+                name,
+            } => {
+                self.session(&path)?;
+                let imported = concat_host::timeline_import::read_for(
+                    &path,
+                    &source,
+                    timeline.as_deref(),
+                    name.as_deref(),
+                )
+                .map_err(ApiError::failed)?;
+                view(self.apply_doc(
+                    &path,
+                    DocCommand::ImportTimeline {
+                        timeline: Box::new(imported),
+                    },
+                )?)
+            }
             Request::EditApply { path, command } => view(self.apply(&path, *command)?),
             Request::EditUndo { path } => {
                 let session = self.session_mut(&path)?;

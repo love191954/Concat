@@ -1076,6 +1076,7 @@
   "studio.frameSaved": "Kadr {0} faylına saxlanıldı",
   "studio.freezeFrame": "Kadrı dondur",
   "studio.importLut": "LUT idxal et",
+  "studio.importTimeline": "Qrafiki idxal et",
   "studio.importMedia": "Media idxal et…",
   "studio.importedLutsFindThem": "{0} LUT idxal edildi; onları Tənzimləmələr › LUT-lar altında tapın",
   "studio.intensity": "İntensivlik",

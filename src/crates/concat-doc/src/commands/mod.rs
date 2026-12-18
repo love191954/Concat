@@ -49,6 +49,7 @@ mod look;
 mod place;
 mod project;
 mod speed;
+mod transfer;
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -66,6 +67,7 @@ use crate::time::{Tick, TickDur, TickLen};
 
 pub use captions::{CaptionEdit, caption_matches};
 pub use speed::{speed_from_decimal, speed_graph};
+pub use transfer::{TimelineImport, capture_timeline};
 
 /// The shortest a trim, a split or a speed change leaves a clip: a
 /// sixtieth of a second.
@@ -882,6 +884,15 @@ pub enum Command {
     /// highest in use, in the frame of the one showing, shown in a tab
     /// of its own. Answers with the sequence.
     AddTimeline,
+    /// `importTimeline`: a timeline captured from another document as a
+    /// new, independent timeline here, with fresh ids for its sequence,
+    /// lanes, clips, files and nested effects, masks and markers, shown in
+    /// a tab of its own. Nested timelines are refused. Answers with the
+    /// new sequence.
+    ImportTimeline {
+        /// The captured timeline.
+        timeline: Box<TimelineImport>,
+    },
     /// `removeTimeline`: a sequence with its lanes and clips; the tab
     /// showing moves to a neighbour. A project keeps one, and a sequence
     /// placed inside another is not taken out.
@@ -1029,6 +1040,7 @@ impl Command {
                 ..
             } => "Mute lane",
             Command::AddTimeline => "New timeline",
+            Command::ImportTimeline { .. } => "Import timeline",
             Command::RemoveTimeline { .. } => "Delete timeline",
             Command::SetTimelineVideo { .. } => "Timeline format",
             Command::SetTimelineBackground { .. } => "Timeline background",
@@ -1432,6 +1444,7 @@ impl Ed<'_> {
             C::RemoveTrack { lane } => self.remove_lane(*lane),
             C::SetTrackFlag { lane, flag, value } => self.set_lane_flag(*lane, *flag, *value),
             C::AddTimeline => self.add_timeline(),
+            C::ImportTimeline { timeline } => self.import_timeline(timeline),
             C::RemoveTimeline { sequence } => self.remove_timeline(*sequence),
             C::SetTimelineVideo { sequence, frame } => {
                 self.sequence_mut(*sequence, |s| s.frame = frame.clone())

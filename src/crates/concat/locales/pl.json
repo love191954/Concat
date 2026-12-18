@@ -1076,6 +1076,7 @@
   "studio.frameSaved": "Zapisano klatkę w {0}",
   "studio.freezeFrame": "Stopklatka",
   "studio.importLut": "Importuj LUT",
+  "studio.importTimeline": "Importuj os czasu",
   "studio.importMedia": "Importuj multimedia…",
   "studio.importedLutsFindThem": "Zaimportowane tablice LUT: {0}; znajdziesz je w sekcji Korekty › Tablice LUT",
   "studio.intensity": "Intensywność",

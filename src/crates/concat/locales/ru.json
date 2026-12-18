@@ -1076,6 +1076,7 @@
   "studio.frameSaved": "Кадр сохранён в {0}",
   "studio.freezeFrame": "Стоп-кадр",
   "studio.importLut": "Импорт LUT",
+  "studio.importTimeline": "Импортировать шкалу времени",
   "studio.importMedia": "Импорт медиа…",
   "studio.importedLutsFindThem": "Импортировано таблиц LUT: {0}; они в разделе «Коррекция › Таблицы LUT»",
   "studio.intensity": "Интенсивность",

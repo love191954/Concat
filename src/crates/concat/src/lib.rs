@@ -1307,6 +1307,42 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
             state.selection.clear();
         }
     }));
+    // A saved Concat draft picked from disk becomes a new timeline of its
+    // own in this project. The source is read on the dialog's turn, with
+    // the studio unborrowed; only the copy is edited in.
+    editor.on_tab_import_requested(on_window!(|state| {
+        let Some(project) = state.session.as_ref().map(|session| session.path().to_owned()) else {
+            return;
+        };
+        let title = crate::i18n::t("studio.importTimeline");
+        crate::host::after_dialog(
+            move || crate::platform::pick_folder(&title, ""),
+            move |studio, _, _, folder| {
+                let source = folder.to_string_lossy().into_owned();
+                let imported = match concat_host::timeline_import::read_for(
+                    &project, &source, None, None,
+                ) {
+                    Ok(imported) => imported,
+                    Err(error) => {
+                        studio.notify(
+                            &crate::i18n::tf("studio.couldNotImport", &[&source, &error]),
+                            true,
+                        );
+                        return;
+                    }
+                };
+                if studio
+                    .apply(Command::ImportTimeline {
+                        timeline: Box::new(imported),
+                    })
+                    .is_some()
+                {
+                    studio.selection.clear();
+                    studio.check_missing_media();
+                }
+            },
+        );
+    }));
     editor.on_tab_close_requested(on_window!(|state, index: i32| {
         let Some(sequence) = state.doc().view.tabs.get(index.max(0) as usize).copied() else {
             return;

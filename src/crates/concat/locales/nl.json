@@ -1076,6 +1076,7 @@
   "studio.frameSaved": "Frame opgeslagen in {0}",
   "studio.freezeFrame": "Beeld bevriezen",
   "studio.importLut": "LUT importeren",
+  "studio.importTimeline": "Tijdlijn importeren",
   "studio.importMedia": "Media importeren…",
   "studio.importedLutsFindThem": "LUT's geïmporteerd: {0}; je vindt ze onder Aanpassingen › LUT's",
   "studio.intensity": "Intensiteit",

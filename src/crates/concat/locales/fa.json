@@ -1076,6 +1076,7 @@
   "studio.frameSaved": "فریم در {0} ذخیره شد",
   "studio.freezeFrame": "فریز فریم",
   "studio.importLut": "وارد کردن LUT",
+  "studio.importTimeline": "وارد کردن خط زمانی",
   "studio.importMedia": "وارد کردن رسانه…",
   "studio.importedLutsFindThem": "{0} LUT وارد شد؛ آن‌ها را در تنظیمات رنگ › LUTها پیدا کنید",
   "studio.intensity": "شدت",

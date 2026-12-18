@@ -1076,6 +1076,7 @@
   "studio.frameSaved": "Đã lưu khung hình vào {0}",
   "studio.freezeFrame": "Đóng băng khung hình",
   "studio.importLut": "Nhập LUT",
+  "studio.importTimeline": "Nhập dòng thời gian",
   "studio.importMedia": "Nhập phương tiện…",
   "studio.importedLutsFindThem": "Đã nhập {0} LUT; tìm chúng trong Điều chỉnh màu › Danh sách LUT",
   "studio.intensity": "Cường độ",

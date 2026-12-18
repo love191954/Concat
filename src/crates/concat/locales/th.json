@@ -1076,6 +1076,7 @@
   "studio.frameSaved": "บันทึกเฟรมไปที่ {0} แล้ว",
   "studio.freezeFrame": "หยุดเฟรม",
   "studio.importLut": "นำเข้า LUT",
+  "studio.importTimeline": "นำเข้าไทม์ไลน์",
   "studio.importMedia": "นำเข้าสื่อ…",
   "studio.importedLutsFindThem": "นำเข้า {0} LUT แล้ว ดูได้ที่การปรับแต่ง › LUT ทั้งหมด",
   "studio.intensity": "ความเข้ม",

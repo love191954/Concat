@@ -1076,6 +1076,7 @@
   "studio.frameSaved": "Saved the frame to {0}",
   "studio.freezeFrame": "Freeze frame",
   "studio.importLut": "Import LUT",
+  "studio.importTimeline": "Import timeline",
   "studio.importMedia": "Import media…",
   "studio.importedLutsFindThem": "Imported {0} LUT(s); find them under Adjustments › LUTs",
   "studio.intensity": "Intensity",

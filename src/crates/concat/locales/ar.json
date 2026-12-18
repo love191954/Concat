@@ -1076,6 +1076,7 @@
   "studio.frameSaved": "تم حفظ الإطار في {0}",
   "studio.freezeFrame": "تجميد الإطار",
   "studio.importLut": "استيراد LUT",
+  "studio.importTimeline": "استيراد المخطط الزمني",
   "studio.importMedia": "استيراد وسائط…",
   "studio.importedLutsFindThem": "تم استيراد {0} من جداول LUT؛ تجدها ضمن التعديلات › جداول LUT",
   "studio.intensity": "الشدة",

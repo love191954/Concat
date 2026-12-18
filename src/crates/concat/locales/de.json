@@ -1076,6 +1076,7 @@
   "studio.frameSaved": "Bild gespeichert unter {0}",
   "studio.freezeFrame": "Standbild",
   "studio.importLut": "LUT importieren",
+  "studio.importTimeline": "Zeitachse importieren",
   "studio.importMedia": "Medien importieren…",
   "studio.importedLutsFindThem": "{0} LUT(s) importiert; du findest sie unter Anpassungen › LUTs",
   "studio.intensity": "Intensität",

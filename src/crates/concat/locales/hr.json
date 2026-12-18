@@ -1076,6 +1076,7 @@
   "studio.frameSaved": "Sličica spremljena u {0}",
   "studio.freezeFrame": "Zamrzni kadar",
   "studio.importLut": "Uvezi LUT",
+  "studio.importTimeline": "Uvezi vremensku traku",
   "studio.importMedia": "Uvezi medije…",
   "studio.importedLutsFindThem": "Uvezeno LUT-ova: {0}; naći ćeš ih pod Prilagodbe › LUT-ovi",
   "studio.intensity": "Intenzitet",

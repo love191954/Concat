@@ -472,6 +472,7 @@ export global Editor {
     callback tab-renamed(index: int, name: string);
     callback tab-close-requested(index: int);
     callback tab-added();
+    callback tab-import-requested();
     in-out property <bool> multicam-available;
     callback open-multicam();
     callback tool-changed(tool: TimelineTool);

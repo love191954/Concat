@@ -497,6 +497,7 @@ export component Seat inherits Rectangle {
             tab-renamed(index, name) => { Editor.tab-renamed(index, name); }
             tab-close-requested(index) => { Editor.tab-close-requested(index); }
             tab-added => { Editor.tab-added(); }
+            tab-import-requested => { Editor.tab-import-requested(); }
             tab-moved(from, to) => { Editor.tab-moved(from, to); }
             tool-changed(tool) => { Editor.tool-changed(tool); }
             snap-changed(snap) => { Editor.snap-changed(snap); }

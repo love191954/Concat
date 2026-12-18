@@ -1076,6 +1076,7 @@
   "studio.frameSaved": "Kare {0} konumuna kaydedildi",
   "studio.freezeFrame": "Kareyi dondur",
   "studio.importLut": "LUT içe aktar",
+  "studio.importTimeline": "Zaman çizelgesini içe aktar",
   "studio.importMedia": "Medya içe aktar…",
   "studio.importedLutsFindThem": "{0} LUT içe aktarıldı; Ayarlamalar › LUT'lar altında bulabilirsiniz",
   "studio.intensity": "Yoğunluk",
