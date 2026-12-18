@@ -1277,6 +1277,13 @@ impl Studio {
                 .unwrap_or(0) as i32,
             speed: doc_view::speed(clip) as f32,
             preserve_pitch: clip.sound.keep_pitch,
+            channel_source: match clip.sound.channel_mix.source {
+                model::ChannelSource::Stereo | model::ChannelSource::Unknown(_) => 0,
+                model::ChannelSource::Left => 1,
+                model::ChannelSource::Right => 2,
+            },
+            channel_swap: clip.sound.channel_mix.swap,
+            mono_to_stereo: clip.sound.channel_mix.mono_to_stereo,
             flip_h: picture.flip_h,
             flip_v: picture.flip_v,
             blend: concat_core::Blend::ALL

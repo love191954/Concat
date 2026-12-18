@@ -988,6 +988,9 @@ pub struct MediaArt {
     /// which is the media's own art, or a named one a clip plays. Named
     /// streams get peaks only, never a picture.
     pub stream: Option<u32>,
+    /// Which channel view the peaks show: the ordinary downmix, or one
+    /// source side mapped onto the timeline's mono envelope.
+    pub channel: concat_media::peaks::WaveChannel,
     /// The waveform, when it was asked for and the file has sound.
     pub peaks: Option<Arc<concat_media::Pyramid>>,
     /// Frames sampled evenly across the footage, side by side in one
@@ -1061,21 +1064,29 @@ pub fn media_poster(
 /// Decodes the waveform of one of a media item's audio streams - its
 /// first with `stream` `None` - from the project's peaks cache when it
 /// is there.
-pub fn media_peaks(id: String, path: String, project: String, stream: Option<u32>) -> MediaArt {
+pub fn media_peaks(
+    id: String,
+    path: String,
+    project: String,
+    stream: Option<u32>,
+    channel: concat_media::peaks::WaveChannel,
+) -> MediaArt {
     MediaArt {
         // A clip whose waveform cannot be read shows none, which is all a
         // user sees, so the reason goes to the log (#905).
-        peaks: media::peaks(&path, stream, Some(&project))
+        peaks: media::peaks_channel(&path, stream, Some(&project), channel)
             .inspect_err(|error| {
                 log::warn!(
-                    "no waveform for {path} (audio stream {}): {error}",
-                    stream.map_or_else(|| "first".to_owned(), |index| index.to_string())
+                    "no waveform for {path} (audio stream {}, channel {:?}): {error}",
+                    stream.map_or_else(|| "first".to_owned(), |index| index.to_string()),
+                    channel
                 );
             })
             .ok()
             .map(|peaks| Arc::new(concat_media::Pyramid::of(peaks))),
         id,
         stream,
+        channel,
         strip: None,
     }
 }
@@ -1102,6 +1113,7 @@ pub fn media_strip(
     MediaArt {
         id,
         stream: None,
+        channel: concat_media::peaks::WaveChannel::Mix,
         peaks: None,
         strip,
     }

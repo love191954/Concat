@@ -206,6 +206,10 @@ export enum ClipField {
     /// which of the media's audio tracks the clip plays, as a row of
     /// Editor.audio-tracks
     audio-track,
+    /// channel selection: stereo (0), left only (1) or right only (2);
+    /// whether the two outputs are swapped; and whether the chosen source
+    /// is collapsed to mono and copied to both outputs
+    channel-source, channel-swap, mono-to-stereo,
     /// the current mask - the one picked in the Mask section's list, or
     /// the first: its shape as a place in the picker; whether it keeps the
     /// outside; and its numbers, each keyable - the centre as fractions of
@@ -445,6 +449,12 @@ export struct SelectedClipData {
     /// Editor.audio-tracks; 0 is the file's first, and the only row a file
     /// with one track has
     audio-track: int,
+    /// source channel: stereo (0), left (1) or right (2); whether the
+    /// outputs swap sides; and whether the selected source is copied to
+    /// both outputs as mono
+    channel-source: int,
+    channel-swap: bool,
+    mono-to-stereo: bool,
     speed: float,
     preserve-pitch: bool,
     // the picture's edges and colour

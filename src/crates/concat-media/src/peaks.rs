@@ -22,6 +22,56 @@ use crate::samples::{AudioDecoder, AudioOptions, SampleFormat};
 /// depends on the source file's native rate.
 const PEAK_RATE: u32 = 48_000;
 
+/// Which channel view a waveform cache belongs to, matching what a clip's
+/// stereo output folds down to when the timeline draws its mono envelope.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+pub enum WaveChannel {
+    /// The source's ordinary stereo-to-mono downmix.
+    #[default]
+    Mix,
+    /// The left source channel alone, with the right side silent.
+    Left,
+    /// The right source channel alone, with the left side silent.
+    Right,
+    /// The left source channel copied to both output sides.
+    LeftBoth,
+    /// The right source channel copied to both output sides.
+    RightBoth,
+}
+
+impl WaveChannel {
+    /// The suffix that keeps each view's cached peaks apart. The ordinary
+    /// downmix carries one too, so caches written before channel mapping
+    /// (when stereo folded at 1/2 per side instead of 1/sqrt(2)) are not
+    /// served at the wrong scale.
+    pub fn suffix(self) -> &'static str {
+        match self {
+            WaveChannel::Mix => "-wM",
+            WaveChannel::Left => "-wL",
+            WaveChannel::Right => "-wR",
+            WaveChannel::LeftBoth => "-wL2",
+            WaveChannel::RightBoth => "-wR2",
+        }
+    }
+
+    /// The filters that turn the source into the mono envelope of the
+    /// mapped stereo output. FFmpeg folds stereo to mono at 1/sqrt(2) per
+    /// side: the ordinary stereo fold sums both sides at that weight, a
+    /// single-side output folds one side at 0.7071, and a channel copied
+    /// to both sides folds at 1.4142.
+    fn filters(self) -> Vec<String> {
+        let stereo = "aformat=channel_layouts=stereo";
+        let fold = "pan=mono|c0=0.70710678*c0+0.70710678*c1";
+        match self {
+            WaveChannel::Mix => vec![format!("{stereo},{fold}")],
+            WaveChannel::Left => vec![format!("{stereo},pan=mono|c0=0.70710678*c0")],
+            WaveChannel::Right => vec![format!("{stereo},pan=mono|c0=0.70710678*c1")],
+            WaveChannel::LeftBoth => vec![format!("{stereo},pan=mono|c0=1.41421356*c0")],
+            WaveChannel::RightBoth => vec![format!("{stereo},pan=mono|c0=1.41421356*c1")],
+        }
+    }
+}
+
 /// A file's waveform, reduced to per-bucket extremes.
 ///
 /// Buckets are seeded at zero rather than ±infinity: silence reads as a
@@ -205,6 +255,17 @@ impl Pyramid {
 /// names or the file's first. A file with no audio stream is an error that
 /// says so.
 pub fn extract(path: &Path, buckets_per_second: u32, stream: Option<usize>) -> Result<Peaks> {
+    extract_channel(path, buckets_per_second, stream, WaveChannel::Mix)
+}
+
+/// Like [`extract`], with the source narrowed to `channel` first so the
+/// timeline shows the same waveform the mapped output plays.
+pub fn extract_channel(
+    path: &Path,
+    buckets_per_second: u32,
+    stream: Option<usize>,
+    channel: WaveChannel,
+) -> Result<Peaks> {
     let mut decoder = AudioDecoder::open(
         path,
         &AudioOptions {
@@ -212,6 +273,7 @@ pub fn extract(path: &Path, buckets_per_second: u32, stream: Option<usize>) -> R
             channels: 1,
             format: SampleFormat::I16,
             stream,
+            filters: channel.filters(),
             ..AudioOptions::default()
         },
     )?;

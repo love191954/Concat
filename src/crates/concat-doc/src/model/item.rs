@@ -529,6 +529,9 @@ pub struct Sound {
     pub keep_pitch: bool,
     /// The voice and everything else at levels of their own.
     pub voice: Option<VoiceMix>,
+    /// Which source channels are heard, how they map to the speakers, and
+    /// whether a mono result is copied to both.
+    pub channel_mix: ChannelMix,
 }
 
 impl Default for Sound {
@@ -540,8 +543,34 @@ impl Default for Sound {
             muted: false,
             keep_pitch: true,
             voice: None,
+            channel_mix: ChannelMix::default(),
         }
     }
+}
+
+/// Which source channel a sound takes before it reaches the speakers.
+#[derive(Clone, PartialEq, Eq, Hash, Debug, Default)]
+pub enum ChannelSource {
+    /// The file's own stereo pair, left and right.
+    #[default]
+    Stereo,
+    /// The left source channel alone.
+    Left,
+    /// The right source channel alone.
+    Right,
+    /// A source this build does not know.
+    Unknown(Raw),
+}
+
+/// How a sound's source channels are mapped to the stereo output.
+#[derive(Clone, PartialEq, Debug, Default)]
+pub struct ChannelMix {
+    /// Which source channel is taken.
+    pub source: ChannelSource,
+    /// Swap the mapped left and right outputs.
+    pub swap: bool,
+    /// Collapse the chosen source to mono and copy it to both outputs.
+    pub mono_to_stereo: bool,
 }
 
 /// Voice isolation: the voice and the rest of a sound, each at a gain of

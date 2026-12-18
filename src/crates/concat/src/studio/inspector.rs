@@ -232,6 +232,15 @@ fn set_field(clip: &mut Item, kind: Kind, field: ClipField, value: f64, at: Tick
                 cut.stream = (row > 0).then(|| streams.get(row).copied()).flatten();
             }
         }
+        ClipField::ChannelSource => {
+            clip.sound.channel_mix.source = match value.max(0.0) as i32 {
+                1 => model::ChannelSource::Left,
+                2 => model::ChannelSource::Right,
+                _ => model::ChannelSource::Stereo,
+            };
+        }
+        ClipField::ChannelSwap => clip.sound.channel_mix.swap = value != 0.0,
+        ClipField::MonoToStereo => clip.sound.channel_mix.mono_to_stereo = value != 0.0,
         ClipField::StretchX => {
             write_keyable(clip, KeyProperty::StretchX, value.clamp(0.1, 10.0), at)
         }

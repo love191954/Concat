@@ -287,6 +287,8 @@ pub struct ItemPatch {
     pub opacity: Option<f64>,
     /// Voices kept at their pitch.
     pub keep_pitch: Option<bool>,
+    /// Which channels a sound takes and how they map to the speakers.
+    pub channel_mix: Option<crate::model::ChannelMix>,
     /// A shape's figure and paint; only a shape takes it.
     pub shape: Option<ShapeStyle>,
     /// A title's words and look, which also name it after their first

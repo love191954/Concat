@@ -11,8 +11,8 @@ mod fixture;
 use concat_doc::commands::{self, Command};
 use concat_doc::file::{self, Note, Refused};
 use concat_doc::model::{
-    Animated, CaptionLook, Content, Cover, Font, Item, ItemId, Lane, LaneId, MediaCut, MediaId,
-    Model, OrderKey, Sequence, SequenceId, SpeedPoint, TimeMap,
+    Animated, CaptionLook, ChannelSource, Content, Cover, Font, Item, ItemId, Lane, LaneId,
+    MediaCut, MediaId, Model, OrderKey, Sequence, SequenceId, SpeedPoint, TimeMap,
 };
 use concat_doc::{Document, Origin};
 use edits::*;
@@ -593,6 +593,7 @@ fn every_kind_of_thing_a_document_holds_reads_back_as_it_was() {
         "\"stabilize\":",
         "\"motion\":",
         "\"voice\":",
+        "\"channel_mix\":{\"source\":\"right\",\"swap\":true,\"mono_to_stereo\":true}",
         "\"runs\":",
         "\"words\":",
         "\"word_looks\":",
@@ -658,4 +659,26 @@ fn a_cover_of_a_still_is_written_as_its_file() {
         notes[0].starts_with("the cover: kept as it was"),
         "{notes:?}"
     );
+}
+
+#[test]
+fn a_channel_mix_from_a_later_build_is_kept_as_it_was() {
+    let text = file::write(&small()).replace(
+        "\"sound\":{\"volume\":0.5}",
+        "\"sound\":{\"volume\":0.5,\"channel_mix\":{\"source\":\"mid\",\"swap\":true,\"mono_to_stereo\":true}}",
+    );
+    let back = open(&text);
+    let clip: ItemId = "c4".parse().unwrap();
+    let item = back.items.get(clip).unwrap();
+    assert_eq!(
+        item.sound.channel_mix.source,
+        ChannelSource::Unknown(concat_doc::model::Raw("\"mid\"".into()))
+    );
+    match &item.sound.channel_mix.source {
+        ChannelSource::Unknown(raw) => assert_eq!(raw.as_str(), "\"mid\""),
+        other => panic!("expected an unknown source, got {other:?}"),
+    }
+    assert!(item.sound.channel_mix.swap);
+    assert!(item.sound.channel_mix.mono_to_stereo);
+    assert_eq!(file::write(&back), text);
 }

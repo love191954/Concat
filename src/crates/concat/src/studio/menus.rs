@@ -344,6 +344,7 @@ pub(super) fn match_commands(source: &Item, copy: ItemId, shift: TickDur) -> Vec
         name: title.is_none().then(|| format!("{} copy", source.name)),
         opacity: Some(picture.opacity.value),
         keep_pitch: Some(source.sound.keep_pitch),
+        channel_mix: Some(source.sound.channel_mix.clone()),
         shape: doc_view::shape(source).cloned(),
         title,
         cut_in: Some(None),

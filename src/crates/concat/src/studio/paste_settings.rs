@@ -78,6 +78,7 @@ pub(super) fn settings_commands(
         patch.fade_in = Some(sound.fade_in);
         patch.fade_out = Some(sound.fade_out);
         patch.keep_pitch = Some(sound.keep_pitch);
+        patch.channel_mix = Some(sound.channel_mix.clone());
         patch.filters = Some(
             doc_view::chain(&source.filters)
                 .into_iter()

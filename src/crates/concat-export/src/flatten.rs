@@ -27,7 +27,7 @@ use concat_doc::model::{
 use concat_doc::time::{Tick, TickDur, TickLen};
 use concat_effects::{AppliedFilter, ParamKey};
 
-use crate::chains::audio_filter_chain;
+use crate::chains::{audio_filter_chain, sound_chain};
 use crate::{ClipKind, ExportBackdrop, ExportClip, ExportKey, TransitionSpec};
 
 /// How many straight pieces a smooth stretch of a speed curve is drawn
@@ -205,7 +205,7 @@ fn clip_of(
                 volume: base(item, &item.sound.volume),
                 fade_in: dur(item.sound.fade_in),
                 fade_out: dur(item.sound.fade_out),
-                filter_chain: audio_filter_chain(&links(item, &item.filters)),
+                filter_chain: sound_chain(&item.sound.channel_mix, &links(item, &item.filters)),
                 speed: timing.speed,
                 preserve_pitch: item.sound.keep_pitch,
                 speed_curve: timing.curve,

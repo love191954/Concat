@@ -1467,6 +1467,35 @@ fn art_key(media_id: &str, stream: Option<u32>) -> String {
     }
 }
 
+/// The key a clip's waveform is held under: its file's ordinary downmix
+/// key, with the channel view added when a clip selects one side. The
+/// default view keeps the plain key so existing jobs match.
+fn wave_key(
+    media_id: &str,
+    stream: Option<u32>,
+    channel: concat_media::peaks::WaveChannel,
+) -> String {
+    let base = art_key(media_id, stream);
+    if channel == concat_media::peaks::WaveChannel::Mix {
+        base
+    } else {
+        format!("{base}#{}", channel.suffix().trim_start_matches('-'))
+    }
+}
+
+/// Which waveform view a clip's channel settings ask for.
+fn wave_channel_of(mix: &model::ChannelMix) -> concat_media::peaks::WaveChannel {
+    use concat_media::peaks::WaveChannel;
+    use model::ChannelSource as Source;
+    match (mix.source.clone(), mix.mono_to_stereo) {
+        (Source::Left, false) => WaveChannel::Left,
+        (Source::Right, false) => WaveChannel::Right,
+        (Source::Left, true) => WaveChannel::LeftBoth,
+        (Source::Right, true) => WaveChannel::RightBoth,
+        (Source::Stereo | Source::Unknown(_), _) => WaveChannel::Mix,
+    }
+}
+
 /// The key a media item's card picture is pending or failed under.
 fn poster_key(media_id: &str) -> String {
     format!("{media_id}#poster")
@@ -2126,6 +2155,7 @@ fn patch_words(patch: &ItemPatch) -> String {
         (patch.fade_in.is_some() || patch.fade_out.is_some(), "fade"),
         (patch.opacity.is_some(), "opacity"),
         (patch.keep_pitch.is_some(), "keep pitch"),
+        (patch.channel_mix.is_some(), "channel mix"),
         (patch.muted.is_some(), "mute"),
         (patch.flip_h.is_some() || patch.flip_v.is_some(), "flip"),
         (patch.blend.is_some(), "blend mode"),
@@ -2345,6 +2375,9 @@ fn clip_edit_commands(item: ItemId, before: &Item, after: &Item, magnetic: bool)
     }
     if after.sound.keep_pitch != before.sound.keep_pitch {
         patch.keep_pitch = Some(after.sound.keep_pitch);
+    }
+    if after.sound.channel_mix != before.sound.channel_mix {
+        patch.channel_mix = Some(after.sound.channel_mix.clone());
     }
     if let (Content::Media(cut), Content::Media(old)) = (&after.content, &before.content)
         && cut.stream != old.stream

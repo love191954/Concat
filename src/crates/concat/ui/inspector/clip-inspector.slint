@@ -3079,6 +3079,64 @@ export component AudioPanel inherits VerticalLayout {
         }
     }
 
+    // Channel selection and mapping: which source channel is heard, where
+    // it lands on the two outputs, and whether a mono result is copied to
+    // both sides. The timeline draws the same mapping's envelope.
+    if !root.selected.batch-volume: Section {
+        SectionBody {
+            Row {
+                label: I18n.t("clipInspector.channelSource");
+                label-width: 108px;
+                Select {
+                    options: [
+                        I18n.t("clipInspector.channelSourceStereo"),
+                        I18n.t("clipInspector.channelSourceLeft"),
+                        I18n.t("clipInspector.channelSourceRight"),
+                    ];
+                    current: root.selected.channel-source;
+                    changed(index) => {
+                        root.set(ClipField.channel-source, index);
+                        root.commit();
+                    }
+                }
+            }
+            Row {
+                label: I18n.t("clipInspector.channelMapping");
+                label-width: 108px;
+                Select {
+                    options: [
+                        I18n.t("clipInspector.channelMappingNormal"),
+                        I18n.t("clipInspector.channelMappingSwap"),
+                    ];
+                    current: root.selected.channel-swap ? 1 : 0;
+                    changed(index) => {
+                        root.set(ClipField.channel-swap, index == 1 ? 1 : 0);
+                        root.commit();
+                    }
+                }
+            }
+            SwitchRow {
+                label: I18n.t("clipInspector.monoToStereo");
+                checked: root.selected.mono-to-stereo;
+                toggled(on) => {
+                    root.set(ClipField.mono-to-stereo, on ? 1 : 0);
+                    root.commit();
+                }
+            }
+            VerticalLayout {
+                padding-left: Theme.pad;
+                padding-right: Theme.pad;
+                padding-bottom: 6px;
+                Text {
+                    text: I18n.t("clipInspector.channelHint");
+                    color: Theme.fg-muted;
+                    font-size: Theme.fs;
+                    wrap: word-wrap;
+                }
+            }
+        }
+    }
+
     // Voice isolation (#120): the clip's sound split once, in the
     // background, into the voice and everything else, and played back as
     // the two at levels of their own - the music under a talk brought down

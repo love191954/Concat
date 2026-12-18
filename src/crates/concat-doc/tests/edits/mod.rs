@@ -15,7 +15,8 @@
 #![allow(dead_code)]
 
 use concat_doc::model::{
-    Animated, Background, Blend, BrushTool, CaptionLook, Color, Content, Cover, Crop, CutIn,
+    Animated, Background, Blend, BrushTool, CaptionLook, ChannelMix, ChannelSource, Color,
+    Content, Cover, Crop, CutIn,
     Cutout, CutoutMode, Ease, Effect, EffectId, Entry, Font, Gradient, Item, ItemId, Key, Lane,
     LaneId, Link, LinkKind, Loop, Marker, Mask, MaskId, MediaCut, MediaId, Model, Move, Nest,
     OrderKey, Residual, Sequence, SequenceId, ShapeKind, ShapeShadow, ShapeStyle, Speed,
@@ -850,6 +851,11 @@ fn dress(draft: &mut Draft<Model>, item: &mut Item, how: u8) {
                 voice: 1.0,
                 background: 0.5,
             });
+            item.sound.channel_mix = ChannelMix {
+                source: ChannelSource::Right,
+                swap: true,
+                mono_to_stereo: true,
+            };
         }
         3 => item.markers.push(Entry::Known(Marker {
             id: draft.mint().unwrap(),

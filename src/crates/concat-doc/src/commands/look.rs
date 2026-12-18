@@ -308,6 +308,9 @@ impl Ed<'_> {
             if let Some(keep) = p.keep_pitch {
                 item.sound.keep_pitch = keep;
             }
+            if let Some(channel_mix) = p.channel_mix {
+                item.sound.channel_mix = channel_mix;
+            }
             if let Some(shape) = p.shape
                 && let Content::Shape(old) = &mut item.content
             {
