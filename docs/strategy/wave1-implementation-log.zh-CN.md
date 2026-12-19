@@ -91,6 +91,12 @@
   - 合成 `anim.json`（红圆缩放，640×360 / 30fps / 1.0s）→ exit 0、21.1s，`overlay.mov` 467,273 字节，ffprobe：`prores,640,360,yuva444p12le,30/1`（带透明通道）。
   - 打包为 `hello.lottie`（zip：`manifest.json` + `animations/hello.json`，0.5s）→ exit 0、21.7s，`overlay.mov` 204,304 字节，ffprobe：`prores,640,360,yuva444p12le,30/1,0.500000`。
 
+### 9. Wave 1 收尾增强
+
+- **场景切分 UI 入口**：口播粗剪面板新增「按镜头自动切分（场景检测）」按钮；后台线程跑 `scene::analyze`，完成后复用 Copilot 的 `apply_scene_splits` 从后往前批量 `splitClips`，整批一步撤销，状态栏回报切点数或失败原因。
+- **Lottie 时长可调**：Lottie 面板新增时长输入（留空=动画原长，允许 0.2–30 秒），非法输入直接提示且不发起渲染；时长参与缓存键。
+- **Copilot 对话持久化**：完整 OpenAI 消息（含工具调用）原子写入配置目录 `copilot-history.json`，重开面板自动恢复可见对话（工具进度行不恢复）；「清空对话」同时删除历史文件。
+
 ## 验证记录
 
 - `cargo check -p concat-host -p concat-api -p concat-mcp`：通过（仅仓库既有 warning）。
@@ -105,6 +111,7 @@
 - Copilot：`cargo test -p concat-host --lib copilot` 5 passed；`cargo test -p concat --lib copilot::tests` 2 passed；`cargo check -p concat` 通过（Slint 面板与新模块）。
 - Copilot 进阶 + DeepSeek 真机：`cargo test -p concat-host --lib copilot -- --include-ignored --nocapture` 6 passed（含真实 DeepSeek 流式 + 工具调用：模型调用 `project_summary` 并回报「live-test 空工程」）；`cargo check -p concat` 通过（流式气泡、确认卡片、两个新工具）。
 - Lottie：`cargo check -p concat` 通过（`LottieBank` 面板与 `lottie_bank.rs`）；暂存运行时真机渲染 `.json` 与 `.lottie` 均 exit 0，输出 ProRes 4444 透明 MOV（ffprobe 核验编码/像素格式/帧率/时长）。
+- 收尾增强：`cargo check -p concat` 通过（场景按钮、Lottie 时长、Copilot 历史持久化）。
 
 ## 环境事故与处置
 

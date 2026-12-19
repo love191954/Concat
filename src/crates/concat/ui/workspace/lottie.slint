@@ -4,6 +4,7 @@ import { Field, Button } from "../primitives/modal.slint";
 
 export global LottieBank {
     in-out property <string> file;
+    in-out property <string> seconds;
     in property <bool> busy;
     callback pick();
     callback render(bool);
@@ -29,6 +30,15 @@ export component LottiePanel inherits VerticalLayout {
             edited(s) => { LottieBank.file = s; }
         }
         Button { label: "选择…"; enabled: !LottieBank.busy; clicked => { LottieBank.pick(); } }
+    }
+    HorizontalLayout {
+        spacing: 5px;
+        Field {
+            horizontal-stretch: 1;
+            value: LottieBank.seconds;
+            placeholder: "时长秒数（留空 = 动画原长，最长 30 秒）";
+            edited(s) => { LottieBank.seconds = s; }
+        }
     }
     Button {
         label: "预览 Lottie 动画";

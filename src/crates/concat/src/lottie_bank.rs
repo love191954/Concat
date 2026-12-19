@@ -211,12 +211,25 @@ pub(super) fn bind(app: &App) {
                 format!("{}/{}", rate.num(), rate.den())
             };
             let file = ui.get_file().to_string();
+            let seconds_raw = ui.get_seconds().trim().to_owned();
+            let seconds = if seconds_raw.is_empty() {
+                None
+            } else {
+                match seconds_raw.parse::<f64>() {
+                    Ok(value) if (0.2..=30.0).contains(&value) => Some(value),
+                    _ => {
+                        studio.notify("时长需为 0.2–30 秒之间的数字，或留空使用动画原长", true);
+                        studio.publish(&app, &shell.models);
+                        return;
+                    }
+                }
+            };
             let s = Settings {
                 file: file.clone(),
                 width,
                 height,
                 fps,
-                seconds: None,
+                seconds,
             };
             if let Err(e) = s.validate() {
                 studio.notify(&e, true);

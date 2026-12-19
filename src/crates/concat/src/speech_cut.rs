@@ -308,6 +308,66 @@ fn start_analysis(studio: &mut crate::studio::Studio, app: &App) -> Result<()> {
     Ok(())
 }
 
+/// Scene split: detects shot changes with ffmpeg on the first/selected
+/// clip, then applies all splits as one undoable batch.
+fn start_scene_split(studio: &mut crate::studio::Studio, app: &App) -> Result<()> {
+    if studio.playing || studio.export.open {
+        return Err("请先停止播放并关闭导出窗口".into());
+    }
+    studio.flush_commit();
+    let session = studio.session.as_ref().ok_or("请先打开工程")?;
+    let doc = session.document();
+    {
+        let ui = app.global::<SpeechCut>();
+        ui.set_busy(true);
+        ui.set_status("正在检测镜头切换点…".into());
+    }
+    host::spawn_in_project(
+        move || {
+            concat_host::scene::analyze(
+                &doc,
+                None,
+                concat_host::scene::Options::default(),
+            )
+        },
+        move |studio, app, _models, result| {
+            let ui = app.global::<SpeechCut>();
+            match result {
+                Ok(report) => {
+                    if report.cuts.is_empty() {
+                        ui.set_busy(false);
+                        ui.set_status(
+                            report
+                                .note
+                                .unwrap_or_else(|| "没有检测到明显的镜头切换".to_owned())
+                                .into(),
+                        );
+                        return;
+                    }
+                    match crate::copilot::apply_scene_splits(studio, &report) {
+                        Ok(count) => {
+                            ui.set_busy(false);
+                            ui.set_status(
+                                format!("已按镜头切分 {count} 处，可点撤销或 Ctrl+Z 一次还原。")
+                                    .into(),
+                            );
+                        }
+                        Err(error) => {
+                            ui.set_busy(false);
+                            ui.set_status(format!("按镜头切分失败：{error}").into());
+                        }
+                    }
+                }
+                Err(error) => {
+                    ui.set_busy(false);
+                    ui.set_status(format!("镜头检测失败：{error}").into());
+                }
+            }
+        },
+    );
+    Ok(())
+}
+
 /// AutoCut: reads the clip's waveform (no transcript needed), finds the
 /// stretches quieter than a loudness threshold and cuts them all out as one
 /// `roughcut` step, undoable with 「撤销整批」 or Ctrl+Z.
@@ -512,6 +572,15 @@ pub(super) fn bind(app: &App) {
                         return;
                     }
                     if let Err(error) = start_autocut(&mut studio, &app) {
+                        ui.set_busy(false);
+                        ui.set_status(error.into());
+                    }
+                }
+                "scene-split" => {
+                    if ui.get_busy() {
+                        return;
+                    }
+                    if let Err(error) = start_scene_split(&mut studio, &app) {
                         ui.set_busy(false);
                         ui.set_status(error.into());
                     }

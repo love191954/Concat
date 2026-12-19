@@ -64,6 +64,56 @@ fn config_path() -> Option<PathBuf> {
         .map(|dirs| dirs.config.join("copilot.json"))
 }
 
+fn history_path() -> Option<PathBuf> {
+    concat_host::AppDirs::locate()
+        .ok()
+        .map(|dirs| dirs.config.join("copilot-history.json"))
+}
+
+/// Persists the OpenAI-format conversation so reopening the panel keeps
+/// context. Tool-call messages are part of `history` and must be saved
+/// together; the human-readable `shown` list is rebuilt on load.
+fn save_history(history: &[serde_json::Value]) {
+    let Some(path) = history_path() else { return };
+    let Ok(text) = serde_json::to_string(history) else { return };
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let tmp = path.with_extension("json.tmp");
+    if std::fs::write(&tmp, text).is_ok() {
+        let _ = std::fs::rename(&tmp, &path);
+    }
+}
+
+fn load_history() -> Vec<serde_json::Value> {
+    let Some(path) = history_path() else { return Vec::new() };
+    let Ok(text) = std::fs::read_to_string(path) else { return Vec::new() };
+    serde_json::from_str::<Vec<serde_json::Value>>(&text).unwrap_or_default()
+}
+
+/// Rebuilds the visible transcript from persisted chat messages. Assistant
+/// turns that only requested tool calls have no text and are skipped; tool
+/// progress lines are ephemeral and not restored.
+fn shown_from_history(history: &[serde_json::Value]) -> Vec<CopilotMessage> {
+    history
+        .iter()
+        .filter_map(|message| {
+            let role = message.get("role")?.as_str()?;
+            if role != "user" && role != "assistant" {
+                return None;
+            }
+            let text = message.get("content")?.as_str()?.trim();
+            if text.is_empty() {
+                return None;
+            }
+            Some(CopilotMessage {
+                role: if role == "user" { "user" } else { "assistant" }.into(),
+                text: text.to_owned().into(),
+            })
+        })
+        .collect()
+}
+
 fn load_config(ui: &Copilot) {
     let env = concat_host::copilot::Config::from_env();
     let stored: Option<Stored> = config_path()
@@ -320,6 +370,22 @@ fn split_by_scenes(
             "note": report.note,
         }));
     }
+    let cuts = apply_scene_splits(studio, &report)?;
+    Ok(serde_json::json!({
+        "ok": true,
+        "cuts": cuts,
+    }))
+}
+
+/// Applies a scene-detect report as one undoable batch of splits. Shared by
+/// the Copilot tool and the 「按镜头切分」 panel button.
+pub(crate) fn apply_scene_splits(
+    studio: &mut Studio,
+    report: &concat_host::scene::Report,
+) -> Result<usize, String> {
+    if report.cuts.is_empty() {
+        return Ok(0);
+    }
     let clip_id = report.clip.to_string();
     // Split from the last cut backwards, so the original clip id still
     // covers every earlier cut point as later pieces are peeled off.
@@ -336,12 +402,8 @@ fn split_by_scenes(
         })
         .collect();
     let batch = serde_json::json!({ "op": "batch", "commands": commands });
-    let outcome = apply_edit(studio, &serde_json::json!({ "command": batch }))?;
-    Ok(serde_json::json!({
-        "ok": true,
-        "cuts": times.len(),
-        "result": outcome,
-    }))
+    apply_edit(studio, &serde_json::json!({ "command": batch }))?;
+    Ok(times.len())
 }
 
 fn project_summary(studio: &mut Studio) -> Result<serde_json::Value, String> {
@@ -492,6 +554,15 @@ fn trim_history(history: &mut Vec<serde_json::Value>) {
 pub(super) fn bind(app: &App) {
     let ui = app.global::<Copilot>();
     load_config(&ui);
+    let restored = load_history();
+    if !restored.is_empty() {
+        let shown = shown_from_history(&restored);
+        STATE.with_borrow_mut(|state| {
+            state.history = restored;
+            state.shown = shown;
+        });
+        STATE.with_borrow(|state| publish(&ui, state));
+    }
 
     ui.on_send(move |text| {
         let prompt = text.trim().to_owned();
@@ -596,6 +667,7 @@ pub(super) fn bind(app: &App) {
                                     text: why.clone().into(),
                                 }),
                             }
+                            save_history(&state.history);
                         });
                         ui.set_status(match &outcome {
                             Ok(_) => "完成".into(),
@@ -625,6 +697,9 @@ pub(super) fn bind(app: &App) {
                         state.can_undo = false;
                         let _ = state.pending_tx.take();
                     });
+                    if let Some(path) = history_path() {
+                        let _ = std::fs::remove_file(path);
+                    }
                     STATE.with_borrow(|state| publish(&ui, state));
                     ui.set_busy(false);
                     ui.set_pending(false);
