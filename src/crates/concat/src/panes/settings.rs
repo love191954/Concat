@@ -1089,7 +1089,8 @@ impl SettingsPane {
             .collect();
         let chosen_transcriber = studio.prefs.transcriber_model.clone();
         let chosen_voice = studio.prefs.tts_model.clone();
-        if let Ok(status) = concat_speech::Transcriber::status(dirs) {
+        let transcriber_status = concat_speech::Transcriber::status(dirs);
+        if let Ok(status) = transcriber_status.as_ref() {
             self.transcribers = status
                 .models
                 .iter()
@@ -1128,8 +1129,11 @@ impl SettingsPane {
                     }
                 })
                 .collect();
+        } else if let Err(error) = transcriber_status {
+            log::error!("speech: transcriber model scan failed: {error:#}");
         }
-        if let Ok(status) = concat_speech::Speech::status(dirs) {
+        let speech_status = concat_speech::Speech::status(dirs);
+        if let Ok(status) = speech_status.as_ref() {
             studio.speech.speakers = status.voices.clone();
             self.voices = status
                 .models
@@ -1167,6 +1171,8 @@ impl SettingsPane {
                     }
                 })
                 .collect();
+        } else if let Err(error) = speech_status {
+            log::error!("speech: voice model scan failed: {error:#}");
         }
         // With no voice model chosen, someone whose interface is in a
         // language other than English that the many-voices model reads
@@ -1202,6 +1208,36 @@ impl SettingsPane {
             {
                 first.active = true;
             }
+        }
+
+        // Persist the fallback the work panels are already using. A null or
+        // stale preference otherwise leaves background entry points and the
+        // next launch to infer the active engine again.
+        let active_transcriber = self
+            .transcribers
+            .iter()
+            .find(|model| model.active && model.installed)
+            .map(|model| model.id.clone());
+        let active_voice = self
+            .voices
+            .iter()
+            .find(|model| model.active && model.installed)
+            .map(|model| model.id.clone());
+        let mut preference_changed = false;
+        if let Some(id) = active_transcriber
+            && studio.prefs.transcriber_model.as_deref() != Some(id.as_str())
+        {
+            studio.prefs.transcriber_model = Some(id);
+            preference_changed = true;
+        }
+        if let Some(id) = active_voice
+            && studio.prefs.tts_model.as_deref() != Some(id.as_str())
+        {
+            studio.prefs.tts_model = Some(id);
+            preference_changed = true;
+        }
+        if preference_changed {
+            studio.prefs.save(&studio.host.dirs);
         }
     }
 
@@ -1720,5 +1756,20 @@ mod listen_tests {
             "bare IPv6 is a host"
         );
         assert_eq!(join_listen("", 9000), "127.0.0.1:9000");
+    }
+}
+
+impl Studio {
+    /// Rescans installed transcription and speech engines before a work panel
+    /// builds its model picker.
+    ///
+    /// The settings sheet owns the row state, while the caption and voice
+    /// panels own their own selections. Taking the sheet temporarily keeps
+    /// Rust's disjoint borrows honest and preserves any in-flight download
+    /// progress held in that pane.
+    pub(crate) fn refresh_speech_models(&mut self) {
+        let mut settings = std::mem::take(&mut self.settings);
+        settings.refresh(self);
+        self.settings = settings;
     }
 }
