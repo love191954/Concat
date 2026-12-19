@@ -330,6 +330,7 @@ impl SpeechPane {
             // asked for again: closing it never stopped the reading.
             SpeechMsg::Open if self.running => self.open = true,
             SpeechMsg::Open => {
+                studio.refresh_speech_models();
                 let title = studio.sole_selection().and_then(|id| {
                     let clip = studio.clip(&id)?;
                     let words = doc_view::title(clip)?.content.clone();

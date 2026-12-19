@@ -252,11 +252,13 @@ impl CaptionsPane {
                 self.show_in_library(studio);
             }
             CaptionsMsg::Open => {
+                studio.refresh_speech_models();
                 let selected = studio.sole_selection();
                 self.open_on(studio, selected, false);
                 self.show_in_library(studio);
             }
             CaptionsMsg::OpenOnClip(id) => {
+                studio.refresh_speech_models();
                 self.open_on(studio, Some(id), true);
                 self.show_in_library(studio);
             }
@@ -271,6 +273,7 @@ impl CaptionsPane {
                     && self.clip.is_none()
                     && self.text.is_empty()
                 {
+                    studio.refresh_speech_models();
                     let selected = studio.sole_selection();
                     self.open_on(studio, selected, false);
                     self.open = false;
