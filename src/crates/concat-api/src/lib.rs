@@ -59,12 +59,14 @@ use concat_host::{ProjectInfo, Session, Titles, lock, media, projects};
 pub use wire::{Command, VideoSettings};
 
 pub use message::{
-    API_VERSION, ApiError, CaptionEditOp, CaptionInfo, CaptionLayoutChange, CaptionLayoutInfo,
+    API_VERSION, ApiError, AutocutReport, AutocutSuggestion, CaptionEditOp, CaptionInfo,
+    CaptionLayoutChange, CaptionLayoutInfo,
     CaptionSegment, CaptionStyleInfo, CaptionWord, CaptionWordInfo, CaptionsEdited, ClipBounds,
     Dirs, Done, EditPreviewInfo, EditorView, ErrorCode, Event, ExportSpec, Fill, JobState,
     JobStatus, McpConfigInfo, ModelInfo, ModelsInfo, PackageInfo, ParamInfo, PeaksInfo, Picture,
     ProxyInfo, ProxyState, QaAudio, QaIssue, QaReport, QaSpan, Reply, Request, Response,
-    RoughcutReport, RoughcutSpan, RoughcutSuggestion, RoughcutWord, SettingsView, ShapeCard,
+    RoughcutReport, RoughcutSpan, RoughcutSuggestion, RoughcutWord, SceneCut, SceneReport,
+    SettingsView, ShapeCard,
     Started, VersionInfo, VoiceItem, Written,
 };
 
@@ -276,7 +278,16 @@ pub struct Api {
     speech: Arc<concat_speech::Speech>,
     /// The one-at-a-time slot reversed copies are written through.
     reversers: Arc<concat_host::Reversers>,
+    /// The window's own editor when this API is embedded in one: a request
+    /// naming the project the window has open is offered here first.
+    live: Option<LiveHandler>,
 }
+
+/// What a window hands its API so live mode can reach the editor on screen:
+/// called on the server's thread with each project-scoped request; `Some`
+/// is the response the window gave, `None` leaves the request to the API's
+/// own sessions.
+pub type LiveHandler = Arc<dyn Fn(Request) -> Option<Response> + Send + Sync>;
 
 /// A way to stop the jobs of one [`Api`] from any thread, without waiting
 /// for its thread to be free: what a server that is shutting down calls
@@ -344,6 +355,7 @@ impl Api {
             transcriber: Arc::new(concat_speech::Transcriber::new()),
             speech: Arc::new(concat_speech::Speech::new()),
             reversers: Arc::new(concat_host::Reversers::new()),
+            live: None,
         }
     }
 
@@ -397,6 +409,14 @@ impl Api {
     /// round.
     pub fn share_open_projects(&mut self, open: OpenProjects) {
         self.open = open;
+    }
+
+    /// Takes the window's own editor as the first stop for requests naming
+    /// the project it has open (live mode). A request it does not answer
+    /// goes on to this API's sessions as before.
+    pub fn share_live(&mut self, live: LiveHandler) {
+        self.live = Some(live);
+        self.add_capability("live");
     }
 
     /// Confines every write to `roots`: from here on a created project, an
@@ -468,6 +488,12 @@ impl Api {
     /// it begins reports through the sink from then on.
     pub fn dispatch(&mut self, request: Request) -> Response {
         self.jobs.reap(&self.book);
+        if let Some(live) = self.live.as_ref()
+            && request_names_project(&request)
+            && let Some(response) = live(request.clone())
+        {
+            return response;
+        }
         self.run(request).into()
     }
 
@@ -645,6 +671,32 @@ impl Api {
                 clip_id,
                 spans,
             } => view(self.apply_roughcut(&path, &clip_id, &spans)?),
+            Request::AutocutPropose {
+                path,
+                clip_id,
+                threshold_db,
+                min_silence,
+                pad,
+                min_cut,
+            } => Ok(Reply::Autocut(Box::new(self.propose_autocut(
+                &path,
+                clip_id.as_deref(),
+                threshold_db,
+                min_silence,
+                pad,
+                min_cut,
+            )?))),
+            Request::SceneDetect {
+                path,
+                clip_id,
+                threshold,
+                min_scene,
+            } => Ok(Reply::Scene(Box::new(self.detect_scenes(
+                &path,
+                clip_id.as_deref(),
+                threshold,
+                min_scene,
+            )?))),
             Request::ModelsList => Ok(Reply::Models(self.models()?)),
             Request::MediaFilmstrip {
                 file,
@@ -1803,6 +1855,100 @@ impl Api {
         self.apply_doc(path, DocCommand::RoughCut { item: clip, spans: cuts })
     }
 
+    /// [`Request::AutocutPropose`]: reads a clip's cached waveform and
+    /// suggests cutting its silences, without changing anything.
+    fn propose_autocut(
+        &self,
+        path: &str,
+        clip_id: Option<&str>,
+        threshold_db: Option<f64>,
+        min_silence: Option<f64>,
+        pad: Option<f64>,
+        min_cut: Option<f64>,
+    ) -> Result<AutocutReport, ApiError> {
+        let session = self.session(path)?;
+        let document = session.document();
+        let clip = clip_id
+            .map(|id| {
+                id.parse::<ItemId>()
+                    .map_err(|_| ApiError::invalid(format!("no clip {id} on the timeline")))
+            })
+            .transpose()?;
+        let defaults = concat_host::autocut::Options::default();
+        let options = concat_host::autocut::Options {
+            threshold_db: threshold_db.unwrap_or(defaults.threshold_db),
+            min_silence: min_silence.unwrap_or(defaults.min_silence),
+            pad: pad.unwrap_or(defaults.pad),
+            min_cut: min_cut.unwrap_or(defaults.min_cut),
+        };
+        let report = concat_host::autocut::analyze(&document, Some(session.path()), clip, options)
+            .map_err(refused)?;
+        Ok(AutocutReport {
+            clip_id: report.clip.to_string(),
+            clip_start: report.clip_start,
+            clip_end: report.clip_end,
+            speed: report.speed,
+            threshold_db: report.threshold_db,
+            suggestions: report
+                .suggestions
+                .into_iter()
+                .map(|s| AutocutSuggestion {
+                    id: s.id,
+                    text: s.text,
+                    start: s.start,
+                    end: s.end,
+                    cut_start: s.cut_start,
+                    cut_end: s.cut_end,
+                    duration: s.duration,
+                })
+                .collect(),
+            savings: report.savings,
+            note: report.note,
+        })
+    }
+
+    /// [`Request::SceneDetect`]: reads a video clip's picture with ffmpeg's
+    /// scene score and lists where each new shot begins, without changing
+    /// anything.
+    fn detect_scenes(
+        &self,
+        path: &str,
+        clip_id: Option<&str>,
+        threshold: Option<f32>,
+        min_scene: Option<f64>,
+    ) -> Result<SceneReport, ApiError> {
+        let session = self.session(path)?;
+        let document = session.document();
+        let clip = clip_id
+            .map(|id| {
+                id.parse::<ItemId>()
+                    .map_err(|_| ApiError::invalid(format!("no clip {id} on the timeline")))
+            })
+            .transpose()?;
+        let defaults = concat_host::scene::Options::default();
+        let options = concat_host::scene::Options {
+            threshold: threshold.unwrap_or(defaults.threshold),
+            min_scene: min_scene.unwrap_or(defaults.min_scene),
+        };
+        let report = concat_host::scene::analyze(&document, clip, options).map_err(refused)?;
+        Ok(SceneReport {
+            clip_id: report.clip.to_string(),
+            clip_start: report.clip_start,
+            clip_end: report.clip_end,
+            threshold: report.threshold,
+            cuts: report
+                .cuts
+                .into_iter()
+                .map(|cut| SceneCut {
+                    time: cut.time,
+                    source: cut.source,
+                    score: cut.score,
+                })
+                .collect(),
+            note: report.note,
+        })
+    }
+
     /// [`Request::CaptionsList`]: every caption of the timeline showing,
     /// or of one caption lane.
     fn list_captions(
@@ -2706,6 +2852,23 @@ fn lane_of(document: &Model, id: &str) -> Result<dm::LaneId, ApiError> {
         .filter(|l| l.captions.is_some())
         .map(|_| lane)
         .ok_or_else(no_lane)
+}
+
+/// Whether `request` names a project folder in its `path` field: the
+/// requests live mode offers to the window first.
+fn request_names_project(request: &Request) -> bool {
+    serde_json::to_value(request).is_ok_and(|value| {
+        value
+            .get("path")
+            .and_then(serde_json::Value::as_str)
+            .is_some_and(|path| !path.is_empty())
+    })
+}
+
+/// The [`EditorView`] a request for a project answers with, for a window
+/// that edits its own open project on live mode's behalf.
+pub fn live_view(session: &Session, created: Option<AnyId>) -> EditorView {
+    view_of(session, created)
 }
 
 fn view_of(session: &Session, created: Option<AnyId>) -> EditorView {
@@ -4752,5 +4915,33 @@ mod tests {
             "{}",
             refused.message
         );
+    }
+
+    /// A request naming a project is offered to the window first (live
+    /// mode); one the window does not take, or that names no project, goes
+    /// on to the API as before.
+    #[test]
+    fn live_handler_answers_project_requests_first() {
+        let (mut api, scratch, _events) = api();
+        let path = project(&mut api, &scratch, "Live");
+        let seen = Arc::new(Mutex::new(Vec::<String>::new()));
+        let log = Arc::clone(&seen);
+        api.share_live(Arc::new(move |request: Request| {
+            log.lock().expect("log").push(format!("{request:?}"));
+            match request {
+                Request::EditUndo { .. } => Some(Response::Result(Reply::Done(Done {}))),
+                _ => None,
+            }
+        }));
+        // The window answers: the API's own session is never asked.
+        ok(api.dispatch(Request::EditUndo { path: path.clone() }));
+        // The window passes: the API answers as usual.
+        let got = view(ok(api.dispatch(Request::ProjectGet { path: path.clone() })));
+        assert_eq!(got.settings.name, "Live");
+        // A request naming no project never reaches the window.
+        ok(api.dispatch(Request::Version));
+        let asks = seen.lock().expect("log");
+        assert_eq!(asks.len(), 2, "{asks:?}");
+        assert!(api.version().capabilities.iter().any(|c| c == "live"));
     }
 }

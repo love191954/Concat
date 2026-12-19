@@ -2,6 +2,7 @@
 import { Theme } from "../theme/theme.slint";
 import { Select } from "../primitives/select.slint";
 import { Field, Button } from "../primitives/modal.slint";
+import { LottiePanel } from "lottie.slint";
 
 export global MotionBank {
     in-out property <int> preset: 0;
@@ -25,17 +26,17 @@ export component MotionPanel inherits VerticalLayout {
     spacing: 7px;
     Hint { text: "动态包装  /  HyperFrames"; }
     Select {
-        options: ["采访人名条","新闻通栏","纪录片章节","数字增长","横向柱状图","关键词强调"];
+        options: ["采访人名条","新闻通栏","纪录片章节","数字增长","横向柱状图","关键词强调","片头大标题","关注引导","顶部资讯条","金句卡","三栏数据","促销角标"];
         current <=> MotionBank.preset;
         changed(i) => {
             MotionBank.preset = i;
-            MotionBank.headline = ["李明","扬州运河文化节开幕","第一章  水岸人家","98.6%","到访人数 · 万人","留住这座城的记忆"][i];
-            MotionBank.detail = ["非遗传承人  /  江苏扬州","现场报道  ·  扬州","沿着大运河，寻找城市的来处","项目完成率","一月:35,二月:62,三月:90","扬州 · 东关街"][i];
+            MotionBank.headline = ["李明","扬州运河文化节开幕","第一章  水岸人家","98.6%","到访人数 · 万人","留住这座城的记忆","把灵感剪成作品","@Concat 剪辑","今日看点","把灵感剪成作品","年度关键数据","限时 5 折"][i];
+            MotionBank.detail = ["非遗传承人  /  江苏扬州","现场报道  ·  扬州","沿着大运河，寻找城市的来处","项目完成率","一月:35,二月:62,三月:90","扬州 · 东关街","用镜头记录每一个高光","点个关注，更新不迷路","城市更新 · 一线观察","—— 每一位创作者","转化率:38%,复购率:62%,好评率:99%","今晚 8 点开抢"][i];
         }
     }
-    Hint { text: MotionBank.preset == 3 ? "目标数字（可带单位）" : "主标题"; }
+    Hint { text: MotionBank.preset == 3 ? "目标数字（可带单位）" : MotionBank.preset == 8 ? "栏目名" : MotionBank.preset == 10 ? "总标题" : "主标题"; }
     Field { value: MotionBank.headline; edited(s) => { MotionBank.headline = s; } }
-    Hint { text: MotionBank.preset == 4 ? "项目:数值，最多 5 项，用逗号分隔" : "副标题"; }
+    Hint { text: MotionBank.preset == 4 ? "项目:数值，最多 5 项，用逗号分隔" : MotionBank.preset == 10 ? "指标:数值，用逗号分隔，最多 3 项" : MotionBank.preset == 8 ? "滚动字幕内容" : MotionBank.preset == 9 ? "出处 / 作者" : "副标题"; }
     Field { value: MotionBank.detail; edited(s) => { MotionBank.detail = s; } }
     Hint { text: "强调色与字体"; }
     HorizontalLayout {
@@ -53,4 +54,5 @@ export component MotionPanel inherits VerticalLayout {
     Button { label: "生成并在监视器预览"; block: true; enabled: !MotionBank.busy; clicked => { MotionBank.generate(false); } }
     Button { label: MotionBank.busy ? "正在本地渲染…" : "在播放头上方新增图层"; enabled: !MotionBank.busy; block: true; primary: true; clicked => { MotionBank.generate(true); } }
     Hint { text: "生成透明 MOV。首次渲染需等待，参数不变时复用。新图层保留原片段。"; }
+    LottiePanel { }
 }

@@ -1,0 +1,12 @@
+<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8">
+<style>*{margin:0;padding:0}html,body{background:transparent;overflow:hidden}#box{width:@@WIDTH@@px;height:@@HEIGHT@@px}#box svg{display:block;width:100%!important;height:100%!important}</style></head>
+<body><div data-composition-id="lottie" data-start="0" data-duration="@@TIME@@" data-width="@@WIDTH@@" data-height="@@HEIGHT@@"><div id="box"></div></div>
+<script>@@LOTTIE@@</script>
+<script>
+const DATA=@@DATA@@;
+const START=@@START@@,IN_RATE=@@INRATE@@,NATURAL=@@NATURAL@@;
+const anim=lottie.loadAnimation({container:document.getElementById('box'),renderer:'svg',loop:false,autoplay:false,animationData:DATA});
+function draw(time){anim.goToAndStop(START+((Math.max(0,time))%NATURAL)*IN_RATE,true);}
+window.addEventListener('hf-seek',event=>draw(event.detail.time));
+draw(0);
+</script></body></html>

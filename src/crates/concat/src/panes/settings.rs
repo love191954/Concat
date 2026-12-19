@@ -1004,6 +1004,10 @@ impl SettingsPane {
         self.server_error.clear();
         let exporter = studio.host.exporter.clone();
         let open_projects = studio.host.open_projects.clone();
+        // Live mode: requests naming the project on screen are run on the
+        // event loop against this Studio's own session, before the server's
+        // own API sees them.
+        let live = crate::live::handler();
         let dirs = studio.host.dirs.clone();
         let prefs = &studio.prefs.server;
         if !prefs.enabled {
@@ -1037,6 +1041,7 @@ impl SettingsPane {
                     let mut api = concat_api::Api::new(events)?;
                     api.share_exporter(exporter);
                     api.share_open_projects(open_projects);
+                    api.share_live(live.clone());
                     Ok(api)
                 })
             });

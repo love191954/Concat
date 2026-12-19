@@ -308,6 +308,178 @@ fn start_analysis(studio: &mut crate::studio::Studio, app: &App) -> Result<()> {
     Ok(())
 }
 
+/// Scene split: detects shot changes with ffmpeg on the first/selected
+/// clip, then applies all splits as one undoable batch.
+fn start_scene_split(studio: &mut crate::studio::Studio, app: &App) -> Result<()> {
+    if studio.playing || studio.export.open {
+        return Err("请先停止播放并关闭导出窗口".into());
+    }
+    studio.flush_commit();
+    let session = studio.session.as_ref().ok_or("请先打开工程")?;
+    let doc = session.document();
+    {
+        let ui = app.global::<SpeechCut>();
+        ui.set_busy(true);
+        ui.set_status("正在检测镜头切换点…".into());
+    }
+    host::spawn_in_project(
+        move || {
+            concat_host::scene::analyze(
+                &doc,
+                None,
+                concat_host::scene::Options::default(),
+            )
+        },
+        move |studio, app, _models, result| {
+            let ui = app.global::<SpeechCut>();
+            match result {
+                Ok(report) => {
+                    if report.cuts.is_empty() {
+                        ui.set_busy(false);
+                        ui.set_status(
+                            report
+                                .note
+                                .unwrap_or_else(|| "没有检测到明显的镜头切换".to_owned())
+                                .into(),
+                        );
+                        return;
+                    }
+                    match crate::copilot::apply_scene_splits(studio, &report) {
+                        Ok(count) => {
+                            ui.set_busy(false);
+                            ui.set_status(
+                                format!("已按镜头切分 {count} 处，可点撤销或 Ctrl+Z 一次还原。")
+                                    .into(),
+                            );
+                        }
+                        Err(error) => {
+                            ui.set_busy(false);
+                            ui.set_status(format!("按镜头切分失败：{error}").into());
+                        }
+                    }
+                }
+                Err(error) => {
+                    ui.set_busy(false);
+                    ui.set_status(format!("镜头检测失败：{error}").into());
+                }
+            }
+        },
+    );
+    Ok(())
+}
+
+/// AutoCut: reads the clip's waveform (no transcript needed), finds the
+/// stretches quieter than a loudness threshold and cuts them all out as one
+/// `roughcut` step, undoable with 「撤销整批」 or Ctrl+Z.
+fn start_autocut(studio: &mut crate::studio::Studio, app: &App) -> Result<()> {
+    if studio.playing || studio.export.open {
+        return Err("请先停止播放并关闭导出窗口".into());
+    }
+    studio.flush_commit();
+    let session = studio.session.as_ref().ok_or("请先打开工程")?;
+    let doc = session.document();
+    let project = session.path().to_owned();
+    {
+        let ui = app.global::<SpeechCut>();
+        ui.set_busy(true);
+        ui.set_status("正在按响度分析静音段（无需字幕）…".into());
+    }
+    host::spawn_in_project(
+        move || {
+            concat_host::autocut::analyze(
+                &doc,
+                Some(project.as_str()),
+                None,
+                concat_host::autocut::Options::default(),
+            )
+        },
+        move |studio, app, _models, result| {
+            let ui = app.global::<SpeechCut>();
+            ui.set_busy(false);
+            let report = match result {
+                Ok(report) => report,
+                Err(error) => {
+                    ui.set_status(format!("响度分析失败：{error}").into());
+                    return;
+                }
+            };
+            if report.suggestions.is_empty() {
+                let note = report
+                    .note
+                    .unwrap_or_else(|| "没有找到可剪除的静音段".to_owned());
+                ui.set_status(format!("响度分析完成：{note}").into());
+                return;
+            }
+            let count = report.suggestions.len();
+            let savings = report.savings;
+            let spans: Vec<CutSpan> = match report
+                .suggestions
+                .iter()
+                .map(|suggestion| -> Result<CutSpan> {
+                    let from = Tick::from_display_seconds(suggestion.cut_start)
+                        .ok_or_else(|| "切段时间超出范围".to_owned())?;
+                    let to = Tick::from_display_seconds(suggestion.cut_end)
+                        .ok_or_else(|| "切段时间超出范围".to_owned())?;
+                    Ok(CutSpan { from, to })
+                })
+                .collect::<Result<Vec<_>>>()
+            {
+                Ok(spans) => spans,
+                Err(error) => {
+                    ui.set_status(error.into());
+                    return;
+                }
+            };
+            let before = match studio.session.as_ref().map(|session| session.document()) {
+                Some(document) => document,
+                None => {
+                    ui.set_status("请先打开工程".into());
+                    return;
+                }
+            };
+            studio.close_source();
+            let _ = studio.apply(Command::RoughCut {
+                item: report.clip,
+                spans,
+            });
+            let after = match studio.session.as_ref().map(|session| session.document()) {
+                Some(document) => document,
+                None => {
+                    ui.set_status("请先打开工程".into());
+                    return;
+                }
+            };
+            if Doc::ptr_eq(&before, &after) {
+                ui.set_status(
+                    "未能自动剪除静音：请查看提示（片段需为恒定速度，且静音不能贴着片段首尾）"
+                        .into(),
+                );
+                return;
+            }
+            STATE.with_borrow_mut(|state| {
+                state.applied = Some(after);
+                state.report = None;
+                state.base = None;
+                state.selected.clear();
+            });
+            ui.set_applied(true);
+            ui.set_ready(false);
+            ui.set_selected(0);
+            ui.set_words(Default::default());
+            ui.set_suggestions(Default::default());
+            ui.set_summary("".into());
+            ui.set_note("".into());
+            ui.set_status(
+                format!(
+                    "已自动剪除 {count} 段静音，预计缩短 {savings:.2} 秒；音画字幕同步，可点「撤销整批」或 Ctrl+Z 一次还原。"
+                )
+                .into(),
+            );
+        },
+    );
+    Ok(())
+}
+
 pub(super) fn bind(app: &App) {
     let ui = app.global::<SpeechCut>();
     ui.on_set_single(move |single| {
@@ -392,6 +564,24 @@ pub(super) fn bind(app: &App) {
                     if let Err(error) = start_analysis(&mut studio, &app) {
                         ui.set_busy(false);
                         ui.set_ready(false);
+                        ui.set_status(error.into());
+                    }
+                }
+                "autocut" => {
+                    if ui.get_busy() {
+                        return;
+                    }
+                    if let Err(error) = start_autocut(&mut studio, &app) {
+                        ui.set_busy(false);
+                        ui.set_status(error.into());
+                    }
+                }
+                "scene-split" => {
+                    if ui.get_busy() {
+                        return;
+                    }
+                    if let Err(error) = start_scene_split(&mut studio, &app) {
+                        ui.set_busy(false);
                         ui.set_status(error.into());
                     }
                 }

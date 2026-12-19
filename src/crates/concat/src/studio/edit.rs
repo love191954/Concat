@@ -451,6 +451,46 @@ impl Studio {
         self.apply_as(None, command, words)
     }
 
+    /// [`Studio::apply`] for live mode: a request from outside the window
+    /// (an MCP client, an assistant) edits the project on screen, and a
+    /// refusal comes back as the error instead of a notice. One command or
+    /// a batch is one undo step, like any edit made in the window.
+    pub fn apply_remote(&mut self, command: Command) -> Result<Option<AnyId>, String> {
+        self.end_burst();
+        let words = command_words(&command);
+        Asked::log(format_args!("edit (live): {words}"));
+        self.flush_commit();
+        self.last_commit = None;
+        let command = self.routed(command)?;
+        if self.ripple_locked(&command) {
+            return Err("联动会改变锁定轨道，请先关闭联动或解锁".to_owned());
+        }
+        self.echo = None;
+        let selection = self.selected_ids();
+        let session = self
+            .session
+            .as_mut()
+            .ok_or_else(|| "没有打开的工程".to_owned())?;
+        session.set_selection(selection);
+        let before = colour_of_showing(&self.document);
+        match session.apply_within(None, &command) {
+            Ok(change) => {
+                self.refresh_document();
+                let after = colour_of_showing(&self.document);
+                if let Some(selection) = &change.applied.selection {
+                    self.selection = selection.iter().map(ItemId::to_string).collect();
+                }
+                self.after_change();
+                self.tell_of_hdr(&before, &after);
+                Ok(change.applied.created)
+            }
+            Err(error) => {
+                log::warn!("edit (live): {words} was refused: {error}; nothing changed");
+                Err(error)
+            }
+        }
+    }
+
     /// Whether an edit of `key` now is a move of the gesture the last
     /// commit belongs to: the same thing changed, while the pointer that
     /// drags it is down, or within a moment of the last move when no

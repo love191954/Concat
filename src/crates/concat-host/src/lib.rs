@@ -21,12 +21,14 @@
 
 pub mod account;
 pub mod awake;
+pub mod autocut;
 pub mod brush;
 pub mod capcut;
 pub mod caption_styles;
 pub mod captions;
 pub mod cards;
 pub mod consolidate;
+pub mod copilot;
 pub mod crash;
 pub mod cutout;
 pub mod dirs;
@@ -55,6 +57,7 @@ pub mod record;
 pub mod reverse;
 pub mod roughcut;
 mod route;
+pub mod scene;
 pub mod session;
 pub mod sounds;
 pub mod srt;

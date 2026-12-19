@@ -34,6 +34,7 @@ mod ui {
 mod batch_volume;
 mod chips;
 mod data_i18n;
+mod copilot;
 mod director;
 mod doc_view;
 mod dock;
@@ -45,6 +46,8 @@ mod host;
 mod i18n;
 mod keymap;
 mod meters;
+mod live;
+mod lottie_bank;
 mod motion_bank;
 mod motion_tiles;
 mod platform;
@@ -1935,8 +1938,10 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
         // Concat's own sounds: the list asked for by a click, never at
         // startup.
         motion_bank::bind(&app);
+        lottie_bank::bind(&app);
         studio::personal::bind(&app);
         director::bind(&app);
+        copilot::bind(&app);
         rough::bind(&app);
         speech_cut::bind(&app);
         sounds.on_filter_bank(on_window!(|state, q: SharedString| {

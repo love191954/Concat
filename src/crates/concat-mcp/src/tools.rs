@@ -435,6 +435,22 @@ pub fn catalogue() -> Vec<Tool> {
             "roughcut.apply",
             Summary,
         ),
+        method(
+            "autocut_propose",
+            "Suggest silence cuts by loudness",
+            "Reads a clip's waveform (no transcript needed) and suggests cutting the stretches quieter than a loudness threshold, keeping a margin at both sides of every cut - the auto-editor first pass. Returns `clipId`, `thresholdDb` and suggestions with `id`, `text`, timeline `start`/`end`, source `cutStart`/`cutEnd` and `duration`, plus `savings` in timeline seconds and an optional `note`. Apply the picked spans with `roughcut_apply` (`spans` in source seconds). Options: `thresholdDb` (-35, range -60..-5), `minSilence` (0.40 s), `pad` (0.12 s), `minCut` (0.20 s); all durations are timeline seconds. `clipId` defaults to the earliest clip that plays sound at a constant speed.",
+            "autocut.propose",
+            Raw,
+        )
+        .reading(),
+        method(
+            "scene_detect",
+            "Detect scene changes",
+            "Scans a video clip's picture with ffmpeg's scene score and returns where each new shot begins: `cuts` with timeline `time`, source `source` and `score`, plus `clipId`, `clipStart`/`clipEnd` and `threshold`. Read only - split the clip at the returned timeline seconds with `clips_split` to cut by shot. Options: `threshold` (0.30, range 0.05..0.95), `minScene` (0.50 s). `clipId` defaults to the earliest video clip on the timeline.",
+            "scene.detect",
+            Raw,
+        )
+        .reading(),
         command(
             "keyframe_set",
             "Set a keyframe",
@@ -1247,6 +1263,14 @@ mod tests {
             (
                 "roughcut_apply",
                 json!({ "path": "/tmp/Cut", "clipId": "c1", "spans": [{ "start": 1.0, "end": 1.4 }] }),
+            ),
+            (
+                "autocut_propose",
+                json!({ "path": "/tmp/Cut", "clipId": "c1", "thresholdDb": -35.0, "minSilence": 0.4, "pad": 0.12, "minCut": 0.2 }),
+            ),
+            (
+                "scene_detect",
+                json!({ "path": "/tmp/Cut", "clipId": "c1", "threshold": 0.3, "minScene": 0.5 }),
             ),
             (
                 "captions_add",
