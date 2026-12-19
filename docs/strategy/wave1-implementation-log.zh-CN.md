@@ -123,3 +123,10 @@
 2. **场景切分的 UI 入口**：在时间线或面板提供「按镜头切开」（当前为 API/MCP 工具 + Copilot `split_by_scenes`）。
 3. **Copilot 进一步**：接入更多工具（转写、特效目录、导出），对话持久化。
 4. **Lottie 进阶**：在 Lottie 面板内直接调整时长/循环次数、把常用 Lottie 加入素材模板库。
+
+## 0.10.1 更新下载热修（2026-12-19）
+
+- **现象**：0.9.2 设置页「切换版本 → 安装 0.10.0」下载约 57 MB 后弹出「无法安装 Concat 0.10.0：…Concat-Personal-Setup.exe stopped partway: peer closed connection without sending TLS close_notify … unexpected-eof」。
+- **根因**：`updates::download_package` 只调用一次 `models::download`（单次 `attempt`），连接中途被切断就直接失败；断点分片虽保留，但需用户手动再点安装才会续传。
+- **修复**：`models` 新增 `AttemptEnd` 与 `download_once`，区分「网络原因可重试」「本机写盘/服务器明确拒绝不可重试」「取消」；`download_package` 改为带退避的自动重试循环——每次沿用 `.part` 分片经 Range 续传，连续 4 次无新增字节或累计 40 次才失败；重试间隔 1/2/4/5 秒，等待期间可响应取消；下载完成但 SHA-256 不符（旧版本同名残留分片）时删除分片并从零重下一次。
+- **验证**：`cargo test --release -p concat-host --lib updates::tests`：10 passed（新增 `a_package_download_cut_partway_takes_up_and_finishes` 与 `a_part_file_from_another_build_is_thrown_away_and_fetched_again`）。真机 live 测试（`--ignored`）直接调用 `download_package` 经本机系统代理拉取 GitHub Release v0.10.0 安装包。

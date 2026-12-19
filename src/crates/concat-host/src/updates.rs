@@ -467,17 +467,68 @@ pub fn folder(dirs: &AppDirs) -> PathBuf {
     dirs.data.join("updates")
 }
 
+/// How many tries in a row may add nothing to the part-file before the
+/// download is given up as unreachable rather than merely cut off: a link
+/// that keeps dropping after some bytes adds to the part-file every time,
+/// however many times it drops.
+const STALLED_TRIES: u32 = 4;
+
+/// The most tries one package gets in all, however well they go. A
+/// quarter-gigabyte installer on a link that drops every fifty megabytes
+/// takes about five; forty is past any of that, and keeps a connection
+/// that trickles a few bytes a try from running all night.
+const MOST_TRIES: u32 = 40;
+
+/// The wait after `stalled` tries in a row added nothing: a second, then
+/// two, four, and five from there on.
+fn retry_wait(stalled: u32) -> std::time::Duration {
+    std::time::Duration::from_secs(match stalled {
+        0 => 1,
+        1 => 2,
+        2 => 4,
+        _ => 5,
+    })
+}
+
+/// Sleeps for `wait`, stopping early to look at the cancel flag every
+/// tenth of a second; `false` when the person cancelled.
+fn wait_unless_cancelled(cancel: &AtomicBool, wait: std::time::Duration) -> bool {
+    use std::sync::atomic::Ordering;
+
+    let mut left = wait.as_millis();
+    while left > 0 {
+        if cancel.load(Ordering::Relaxed) {
+            return false;
+        }
+        let slice = left.min(100);
+        std::thread::sleep(std::time::Duration::from_millis(slice as u64));
+        left -= slice;
+    }
+    !cancel.load(Ordering::Relaxed)
+}
+
 /// Fetches `package` into `folder` and checks it against its digest,
 /// reporting `(received, total)` bytes as it goes and ending with
 /// [`Halt::Cancelled`] when `cancel` is set. One package at a time:
 /// whatever an earlier switch left in the folder goes first, but a partial
 /// of this same package stays and is resumed.
+///
+/// A dropped connection does not end the switch: the part-file is what
+/// the next try takes up from, by a Range request this file's host
+/// honours, so a link that cuts the download at fifty megabytes of a
+/// quarter gigabyte finishes it in a handful of tries without the person
+/// seeing a thing. Only when several tries in a row add nothing - or the
+/// server refuses plainly, or this computer cannot write the file - does
+/// the download fail, and what is already here is kept for the next time
+/// Install is chosen.
 pub fn download_package(
     package: &Package,
     folder: &Path,
     cancel: &AtomicBool,
     progress: &mut dyn FnMut(u64, u64),
 ) -> Result<PathBuf, Halt> {
+    use std::sync::atomic::Ordering;
+
     std::fs::create_dir_all(folder)
         .map_err(|error| format!("could not create {}: {error}", folder.display()))?;
     let partial = folder.join(format!("{}.part", package.file));
@@ -489,14 +540,68 @@ pub fn download_package(
             }
         }
     }
-    models::download(&package.url, &partial, package.bytes, cancel, progress)?;
-    if let Err(error) = models::verify(&partial, &package.sha256) {
-        let _ = std::fs::remove_file(&partial);
-        return Err(Halt::Failed(error));
+    let mut tries = 0u32;
+    let mut stalled = 0u32;
+    let mut mismatched = 0u32;
+    loop {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(Halt::Cancelled);
+        }
+        tries += 1;
+        let before = std::fs::metadata(&partial)
+            .map(|meta| meta.len())
+            .unwrap_or(0);
+        match models::download_once(&package.url, &partial, package.bytes, cancel, progress) {
+            models::AttemptEnd::Cancelled => return Err(Halt::Cancelled),
+            models::AttemptEnd::Complete(..) => {
+                if let Err(error) = models::verify(&partial, &package.sha256) {
+                    let _ = std::fs::remove_file(&partial);
+                    mismatched += 1;
+                    // A part-file left from another build carries the same
+                    // file name but not the same bytes: thrown away, and
+                    // this file fetched once from its start.
+                    if mismatched > 1 {
+                        return Err(Halt::Failed(error));
+                    }
+                    log::warn!(
+                        "update: {error}; fetching {} again from its start",
+                        package.file
+                    );
+                    stalled = 0;
+                    continue;
+                }
+                std::fs::rename(&partial, &done)
+                    .map_err(|error| format!("could not write {}: {error}", done.display()))?;
+                return Ok(done);
+            }
+            models::AttemptEnd::Final(halt) => return Err(halt),
+            models::AttemptEnd::Retry(halt) => {
+                let message = halt.to_string();
+                let after = std::fs::metadata(&partial)
+                    .map(|meta| meta.len())
+                    .unwrap_or(0);
+                if after > before {
+                    stalled = 0;
+                } else {
+                    stalled += 1;
+                }
+                if stalled >= STALLED_TRIES || tries >= MOST_TRIES {
+                    return Err(Halt::Failed(format!(
+                        "{message} (gave up after {tries} tries; the {after} bytes already \
+                         downloaded are kept, and choosing Install again takes up from there)"
+                    )));
+                }
+                let wait = retry_wait(stalled);
+                log::warn!(
+                    "update: {message} - taking up from {after} bytes after {} s (try {tries})",
+                    wait.as_secs()
+                );
+                if !wait_unless_cancelled(cancel, wait) {
+                    return Err(Halt::Cancelled);
+                }
+            }
+        }
     }
-    std::fs::rename(&partial, &done)
-        .map_err(|error| format!("could not write {}: {error}", done.display()))?;
-    Ok(done)
 }
 
 /// What [`install`] did, which decides what the app does next.
@@ -946,5 +1051,187 @@ mod tests {
     fn the_updates_folder_hangs_off_the_data_directory() {
         let dirs = AppDirs::under(Path::new("/tmp/concat-updates-test"));
         assert_eq!(folder(&dirs), Path::new("/tmp/concat-updates-test/updates"));
+    }
+
+    fn digest(bytes: &[u8]) -> String {
+        use sha2::{Digest, Sha256};
+
+        Sha256::digest(bytes)
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect()
+    }
+
+    /// A loopback server for one file. The first request is answered with
+    /// the full length promised but cut off after `cut_after` bytes when
+    /// that is `Some`; every request carrying a Range header is answered
+    /// with the rest from there. Returns the URL and a counter of the
+    /// Range requests seen.
+    fn serve(
+        body: Vec<u8>,
+        cut_after: Option<usize>,
+    ) -> (String, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+        use std::io::{Read, Write};
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
+        let port = listener.local_addr().expect("an address").port();
+        let ranged = Arc::new(AtomicUsize::new(0));
+        let counted = Arc::clone(&ranged);
+        std::thread::spawn(move || {
+            let mut first = true;
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { break };
+                let mut head = [0u8; 4096];
+                let read = stream.read(&mut head).unwrap_or(0);
+                if read == 0 {
+                    continue;
+                }
+                let head = String::from_utf8_lossy(&head[..read]).to_string();
+                let from = head.lines().find_map(|line| {
+                    let (name, value) = line.split_once(':')?;
+                    if !name.trim().eq_ignore_ascii_case("range") {
+                        return None;
+                    }
+                    value
+                        .trim()
+                        .strip_prefix("bytes=")?
+                        .split('-')
+                        .next()?
+                        .parse::<usize>()
+                        .ok()
+                });
+                if from.is_some() {
+                    counted.fetch_add(1, Ordering::Relaxed);
+                }
+                let (status, slice, extra) = match from {
+                    Some(from) if from < body.len() => (
+                        "206 Partial Content",
+                        &body[from..],
+                        format!(
+                            "Content-Range: bytes {from}-{}/{}\r\n",
+                            body.len() - 1,
+                            body.len()
+                        ),
+                    ),
+                    _ => ("200 OK", &body[..], String::new()),
+                };
+                let sending = match (first, cut_after) {
+                    (true, Some(cut)) => cut.min(slice.len()),
+                    _ => slice.len(),
+                };
+                first = false;
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 {status}\r\nContent-Length: {}\r\n{extra}Connection: close\r\n\r\n",
+                    slice.len()
+                );
+                let _ = stream.write_all(&slice[..sending]);
+                let _ = stream.flush();
+            }
+        });
+        (
+            format!("http://127.0.0.1:{port}/Concat-Personal-Setup.exe"),
+            ranged,
+        )
+    }
+
+    #[test]
+    fn a_package_download_cut_partway_takes_up_and_finishes() {
+        use std::sync::atomic::Ordering;
+
+        let body: Vec<u8> = (0..1_048_576u32)
+            .map(|i| ((i * 31 + 7) % 251) as u8)
+            .collect();
+        let cut = 400_000usize;
+        let (url, ranged) = serve(body.clone(), Some(cut));
+        let package = Package {
+            file: "Concat-Personal-Setup.exe".to_owned(),
+            url,
+            bytes: body.len() as u64,
+            sha256: digest(&body),
+        };
+        let folder =
+            std::env::temp_dir().join(format!("concat-updates-cut-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        let cancel = AtomicBool::new(false);
+        let mut reports = Vec::new();
+        let done = download_package(&package, &folder, &cancel, &mut |got, of| {
+            reports.push((got, of))
+        })
+        .expect("the rest arrives after the cut");
+        assert_eq!(std::fs::read(&done).expect("the file"), body);
+        assert!(
+            ranged.load(Ordering::Relaxed) >= 1,
+            "the second try asked for what was missing by a Range request"
+        );
+        assert!(
+            reports.contains(&(cut as u64, body.len() as u64)),
+            "progress took up from the cut: {reports:?}"
+        );
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn a_part_file_from_another_build_is_thrown_away_and_fetched_again() {
+        let body: Vec<u8> = (0..1_048_576u32)
+            .map(|i| ((i * 17 + 5) % 249) as u8)
+            .collect();
+        let (url, _) = serve(body.clone(), None);
+        let package = Package {
+            file: "Concat-Personal-Setup.exe".to_owned(),
+            url,
+            bytes: body.len() as u64,
+            sha256: digest(&body),
+        };
+        let folder =
+            std::env::temp_dir().join(format!("concat-updates-stale-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).expect("a folder");
+        // Half a file left under the same name by an earlier build: what
+        // arrives after taking up from it hashes wrong and is refused.
+        std::fs::write(
+            folder.join("Concat-Personal-Setup.exe.part"),
+            vec![0xABu8; 600_000],
+        )
+        .expect("a stale part");
+        let cancel = AtomicBool::new(false);
+        let done = download_package(&package, &folder, &cancel, &mut |_, _| {})
+            .expect("fetched again from its start");
+        assert_eq!(std::fs::read(&done).expect("the file"), body);
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    /// Not run with the rest: it fetches the 0.10.0 installer from GitHub,
+    /// a quarter of a gigabyte, over whatever network this machine has. It
+    /// is how the retry loop was tried against the link that cut the
+    /// download the person saw fail; run it with `--ignored`.
+    #[test]
+    #[ignore = "downloads the 247 MB v0.10.0 installer from GitHub"]
+    fn live_a_release_package_is_fetched_over_the_network_of_this_machine() {
+        let package = Package {
+            file: "Concat-Personal-Setup.exe".to_owned(),
+            url: "https://github.com/love191954/Concat/releases/download/v0.10.0/Concat-Personal-Setup.exe"
+                .to_owned(),
+            bytes: 258_805_560,
+            sha256: "2f4988bfdf59009d4448d646bd9c02c42cef9a7521b5de42c23bb7941279df50".to_owned(),
+        };
+        let folder =
+            std::env::temp_dir().join(format!("concat-updates-live-{}", std::process::id()));
+        let cancel = AtomicBool::new(false);
+        let mut step = 0u64;
+        let done = download_package(&package, &folder, &cancel, &mut |got, of| {
+            if got / 8_000_000 != step {
+                step = got / 8_000_000;
+                eprintln!("live: {got} of {of} bytes");
+            }
+        })
+        .expect("the installer arrives whole");
+        assert_eq!(
+            std::fs::metadata(&done).expect("the installer").len(),
+            package.bytes
+        );
+        let _ = std::fs::remove_dir_all(&folder);
     }
 }

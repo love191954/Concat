@@ -490,6 +490,62 @@ pub fn download(
     })
 }
 
+/// How one pass of [`download_once`] ended, telling the drops a caller
+/// can mend by trying again from the bytes already on disk apart from the
+/// failures no retry will change.
+#[derive(Debug)]
+pub enum AttemptEnd {
+    /// The whole file is in `partial`: `(received, total)`, both the same.
+    Complete(u64, u64),
+    /// `cancel` was set, or the source failed once it was: nothing more
+    /// will be fetched.
+    Cancelled,
+    /// The source dropped the connection or answered with something
+    /// passing: trying again, taking up from `partial` by a Range
+    /// request, can finish the file.
+    Retry(Halt),
+    /// This computer could not take the file (a full disk, a folder it
+    /// cannot write into) or the server refused in a way asking again
+    /// will not change: another try is pointless.
+    Final(Halt),
+}
+
+/// One pass of [`download`], with how it ended told apart for a caller
+/// that runs its own retry loop. The updater does: its installer is a
+/// quarter of a gigabyte coming off GitHub, and on many networks that
+/// download is cut partway through now and then - each cut used to be
+/// shown to the person as a failed install, though the bytes already on
+/// disk were all that was missing to carry on from.
+pub fn download_once(
+    url: &str,
+    partial: &Path,
+    estimate: u64,
+    cancel: &AtomicBool,
+    progress: &mut dyn FnMut(u64, u64),
+) -> AttemptEnd {
+    match attempt(url, partial, estimate, cancel, progress) {
+        Ok((received, total)) => AttemptEnd::Complete(received, total),
+        Err(Stopped::Cancelled) => AttemptEnd::Cancelled,
+        Err(Stopped::Missed(_)) if cancel.load(Ordering::Relaxed) => AttemptEnd::Cancelled,
+        Err(Stopped::Missed(miss)) => {
+            let worth_it = match miss.cause {
+                // This computer refused to take the bytes.
+                None => false,
+                // A server that says no plainly will say no again; a
+                // timeout, an overload or a gateway error may pass.
+                Some(Cause::Status(code)) => code == 408 || code == 429 || code >= 500,
+                Some(_) => true,
+            };
+            let halt = Halt::Failed(miss.message);
+            if worth_it {
+                AttemptEnd::Retry(halt)
+            } else {
+                AttemptEnd::Final(halt)
+            }
+        }
+    }
+}
+
 /// One attempt at one URL, streamed into `partial`, taking up from
 /// however much of `partial` is already there.
 ///
