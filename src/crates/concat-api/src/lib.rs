@@ -277,7 +277,16 @@ pub struct Api {
     speech: Arc<concat_speech::Speech>,
     /// The one-at-a-time slot reversed copies are written through.
     reversers: Arc<concat_host::Reversers>,
+    /// The window's own editor when this API is embedded in one: a request
+    /// naming the project the window has open is offered here first.
+    live: Option<LiveHandler>,
 }
+
+/// What a window hands its API so live mode can reach the editor on screen:
+/// called on the server's thread with each project-scoped request; `Some`
+/// is the response the window gave, `None` leaves the request to the API's
+/// own sessions.
+pub type LiveHandler = Arc<dyn Fn(Request) -> Option<Response> + Send + Sync>;
 
 /// A way to stop the jobs of one [`Api`] from any thread, without waiting
 /// for its thread to be free: what a server that is shutting down calls
@@ -345,6 +354,7 @@ impl Api {
             transcriber: Arc::new(concat_speech::Transcriber::new()),
             speech: Arc::new(concat_speech::Speech::new()),
             reversers: Arc::new(concat_host::Reversers::new()),
+            live: None,
         }
     }
 
@@ -398,6 +408,14 @@ impl Api {
     /// round.
     pub fn share_open_projects(&mut self, open: OpenProjects) {
         self.open = open;
+    }
+
+    /// Takes the window's own editor as the first stop for requests naming
+    /// the project it has open (live mode). A request it does not answer
+    /// goes on to this API's sessions as before.
+    pub fn share_live(&mut self, live: LiveHandler) {
+        self.live = Some(live);
+        self.add_capability("live");
     }
 
     /// Confines every write to `roots`: from here on a created project, an
@@ -469,6 +487,12 @@ impl Api {
     /// it begins reports through the sink from then on.
     pub fn dispatch(&mut self, request: Request) -> Response {
         self.jobs.reap(&self.book);
+        if let Some(live) = self.live.as_ref()
+            && request_names_project(&request)
+            && let Some(response) = live(request.clone())
+        {
+            return response;
+        }
         self.run(request).into()
     }
 
@@ -2776,6 +2800,23 @@ fn lane_of(document: &Model, id: &str) -> Result<dm::LaneId, ApiError> {
         .ok_or_else(no_lane)
 }
 
+/// Whether `request` names a project folder in its `path` field: the
+/// requests live mode offers to the window first.
+fn request_names_project(request: &Request) -> bool {
+    serde_json::to_value(request).is_ok_and(|value| {
+        value
+            .get("path")
+            .and_then(serde_json::Value::as_str)
+            .is_some_and(|path| !path.is_empty())
+    })
+}
+
+/// The [`EditorView`] a request for a project answers with, for a window
+/// that edits its own open project on live mode's behalf.
+pub fn live_view(session: &Session, created: Option<AnyId>) -> EditorView {
+    view_of(session, created)
+}
+
 fn view_of(session: &Session, created: Option<AnyId>) -> EditorView {
     let frame = session.frame();
     EditorView {
@@ -4820,5 +4861,33 @@ mod tests {
             "{}",
             refused.message
         );
+    }
+
+    /// A request naming a project is offered to the window first (live
+    /// mode); one the window does not take, or that names no project, goes
+    /// on to the API as before.
+    #[test]
+    fn live_handler_answers_project_requests_first() {
+        let (mut api, scratch, _events) = api();
+        let path = project(&mut api, &scratch, "Live");
+        let seen = Arc::new(Mutex::new(Vec::<String>::new()));
+        let log = Arc::clone(&seen);
+        api.share_live(Arc::new(move |request: Request| {
+            log.lock().expect("log").push(format!("{request:?}"));
+            match request {
+                Request::EditUndo { .. } => Some(Response::Result(Reply::Done(Done {}))),
+                _ => None,
+            }
+        }));
+        // The window answers: the API's own session is never asked.
+        ok(api.dispatch(Request::EditUndo { path: path.clone() }));
+        // The window passes: the API answers as usual.
+        let got = view(ok(api.dispatch(Request::ProjectGet { path: path.clone() })));
+        assert_eq!(got.settings.name, "Live");
+        // A request naming no project never reaches the window.
+        ok(api.dispatch(Request::Version));
+        let asks = seen.lock().expect("log");
+        assert_eq!(asks.len(), 2, "{asks:?}");
+        assert!(api.version().capabilities.iter().any(|c| c == "live"));
     }
 }

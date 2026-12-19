@@ -45,6 +45,7 @@ mod host;
 mod i18n;
 mod keymap;
 mod meters;
+mod live;
 mod motion_bank;
 mod motion_tiles;
 mod platform;

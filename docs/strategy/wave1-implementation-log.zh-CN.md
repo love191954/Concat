@@ -40,6 +40,15 @@
 - 校验：kind 范围扩到 `0..12`；三栏数据要求 1–3 组「指标:数值」；新增 3 个单元测试覆盖全部新模板示例与非法输入。
 - 渲染复用现有缓存键策略（参数 JSON 的 FNV 哈希），输出透明 MOV 并自动入素材库/叠加轨。
 
+### 3. Live 模式（AI / 外部客户端直接操作窗口当前打开的工程）
+
+窗口内嵌的 `concat-api` 服务现在先询问窗口自己的编辑器：凡是带工程路径的请求（`project.get`、`edit.apply`、`edit.undo`、`edit.redo`）都由 UI 事件循环在窗口当前 `Studio` 上执行，做完立刻 `publish` 刷新界面，再把同一套 `EditorView` 回复给调用方。
+
+- `concat-api`：`Api::share_live(LiveHandler)` 注册窗口处理器，`dispatch` 对带 `path` 的请求先交给它，`None` 再走原有会话 API；能力列表新增 `live`；公开 `live_view(&Session, created)` 供窗口构造回复。新增单测 `live_handler_answers_project_requests_first`（窗口应答 / 放行 / 无路径请求不到窗口 / 能力声明）。
+- 窗口（`concat/src/live.rs`）：`slint::invoke_from_event_loop` + 通道把服务器线程的请求送回 UI 线程；仅当请求路径与当前打开工程一致（忽略大小写、斜杠与尾分隔符）才处理，否则放行给服务器；30 秒超时保护。
+- 编辑走新 `Studio::apply_remote`：与手动编辑同样的路由、联动锁检查、撤销栈、刷新与自动保存/预览联动，单条命令或 `batch` 为一步撤销，拒绝时把真实错误原样回传。
+- 窗口设置里的本地服务启动时挂载 `share_live`，`version` 能力里可见 `live`。目前尚未 live 的接口（导出、转写等）返回明确的 `Refused` 说明。
+
 ## 验证记录
 
 - `cargo check -p concat-host -p concat-api -p concat-mcp`：通过（仅仓库既有 warning）。
@@ -48,6 +57,7 @@
 - `cargo check -p concat`：通过（Slint 模板与 motion_bank 改动）。
 - `cargo test -p concat --lib motion_bank`：3 passed。
 - 真机渲染验证（内置 Node + HyperFrames + Edge/Chrome，640×360 / 25fps / 2s）：6 个新模板 kind 6–11 全部渲染成功（`overlay.mov` 生成，退出码 0）。
+- Live 模式：`cargo test -p concat-api` 47 passed（含新增 live 分发单测）；`cargo test -p concat --lib live::tests` 1 passed；`cargo check -p concat` 通过。
 
 ## 环境事故与处置
 
@@ -55,8 +65,8 @@
 
 ## Wave 1 剩余事项（下一步）
 
-1. **Live 模式**：窗口内当前工程对受信客户端可读写（按批撤销组、预览帧）；这是 Copilot / 外部模型直接操作当前工程的地基。
-2. **Concat Copilot 面板**：软件内聊天 + OpenAI 兼容/本地模型 + 工具调用 + 确认/回滚。
-3. **AutoCut 的 UI 入口**：在口播粗剪面板增加「按响度自动建议」模式（复用 `autocut_propose` 逻辑与建议列表）。
-4. **场景切分**：镜头检测与按镜头切分（MCP `scene_detect`）。
-5. **Lottie 导入**：`.json/.lottie` 作为叠加动画。
+1. **Concat Copilot 面板**：软件内聊天 + OpenAI 兼容/本地模型 + 工具调用 + 确认/回滚（地基 Live 模式已完成）。
+2. **AutoCut 的 UI 入口**：在口播粗剪面板增加「按响度自动建议」模式（复用 `autocut_propose` 逻辑与建议列表）。
+3. **场景切分**：镜头检测与按镜头切分（MCP `scene_detect`）。
+4. **Lottie 导入**：`.json/.lottie` 作为叠加动画。
+5. **Live 模式延伸**：把导出、转写、预览帧等非编辑接口也纳入 live 通道。
