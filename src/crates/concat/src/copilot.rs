@@ -40,6 +40,8 @@ struct State {
     can_undo: bool,
     /// Latest send; older turns are dropped when they come back.
     generation: u64,
+    /// Where 「批准执行 / 拒绝」 answers the waiting tool call.
+    pending_tx: Option<mpsc::Sender<bool>>,
 }
 
 thread_local! {
@@ -140,6 +142,57 @@ fn short(text: &str, max: usize) -> String {
     }
 }
 
+fn is_mutating(name: &str) -> bool {
+    matches!(
+        name,
+        "apply_edit" | "undo" | "redo" | "auto_cut_silence" | "split_by_scenes"
+    )
+}
+
+fn tool_label(name: &str) -> &'static str {
+    match name {
+        "apply_edit" => "应用编辑命令",
+        "undo" => "撤销上一步",
+        "redo" => "重做",
+        "auto_cut_silence" => "按响度自动剪静音",
+        "split_by_scenes" => "按镜头切分片段",
+        _ => "修改工程",
+    }
+}
+
+/// Asks the user to approve one edit from the assistant: the confirmation
+/// card appears in the panel and this worker thread waits for 「批准执行」
+/// or 「拒绝」 (or the window closing).
+fn confirm_on_ui(name: &str, arguments: &serde_json::Value) -> bool {
+    let title = format!("AI 请求执行：{}（{name}）", tool_label(name));
+    let detail = short(&arguments.to_string(), 360);
+    let (tx, rx) = mpsc::channel();
+    let sent = slint::invoke_from_event_loop(move || {
+        host::Shell::with(|_, app| {
+            STATE.with_borrow_mut(|state| state.pending_tx = Some(tx));
+            let ui = app.global::<Copilot>();
+            ui.set_pending(true);
+            ui.set_pending_title(title.into());
+            ui.set_pending_detail(detail.into());
+        });
+    });
+    if sent.is_err() {
+        return false;
+    }
+    match rx.recv_timeout(Duration::from_secs(600)) {
+        Ok(approved) => approved,
+        Err(_) => false,
+    }
+}
+
+fn set_live_reply(text: String) {
+    let _ = slint::invoke_from_event_loop(move || {
+        host::Shell::with(|_, app| {
+            app.global::<Copilot>().set_live_reply(text.into());
+        });
+    });
+}
+
 /// Sends the request to the event loop and runs one tool on the Studio's
 /// own session there; edits refresh the window and arm 「撤销上一步」.
 fn run_tool(name: &str, arguments: &serde_json::Value) -> Result<serde_json::Value, String> {
@@ -154,7 +207,7 @@ fn run_tool(name: &str, arguments: &serde_json::Value) -> Result<serde_json::Val
             if result.is_ok()
                 && matches!(
                     name.as_str(),
-                    "apply_edit" | "undo" | "redo" | "auto_cut_silence"
+                    "apply_edit" | "undo" | "redo" | "auto_cut_silence" | "split_by_scenes"
                 )
             {
                 studio.publish(&app, &shell.models);
@@ -192,8 +245,103 @@ fn execute_tool(
             Ok(serde_json::json!({ "ok": true }))
         }
         "auto_cut_silence" => auto_cut_silence(studio, arguments),
+        "scene_detect" => scene_detect(studio, arguments),
+        "split_by_scenes" => split_by_scenes(studio, arguments),
         other => Err(format!("未知工具：{other}")),
     }
+}
+
+fn parse_clip_id(arguments: &serde_json::Value) -> Result<Option<ItemId>, String> {
+    arguments
+        .get("clipId")
+        .and_then(|value| value.as_str())
+        .filter(|id| !id.trim().is_empty())
+        .map(|id| {
+            id.parse::<ItemId>()
+                .map_err(|_| format!("没有这个片段：{id}"))
+        })
+        .transpose()
+}
+
+fn scene_options(arguments: &serde_json::Value) -> concat_host::scene::Options {
+    let mut options = concat_host::scene::Options::default();
+    if let Some(threshold) = arguments.get("threshold").and_then(|value| value.as_f64()) {
+        options.threshold = threshold as f32;
+    }
+    if let Some(min_scene) = arguments.get("minScene").and_then(|value| value.as_f64()) {
+        options.min_scene = min_scene;
+    }
+    options
+}
+
+fn scene_detect(
+    studio: &mut Studio,
+    arguments: &serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    let clip = parse_clip_id(arguments)?;
+    studio.flush_commit();
+    let session = studio.session.as_ref().ok_or("当前没有打开的工程")?;
+    let doc = session.document();
+    let report = concat_host::scene::analyze(&doc, clip, scene_options(arguments))?;
+    let cuts: Vec<serde_json::Value> = report
+        .cuts
+        .iter()
+        .map(|cut| {
+            serde_json::json!({
+                "time": cut.time,
+                "source": cut.source,
+                "score": cut.score,
+            })
+        })
+        .collect();
+    Ok(serde_json::json!({
+        "clipId": report.clip.to_string(),
+        "clipStart": report.clip_start,
+        "clipEnd": report.clip_end,
+        "threshold": report.threshold,
+        "cuts": cuts,
+        "note": report.note,
+    }))
+}
+
+fn split_by_scenes(
+    studio: &mut Studio,
+    arguments: &serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    let clip = parse_clip_id(arguments)?;
+    studio.flush_commit();
+    let session = studio.session.as_ref().ok_or("当前没有打开的工程")?;
+    let doc = session.document();
+    let report = concat_host::scene::analyze(&doc, clip, scene_options(arguments))?;
+    if report.cuts.is_empty() {
+        return Ok(serde_json::json!({
+            "ok": true,
+            "cuts": 0,
+            "note": report.note,
+        }));
+    }
+    let clip_id = report.clip.to_string();
+    // Split from the last cut backwards, so the original clip id still
+    // covers every earlier cut point as later pieces are peeled off.
+    let mut times: Vec<f64> = report.cuts.iter().map(|cut| cut.time).collect();
+    times.sort_by(|a, b| b.total_cmp(a));
+    let commands: Vec<serde_json::Value> = times
+        .iter()
+        .map(|time| {
+            serde_json::json!({
+                "op": "splitClips",
+                "clipIds": [clip_id.clone()],
+                "time": time,
+            })
+        })
+        .collect();
+    let batch = serde_json::json!({ "op": "batch", "commands": commands });
+    let outcome = apply_edit(studio, &serde_json::json!({ "command": batch }))?;
+    Ok(serde_json::json!({
+        "ok": true,
+        "cuts": times.len(),
+        "result": outcome,
+    }))
 }
 
 fn project_summary(studio: &mut Studio) -> Result<serde_json::Value, String> {
@@ -394,6 +542,11 @@ pub(super) fn bind(app: &App) {
                 let mut history = history;
                 let mut executor =
                     |name: &str, arguments: &serde_json::Value| -> Result<serde_json::Value, String> {
+                        set_live_reply(String::new());
+                        if is_mutating(name) && !confirm_on_ui(name, arguments) {
+                            note_message(&format!("✋ 已拒绝 {name}：本轮未改动工程"));
+                            return Err("用户拒绝了此操作".to_owned());
+                        }
                         let result = run_tool(name, arguments);
                         match &result {
                             Ok(value) => note_message(&format!("⚙ 已执行 {name}：{value}")),
@@ -401,11 +554,32 @@ pub(super) fn bind(app: &App) {
                         }
                         result
                     };
-                let outcome = concat_host::copilot::run_turn(&config, &mut history, &mut executor);
+                let mut live = String::new();
+                let mut sent = 0usize;
+                let mut last_flush = std::time::Instant::now();
+                let mut on_delta = |delta: &str| {
+                    live.push_str(delta);
+                    if live.len().saturating_sub(sent) >= 24
+                        || last_flush.elapsed() >= Duration::from_millis(120)
+                    {
+                        sent = live.len();
+                        last_flush = std::time::Instant::now();
+                        set_live_reply(live.clone());
+                    }
+                };
+                let outcome = concat_host::copilot::run_turn_streaming(
+                    &config,
+                    &mut history,
+                    &mut executor,
+                    &mut on_delta,
+                );
+                drop(on_delta);
                 let _ = slint::invoke_from_event_loop(move || {
                     host::Shell::with(|_, app| {
                         let ui = app.global::<Copilot>();
                         ui.set_busy(false);
+                        ui.set_live_reply("".into());
+                        ui.set_pending(false);
                         let latest = STATE.with_borrow(|state| state.generation == generation);
                         if !latest {
                             return;
@@ -449,9 +623,12 @@ pub(super) fn bind(app: &App) {
                         state.history.clear();
                         state.shown.clear();
                         state.can_undo = false;
+                        let _ = state.pending_tx.take();
                     });
                     STATE.with_borrow(|state| publish(&ui, state));
                     ui.set_busy(false);
+                    ui.set_pending(false);
+                    ui.set_live_reply("".into());
                     ui.set_status("已清空对话".into());
                 }
                 "undo" => {
@@ -471,6 +648,17 @@ pub(super) fn bind(app: &App) {
                     ui.set_status("已撤销上一步".into());
                 }
                 _ => {}
+            }
+        });
+    });
+
+    ui.on_confirm(move |approved| {
+        host::Shell::with(|_, app| {
+            let ui = app.global::<Copilot>();
+            ui.set_pending(false);
+            let tx = STATE.with_borrow_mut(|state| state.pending_tx.take());
+            if let Some(tx) = tx {
+                let _ = tx.send(approved);
             }
         });
     });

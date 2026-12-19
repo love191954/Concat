@@ -10,6 +10,7 @@
 //! hands each tool call to the caller's executor, which is where commands are
 //! applied and where an edit becomes an undoable step.
 
+use std::io::BufRead;
 use std::time::Duration;
 
 use serde_json::{Value, json};
@@ -92,7 +93,10 @@ pub fn system_prompt() -> String {
     "你是 Concat 剪辑软件内置的 AI 副驾（Copilot）。你可以直接操作当前打开的工程。\
 可用工具：project_summary 读取工程概况（轨道/片段 id、起止时间、素材）；\
 apply_edit 应用一条 Concat 编辑命令；undo / redo 撤销或重做一步；\
-auto_cut_silence 按响度一键剪除片段里的静音段（无需字幕）。\n\
+auto_cut_silence 按响度一键剪除片段里的静音段（无需字幕）；\
+scene_detect 用 ffmpeg 检测视频片段的镜头切换点（只读）；\
+split_by_scenes 按镜头把视频片段一次切成多段（整批一步撤销）。\n\
+每次会改动工程的工具在真正执行前都会弹窗请用户逐条确认，被拒绝时不要重试同一操作，改为询问用户。\n\
 apply_edit 的 command 是 Concat wire 命令对象，用 op 字段标明操作，字段名为 camelCase，例如：\n\
 {\"op\":\"splitClips\",\"clipIds\":[\"c1\"],\"time\":2.0}（在时间线 2.0 秒处切开片段）\n\
 {\"op\":\"removeClips\",\"clipIds\":[\"c1\"],\"ripple\":true}（删除片段并合拢空隙）\n\
@@ -159,6 +163,36 @@ pub fn tools() -> Vec<Value> {
                 }
             }
         }),
+        json!({
+            "type": "function",
+            "function": {
+                "name": "scene_detect",
+                "description": "用 ffmpeg 场景分数检测视频片段的镜头切换点（只读），返回 cuts（时间线 time、源 source、分数 score）。clipId 省略时取时间线最早的视频片段。",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "clipId": { "type": "string", "description": "要检测的视频片段 id，可省略" },
+                        "threshold": { "type": "number", "description": "场景分数阈值 0.05-0.95，默认 0.30" },
+                        "minScene": { "type": "number", "description": "最短镜头秒数，默认 0.50" }
+                    }
+                }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
+                "name": "split_by_scenes",
+                "description": "检测视频片段的镜头并在每个切点把它切开，一次切成多段，整批算一步撤销。执行前会请用户确认。",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "clipId": { "type": "string", "description": "要切分的视频片段 id，可省略（取最早的视频片段）" },
+                        "threshold": { "type": "number", "description": "场景分数阈值 0.05-0.95，默认 0.30" },
+                        "minScene": { "type": "number", "description": "最短镜头秒数，默认 0.50" }
+                    }
+                }
+            }
+        }),
     ]
 }
 
@@ -206,6 +240,162 @@ pub fn chat(config: &Config, messages: &[Value], tools: &[Value]) -> Result<Valu
         "模型回复缺少 choices[0].message：{}",
         brief(&text)
     ))
+}
+
+/// Like [`chat`], but with `"stream": true`: content deltas are handed to
+/// `on_delta` as they arrive (SSE) and the assembled assistant message is
+/// returned once the server says `[DONE]`. A server that answers with plain
+/// JSON instead of a stream is still understood.
+pub fn chat_stream(
+    config: &Config,
+    messages: &[Value],
+    tools: &[Value],
+    on_delta: &mut dyn FnMut(&str),
+) -> Result<Value, String> {
+    config.check()?;
+    let mut body = json!({ "model": config.model.trim(), "messages": messages, "stream": true });
+    if !tools.is_empty() {
+        body["tools"] = Value::Array(tools.to_vec());
+    }
+    let body = body.to_string();
+    let key = config.api_key.trim().to_owned();
+    let response = net::post_json(
+        &config.endpoint(),
+        CONNECT,
+        READ,
+        Trust::System,
+        &|request| {
+            let request = request
+                .set("User-Agent", "Concat-Copilot")
+                .set("Accept", "text/event-stream");
+            if key.is_empty() {
+                request
+            } else {
+                request.set("Authorization", &format!("Bearer {key}"))
+            }
+        },
+        &body,
+    );
+    let response = match response {
+        Ok(response) => response,
+        Err(failure) => return Err(describe(*failure)),
+    };
+    let reader = response.into_reader();
+    let mut content = String::new();
+    let mut reasoning = String::new();
+    let mut calls: std::collections::BTreeMap<u64, (String, String, String)> =
+        std::collections::BTreeMap::new();
+    let mut raw = String::new();
+    let mut saw_event = false;
+    for line in std::io::BufReader::new(reader).lines() {
+        let line = match line {
+            Ok(line) => line,
+            Err(error) => return Err(format!("读取模型流失败：{error}")),
+        };
+        if raw.len() < 4096 {
+            raw.push_str(&line);
+            raw.push('\n');
+        }
+        let Some(payload) = line.strip_prefix("data:") else {
+            continue;
+        };
+        let payload = payload.trim();
+        if payload.is_empty() {
+            continue;
+        }
+        saw_event = true;
+        if payload == "[DONE]" {
+            break;
+        }
+        let event: Value = match serde_json::from_str(payload) {
+            Ok(event) => event,
+            Err(_) => continue,
+        };
+        if let Some(error) = event.pointer("/error/message").and_then(Value::as_str) {
+            return Err(format!("模型接口报错：{error}"));
+        }
+        let Some(delta) = event.pointer("/choices/0/delta") else {
+            continue;
+        };
+        if let Some(text) = delta.get("content").and_then(Value::as_str)
+            && !text.is_empty()
+        {
+            content.push_str(text);
+            on_delta(text);
+        }
+        if let Some(text) = delta.get("reasoning_content").and_then(Value::as_str)
+            && !text.is_empty()
+        {
+            reasoning.push_str(text);
+        }
+        if let Some(items) = delta.get("tool_calls").and_then(Value::as_array) {
+            for item in items {
+                let index = item.get("index").and_then(Value::as_u64).unwrap_or(0);
+                let entry = calls.entry(index).or_default();
+                if let Some(id) = item.get("id").and_then(Value::as_str)
+                    && !id.is_empty()
+                {
+                    entry.0 = id.to_owned();
+                }
+                if let Some(name) = item.pointer("/function/name").and_then(Value::as_str)
+                    && !name.is_empty()
+                {
+                    entry.1.push_str(name);
+                }
+                if let Some(arguments) = item
+                    .pointer("/function/arguments")
+                    .and_then(Value::as_str)
+                {
+                    entry.2.push_str(arguments);
+                }
+            }
+        }
+    }
+    if !saw_event {
+        // The server answered without streaming: plain JSON or an error.
+        let parsed: Value = serde_json::from_str(&raw)
+            .map_err(|error| format!("模型回复不是 JSON：{error}（{}）", brief(&raw)))?;
+        if let Some(message) = parsed.pointer("/choices/0/message") {
+            if let Some(text) = message.get("content").and_then(Value::as_str)
+                && !text.is_empty()
+            {
+                on_delta(text);
+            }
+            return Ok(message.clone());
+        }
+        if let Some(error) = parsed.pointer("/error/message").and_then(Value::as_str) {
+            return Err(format!("模型接口报错：{error}"));
+        }
+        return Err(format!(
+            "模型回复缺少 choices[0].message：{}",
+            brief(&raw)
+        ));
+    }
+    let mut message = json!({
+        "role": "assistant",
+        "content": if content.is_empty() { Value::Null } else { json!(content) },
+    });
+    if !reasoning.is_empty() {
+        message["reasoning_content"] = json!(reasoning);
+    }
+    let tool_calls: Vec<Value> = calls
+        .into_values()
+        .filter(|(_, name, _)| !name.is_empty())
+        .map(|(id, name, arguments)| {
+            json!({
+                "id": id,
+                "type": "function",
+                "function": {
+                    "name": name,
+                    "arguments": if arguments.is_empty() { "{}".to_owned() } else { arguments },
+                },
+            })
+        })
+        .collect();
+    if !tool_calls.is_empty() {
+        message["tool_calls"] = Value::Array(tool_calls);
+    }
+    Ok(message)
 }
 
 fn describe(failure: Failure) -> String {
@@ -260,6 +450,22 @@ pub fn run_turn(
     run_turn_with(config, messages, executor, &mut chat)
 }
 
+/// [`run_turn`] that streams: content deltas reach `on_delta` as they
+/// arrive, and the final assembled answer is still returned.
+pub fn run_turn_streaming(
+    config: &Config,
+    messages: &mut Vec<Value>,
+    executor: &mut dyn FnMut(&str, &Value) -> Result<Value, String>,
+    on_delta: &mut dyn FnMut(&str),
+) -> Result<String, String> {
+    let mut ask = |config: &Config,
+                   messages: &[Value],
+                   tools: &[Value],
+                   delta: &mut dyn FnMut(&str)|
+     -> Result<Value, String> { chat_stream(config, messages, tools, delta) };
+    run_loop(config, messages, executor, &mut ask, on_delta)
+}
+
 /// [`run_turn`] with the transport chosen by the caller: tests pass a fake
 /// `ask`, the window passes [`chat`].
 pub fn run_turn_with(
@@ -268,11 +474,27 @@ pub fn run_turn_with(
     executor: &mut dyn FnMut(&str, &Value) -> Result<Value, String>,
     ask: &mut dyn FnMut(&Config, &[Value], &[Value]) -> Result<Value, String>,
 ) -> Result<String, String> {
+    let mut adapter = |config: &Config,
+                       messages: &[Value],
+                       tools: &[Value],
+                       _delta: &mut dyn FnMut(&str)|
+     -> Result<Value, String> { ask(config, messages, tools) };
+    let mut no_delta = |_: &str| {};
+    run_loop(config, messages, executor, &mut adapter, &mut no_delta)
+}
+
+fn run_loop(
+    config: &Config,
+    messages: &mut Vec<Value>,
+    executor: &mut dyn FnMut(&str, &Value) -> Result<Value, String>,
+    ask: &mut dyn FnMut(&Config, &[Value], &[Value], &mut dyn FnMut(&str)) -> Result<Value, String>,
+    on_delta: &mut dyn FnMut(&str),
+) -> Result<String, String> {
     config.check()?;
     let tools = tools();
     let mut said: Vec<String> = Vec::new();
     for _round in 0..MAX_ROUNDS {
-        let message = ask(config, messages, &tools)?;
+        let message = ask(config, messages, &tools, on_delta)?;
         let calls = message
             .get("tool_calls")
             .and_then(Value::as_array)
@@ -387,6 +609,8 @@ mod tests {
             "undo",
             "redo",
             "auto_cut_silence",
+            "scene_detect",
+            "split_by_scenes",
         ] {
             assert!(names.iter().any(|name| name == expected), "{names:?}");
         }
@@ -485,5 +709,40 @@ mod tests {
             model: String::new(),
         };
         assert!(nameless.check().unwrap_err().contains("Model"));
+    }
+
+    /// Real provider check: needs `CONCAT_COPILOT_BASE_URL`,
+    /// `CONCAT_COPILOT_MODEL` and `CONCAT_COPILOT_API_KEY` in the
+    /// environment. Run with `-- --ignored --nocapture`.
+    #[test]
+    #[ignore = "needs a live OpenAI-compatible provider in CONCAT_COPILOT_*"]
+    fn live_provider_streams_and_calls_tools() {
+        let config = Config::from_env();
+        let mut messages = vec![
+            json!({ "role": "system", "content": system_prompt() }),
+            json!({
+                "role": "user",
+                "content": "请调用 project_summary 工具读取工程概况，然后用一句话告诉我你调用了什么工具。"
+            }),
+        ];
+        let mut deltas = String::new();
+        let mut called: Vec<String> = Vec::new();
+        let answer = run_turn_streaming(
+            &config,
+            &mut messages,
+            &mut |name, _args| {
+                called.push(name.to_owned());
+                Ok(json!({ "name": "live-test", "clips": [] }))
+            },
+            &mut |delta| deltas.push_str(delta),
+        )
+        .expect("live turn");
+        eprintln!("live answer: {answer}");
+        assert!(!answer.trim().is_empty());
+        assert!(
+            called.iter().any(|name| name == "project_summary"),
+            "tool calls: {called:?}"
+        );
+        assert!(!deltas.is_empty(), "stream should have delivered deltas");
     }
 }

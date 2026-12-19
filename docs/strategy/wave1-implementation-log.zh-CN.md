@@ -74,6 +74,13 @@
 - 界面：`ui/workspace/copilot.slint`（消息气泡列表、输入框、发送/清空/设置/「撤销上一步」），挂在素材库第 9 页「字幕/音频」分类下的「AI 副驾 Copilot」入口，与「自动字幕」「AI 编导」并列；设置区可填接口地址、模型名与 API Key（密文显示）。
 - 每次工具执行会在对话里留一行「⚙ 已执行 / ⚠ 失败」记录，方便用户核对与回滚。
 
+### 7. Copilot 进阶：流式输出、更多工具、逐条确认
+
+- **SSE 流式输出**：`concat_host::copilot::chat_stream` 以 `stream: true` 请求并逐行解析 `data:` 事件（content 增量、分片 tool_calls 按 index 拼装、`reasoning_content` 保留，兼容服务端退回普通 JSON）；`run_turn_streaming` 在工具循环里把增量交给回调。面板新增 `live-reply` 实时气泡，约每 120ms 或每 24 字节刷新一次，回答完成或进入工具确认时清空。
+- **新增工具**：`scene_detect`（ffmpeg 场景检测，只读返回 cuts）与 `split_by_scenes`（按镜头从后往前批量 `splitClips`，一步撤销），系统提示词同步更新。
+- **逐条确认弹窗**：所有改动型工具（`apply_edit` / `undo` / `redo` / `auto_cut_silence` / `split_by_scenes`）执行前在面板弹出确认卡片（工具名 + 参数摘要 + 「批准执行 / 拒绝」），后台线程阻塞等待用户选择；拒绝时把「用户拒绝了此操作」回传给模型并提示不要重试。清空对话会取消等待中的确认。
+- **DeepSeek 真机接入验证**：用 OpenAI 兼容接口 `https://api.deepseek.com/v1` + `deepseek-chat` 实跑核心链路，模型正确发起 `project_summary` 工具调用、流式增量到达、最终用中文回答；用户配置写入应用配置目录 `copilot.json`（不在仓库内，不随代码提交）。
+
 ## 验证记录
 
 - `cargo check -p concat-host -p concat-api -p concat-mcp`：通过（仅仓库既有 warning）。
@@ -86,6 +93,7 @@
 - AutoCut UI 入口：`cargo check -p concat` 通过（Slint 按钮与 `start_autocut`）。
 - 场景切分：`cargo test -p concat-host --lib scene` 3 passed；`cargo test -p concat-api -p concat-mcp` 49 + 11 + 3 passed；ffmpeg 真机 3 镜头测试片验证输出格式。
 - Copilot：`cargo test -p concat-host --lib copilot` 5 passed；`cargo test -p concat --lib copilot::tests` 2 passed；`cargo check -p concat` 通过（Slint 面板与新模块）。
+- Copilot 进阶 + DeepSeek 真机：`cargo test -p concat-host --lib copilot -- --include-ignored --nocapture` 6 passed（含真实 DeepSeek 流式 + 工具调用：模型调用 `project_summary` 并回报「live-test 空工程」）；`cargo check -p concat` 通过（流式气泡、确认卡片、两个新工具）。
 
 ## 环境事故与处置
 
@@ -93,7 +101,7 @@
 
 ## Wave 1 剩余事项（下一步）
 
-1. **Lottie 导入**：`.json/.lottie` 作为叠加动画。
+1. **Lottie 导入**：`.json/.lottie` 作为叠加动画（待做：需引入 lottie-web 渲染层 + 复用 HyperFrames 透明 MOV 出片管线，再做导入入口与真机渲染验证）。
 2. **Live 模式延伸**：把导出、转写、场景检测、预览帧等非编辑接口也纳入 live 通道。
-3. **场景切分的 UI 入口**：在时间线或面板提供「按镜头切开」（当前为 API/MCP 工具，AI 可直接调用）。
-4. **Copilot 进阶**：流式输出、让模型调用更多 MCP 工具（场景检测 / 转写 / 特效目录）、逐条编辑确认弹窗。
+3. **场景切分的 UI 入口**：在时间线或面板提供「按镜头切开」（当前为 API/MCP 工具 + Copilot `split_by_scenes`）。
+4. **Copilot 进一步**：接入更多工具（转写、特效目录、导出），对话持久化。
