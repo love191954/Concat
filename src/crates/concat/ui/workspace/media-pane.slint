@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Jareer Abdullah and Concat contributors
 
 import { DirectorPanel } from "director.slint";
+import { CopilotPanel } from "copilot.slint";
 import { PersonalPanel, PersonalShelf } from "personal.slint";
 import { TemplateShelf } from "template-shelf.slint";
 import { MotionPanel } from "motion.slint";
@@ -1637,7 +1638,8 @@ export component MediaPane inherits Rectangle {
     /// The Captions page is up: Rust lists the clips with sound and the
     /// languages only while it is, as it does for the phone's sheet.
     property <bool> director-open;
-    property <bool> showing-captions: root.tab == 9 && !root.director-open;
+    property <bool> copilot-open;
+    property <bool> showing-captions: root.tab == 9 && !root.director-open && !root.copilot-open;
     changed showing-captions => { root.captions-shown(self.showing-captions); }
     init => {
         if (root.showing-captions) { root.captions-shown(true); }
@@ -2206,14 +2208,20 @@ export component MediaPane inherits Rectangle {
                         if root.captions-open: CategoryRow {
                             height: 24px;
                             label: I18n.t("mediaPane.autoCaptions");
-                            current: !root.director-open;
-                            clicked => { root.director-open = false; }
+                            current: !root.director-open && !root.copilot-open;
+                            clicked => { root.director-open = false; root.copilot-open = false; }
                         }
                         if root.captions-open: CategoryRow {
                             height: 24px;
                             label: "AI 编导";
                             current: root.director-open;
-                            clicked => { root.director-open = true; }
+                            clicked => { root.director-open = true; root.copilot-open = false; }
+                        }
+                        if root.captions-open: CategoryRow {
+                            height: 24px;
+                            label: "AI 副驾 Copilot";
+                            current: root.copilot-open;
+                            clicked => { root.copilot-open = true; root.director-open = false; }
                         }
                     }
 
@@ -2626,8 +2634,9 @@ export component MediaPane inherits Rectangle {
                 // The looks. Each card is a title in that look, placed at
                 // the playhead on a click or dragged onto a lane; a preset
                 // that brings a font installs it on the way.
+                if root.tab == 9 && root.copilot-open: CopilotPanel {}
                 if root.tab == 9 && root.director-open: DirectorPanel {}
-                if root.tab == 9 && !root.director-open: HorizontalLayout {
+                if root.tab == 9 && !root.director-open && !root.copilot-open: HorizontalLayout {
                     padding-top: 4px;
                     CaptionsForm {
                         // The list is the inspector's while this page is up.

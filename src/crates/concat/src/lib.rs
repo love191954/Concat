@@ -34,6 +34,7 @@ mod ui {
 mod batch_volume;
 mod chips;
 mod data_i18n;
+mod copilot;
 mod director;
 mod doc_view;
 mod dock;
@@ -1938,6 +1939,7 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
         motion_bank::bind(&app);
         studio::personal::bind(&app);
         director::bind(&app);
+        copilot::bind(&app);
         rough::bind(&app);
         speech_cut::bind(&app);
         sounds.on_filter_bank(on_window!(|state, q: SharedString| {

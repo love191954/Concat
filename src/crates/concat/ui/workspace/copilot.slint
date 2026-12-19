@@ -1,0 +1,126 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Jareer Abdullah and Concat contributors
+
+// The Copilot panel: an assistant inside the editor that talks to an
+// OpenAI-compatible model and edits the open project through its tools.
+import { Theme } from "../theme/theme.slint";
+import { Button, Field } from "../primitives/modal.slint";
+import { ScrollView } from "std-widgets.slint";
+
+export struct CopilotMessage {
+    /// "user", "assistant", "tool" or "error".
+    role: string,
+    text: string,
+}
+
+export global Copilot {
+    in-out property <bool> open;
+    in property <bool> busy;
+    in property <string> status;
+    in property <[CopilotMessage]> messages;
+    in-out property <string> input;
+    in-out property <string> base-url;
+    in-out property <string> model;
+    in-out property <string> api-key;
+    in-out property <bool> show-settings;
+    in property <bool> can-undo;
+    callback send(string);
+    /// "save" | "clear" | "undo" | "toggle-settings"
+    callback configure(string);
+}
+
+component Note inherits Text {
+    color: Theme.fg-muted;
+    font-size: Theme.fs-prose;
+    wrap: word-wrap;
+}
+
+export component CopilotPanel inherits VerticalLayout {
+    padding: 8px;
+    spacing: 6px;
+
+    Note { text: "AI 副驾 Copilot · 用聊天直接操作当前打开的工程"; }
+    HorizontalLayout {
+        spacing: 4px;
+        Button { label: Copilot.show-settings ? "收起设置" : "设置"; clicked => { Copilot.configure("toggle-settings"); } }
+        Button { label: "清空对话"; enabled: !Copilot.busy; clicked => { Copilot.configure("clear"); } }
+        Button { label: "撤销上一步"; enabled: Copilot.can-undo && !Copilot.busy; clicked => { Copilot.configure("undo"); } }
+    }
+    if Copilot.show-settings: VerticalLayout {
+        spacing: 4px;
+        Field {
+            value: Copilot.base-url;
+            placeholder: "接口地址：https://api.openai.com/v1 或 http://localhost:11434/v1";
+            edited(s) => { Copilot.base-url = s; }
+        }
+        Field {
+            value: Copilot.model;
+            placeholder: "模型名称：gpt-4o-mini / deepseek-chat / qwen2.5:7b";
+            edited(s) => { Copilot.model = s; }
+        }
+        Field {
+            value: Copilot.api-key;
+            placeholder: "API Key（本地模型可留空）";
+            secret: true;
+            edited(s) => { Copilot.api-key = s; }
+        }
+        Button { label: "保存设置"; block: true; clicked => { Copilot.configure("save"); } }
+    }
+    if Copilot.status != "": Note { text: Copilot.status; }
+
+    ScrollView {
+        vertical-stretch: 1;
+        min-height: 120px;
+        VerticalLayout {
+            spacing: 5px;
+            for msg in Copilot.messages: Rectangle {
+                background: msg.role == "user" ? Theme.accent
+                    : msg.role == "error" ? Theme.danger-soft
+                    : msg.role == "tool" ? Theme.field
+                    : Theme.raised;
+                border-radius: 5px;
+                height: body.preferred-height + 12px;
+                body := Text {
+                    x: 6px; y: 6px;
+                    width: parent.width - 12px;
+                    text: msg.text;
+                    wrap: word-wrap;
+                    font-size: Theme.fs-prose;
+                    color: msg.role == "user" ? Theme.on-accent
+                        : msg.role == "error" ? Theme.danger
+                        : msg.role == "tool" ? Theme.fg-muted
+                        : Theme.fg;
+                }
+            }
+            Rectangle { vertical-stretch: 1; }
+        }
+    }
+
+    Note { text: "输入你的剪辑需求（回车发送）"; }
+    Rectangle {
+        height: 58px;
+        background: Theme.field;
+        border-radius: Theme.r-sm;
+        TextInput {
+            x: 6px; y: 4px;
+            width: parent.width - 12px;
+            height: parent.height - 8px;
+            text <=> Copilot.input;
+            single-line: false;
+            wrap: word-wrap;
+            read-only: Copilot.busy;
+            font-size: Theme.fs-prose;
+            color: Theme.fg;
+            selection-background-color: Theme.accent;
+            selection-foreground-color: Theme.on-accent;
+        }
+    }
+    Button {
+        label: Copilot.busy ? "AI 正在处理…" : "发送给 AI 副驾";
+        block: true;
+        primary: true;
+        enabled: !Copilot.busy;
+        clicked => { Copilot.send(Copilot.input); }
+    }
+    Note { text: "支持 OpenAI 兼容接口（OpenAI / DeepSeek / Ollama / LM Studio）。AI 的每次编辑都是一步可撤销的操作。"; }
+}

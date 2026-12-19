@@ -65,6 +65,15 @@
 - `concat-mcp`：新增 `scene_detect` 工具（含示例参数），返回的 `time` 直接交给 `clips_split` 即可按镜头切开。
 - 验证：`cargo test -p concat-host --lib scene` 3 passed；`cargo test -p concat-api -p concat-mcp` 49 + 11 + 3 (e2e) passed；真机 ffmpeg 合成红→蓝→绿 3 镜头测试片（6s/25fps），滤镜输出 `pts_time:2` 与 `pts_time:4`、score 0.4，与解析器格式一致。
 
+### 6. Concat Copilot 面板（软件内 AI 副驾）
+
+在剪辑软件里内置一个聊天面板，接入任意 OpenAI 兼容接口（OpenAI / DeepSeek / Ollama / LM Studio 等），模型通过工具调用直接读写当前打开的工程：
+
+- `concat-host/src/copilot.rs`：配置（Base URL / API Key / Model，支持 `CONCAT_COPILOT_BASE_URL/API_KEY/MODEL` 环境变量兜底）、系统提示词、5 个工具定义（`project_summary` 读工程、`apply_edit` 应用一条 Concat wire 编辑命令、`undo` / `redo`、`auto_cut_silence` 一键按响度剪静音）、`chat` 请求与 `run_turn` 工具循环（最多 8 轮，工具出错回传给模型自我修正，`reasoning_content` 原样保留）。网络走现有 `net::post_json`（代理回退、证书信任沿用现有机制）。
+- `concat/src/copilot.rs`：聊天在后台线程跑，工具调用通过 `slint::invoke_from_event_loop` 回到 UI 线程，复用 Live 模式的 `Studio::apply_remote` + `wire::to_doc`，每次编辑即一步撤销并立刻 `publish` 刷新窗口；对话历史保留最近 40 条并整轮裁剪（不拆散 tool_call 配对）。设置保存在配置目录 `copilot.json`。
+- 界面：`ui/workspace/copilot.slint`（消息气泡列表、输入框、发送/清空/设置/「撤销上一步」），挂在素材库第 9 页「字幕/音频」分类下的「AI 副驾 Copilot」入口，与「自动字幕」「AI 编导」并列；设置区可填接口地址、模型名与 API Key（密文显示）。
+- 每次工具执行会在对话里留一行「⚙ 已执行 / ⚠ 失败」记录，方便用户核对与回滚。
+
 ## 验证记录
 
 - `cargo check -p concat-host -p concat-api -p concat-mcp`：通过（仅仓库既有 warning）。
@@ -76,6 +85,7 @@
 - Live 模式：`cargo test -p concat-api` 47 passed（含新增 live 分发单测）；`cargo test -p concat --lib live::tests` 1 passed；`cargo check -p concat` 通过。
 - AutoCut UI 入口：`cargo check -p concat` 通过（Slint 按钮与 `start_autocut`）。
 - 场景切分：`cargo test -p concat-host --lib scene` 3 passed；`cargo test -p concat-api -p concat-mcp` 49 + 11 + 3 passed；ffmpeg 真机 3 镜头测试片验证输出格式。
+- Copilot：`cargo test -p concat-host --lib copilot` 5 passed；`cargo test -p concat --lib copilot::tests` 2 passed；`cargo check -p concat` 通过（Slint 面板与新模块）。
 
 ## 环境事故与处置
 
@@ -83,7 +93,7 @@
 
 ## Wave 1 剩余事项（下一步）
 
-1. **Concat Copilot 面板**：软件内聊天 + OpenAI 兼容/本地模型 + 工具调用 + 确认/回滚（地基 Live 模式已完成）。
-2. **Lottie 导入**：`.json/.lottie` 作为叠加动画。
-3. **Live 模式延伸**：把导出、转写、场景检测、预览帧等非编辑接口也纳入 live 通道。
-4. **场景切分的 UI 入口**：在时间线或面板提供「按镜头切开」（当前为 API/MCP 工具，AI 可直接调用）。
+1. **Lottie 导入**：`.json/.lottie` 作为叠加动画。
+2. **Live 模式延伸**：把导出、转写、场景检测、预览帧等非编辑接口也纳入 live 通道。
+3. **场景切分的 UI 入口**：在时间线或面板提供「按镜头切开」（当前为 API/MCP 工具，AI 可直接调用）。
+4. **Copilot 进阶**：流式输出、让模型调用更多 MCP 工具（场景检测 / 转写 / 特效目录）、逐条编辑确认弹窗。
