@@ -15,7 +15,7 @@ use serde_json::{Map, Value, json};
 use crate::message::{
     API_VERSION, ApiError, AutocutReport, CaptionInfo, CaptionStyleInfo, CaptionsEdited, ClipBounds, Done,
     EditPreviewInfo, ErrorCode, Event, JobStatus, McpConfigInfo, ModelsInfo, PackageInfo,
-    PeaksInfo, Picture, ProxyInfo, QaReport, Request, RoughcutReport, ShapeCard, Started,
+    PeaksInfo, Picture, ProxyInfo, QaReport, Request, RoughcutReport, SceneReport, ShapeCard, Started,
     VersionInfo, Written,
 };
 
@@ -107,6 +107,7 @@ fn reply_schema(method: &str, generator: &mut SchemaGenerator) -> Option<Value> 
         "captions.edit" => of::<CaptionsEdited>(generator),
         "roughcut.propose" => of::<RoughcutReport>(generator),
         "autocut.propose" => of::<AutocutReport>(generator),
+        "scene.detect" => of::<SceneReport>(generator),
         "edit.preview" => of::<EditPreviewInfo>(generator),
         "qa.check" => of::<QaReport>(generator),
         "mcp.config" => of::<McpConfigInfo>(generator),

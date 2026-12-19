@@ -104,7 +104,7 @@ pub fn check(
 
 /// The `ffmpeg` beside the app (the desktop install ships `motion/ffmpeg.exe`),
 /// `CONCAT_FFMPEG`, or the one on `PATH`.
-fn locate_ffmpeg() -> Result<PathBuf, String> {
+pub(crate) fn locate_ffmpeg() -> Result<PathBuf, String> {
     if let Some(path) = std::env::var_os("CONCAT_FFMPEG") {
         let path = PathBuf::from(path);
         if path.is_file() {
@@ -134,7 +134,7 @@ fn locate_ffmpeg() -> Result<PathBuf, String> {
     Ok(PathBuf::from("ffmpeg"))
 }
 
-fn command(ffmpeg: &Path) -> Command {
+pub(crate) fn command(ffmpeg: &Path) -> Command {
     let mut command = Command::new(ffmpeg);
     #[cfg(windows)]
     {

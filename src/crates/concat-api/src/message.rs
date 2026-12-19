@@ -440,6 +440,25 @@ pub enum Request {
         #[serde(default)]
         min_cut: Option<f64>,
     },
+    /// Detects scene changes in a video clip by ffmpeg's scene score and
+    /// returns where each new shot begins, in timeline and source seconds.
+    /// Read only; split the clip at the returned points with the split tool.
+    #[serde(rename = "scene.detect")]
+    SceneDetect {
+        /// The project folder.
+        path: String,
+        /// The video clip to analyze; when absent, the earliest video clip
+        /// on the showing timeline.
+        #[serde(default)]
+        clip_id: Option<String>,
+        /// Scene-change score (0..1) above which a frame starts a new shot;
+        /// 0.30 when absent (0.05 to 0.95).
+        #[serde(default)]
+        threshold: Option<f32>,
+        /// Shortest shot kept, in timeline seconds; 0.50 when absent.
+        #[serde(default)]
+        min_scene: Option<f64>,
+    },
     /// A strip of `count` pictures from a video file, side by side at
     /// `height` pixels, evenly across `from`..`to` seconds of it (the whole
     /// file when absent): what a clip's body on a timeline is tiled with.
@@ -1108,6 +1127,8 @@ pub enum Reply {
     Roughcut(Box<RoughcutReport>),
     /// [`Request::AutocutPropose`].
     Autocut(Box<AutocutReport>),
+    /// [`Request::SceneDetect`].
+    Scene(Box<SceneReport>),
     /// [`Request::ProxyEnsure`].
     Proxy(ProxyInfo),
     /// [`Request::EditPreview`].
@@ -1248,7 +1269,37 @@ pub struct AutocutReport {
     pub note: Option<String>,
 }
 
-/// One title's or shape's painted block, in fractions of the frame, before
+/// One cut point where a new shot begins, from [`SceneReport`].
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SceneCut {
+    /// Where the new shot begins on the timeline, in seconds.
+    pub time: f64,
+    /// Where it begins in the clip's source file, in seconds.
+    pub source: f64,
+    /// ffmpeg's scene-change score for that frame (0..1).
+    pub score: f32,
+}
+
+/// What [`Request::SceneDetect`] found for a clip.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SceneReport {
+    /// The clip analyzed.
+    pub clip_id: String,
+    /// Where it starts on the timeline, in seconds.
+    pub clip_start: f64,
+    /// Where it ends on the timeline, in seconds.
+    pub clip_end: f64,
+    /// The scene score threshold used.
+    pub threshold: f32,
+    /// Cut points in timeline order; splitting the clip there ends each shot.
+    pub cuts: Vec<SceneCut>,
+    /// Plain-language note for a panel, if any.
+    pub note: Option<String>,
+}
 /// the clip's scale, stretch and turn - the caller applies its placement,
 /// keyed or live, as the compositor does.
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]

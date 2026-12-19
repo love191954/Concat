@@ -56,6 +56,15 @@
 - `speech_cut.rs` 新增 `start_autocut`：后台调用 `concat_host::autocut::analyze`，成功后组装 `Command::RoughCut` 应用，并写入 `state.applied` 接入现有整批撤销；播放/导出窗口打开时拒绝执行。
 - `speech-cut.slint` 两处入口按钮，带 `busy` 状态防重复点击。
 
+### 5. 场景切分（MCP `scene_detect` / API `scene.detect`）
+
+用 ffmpeg 的场景分数检测镜头切换点，供 AI 或脚本按镜头拆分素材：
+
+- `concat-host/src/scene.rs`：解析 ffmpeg `select='gt(scene,THRESHOLD)',metadata=print` 的 `pts_time` 与 `lavfi.scene_score=`，按源时间范围过滤、换算到时间线坐标（支持恒定变速），按 `min_scene` 去抖，返回 `cuts`（时间线 `time`、源 `source`、`score`）；参数清理：`threshold` 0.30（0.05–0.95）、`min_scene` 0.50s。`clipId` 缺省取时间线最早的视频片段。
+- `concat-api`：新增 `Request::SceneDetect`（`scene.detect`）与 `SceneReport`/`SceneCut` 回复类型，`contract.rs` 登记；只读，不改工程。
+- `concat-mcp`：新增 `scene_detect` 工具（含示例参数），返回的 `time` 直接交给 `clips_split` 即可按镜头切开。
+- 验证：`cargo test -p concat-host --lib scene` 3 passed；`cargo test -p concat-api -p concat-mcp` 49 + 11 + 3 (e2e) passed；真机 ffmpeg 合成红→蓝→绿 3 镜头测试片（6s/25fps），滤镜输出 `pts_time:2` 与 `pts_time:4`、score 0.4，与解析器格式一致。
+
 ## 验证记录
 
 - `cargo check -p concat-host -p concat-api -p concat-mcp`：通过（仅仓库既有 warning）。
@@ -66,6 +75,7 @@
 - 真机渲染验证（内置 Node + HyperFrames + Edge/Chrome，640×360 / 25fps / 2s）：6 个新模板 kind 6–11 全部渲染成功（`overlay.mov` 生成，退出码 0）。
 - Live 模式：`cargo test -p concat-api` 47 passed（含新增 live 分发单测）；`cargo test -p concat --lib live::tests` 1 passed；`cargo check -p concat` 通过。
 - AutoCut UI 入口：`cargo check -p concat` 通过（Slint 按钮与 `start_autocut`）。
+- 场景切分：`cargo test -p concat-host --lib scene` 3 passed；`cargo test -p concat-api -p concat-mcp` 49 + 11 + 3 passed；ffmpeg 真机 3 镜头测试片验证输出格式。
 
 ## 环境事故与处置
 
@@ -74,6 +84,6 @@
 ## Wave 1 剩余事项（下一步）
 
 1. **Concat Copilot 面板**：软件内聊天 + OpenAI 兼容/本地模型 + 工具调用 + 确认/回滚（地基 Live 模式已完成）。
-2. **场景切分**：镜头检测与按镜头切分（MCP `scene_detect`）。
-3. **Lottie 导入**：`.json/.lottie` 作为叠加动画。
-4. **Live 模式延伸**：把导出、转写、预览帧等非编辑接口也纳入 live 通道。
+2. **Lottie 导入**：`.json/.lottie` 作为叠加动画。
+3. **Live 模式延伸**：把导出、转写、场景检测、预览帧等非编辑接口也纳入 live 通道。
+4. **场景切分的 UI 入口**：在时间线或面板提供「按镜头切开」（当前为 API/MCP 工具，AI 可直接调用）。

@@ -65,7 +65,8 @@ pub use message::{
     Dirs, Done, EditPreviewInfo, EditorView, ErrorCode, Event, ExportSpec, Fill, JobState,
     JobStatus, McpConfigInfo, ModelInfo, ModelsInfo, PackageInfo, ParamInfo, PeaksInfo, Picture,
     ProxyInfo, ProxyState, QaAudio, QaIssue, QaReport, QaSpan, Reply, Request, Response,
-    RoughcutReport, RoughcutSpan, RoughcutSuggestion, RoughcutWord, SettingsView, ShapeCard,
+    RoughcutReport, RoughcutSpan, RoughcutSuggestion, RoughcutWord, SceneCut, SceneReport,
+    SettingsView, ShapeCard,
     Started, VersionInfo, VoiceItem, Written,
 };
 
@@ -684,6 +685,17 @@ impl Api {
                 min_silence,
                 pad,
                 min_cut,
+            )?))),
+            Request::SceneDetect {
+                path,
+                clip_id,
+                threshold,
+                min_scene,
+            } => Ok(Reply::Scene(Box::new(self.detect_scenes(
+                &path,
+                clip_id.as_deref(),
+                threshold,
+                min_scene,
             )?))),
             Request::ModelsList => Ok(Reply::Models(self.models()?)),
             Request::MediaFilmstrip {
@@ -1891,6 +1903,48 @@ impl Api {
                 })
                 .collect(),
             savings: report.savings,
+            note: report.note,
+        })
+    }
+
+    /// [`Request::SceneDetect`]: reads a video clip's picture with ffmpeg's
+    /// scene score and lists where each new shot begins, without changing
+    /// anything.
+    fn detect_scenes(
+        &self,
+        path: &str,
+        clip_id: Option<&str>,
+        threshold: Option<f32>,
+        min_scene: Option<f64>,
+    ) -> Result<SceneReport, ApiError> {
+        let session = self.session(path)?;
+        let document = session.document();
+        let clip = clip_id
+            .map(|id| {
+                id.parse::<ItemId>()
+                    .map_err(|_| ApiError::invalid(format!("no clip {id} on the timeline")))
+            })
+            .transpose()?;
+        let defaults = concat_host::scene::Options::default();
+        let options = concat_host::scene::Options {
+            threshold: threshold.unwrap_or(defaults.threshold),
+            min_scene: min_scene.unwrap_or(defaults.min_scene),
+        };
+        let report = concat_host::scene::analyze(&document, clip, options).map_err(refused)?;
+        Ok(SceneReport {
+            clip_id: report.clip.to_string(),
+            clip_start: report.clip_start,
+            clip_end: report.clip_end,
+            threshold: report.threshold,
+            cuts: report
+                .cuts
+                .into_iter()
+                .map(|cut| SceneCut {
+                    time: cut.time,
+                    source: cut.source,
+                    score: cut.score,
+                })
+                .collect(),
             note: report.note,
         })
     }
