@@ -1,0 +1,47 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+import { Theme } from "../theme/theme.slint";
+import { Field, Button } from "../primitives/modal.slint";
+
+export global LottieBank {
+    in-out property <string> file;
+    in property <bool> busy;
+    callback pick();
+    callback render(bool);
+}
+
+component Hint inherits Text {
+    color: Theme.fg-muted;
+    font-size: Theme.fs-prose;
+    wrap: word-wrap;
+}
+
+export component LottiePanel inherits VerticalLayout {
+    padding: 10px;
+    spacing: 7px;
+    Rectangle { height: 1px; background: Theme.field; }
+    Hint { text: "Lottie 动画  /  .json · .lottie"; }
+    HorizontalLayout {
+        spacing: 5px;
+        Field {
+            horizontal-stretch: 1;
+            value: LottieBank.file;
+            placeholder: "Lottie 文件路径（.json / .lottie）";
+            edited(s) => { LottieBank.file = s; }
+        }
+        Button { label: "选择…"; enabled: !LottieBank.busy; clicked => { LottieBank.pick(); } }
+    }
+    Button {
+        label: "预览 Lottie 动画";
+        block: true;
+        enabled: !LottieBank.busy && LottieBank.file != "";
+        clicked => { LottieBank.render(false); }
+    }
+    Button {
+        label: LottieBank.busy ? "正在渲染 Lottie 透明动画…" : "在播放头上方叠加 Lottie 动画";
+        block: true;
+        primary: true;
+        enabled: !LottieBank.busy && LottieBank.file != "";
+        clicked => { LottieBank.render(true); }
+    }
+    Hint { text: "用本机 Chrome/Edge 把 Lottie 逐帧渲染成透明 MOV（按当前工程画幅与帧率，最长 30 秒，短动画自动循环）。首次渲染需等待，同一文件复用缓存。"; }
+}

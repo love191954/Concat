@@ -2,6 +2,7 @@
 import { Theme } from "../theme/theme.slint";
 import { Select } from "../primitives/select.slint";
 import { Field, Button } from "../primitives/modal.slint";
+import { LottiePanel } from "lottie.slint";
 
 export global MotionBank {
     in-out property <int> preset: 0;
@@ -53,4 +54,5 @@ export component MotionPanel inherits VerticalLayout {
     Button { label: "生成并在监视器预览"; block: true; enabled: !MotionBank.busy; clicked => { MotionBank.generate(false); } }
     Button { label: MotionBank.busy ? "正在本地渲染…" : "在播放头上方新增图层"; enabled: !MotionBank.busy; block: true; primary: true; clicked => { MotionBank.generate(true); } }
     Hint { text: "生成透明 MOV。首次渲染需等待，参数不变时复用。新图层保留原片段。"; }
+    LottiePanel { }
 }

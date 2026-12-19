@@ -47,6 +47,7 @@ mod i18n;
 mod keymap;
 mod meters;
 mod live;
+mod lottie_bank;
 mod motion_bank;
 mod motion_tiles;
 mod platform;
@@ -1937,6 +1938,7 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
         // Concat's own sounds: the list asked for by a click, never at
         // startup.
         motion_bank::bind(&app);
+        lottie_bank::bind(&app);
         studio::personal::bind(&app);
         director::bind(&app);
         copilot::bind(&app);

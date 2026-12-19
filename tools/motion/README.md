@@ -10,3 +10,7 @@
 Windows x64 安装包内置 HyperFrames 0.10.44、Node 和音视频工具，需要本机已有 Edge 或 Chrome。不需要 API 密钥。仅渲染内置模板，不执行从工程加载的脚本。图形按工程尺寸和帧率生成，使用 ProRes 4444 透明 MOV，4K 文件较大。工程的 motion 文件夹保存成片和参数，搬迁时请一并复制。单个 MOV 无法还原模板。
 
 渲染器来自 [HeyGen HyperFrames](https://github.com/heygen-com/hyperframes)（Apache-2.0）。模板自行编写。工具依赖版本在 package-lock.json。build 脚本在打包前执行 check.py，以 25 fps 生成两秒样片并检查透明通道。
+
+## Lottie overlay
+
+lottie.mjs + lottie.html render a .json or .lottie animation to a transparent MOV through HyperFrames (index.html listens to hf-seek and seeks lottie-web). lottie.min.js is lottie-web 5.12.2 (MIT, https://github.com/airbnb/lottie-web).

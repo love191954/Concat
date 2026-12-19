@@ -81,6 +81,16 @@
 - **逐条确认弹窗**：所有改动型工具（`apply_edit` / `undo` / `redo` / `auto_cut_silence` / `split_by_scenes`）执行前在面板弹出确认卡片（工具名 + 参数摘要 + 「批准执行 / 拒绝」），后台线程阻塞等待用户选择；拒绝时把「用户拒绝了此操作」回传给模型并提示不要重试。清空对话会取消等待中的确认。
 - **DeepSeek 真机接入验证**：用 OpenAI 兼容接口 `https://api.deepseek.com/v1` + `deepseek-chat` 实跑核心链路，模型正确发起 `project_summary` 工具调用、流式增量到达、最终用中文回答；用户配置写入应用配置目录 `copilot.json`（不在仓库内，不随代码提交）。
 
+### 8. Lottie 导入（`.json` / `.lottie` 作为叠加动画）
+
+复用 HyperFrames 透明 MOV 出片管线，把 Lottie 动画接入「动态包装」面板：
+
+- **渲染层**（`tools/motion/`）：新增 `lottie.mjs`、`lottie.html` 并内置 `lottie.min.js`（lottie-web 5.12.2，MIT）。`lottie.mjs` 解析 `.json` 或解包 `.lottie`（zip 里的 `animations/*.json`，也兼容把 JSON 改扩展名的 `.lottie`），按动画 `fr/ip/op` 计算时长（最长 30 秒、短动画自动循环、可选 `seconds` 截断），把动画数据与 lottie-web 内联进遵循 HyperFrames 约定的 `lottie.html`（`data-composition-id` + `hf-seek` 事件驱动 `goToAndStop`），再调用 `hyperframes render --format mov` 输出透明 ProRes MOV。
+- **Rust**（`concat/src/lottie_bank.rs` + `ui/workspace/lottie.slint`）：`LottieBank` 面板挂在动态包装页（HyperFrames 模板下方）；「选择…」用系统文件选择器挑 `.json/.lottie`，「预览 Lottie 动画」进监视器，「在播放头上方叠加 Lottie 动画」按当前工程画幅与帧率渲染后 `AddMedia` + `AddTrack` + `AddClip` 入轨。缓存按「配置 + 文件字节」哈希存放在工程 `lottie/<key>/overlay.mov`；校验文件存在、扩展名、画幅 16–8192、帧率格式，文件不超过 20 MB。
+- **验证**：`cargo check -p concat` 通过。在暂存运行时（内置 node + HyperFrames + ffmpeg）真机渲染：
+  - 合成 `anim.json`（红圆缩放，640×360 / 30fps / 1.0s）→ exit 0、21.1s，`overlay.mov` 467,273 字节，ffprobe：`prores,640,360,yuva444p12le,30/1`（带透明通道）。
+  - 打包为 `hello.lottie`（zip：`manifest.json` + `animations/hello.json`，0.5s）→ exit 0、21.7s，`overlay.mov` 204,304 字节，ffprobe：`prores,640,360,yuva444p12le,30/1,0.500000`。
+
 ## 验证记录
 
 - `cargo check -p concat-host -p concat-api -p concat-mcp`：通过（仅仓库既有 warning）。
@@ -94,6 +104,7 @@
 - 场景切分：`cargo test -p concat-host --lib scene` 3 passed；`cargo test -p concat-api -p concat-mcp` 49 + 11 + 3 passed；ffmpeg 真机 3 镜头测试片验证输出格式。
 - Copilot：`cargo test -p concat-host --lib copilot` 5 passed；`cargo test -p concat --lib copilot::tests` 2 passed；`cargo check -p concat` 通过（Slint 面板与新模块）。
 - Copilot 进阶 + DeepSeek 真机：`cargo test -p concat-host --lib copilot -- --include-ignored --nocapture` 6 passed（含真实 DeepSeek 流式 + 工具调用：模型调用 `project_summary` 并回报「live-test 空工程」）；`cargo check -p concat` 通过（流式气泡、确认卡片、两个新工具）。
+- Lottie：`cargo check -p concat` 通过（`LottieBank` 面板与 `lottie_bank.rs`）；暂存运行时真机渲染 `.json` 与 `.lottie` 均 exit 0，输出 ProRes 4444 透明 MOV（ffprobe 核验编码/像素格式/帧率/时长）。
 
 ## 环境事故与处置
 
@@ -101,7 +112,7 @@
 
 ## Wave 1 剩余事项（下一步）
 
-1. **Lottie 导入**：`.json/.lottie` 作为叠加动画（待做：需引入 lottie-web 渲染层 + 复用 HyperFrames 透明 MOV 出片管线，再做导入入口与真机渲染验证）。
-2. **Live 模式延伸**：把导出、转写、场景检测、预览帧等非编辑接口也纳入 live 通道。
-3. **场景切分的 UI 入口**：在时间线或面板提供「按镜头切开」（当前为 API/MCP 工具 + Copilot `split_by_scenes`）。
-4. **Copilot 进一步**：接入更多工具（转写、特效目录、导出），对话持久化。
+1. **Live 模式延伸**：把导出、转写、场景检测、预览帧等非编辑接口也纳入 live 通道。
+2. **场景切分的 UI 入口**：在时间线或面板提供「按镜头切开」（当前为 API/MCP 工具 + Copilot `split_by_scenes`）。
+3. **Copilot 进一步**：接入更多工具（转写、特效目录、导出），对话持久化。
+4. **Lottie 进阶**：在 Lottie 面板内直接调整时长/循环次数、把常用 Lottie 加入素材模板库。
