@@ -49,6 +49,13 @@
 - 编辑走新 `Studio::apply_remote`：与手动编辑同样的路由、联动锁检查、撤销栈、刷新与自动保存/预览联动，单条命令或 `batch` 为一步撤销，拒绝时把真实错误原样回传。
 - 窗口设置里的本地服务启动时挂载 `share_live`，`version` 能力里可见 `live`。目前尚未 live 的接口（导出、转写等）返回明确的 `Refused` 说明。
 
+### 4. AutoCut 的口播面板入口
+
+口播粗剪面板（脚本模式与非脚本模式各一处）新增「按响度自动剪静音（无需字幕）」按钮：一键读取波形、按 -35 dBFS 阈值找静音（0.40s 起、0.12s 呼吸余量），把全部建议作为**一步** `roughcut` 剪除并同步音画字幕，完成后提示剪除段数与预计缩短秒数，可直接点「撤销整批」或 Ctrl+Z 还原。
+
+- `speech_cut.rs` 新增 `start_autocut`：后台调用 `concat_host::autocut::analyze`，成功后组装 `Command::RoughCut` 应用，并写入 `state.applied` 接入现有整批撤销；播放/导出窗口打开时拒绝执行。
+- `speech-cut.slint` 两处入口按钮，带 `busy` 状态防重复点击。
+
 ## 验证记录
 
 - `cargo check -p concat-host -p concat-api -p concat-mcp`：通过（仅仓库既有 warning）。
@@ -58,6 +65,7 @@
 - `cargo test -p concat --lib motion_bank`：3 passed。
 - 真机渲染验证（内置 Node + HyperFrames + Edge/Chrome，640×360 / 25fps / 2s）：6 个新模板 kind 6–11 全部渲染成功（`overlay.mov` 生成，退出码 0）。
 - Live 模式：`cargo test -p concat-api` 47 passed（含新增 live 分发单测）；`cargo test -p concat --lib live::tests` 1 passed；`cargo check -p concat` 通过。
+- AutoCut UI 入口：`cargo check -p concat` 通过（Slint 按钮与 `start_autocut`）。
 
 ## 环境事故与处置
 
@@ -66,7 +74,6 @@
 ## Wave 1 剩余事项（下一步）
 
 1. **Concat Copilot 面板**：软件内聊天 + OpenAI 兼容/本地模型 + 工具调用 + 确认/回滚（地基 Live 模式已完成）。
-2. **AutoCut 的 UI 入口**：在口播粗剪面板增加「按响度自动建议」模式（复用 `autocut_propose` 逻辑与建议列表）。
-3. **场景切分**：镜头检测与按镜头切分（MCP `scene_detect`）。
-4. **Lottie 导入**：`.json/.lottie` 作为叠加动画。
-5. **Live 模式延伸**：把导出、转写、预览帧等非编辑接口也纳入 live 通道。
+2. **场景切分**：镜头检测与按镜头切分（MCP `scene_detect`）。
+3. **Lottie 导入**：`.json/.lottie` 作为叠加动画。
+4. **Live 模式延伸**：把导出、转写、预览帧等非编辑接口也纳入 live 通道。
