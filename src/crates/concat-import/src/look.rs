@@ -172,6 +172,8 @@ pub(crate) fn title(
         stroke_color,
         stroke_width,
         shadow,
+        shadow_style: None,
+        glow: None,
         plate,
         plate_padding_x,
         plate_padding_y,

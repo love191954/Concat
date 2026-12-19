@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 Jareer Abdullah and Concat contributors
 
+import { SpeechCut } from "../workspace/speech-cut.slint";
 import { I18n } from "../i18n.slint";
 import { Theme } from "../theme/theme.slint";
 import { Glyph, Icon } from "../icons.slint";
@@ -251,7 +252,7 @@ export component TimelineTray inherits Rectangle {
     /// beside them: the count of a multiple selection after 8 (16px), the
     /// voiceover's level meter after 18 (56px).
     pure function fits(k: int) -> bool {
-        root.width >= root.need[k]
+        root.width >= root.need[k] + 30px
             + (root.selected-count > 1 && k >= 8 ? 20px : 0px)
             + (root.recording && k >= 18 ? 60px : 0px)
     }
@@ -510,6 +511,13 @@ export component TimelineTray inherits Rectangle {
             clicked => { root.linkage-changed(!root.linkage); }
         }
 
+        if root.width > 76px: TrayButton {
+            glyph: Glyph.waveform;
+            label: "口播粗剪 · 选中带声音的视频后转录";
+            checked: SpeechCut.open && SpeechCut.script;
+            icon-size: 16px;
+            clicked => { SpeechCut.run(SpeechCut.open && SpeechCut.script ? "close" : "transcribe"); }
+        }
         if root.shows(16): Divider { }
 
         if root.shows(16): TrayButton {

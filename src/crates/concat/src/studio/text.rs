@@ -73,6 +73,7 @@ impl Studio {
         self.installed_fonts.hash(&mut hasher);
         for font in &self.doc().fonts {
             font.family.hash(&mut hasher);
+            font.path.hash(&mut hasher);
         }
         self.system_fonts.hash(&mut hasher);
         hasher.finish()
@@ -174,6 +175,8 @@ impl Studio {
                     // the title's opacity.
                     ClipTextField::Color => text.color = model::Color { a: 255, ..colour },
                     ClipTextField::StrokeColor => text.stroke_color = colour,
+                    ClipTextField::ShadowColor => text.shadow_style.get_or_insert_with(inspector::default_shadow).color=colour,
+                    ClipTextField::GlowColor => text.glow.get_or_insert_with(inspector::default_glow).color=colour,
                     // A plate seen through entirely is no plate.
                     ClipTextField::Background => text.plate = (colour.a > 0).then_some(colour),
                     _ => {}
@@ -423,6 +426,7 @@ impl Studio {
         // `style_targets` made of one, or all of them selected): the lane's
         // look follows, so captions laid on it later take this one.
         if let Some(first) = ids.first()
+            && self.single_caption.as_ref() != Some(first)
             && let Some(after) = doc_view::item_by(&echo, first)
             && let Some(lane) = doc_view::lane(self.committed(), after.lane)
             && let Some(look) = lane.captions.as_ref()

@@ -584,8 +584,8 @@ impl Studio {
             .filter(|held| !origins.iter().any(|origin| &origin.clip == *held))
             .filter_map(|held| {
                 let clip = self.clip(held)?;
-                let still = clip.picture.offset_x.keys.is_empty()
-                    && clip.picture.offset_y.keys.is_empty();
+                let still =
+                    clip.picture.offset_x.keys.is_empty() && clip.picture.offset_y.keys.is_empty();
                 (self.kind(clip) == Kind::Text && still && !self.lane_locked(clip.lane)).then(
                     || StageOrigin {
                         clip: held.clone(),
@@ -1148,7 +1148,7 @@ impl Studio {
             .then(|| self.stroke_overlay())
             .filter(|(path, _, _)| !path.is_empty());
         let gesture = std::mem::replace(&mut self.gesture, Gesture::None);
-        let touched: Vec<String> = match gesture {
+        let mut touched: Vec<String> = match gesture {
             Gesture::StageMove { origins, .. } => {
                 origins.into_iter().map(|origin| origin.clip).collect()
             }
@@ -1193,14 +1193,21 @@ impl Studio {
                 return;
             }
         };
-        let Some(echo) = self.echo.take() else {
+        let Some(mut echo) = self.echo.take() else {
             return;
         };
         let mut commands = Vec::new();
+        if touched.len() == 1 && self.selection == touched {
+            let targets = self.style_targets();
+            if targets.len() > 1 {
+                link_caption_geometry(self.committed(), &mut echo, &mut touched, &targets);
+            }
+        }
         // Every caption of a lane dragged together: the lane's place
         // follows, so captions laid on it later land where these now sit.
         let lane_look = touched
             .first()
+            .filter(|id| self.single_caption.as_ref() != Some(*id))
             .and_then(|first| doc_view::item_by(&echo, first))
             .and_then(|after| {
                 let look = doc_view::lane(self.committed(), after.lane)?
@@ -1313,4 +1320,96 @@ impl Studio {
             }
         }
     }
+}
+
+// Share only changed static axes. Animated captions keep their own motion.
+fn link_caption_geometry(
+    base: &Doc,
+    echo: &mut Doc,
+    touched: &mut Vec<String>,
+    targets: &[String],
+) {
+    let Some(before) = doc_view::item_by(base, &touched[0]) else {
+        return;
+    };
+    let Some(after) = doc_view::item_by(echo, &touched[0]) else {
+        return;
+    };
+    let a = &before.picture;
+    let b = &after.picture;
+    let changed = |old: &model::Animated<f64>, new: &model::Animated<f64>| {
+        (old.keys.is_empty() && new.keys.is_empty() && old.value != new.value).then_some(new.value)
+    };
+    let x = changed(&a.offset_x, &b.offset_x);
+    let y = changed(&a.offset_y, &b.offset_y);
+    let scale = changed(&a.scale, &b.scale);
+    if x.is_none() && y.is_none() && scale.is_none() {
+        return;
+    }
+    for key in targets.iter().skip(1) {
+        let Some(id) = doc_view::parse::<ItemId>(key) else {
+            continue;
+        };
+        if echo
+            .items
+            .update(id, |it| {
+                let p = &mut it.picture;
+                for (axis, value) in [
+                    (&mut p.offset_x, x),
+                    (&mut p.offset_y, y),
+                    (&mut p.scale, scale),
+                ] {
+                    if let Some(v) = value
+                        && axis.keys.is_empty()
+                    {
+                        axis.value = v;
+                    }
+                }
+            })
+            .is_ok()
+        {
+            touched.push(key.clone());
+        }
+    }
+}
+
+#[test]
+fn caption_geometry_links_static_position_and_scale_only() {
+    use concat_doc::commands::Cue;
+    let mut b = doc_view::bench::Bench::new();
+    b.apply(&Command::PlaceCaptions {
+        lane: None,
+        look: model::CaptionLook::default(),
+        cues: (0..2)
+            .map(|i| Cue {
+                start: doc_view::tick(i as f64),
+                len: doc_view::len(1.),
+                words: i.to_string(),
+                times: vec![],
+                heard: None,
+            })
+            .collect(),
+    });
+    let ids: Vec<_> = doc_view::items(b.doc())
+        .into_iter()
+        .map(|(id, _)| id)
+        .collect();
+    let targets = ids.iter().map(ToString::to_string).collect::<Vec<_>>();
+    let mut echo = b.doc().clone();
+    echo.items
+        .update(ids[0], |it| {
+            it.picture.offset_y.value = 0.3;
+            it.picture.scale.value = 1.2;
+        })
+        .unwrap();
+    let mut touched = vec![targets[0].clone()];
+    link_caption_geometry(b.doc(), &mut echo, &mut touched, &targets);
+    assert_eq!(touched.len(), 2);
+    let after = doc_view::item(&echo, ids[1]).unwrap();
+    assert_eq!(after.picture.scale.value, 1.2);
+    assert_eq!(after.picture.offset_y.value, 0.3);
+    assert_eq!(
+        after.content,
+        doc_view::item(b.doc(), ids[1]).unwrap().content
+    );
 }

@@ -565,8 +565,8 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     // the window should not open a moment late for a list nobody is
     // looking at yet.
     host::spawn(
-        || concat_text::Fonts::new().families(),
-        |studio, _, _, families| studio.system_fonts_known(families),
+        crate::studio::font_picker::system_catalogue,
+        |studio, _, _, families| studio.accept_system_fonts(families),
     );
 
     // Which codecs can be written here, and which by the chip: a machine
@@ -1453,8 +1453,8 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
             state.track_flags(row, visible, muted, locked);
         }
     ));
-    editor.on_track_sized(on_window!(|state, row: i32, size: TrackSize| {
-        state.set_lane_size(row, size);
+    editor.on_track_sized(on_window!(|state, row: i32, size: TrackSize, height: f32| {
+        state.set_lane_size(row, size, height);
     }));
     editor.on_track_removed(on_window!(|state, row: i32| {
         state.ask_remove_track(row);
@@ -1821,7 +1821,15 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     app.global::<FontSearch>()
         .on_query_changed(on_window!(|state, text: SharedString| {
             state.font_query = text.to_string();
+            if text.is_empty() { state.refresh_font_order(); }
         }));
+    app.global::<FontSearch>().on_choose_category(on_window!(|state, tab: i32| {
+        state.font_index.tab = tab.clamp(0, 3);
+        state.refresh_font_order();
+    }));
+    app.global::<FontSearch>().on_star(on_window!(|state, family: SharedString| {
+        state.font_preference(family.as_str(), true);
+    }));
     {
         use crate::panes::captions::CaptionsMsg as M;
         let list = app.global::<crate::ui::CaptionList>();

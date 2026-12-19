@@ -35,6 +35,31 @@ const ZOOM_STEP: f32 = 1.4;
 pub struct LaneView {
     pub locked: bool,
     pub size: TrackSize,
+    pub custom_height: f32,
+}
+
+impl LaneView {
+    pub fn resize(&mut self, size: TrackSize, height: f32) {
+        self.size = size;
+        if size == TrackSize::Custom && height.is_finite() && height > 0.0 {
+            self.custom_height = height.round().clamp(44.0, 300.0);
+        }
+    }
+}
+
+#[test]
+fn custom_height_is_bounded_and_independent() {
+    let mut first = LaneView::default();
+    let other = LaneView::default();
+    first.resize(TrackSize::Custom, 201.4);
+    first.resize(TrackSize::Small, 0.0);
+    first.resize(TrackSize::Custom, 0.0);
+    assert_eq!(first.custom_height, 201.0);
+    assert_eq!(other.custom_height, 96.0);
+    first.resize(TrackSize::Custom, 3.0);
+    assert_eq!(first.custom_height, 44.0);
+    first.resize(TrackSize::Custom, 700.0);
+    assert_eq!(first.custom_height, 300.0);
 }
 
 impl Default for LaneView {
@@ -42,6 +67,7 @@ impl Default for LaneView {
         Self {
             locked: false,
             size: TrackSize::Auto,
+            custom_height: 96.0,
         }
     }
 }

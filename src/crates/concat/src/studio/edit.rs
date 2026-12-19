@@ -11,7 +11,7 @@ impl Studio {
     /// gesture runs, the session's snapshot otherwise, and an empty one on
     /// the launch screen.
     pub fn doc(&self) -> &Doc {
-        self.echo.as_ref().unwrap_or(&self.document)
+        self.echo.as_ref().or(self.speech_preview.as_deref()).unwrap_or(&self.document)
     }
 
     /// The session's snapshot, never the echo: what a commit is measured
@@ -22,6 +22,7 @@ impl Studio {
 
     /// Takes the session's snapshot again, after anything that changed it.
     pub(super) fn refresh_document(&mut self) {
+        self.speech_preview = None;
         self.document = self
             .session
             .as_ref()
@@ -224,6 +225,7 @@ impl Studio {
     /// the middle size.
     pub(super) fn lane_height(&self, lane: LaneId) -> f32 {
         match self.lane_size(&lane.to_string()) {
+            TrackSize::Custom => self.lanes.lane_view[&lane.to_string()].custom_height,
             TrackSize::Small => LANE_SMALL,
             TrackSize::Medium => LANE_MEDIUM,
             TrackSize::Large => LANE_LARGE,

@@ -164,6 +164,8 @@ mod tests {
             color: model::Color::rgb(255, 198, 40),
             font_size: 0.055,
             shadow: true,
+            shadow_style:Some(model::ShapeShadow{color:model::Color::BLACK,angle:170.,distance:0.3,blur:0.12}),
+            glow:Some(model::ShapeShadow{color:model::Color::WHITE,angle:0.,distance:0.,blur:0.25}),
             stroke_width: 0.02,
             plate: Some(model::Color::BLACK),
             ..Title::default()
@@ -311,6 +313,11 @@ mod tests {
                 .iter()
                 .all(|(_, c)| v::title(c).unwrap().color == styled().color)
         );
+        for (_,clip) in v::items(&doc) {
+            let t=v::title(clip).unwrap();
+            assert_eq!(t.shadow_style,styled().shadow_style);
+            assert_eq!(t.glow,styled().glow);
+        }
         drop(reopened);
         let dir = std::path::Path::new(&info.path);
         assert_eq!(dir.parent(), Some(temp.as_path()));

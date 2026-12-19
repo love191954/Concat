@@ -13,6 +13,7 @@ import { ScrollView } from "std-widgets.slint";
 export struct SpeechWord {
     label: string,
     start: float,
+    deleted: bool,
 }
 
 export struct SpeechSuggestion {
@@ -31,6 +32,13 @@ export global SpeechCut {
     in property <int> selected;
     in property <[SpeechWord]> words;
     in property <[SpeechSuggestion]> suggestions;
+    in-out property <bool> script;
+    in property <bool> caption-selected;
+    in property <bool> single-caption;
+    callback set-single(bool);
+    in property <bool> fillers;
+    in property <bool> pauses;
+    callback sentence(int,bool);
     callback run(string);
     callback seek(float);
     callback toggle(string);
@@ -54,13 +62,57 @@ export component SpeechCutPanel inherits Rectangle {
         x: 6px; y: 3px; width: parent.width - 12px; height: 28px; block: true;
         label: SpeechCut.open ? "收起口播粗剪  ·  返回属性" : "口播粗剪    ＋";
         clicked => {
-            SpeechCut.open = !SpeechCut.open;
-            if (SpeechCut.open) {
-                SpeechCut.run("analyze");
-            }
+            SpeechCut.run(SpeechCut.open ? "close" : "transcribe");
         }
     }
-    if SpeechCut.open: ScrollView {
+    if SpeechCut.open && SpeechCut.script: VerticalLayout {
+        y: 34px; height: root.height - 34px; width: root.width;
+        padding: 8px; spacing: 6px;
+        HorizontalLayout {
+            spacing: 4px;
+            Button { label: SpeechCut.busy ? "转录中…" : "重新转录"; enabled: !SpeechCut.busy; clicked => { SpeechCut.run("transcribe"); } }
+            Button { label: "分析已有字幕"; enabled: !SpeechCut.busy; clicked => { SpeechCut.run("analyze"); } }
+        }
+        if SpeechCut.words.length > 0: HorizontalLayout {
+            spacing: 4px;
+            Button { label: SpeechCut.fillers ? "✓ 去口水" : "去口水"; primary: SpeechCut.fillers; clicked => { SpeechCut.sentence(-2,false); } }
+            Button { label: SpeechCut.pauses ? "✓ 去停顿" : "去停顿"; primary: SpeechCut.pauses; clicked => { SpeechCut.sentence(-3,false); } }
+        }
+        Note { text: SpeechCut.status; }
+        if SpeechCut.summary != "": Line { text: SpeechCut.summary; }
+        ScrollView {
+            vertical-stretch: 1;
+            VerticalLayout {
+                spacing: 6px;
+                for word[i] in SpeechCut.words: HorizontalLayout {
+                    spacing: 4px;
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        min-width: 40px;
+                        height: Math.max(30px, sentence-text.preferred-height + 10px);
+                        background: hit.has-hover ? Theme.field-hover : Theme.raised;
+                        border-radius: 4px;
+                        sentence-text := Text {
+                            x: 6px; width: parent.width - 12px;
+                            text: word.label; wrap: word-wrap;
+                            font-size: Theme.fs-prose;
+                            color: word.deleted ? Theme.fg-muted : Theme.fg;
+                            vertical-alignment: center;
+                        }
+                        hit := TouchArea { clicked => { SpeechCut.seek(word.start); } }
+                    }
+                    Button { label: word.deleted ? "恢复" : "删除"; clicked => { SpeechCut.sentence(i,false); } }
+                }
+                Rectangle { vertical-stretch: 1; }
+            }
+        }
+        if SpeechCut.words.length > 0: HorizontalLayout {
+            spacing: 4px;
+            Button { label: "应用剪辑"; clicked => { SpeechCut.sentence(-1,false); } }
+            Button { label: "应用并加字幕"; primary: true; clicked => { SpeechCut.sentence(-1,true); } }
+        }
+    }
+    if SpeechCut.open && !SpeechCut.script: ScrollView {
         y: 34px; height: root.height - 34px; width: root.width;
         VerticalLayout {
             padding: 8px; spacing: 6px;

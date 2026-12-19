@@ -1455,6 +1455,8 @@ fn title_style(style: &Title) -> TitleStyle {
         stroke_width: style.stroke_width,
         stroke_color: hex(style.stroke_color),
         shadow: style.shadow,
+        shadow_style: style.shadow_style.as_ref().map(|s|concat_text::Shadow{color:hex(s.color),angle:s.angle,distance:s.distance,blur:s.blur}),
+        glow: style.glow.as_ref().map(|s|concat_text::Shadow{color:hex(s.color),angle:s.angle,distance:s.distance,blur:s.blur}),
         background: style.plate.map(hex).unwrap_or_default(),
         background_radius: style.plate_radius,
         background_padding_x: style.plate_padding_x,

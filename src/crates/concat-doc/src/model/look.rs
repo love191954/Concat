@@ -53,6 +53,10 @@ pub struct Title {
     pub stroke_width: f64,
     /// A drop shadow.
     pub shadow: bool,
+    /// Text effect with blur and distance in em units.
+    pub shadow_style: Option<ShapeShadow>,
+    /// Text effect with blur and distance in em units.
+    pub glow: Option<ShapeShadow>,
     /// A plate behind the words, or none.
     pub plate: Option<Color>,
     /// The air between the words and the plate's sides; not below zero.
@@ -96,6 +100,8 @@ impl Default for Title {
             stroke_color: Color::BLACK,
             stroke_width: 0.0,
             shadow: true,
+            shadow_style: None,
+            glow: None,
             plate: None,
             plate_padding_x: 0.0315,
             plate_padding_y: 0.018,

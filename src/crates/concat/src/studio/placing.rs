@@ -479,7 +479,8 @@ impl Studio {
             return ids;
         };
         let lane = clip.lane;
-        let caption_lane = self.kind(clip) == Kind::Text
+        let caption_lane = self.single_caption.as_ref() != Some(only)
+            && self.kind(clip) == Kind::Text
             && !self.lane_locked(lane)
             && doc_view::lane(self.doc(), lane).is_some_and(|lane| lane.captions.is_some());
         if !caption_lane {

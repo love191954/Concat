@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Jareer Abdullah and Concat contributors
 
 import { ResizeBox } from "../primitives/resize-box.slint";
+import { SpeechCut } from "../workspace/speech-cut.slint";
 import { I18n } from "../i18n.slint";
 import { Theme } from "../theme/theme.slint";
 import { Glyph } from "../icons.slint";
@@ -71,6 +72,13 @@ export component TextPanel inherits VerticalLayout {
     property <float> alpha;
     property <float> stroke-width;
     property <float> stroke-alpha;
+    property <float> shadow-opacity;
+    property <float> shadow-blur;
+    property <float> shadow-distance;
+    property <float> shadow-angle;
+    property <float> glow-opacity;
+    property <float> glow-blur;
+
     property <float> plate-alpha;
     property <float> plate-radius;
     /// The background's air, in pixels of the frame like the box's sides.
@@ -106,6 +114,13 @@ export component TextPanel inherits VerticalLayout {
         root.alpha = root.selected.text-opacity;
         root.stroke-width = root.selected.stroke-width;
         root.stroke-alpha = root.selected.stroke-opacity;
+        root.shadow-opacity = root.selected.shadow-opacity;
+        root.shadow-blur = root.selected.shadow-blur;
+        root.shadow-distance = root.selected.shadow-distance;
+        root.shadow-angle = root.selected.shadow-angle;
+        root.glow-opacity = root.selected.glow-opacity;
+        root.glow-blur = root.selected.glow-blur;
+
         root.plate-alpha = root.selected.plate-opacity;
         root.plate-radius = root.selected.plate-radius;
         root.plate-pad-x = root.selected.plate-padding-x * root.frame-h;
@@ -181,6 +196,11 @@ export component TextPanel inherits VerticalLayout {
     }
 
     // ── content ──────────────────────────────────────────────────────────
+    if SpeechCut.caption-selected && !root.batch: SwitchRow {
+        label: SpeechCut.single-caption ? "仅调整这条唱词" : "同轨唱词联动";
+        checked: !SpeechCut.single-caption;
+        toggled(on) => { root.commit(); SpeechCut.set-single(!on); }
+    }
     if !root.batch: Section {
         first: true;
         // The field cannot take the caret folded away.
@@ -550,6 +570,95 @@ export component TextPanel inherits VerticalLayout {
             HelpButton { text: I18n.t("textPanel.softShadowUnderWords"); }
 
             toggled(on) => { root.set(ClipField.shadow, on ? 1 : 0); root.commit(); }
+        }
+
+        if root.selected.shadow: ColourField {
+            label: "颜色";
+            value: root.selected.shadow-color;
+            alpha: true;
+            changed(shade) => { root.set-colour(ClipTextField.shadow-color,shade); root.commit(); }
+        }
+        if root.selected.shadow: Param {
+            label: "投影强度";
+            value <=> root.shadow-opacity;
+            minimum: 0;
+            maximum: 1;
+            step: 0.01;
+            default-value: 0.588;
+            fmt: ParamFormat.fraction;
+            unit: "%";
+            unit-scale: 100;
+            changed(v) => { root.set(ClipField.shadow-opacity, v); root.commit(); }
+        }
+        if root.selected.shadow: Param {
+            label: "模糊";
+            value <=> root.shadow-blur;
+            minimum: 0;
+            maximum: 0.5;
+            step: 0.01;
+            default-value: 0.04;
+            fmt: ParamFormat.fraction;
+            unit: "%";
+            unit-scale: 100;
+            changed(v) => { root.set(ClipField.shadow-blur, v); root.commit(); }
+        }
+        if root.selected.shadow: Param {
+            label: "距离";
+            value <=> root.shadow-distance;
+            minimum: 0;
+            maximum: 1;
+            step: 0.01;
+            default-value: 0.086;
+            fmt: ParamFormat.fraction;
+            unit: "%";
+            unit-scale: 100;
+            changed(v) => { root.set(ClipField.shadow-distance, v); root.commit(); }
+        }
+        if root.selected.shadow: Param {
+            label: "角度";
+            value <=> root.shadow-angle;
+            minimum: 0;
+            maximum: 360;
+            step: 1;
+            default-value: 54;
+            fmt: ParamFormat.degrees;
+            changed(v) => { root.set(ClipField.shadow-angle, v); root.commit(); }
+        }
+
+        SwitchRow {
+            label: "文字发光";
+            checked: root.selected.glow-on;
+            toggled(on) => { root.set(ClipField.glow-on, on ? 1 : 0); root.commit(); }
+        }
+        if root.selected.glow-on: ColourField {
+            label: "颜色";
+            value: root.selected.glow-color;
+            alpha: true;
+            changed(shade) => { root.set-colour(ClipTextField.glow-color,shade); root.commit(); }
+        }
+        if root.selected.glow-on: Param {
+            label: "发光强度";
+            value <=> root.glow-opacity;
+            minimum: 0;
+            maximum: 1;
+            step: 0.01;
+            default-value: 0.8;
+            fmt: ParamFormat.fraction;
+            unit: "%";
+            unit-scale: 100;
+            changed(v) => { root.set(ClipField.glow-opacity, v); root.commit(); }
+        }
+        if root.selected.glow-on: Param {
+            label: "发光范围";
+            value <=> root.glow-blur;
+            minimum: 0;
+            maximum: 0.5;
+            step: 0.01;
+            default-value: 0.14;
+            fmt: ParamFormat.fraction;
+            unit: "%";
+            unit-scale: 100;
+            changed(v) => { root.set(ClipField.glow-blur, v); root.commit(); }
         }
 
         // The background: the plate, to the painter and the document. A

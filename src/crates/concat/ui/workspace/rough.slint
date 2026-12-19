@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+import { SpeechCut } from "speech-cut.slint";
 import { Theme } from "../theme/theme.slint";
 import { Select } from "../primitives/select.slint";
 import { Field, Button } from "../primitives/modal.slint";
@@ -29,7 +30,7 @@ export component RoughPanel inherits Rectangle {
     Button {
         x: 6px; y: 3px; width: parent.width - 12px; height: 28px; block: true;
         label: Rough.open ? "收起 AI 剪辑师  ·  返回属性" : "AI 剪辑师    ＋";
-        clicked => { Rough.open = !Rough.open; Rough.run("bar"); if (Rough.open && !Rough.busy && !Rough.ready && !Rough.undoable && !Rough.moving) { Rough.run("probe"); } }
+        clicked => { if SpeechCut.open { SpeechCut.run("close"); } Rough.open = !Rough.open; Rough.run("bar"); if (Rough.open && !Rough.busy && !Rough.ready && !Rough.undoable && !Rough.moving) { Rough.run("probe"); } }
     }
     if Rough.open: ScrollView {
         y: 34px; height: root.height - 34px; width: root.width;

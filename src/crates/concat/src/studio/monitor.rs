@@ -43,7 +43,7 @@ impl Studio {
         // frames of an unchanged document and handed over by pointer, so
         // playback and scrubbing neither flatten nor plan again. A gesture
         // in flight - the echo - is not the document, and flattens fresh.
-        let cached = self.echo.is_none()
+        let cached = self.echo.is_none() && self.speech_preview.is_none()
             && self
                 .flat
                 .as_ref()
@@ -60,7 +60,7 @@ impl Studio {
             // one painting - where each quality, and each change in flight,
             // painted every caption again at its own size. Held in memory
             // as its words alone, and handed to the monitor once each.
-            let (titles, complete) = if self.echo.is_some() {
+            let (titles, complete) = if self.echo.is_some() || self.speech_preview.is_some() {
                 // A change in flight: the title being changed is painted
                 // on the spot, the rest are the paintings already held. A
                 // timeline not painted yet is left to the painter below.
@@ -88,7 +88,7 @@ impl Studio {
             let clips = std::sync::Arc::new(clips);
             // Kept only once every title is in it, so the frame after the
             // painter is done flattens again and finds them.
-            if self.echo.is_none() && painted_all {
+            if self.echo.is_none() && self.speech_preview.is_none() && painted_all {
                 self.flat = Some((self.revision, width, height, std::sync::Arc::clone(&clips)));
             }
             clips

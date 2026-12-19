@@ -176,7 +176,7 @@ export component TimelinePane inherits Rectangle {
     callback drag-hovered(payload: string, seconds: float, y: length);
     callback dropped(payload: string, seconds: float, y: length);
     callback track-flag-changed(index: int, visible: bool, muted: bool, locked: bool);
-    callback track-sized(index: int, size: TrackSize);
+    callback track-sized(index: int, size: TrackSize, pixels: float);
     callback track-removed(index: int);
 
     /// The corner button: show something else in this pane's seat.
@@ -583,7 +583,7 @@ export component TimelinePane inherits Rectangle {
                 flag-changed(index, visible, muted, locked) => {
                     root.track-flag-changed(index, visible, muted, locked);
                 }
-                sized(index, size) => { root.track-sized(index, size); }
+                sized(index, size, pixels) => { root.track-sized(index, size, pixels); }
                 removed(index) => { root.track-removed(index); }
             }
 

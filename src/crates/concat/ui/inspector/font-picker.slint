@@ -16,8 +16,14 @@ import { ListView } from "std-widgets.slint";
 
 /// The list the picker shows, searched by Rust: Slint cannot filter a model,
 /// so the query goes out and the families that match come back.
+export struct FontChoice { family: string, starred: bool }
 export global FontSearch {
-    in property <[string]> matches;
+    in property <[FontChoice]> matches;
+    in property <int> category;
+    in property <bool> loading;
+    in property <bool> filtering;
+    callback choose-category(int);
+    callback star(string);
     callback query-changed(text: string);
 }
 
@@ -80,8 +86,8 @@ export component FontPicker inherits Rectangle {
     list := PopupWindow {
         x: 0;
         y: root.height + 4px;
-        width: Math.max(root.width, 220px);
-        height: 300px;
+        width: Math.max(root.width, 280px);
+        height: 330px;
         close-policy: close-on-click-outside;
 
         Rectangle {
@@ -95,6 +101,27 @@ export component FontPicker inherits Rectangle {
                 padding: 6px;
                 spacing: 6px;
 
+                HorizontalLayout {
+                    spacing: 3px;
+                    for title[i] in ["中文字体", "英文字体", "常用字体", "收藏字体"]: Rectangle {
+                        height: 29px;
+                        horizontal-stretch: 1;
+                        border-radius: Theme.r-sm;
+                        background: FontSearch.category == i ? Theme.accent
+                            : tab.has-hover ? Theme.field-hover : Theme.field;
+                        Text {
+                            text: title;
+                            font-size: 12px;
+                            color: FontSearch.category == i ? #16181c : Theme.fg;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                        tab := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { search.focus(); FontSearch.choose-category(i); }
+                        }
+                    }
+                }
                 search := SearchField {
                     placeholder: I18n.t("textPanel.searchFonts");
                     esc-passes: true;
@@ -103,7 +130,11 @@ export component FontPicker inherits Rectangle {
                 }
 
                 if FontSearch.matches.length == 0: Text {
-                    text: I18n.t("textPanel.noFontsMatch");
+                    text: FontSearch.loading ? "正在读取字体…"
+                        : FontSearch.filtering ? "本栏没有匹配的字体"
+                        : FontSearch.category == 2 ? "选用字体后会按使用次数排列"
+                        : FontSearch.category == 3 ? "点击字体右侧的星号即可收藏"
+                        : "本栏暂无可用字体";
                     color: Theme.fg-dim;
                     font-size: Theme.fs;
                     horizontal-alignment: center;
@@ -112,30 +143,75 @@ export component FontPicker inherits Rectangle {
 
                 // Virtual: a machine can have hundreds of families, and
                 // each row is set in its own face.
-                if FontSearch.matches.length > 0: ListView {
-                    vertical-stretch: 1;
-                    for name in FontSearch.matches: Rectangle {
-                        height: 28px;
-                        border-radius: Theme.r-sm;
-                        background: row.has-hover ? Theme.field-hover : transparent;
-
-                        Text {
-                            x: 8px;
-                            width: parent.width - 16px;
-                            height: parent.height;
-                            text: name;
-                            font-family: name;
-                            font-size: Theme.fs;
-                            color: name == root.family ? Theme.accent : Theme.fg;
-                            vertical-alignment: center;
-                            overflow: elide;
+                if FontSearch.matches.length > 0: keys := FocusScope {
+                    property <int> cursor: -1;
+                    function select-row(idx: int) {
+                        if (idx < 0 || idx >= FontSearch.matches.length) { return; }
+                        self.cursor = idx;
+                        if (idx * 28px + choices.content-y < 0px) {
+                            choices.content-y = -idx * 28px;
+                        } else if ((idx + 1) * 28px + choices.content-y > choices.height) {
+                            choices.content-y = choices.height - (idx + 1) * 28px;
                         }
+                        root.picked(FontSearch.matches[idx].family);
+                    }
+                    key-pressed(event) => {
+                        if (event.text == Key.Return || event.text == Key.Escape) {
+                            list.close();
+                            return accept;
+                        }
+                        if (!event.modifiers.control && !event.modifiers.alt && !event.modifiers.shift
+                            && (event.text == Key.UpArrow || event.text == Key.DownArrow)) {
+                            self.select-row(self.cursor + (event.text == Key.UpArrow ? -1 : 1));
+                            return accept;
+                        }
+                        return reject;
+                    }
+                    vertical-stretch: 1;
+                    choices := ListView {
+                        vertical-stretch: 1;
+                        for entry[i] in FontSearch.matches: Rectangle {
+                            height: 28px;
+                            border-radius: Theme.r-sm;
+                            background: keys.has-focus && keys.cursor == i ? Theme.field : row.has-hover ? Theme.field-hover : transparent;
 
-                        row := TouchArea {
-                            mouse-cursor: pointer;
-                            clicked => {
-                                root.picked(name);
-                                list.close();
+                            Text {
+                                x: 8px;
+                                width: parent.width - 44px;
+                                height: parent.height;
+                                text: entry.family;
+                                font-family: entry.family;
+                                font-size: Theme.fs;
+                                color: entry.family == root.family ? Theme.accent : Theme.fg;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+
+                            row := TouchArea {
+                                width: parent.width - 32px;
+                                mouse-cursor: pointer;
+                                clicked => {
+                                    keys.focus();
+                                    keys.select-row(i);
+                                }
+                            }
+                            Rectangle {
+                                x: parent.width - 32px;
+                                width: 32px;
+                                height: parent.height;
+                                background: star.has-hover ? Theme.field-hover : transparent;
+                                Text {
+                                    text: entry.starred ? "★" : "☆";
+                                    color: entry.starred ? #ffc958 : Theme.fg-muted;
+                                    font-size: 17px;
+                                    vertical-alignment: center;
+                                    horizontal-alignment: center;
+                                }
+                                star := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { if (FontSearch.category == 3) { search.focus(); } FontSearch.star(entry.family); }
+                                }
+                                Tip { active: star.has-hover; text: entry.starred ? "取消收藏" : "收藏字体"; }
                             }
                         }
                     }

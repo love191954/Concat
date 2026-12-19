@@ -817,6 +817,12 @@ pub struct TextStyle {
     pub stroke_width: f64,
     /// A drop shadow.
     pub shadow: bool,
+    /// Optional text effect, with distance and blur in em units.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shadow_style: Option<ShapeShadow>,
+    /// Optional text effect, with distance and blur in em units.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub glow: Option<ShapeShadow>,
     /// A plate behind the words, `#rrggbb[aa]`; empty for none.
     pub background: String,
     /// The plate's air either side.
@@ -1093,6 +1099,8 @@ impl TextStyle {
             stroke_color: hex(title.stroke_color),
             stroke_width: title.stroke_width,
             shadow: title.shadow,
+            shadow_style: title.shadow_style.as_ref().map(|s| ShapeShadow{color:hex(s.color),angle:s.angle,distance:s.distance,blur:s.blur}),
+            glow: title.glow.as_ref().map(|s| ShapeShadow{color:hex(s.color),angle:s.angle,distance:s.distance,blur:s.blur}),
             background: title.plate.map(hex).unwrap_or_default(),
             background_padding_x: title.plate_padding_x,
             background_padding_y: title.plate_padding_y,
@@ -1171,6 +1179,8 @@ impl TextStyle {
             stroke_color: colour(&self.stroke_color)?,
             stroke_width: self.stroke_width,
             shadow: self.shadow,
+            shadow_style: self.shadow_style.as_ref().map(|s| -> Result<m::ShapeShadow,String> { Ok(m::ShapeShadow{color:colour(&s.color)?,angle:s.angle,distance:s.distance,blur:s.blur}) }).transpose()?,
+            glow: self.glow.as_ref().map(|s| -> Result<m::ShapeShadow,String> { Ok(m::ShapeShadow{color:colour(&s.color)?,angle:s.angle,distance:s.distance,blur:s.blur}) }).transpose()?,
             plate: colour_or_none(&self.background)?,
             plate_padding_x: self.background_padding_x,
             plate_padding_y: self.background_padding_y,

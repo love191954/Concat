@@ -104,6 +104,10 @@ pub struct TitleStyle {
     pub stroke_color: String,
     /// A soft drop shadow behind the words.
     pub shadow: bool,
+    /// Text effect in em units.
+    pub shadow_style: Option<Shadow>,
+    /// Text effect in em units.
+    pub glow: Option<Shadow>,
     /// A plate behind the block, `#rrggbb[aa]`; empty for none.
     pub background: String,
     /// The plate's corner radius as a fraction of frame height; zero is
@@ -1928,8 +1932,18 @@ fn paint(fonts: &Fonts, style: &TitleStyle, width: u32, height: u32) -> Result<P
     // grows the canvas by that much on both sides, so it is painted
     // rather than cut, and the canvas's centre stays the frame's.
     let stroke_w = style.stroke_width.max(0.0) as f32 * frame_h;
-    let shadow_offset = (em * 0.05, em * 0.07);
-    let shadow_blur = (em * 0.04).round().max(1.0) as usize;
+    // Geometry and painting use the same offsets and radii. Keep the legacy
+    // shadow pixel-identical until its settings are edited.
+    let effect = |fx: &Shadow, glow: bool| {
+        let angle = fx.angle.to_radians() as f32;
+        let d = if glow { 0.0 } else { em * fx.distance.clamp(0.,1.) as f32 };
+        let blur = (em * fx.blur.clamp(0.,0.5) as f32).round().min(512.) as usize;
+        ((d*angle.cos(),d*angle.sin()),blur,colour(&fx.color).unwrap_or(Color::BLACK))
+    };
+    let shadow = style.shadow.then(|| style.shadow_style.as_ref().map_or_else(
+        || ((em*0.05,em*0.07),(em*0.04).round().max(1.) as usize,Color::from_rgba8(0,0,0,150)),
+        |s|effect(s,false)));
+    let effects = [shadow,style.glow.as_ref().map(|s|effect(s,true))];
     let plate_rect = plate
         .and_then(|_| Rect::from_xywh(outer_left, (frame_h - outer_h) / 2.0, outer_w, outer_h));
     // A pixel more than the edges, for the anti-aliasing either side.
@@ -1947,7 +1961,7 @@ fn paint(fonts: &Fonts, style: &TitleStyle, width: u32, height: u32) -> Result<P
             0.0
         };
         ink.add(path.bounds(), (0.0, 0.0), edge + 1.0);
-        if style.shadow {
+        for &(shadow_offset,shadow_blur,_) in effects.iter().flatten() {
             // The blur is a box run twice, so it spreads twice its radius.
             ink.add(path.bounds(), shadow_offset, 2.0 * shadow_blur as f32 + 1.0);
         }
@@ -2032,10 +2046,9 @@ fn paint(fonts: &Fonts, style: &TitleStyle, width: u32, height: u32) -> Result<P
     // The shadow: the words again, offset down and right, black, blurred on
     // a layer of their own and laid under the real words - every look's
     // under all of them, one shadow for the title.
-    if style.shadow
-        && !words.is_empty()
-        && let Some(mut layer) = Pixmap::new(canvas.width(), canvas.height())
-    {
+    for &(shadow_offset,shadow_blur,tint) in effects.iter().flatten() {
+        if words.is_empty() || tint.alpha()==0.0 {continue}
+        let Some(mut layer)=Pixmap::new(canvas.width(),canvas.height()) else {continue};
         let mut shade = Paint {
             anti_alias: true,
             ..Paint::default()
@@ -2044,11 +2057,11 @@ fn paint(fonts: &Fonts, style: &TitleStyle, width: u32, height: u32) -> Result<P
             Transform::from_translate(shadow_offset.0 + shift_x, shadow_offset.1 + shift_y);
         // A look half shown casts half the shadow, one not shown none.
         for (look, path) in &words {
-            let alpha = (150.0 * looks[*look].opacity).round() as u8;
+            let alpha = (255.0 * tint.alpha() * looks[*look].opacity).round() as u8;
             if alpha == 0 {
                 continue;
             }
-            shade.set_color(Color::from_rgba8(0, 0, 0, alpha));
+            shade.set_color(Color::from_rgba8(tint.to_color_u8().red(), tint.to_color_u8().green(), tint.to_color_u8().blue(), alpha));
             layer.fill_path(path, &shade, FillRule::Winding, offset, None);
         }
         // Only where the shadow can reach: the words' bounds, moved as the
@@ -2301,6 +2314,31 @@ mod tests {
     /// same title, to the byte, as one blurred over the whole frame - in
     /// every alignment, size and shape of block, at the frame's edges too.
     #[test]
+    fn adjustable_shadow_and_glow_change_pixels() {
+        let fonts=Fonts::bundled();
+        let mut t=style("Test");
+        let paint=|t:&TitleStyle| render_frame(&fonts,t,640,360).unwrap().rgba;
+        t.shadow=false;
+        let plain=paint(&t);
+        t.shadow=true;
+        t.shadow_style=Some(Shadow{color:"#ff000000".into(),blur:0.,distance:0.4,angle:0.});
+        assert!(paint(&t)==plain);
+        t.shadow_style.as_mut().unwrap().color="#ff0000ff".into();
+        let right=paint(&t);
+        assert!(right!=plain);
+        t.shadow_style.as_mut().unwrap().angle=180.;
+        let left=paint(&t);
+        assert!(left!=right);
+        t.shadow_style.as_mut().unwrap().blur=0.15;
+        let soft=paint(&t);
+        assert!(soft!=left);
+        t.glow=Some(Shadow{color:"#00ff00ff".into(),blur:0.18,distance:0.,angle:0.});
+        assert!(paint(&t)!=soft);
+        t.shadow=false;
+        assert!(paint(&t)!=plain);
+    }
+
+    #[test]
     fn a_bounded_shadow_paints_the_same_title() {
         let fonts = Fonts::new();
         let mut looks = Vec::new();
@@ -2382,6 +2420,8 @@ mod tests {
             stroke_width: 0.0,
             stroke_color: "#000000".to_owned(),
             shadow: true,
+            shadow_style: None,
+            glow: None,
             background: String::new(),
             background_radius: 0.0135,
             background_padding_x: 0.0315,

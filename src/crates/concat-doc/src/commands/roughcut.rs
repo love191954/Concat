@@ -32,6 +32,7 @@ struct OldCaption {
 }
 
 struct NewWord {
+    cue: usize,
     text: String,
     keyword: bool,
     space_before: bool,
@@ -115,7 +116,7 @@ impl Ed<'_> {
         let TimeMap::Linear { src_in, speed } = &cut.time else {
             return refuse("Rough cut needs a clip at one constant speed.");
         };
-        if speed.num() <= 0 || speed.den() <= 0 {
+        if speed.num() <= 0 || speed.den() == 0 {
             return refuse("Rough cut needs forward playback.");
         }
         if self.d.media.get(cut.media).is_none() {
@@ -170,16 +171,16 @@ impl Ed<'_> {
         if merged.is_empty() {
             return refuse("There are no cuts to make.");
         }
-        let margin = MIN_LEN.get() as i64;
+        let margin = MIN_LEN.get();
         for (a, b) in &merged {
             if b.get() - a.get() < margin {
                 return refuse("A cut is too short to make.");
             }
-            if a.get() <= clip.start.get() + margin {
-                return refuse("A rough cut must leave some of the clip before it.");
-            }
-            if b.get() >= (clip.start + clip.len).get() - margin {
-                return refuse("A rough cut must leave some of the clip after it.");
+            if (*a != clip.start && a.get() < clip.start.get() + margin)
+                || (*b != clip.start + clip.len && b.get() > (clip.start + clip.len).get() - margin)
+                || (*a == clip.start && *b == clip.start + clip.len)
+            {
+                return refuse("A rough cut must leave a playable piece.");
             }
         }
 
@@ -211,6 +212,11 @@ impl Ed<'_> {
                 let zero = item.start.get() - item.offset.get();
                 let mut words = Vec::new();
                 if title.words.is_empty() {
+                    // Without word timing a partial rewrite would silently drop speech.
+                    let end = item.start + item.len;
+                    if merged.iter().any(|&(a,b)| a < end && b > item.start && (a > item.start || b < end)) {
+                        return refuse("切点穿过没有逐字时间的已有字幕，请先拆分或移除该条字幕");
+                    }
                     if title.content.trim().is_empty() {
                         continue;
                     }
@@ -283,33 +289,6 @@ impl Ed<'_> {
         for id in &old_cap_ids {
             self.take_out(*id)?;
         }
-        let mut looks: BTreeMap<LaneId, CaptionLook> = BTreeMap::new();
-        for caption_lane in &caption_lanes {
-            let stored = self
-                .d
-                .lanes
-                .get(*caption_lane)
-                .and_then(|l| l.captions.clone());
-            let look = match stored {
-                Some(look) => look,
-                None => {
-                    let Some(old) = old_caps.iter().find(|c| c.lane == *caption_lane) else {
-                        continue;
-                    };
-                    CaptionLook {
-                        title: Title {
-                            content: String::new(),
-                            runs: Vec::new(),
-                            words: Vec::new(),
-                            ..old.title.clone()
-                        },
-                        offset_y: old.offset_y,
-                    }
-                }
-            };
-            looks.insert(*caption_lane, look);
-        }
-
         // Gather the detached sound items tied to this clip. They are cut at
         // the same timeline spans and share the hole closing.
         let mut sound_ids: Vec<ItemId> = self
@@ -344,48 +323,40 @@ impl Ed<'_> {
 
         let mut surviving: Vec<ItemId> = vec![target];
         let mut cut_ranges: Vec<(Tick, Tick)> = merged.clone();
-        cut_ranges.sort_by(|a, b| b.0.cmp(&a.0));
+        cut_ranges.sort_by_key(|range| std::cmp::Reverse(range.0));
 
         for (a, b) in cut_ranges {
-            // Split the original head pieces at `a`, then split the middle
-            // pieces at `b`. The original ids keep the head; `tail` keeps
-            // everything after the cut.
-            let Some(video_mid) = split_at(self, target, a)? else {
-                return refuse("A cut landed on an edge of its clip.");
-            };
-            let Some(video_tail) = split_at(self, video_mid, b)? else {
-                return refuse("A cut did not leave two pieces of its clip.");
-            };
-            let mut sound_pairs: Vec<(ItemId, ItemId, ItemId)> = Vec::new();
-            for sound_id in &sound_ids {
-                let Some(sound_mid) = split_at(self, *sound_id, a)? else {
-                    return refuse("A cut landed on an edge of its detached sound.");
+            // Process right to left. At either outer edge the discarded
+            // piece needs only one split. Keep detached sound in lockstep.
+            let mut split = |id| -> Result<_, CommandError> {
+                let mid = if a == clip.start {
+                    id
+                } else if let Some(m) = split_at(self, id, a)? {
+                    m
+                } else {
+                    return refuse("A cut left too little of the clip.");
                 };
-                let Some(sound_tail) = split_at(self, sound_mid, b)? else {
-                    return refuse("A cut did not leave two pieces of its detached sound.");
+                let tail = if b == clip.start + clip.len {
+                    None
+                } else if let Some(t) = split_at(self, mid, b)? {
+                    Some(t)
+                } else {
+                    return refuse("Two cuts left too little between them.");
                 };
-                sound_pairs.push((sound_mid, sound_tail, *sound_id));
+                Ok((mid, tail))
+            };
+            let (video_mid, video_tail) = split(target)?;
+            let sounds = sound_ids.iter().copied().map(split).collect::<Result<Vec<_>, _>>()?;
+            for (mid, tail) in sounds {
+                if let (Some(sound), Some(to)) = (tail, video_tail) {
+                    self.update(sound, |item| {
+                        item.link = Some(crate::model::Link { to, kind: LinkKind::SoundOf });
+                    })?;
+                }
+                self.take_out(mid)?;
             }
-            for (sound_mid, sound_tail, _) in &sound_pairs {
-                self.update(*sound_mid, |item| {
-                    item.link = Some(crate::model::Link {
-                        to: video_mid,
-                        kind: LinkKind::SoundOf,
-                    });
-                })?;
-                self.update(*sound_tail, |item| {
-                    item.link = Some(crate::model::Link {
-                        to: video_tail,
-                        kind: LinkKind::SoundOf,
-                    });
-                })?;
-            }
-            let mut removed = vec![video_mid];
-            removed.extend(sound_pairs.iter().map(|(mid, _, _)| *mid));
-            for id in removed {
-                self.take_out(id)?;
-            }
-            surviving.push(video_tail);
+            self.take_out(video_mid)?;
+            surviving.extend(video_tail);
 
             // Close the hole on every lane of the sequence and move what
             // plays after it left.
@@ -411,17 +382,13 @@ impl Ed<'_> {
         // keep their original order, style and text; a caption that crosses
         // a removed span becomes two captions, each heard in its own piece.
         let mut rebuilt_by_lane: BTreeMap<LaneId, Vec<NewWord>> = BTreeMap::new();
-        for old in &old_caps {
+        for (cue, old) in old_caps.iter().enumerate() {
             let mut current: Vec<NewWord> = Vec::new();
             let mut current_piece: Option<ItemId> = None;
             for word in &old.words {
-                let mid = (word.src_from.get() + word.src_to.get()) as f64 / 2.0;
-                let removed = merged
-                    .iter()
-                    .any(|(a, b)| mid >= a.get() as f64 && mid <= b.get() as f64);
-                let mapped = if removed {
-                    None
-                } else {
+                // Both source endpoints must still belong to the same piece.
+                // The merged cuts are timeline ticks, not source ticks.
+                let mapped = {
                     let from = map_source(self, &pieces, word.src_from.get() as f64);
                     let to = map_source(self, &pieces, word.src_to.get() as f64);
                     match (from, to) {
@@ -435,12 +402,13 @@ impl Ed<'_> {
                 if let Some(piece_now) = current_piece
                     && piece_now != piece
                 {
-                    rebuilt_by_lane.entry(old.lane).or_default().extend(current.drain(..));
+                    rebuilt_by_lane.entry(old.lane).or_default().append(&mut current);
                 }
                 current_piece = Some(piece);
                 let start_tick = Tick::new(start_tick.get().min(end_tick.get()));
                 let end_tick = Tick::new(start_tick.get().max(end_tick.get()));
                 current.push(NewWord {
+                    cue,
                     text: word.text.clone(),
                     keyword: word.keyword,
                     space_before: word.space_before,
@@ -462,16 +430,14 @@ impl Ed<'_> {
             let Some(words) = rebuilt_by_lane.get(&lane_id) else {
                 continue;
             };
-            let Some(look) = looks.get(&lane_id).cloned() else {
-                continue;
-            };
+
             // Group consecutive words in the same surviving piece into a
             // caption laid over the span they are now said.
             let mut index = 0;
             while index < words.len() {
                 let piece = words[index].piece;
                 let mut end = index + 1;
-                while end < words.len() && words[end].piece == piece {
+                while end < words.len() && words[end].piece == piece && words[end].cue == words[index].cue {
                     end += 1;
                 }
                 let group = &words[index..end];
@@ -530,7 +496,10 @@ impl Ed<'_> {
                 let Some(len) = (end_tick - start).to_len() else {
                     continue;
                 };
-                let title = look.title_for(text.clone(), Vec::new(), times);
+                let original = &old_caps[group[0].cue];
+                let look = CaptionLook::of(&original.title, original.offset_y);
+                let runs = if original.title.content == text { original.title.runs.clone() } else { vec![] };
+                let title = look.title_for(text.clone(), runs, times);
                 let mut item = Item::new(lane_id, start, len, Content::Title(title));
                 item.name = first_line(&text);
                 item.picture.offset_y.value = look.offset_y;

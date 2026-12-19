@@ -1250,6 +1250,11 @@ fn title(cx: &mut Check<'_>, id: AnyId, title: &Title) {
     if let Some(index) = super::look::bad_word(title) {
         cx.fault(id, Rule::BadWord { index });
     }
+    for fx in [&title.shadow_style, &title.glow].into_iter().flatten() {
+        cx.number(id, "title.effect.angle", fx.angle, Domain::Any);
+        cx.number(id, "title.effect.distance", fx.distance, Domain::NonNegative);
+        cx.number(id, "title.effect.blur", fx.blur, Domain::NonNegative);
+    }
     if let Some(looks) = &title.word_looks {
         for look in [
             &looks.upcoming,

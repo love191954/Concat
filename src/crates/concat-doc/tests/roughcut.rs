@@ -364,7 +364,7 @@ fn rough_cut_handles_several_cuts_in_one_transaction() {
 }
 
 #[test]
-fn rough_cut_refuses_curves_and_edges_without_changing_the_document() {
+fn rough_cut_refuses_removing_everything() {
     let (h, _, clip) = project();
     let doc = h.current().clone();
     let at_edge = run(
@@ -373,12 +373,12 @@ fn rough_cut_refuses_curves_and_edges_without_changing_the_document() {
             item: clip,
             spans: vec![CutSpan {
                 from: secs(0.0),
-                to: secs(1.0),
+                to: secs(10.0),
             }],
         },
         Origin(0),
     );
-    assert!(at_edge.is_err(), "a cut leaving nothing before it is refused");
+    assert!(at_edge.is_err(), "must retain playable content");
 
     let _ = Heard {
         clip,
@@ -386,4 +386,20 @@ fn rough_cut_refuses_curves_and_edges_without_changing_the_document() {
         to: secs(1.0),
     };
     let _ = h;
+}
+#[test]
+fn sentence_cut_can_remove_both_edges() {
+    let (mut h, _, clip) = project();
+    let lane = item(&h, clip).lane;
+    exec(&mut h, Command::DetachAudio { item: clip });
+    exec(&mut h, Command::RoughCut { item: clip, spans: vec![
+        CutSpan { from: secs(0.0), to: secs(2.0) },
+        CutSpan { from: secs(8.0), to: secs(10.0) },
+    ] });
+    let (id, _, _) = m(&h).items.index().on_lane(lane).next().unwrap();
+    let piece = item(&h,id);
+    assert_eq!(piece.start, secs(2.0));
+    assert_eq!(piece.start + piece.len, secs(8.0));
+    assert_eq!(piece.offset, secs(2.0));
+    assert_eq!(m(&h).items.index().tied_to(id).count(), 1);
 }

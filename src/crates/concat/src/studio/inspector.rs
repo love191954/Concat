@@ -22,7 +22,11 @@ impl Studio {
             return;
         }
         // A title's look on a caption is every caption's on its lane.
-        let mut ids = if text_style_field(field) {
+        let mut ids = if text_style_field(field)
+            || matches!(
+                field,
+                ClipField::OffsetX | ClipField::OffsetY | ClipField::Scale
+            ) {
             self.style_targets()
         } else {
             self.edit_targets()
@@ -130,6 +134,7 @@ impl Studio {
         // project's fonts, and the echo below is not the project.
         if field == ClipTextField::FontFamily {
             self.ensure_font(value);
+            self.font_preference(value,false);
         }
         self.commit_targets = ids.clone();
         self.begin_echo();
@@ -188,6 +193,13 @@ fn text_style_field(field: ClipField) -> bool {
             | ClipField::Align
             | ClipField::StrokeWidth
             | ClipField::Shadow
+            | ClipField::GlowOn
+            | ClipField::ShadowOpacity
+            | ClipField::ShadowBlur
+            | ClipField::ShadowDistance
+            | ClipField::ShadowAngle
+            | ClipField::GlowOpacity
+            | ClipField::GlowBlur
             | ClipField::LineHeight
             | ClipField::Tracking
             | ClipField::TextWidth
@@ -488,6 +500,13 @@ fn set_motion(motion: &mut model::Motion, field: ClipField, value: f64) {
 }
 
 /// One of the Text tab's numbers onto a title's look.
+pub(super) fn default_shadow() -> model::ShapeShadow {
+    model::ShapeShadow {color:model::Color{a:150,..model::Color::BLACK},angle:54.4623,distance:0.086023,blur:0.04}
+}
+pub(super) fn default_glow() -> model::ShapeShadow {
+    model::ShapeShadow {color:model::Color{a:204,..model::Color::WHITE},angle:0.,distance:0.,blur:0.14}
+}
+
 fn set_title(text: &mut Title, field: ClipField, value: f64) {
     match field {
         ClipField::FontSize => text.font_size = value.clamp(0.01, 0.5),
@@ -513,6 +532,13 @@ fn set_title(text: &mut Title, field: ClipField, value: f64) {
         }
         ClipField::StrokeWidth => text.stroke_width = value.clamp(0.0, 0.15),
         ClipField::Shadow => text.shadow = value != 0.0,
+        ClipField::ShadowOpacity => text.shadow_style.get_or_insert_with(default_shadow).color.a=(value.clamp(0.,1.)*255.).round() as u8,
+        ClipField::ShadowBlur => text.shadow_style.get_or_insert_with(default_shadow).blur=value.clamp(0.,0.5),
+        ClipField::ShadowAngle => text.shadow_style.get_or_insert_with(default_shadow).angle=value.clamp(0.,360.),
+        ClipField::ShadowDistance => text.shadow_style.get_or_insert_with(default_shadow).distance=value.clamp(0.,1.),
+        ClipField::GlowOn => {if value==0. {text.glow=None;} else {text.glow.get_or_insert_with(default_glow);}}
+        ClipField::GlowOpacity => text.glow.get_or_insert_with(default_glow).color.a=(value.clamp(0.,1.)*255.).round() as u8,
+        ClipField::GlowBlur => text.glow.get_or_insert_with(default_glow).blur=value.clamp(0.,0.5),
         ClipField::LineHeight => text.line_height = value.clamp(0.7, 2.5),
         ClipField::Tracking => text.tracking = value.clamp(-0.05, 0.3),
         ClipField::TextWidth => text.max_width = value.clamp(0.0, 2.0),

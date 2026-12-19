@@ -40,18 +40,18 @@ component SizeMenu inherits Rectangle {
     width: 26px;
     min-height: 26px;
 
-    property <[string]> labels: [I18n.t("common.auto"), I18n.t("common.small"), I18n.t("common.medium"), I18n.t("common.large")];
+    property <[string]> labels: [I18n.t("common.auto"), I18n.t("common.small"), I18n.t("common.medium"), I18n.t("common.large"), "自定义 · 拖下边缘"];
     property <length> row-h: 24px;
     /// The two directions between a TrackSize and its row. Slint has no map,
     /// and four values do not earn one.
     pure function chosen() -> int {
-        return root.current == TrackSize.small ? 1
+        return root.current == TrackSize.custom ? 4 : root.current == TrackSize.small ? 1
             : root.current == TrackSize.medium ? 2
             : root.current == TrackSize.large ? 3
             : 0;
     }
     pure function size-at(index: int) -> TrackSize {
-        return index == 1 ? TrackSize.small
+        return index == 4 ? TrackSize.custom : index == 1 ? TrackSize.small
             : index == 2 ? TrackSize.medium
             : index == 3 ? TrackSize.large
             : TrackSize.auto;
@@ -74,8 +74,8 @@ component SizeMenu inherits Rectangle {
         // opening rightwards would open off the pane.
         x: 26px - self.width;
         y: 26px;
-        width: 116px;
-        height: 4 * root.row-h + 8px;
+        width: 152px;
+        height: 5 * root.row-h + 8px;
         close-policy: close-on-click-outside;
 
         Rectangle {
@@ -218,7 +218,7 @@ component Header inherits Rectangle {
     in property <bool> removable;
 
     callback flag-changed(visible: bool, muted: bool, locked: bool);
-    callback sized(size: TrackSize);
+    callback sized(size: TrackSize, pixels: float);
     callback removed();
 
     Rectangle {
@@ -268,7 +268,7 @@ component Header inherits Rectangle {
                 alignment: start;
                 SizeMenu {
                     current: root.track.size;
-                    picked(size) => { root.sized(size); }
+                    picked(size) => { root.sized(size, 0); }
                 }
             }
 
@@ -335,6 +335,19 @@ component Header inherits Rectangle {
             }
         }
     }
+    Rectangle {
+        y: parent.height - 6px; height: 6px; width: parent.width;
+        Rectangle {
+            height: 2px; y: 3px;
+            background: grip.has-hover || grip.pressed ? Theme.fg : Theme.line-strong;
+        }
+        grip := TouchArea {
+            mouse-cursor: ns-resize;
+            moved => {
+                if self.pressed { root.sized(TrackSize.custom, Math.max(44, (root.height + self.mouse-y - self.pressed-y) / 1px)); }
+            }
+        }
+    }
 }
 
 export component TrackHeaders inherits Rectangle {
@@ -353,7 +366,7 @@ export component TrackHeaders inherits Rectangle {
     callback scrolled(offset: length);
 
     callback flag-changed(index: int, visible: bool, muted: bool, locked: bool);
-    callback sized(index: int, size: TrackSize);
+    callback sized(index: int, size: TrackSize, pixels: float);
     callback removed(index: int);
 
     clip: true;
@@ -391,7 +404,7 @@ export component TrackHeaders inherits Rectangle {
             flag-changed(visible, muted, locked) => {
                 root.flag-changed(index, visible, muted, locked);
             }
-            sized(size) => { root.sized(index, size); }
+            sized(size, pixels) => { root.sized(index, size, pixels); }
             removed => { root.removed(index); }
         }
 

@@ -1406,6 +1406,8 @@ impl Studio {
         };
         let gradient = shape.gradient.clone();
         let shadow = shape.shadow.clone();
+        let shade=text.shadow_style.clone().unwrap_or_else(inspector::default_shadow);
+        let glow=text.glow.clone().unwrap_or_else(inspector::default_glow);
         let enhanced = cut.and_then(|cut| cut.enhanced.as_ref());
         SelectedClipData {
             present: true,
@@ -1534,6 +1536,15 @@ impl Studio {
             stroke_hex: hex_of(stroke).into(),
             stroke_opacity: f32::from(stroke.alpha()) / 255.0,
             shadow: text.shadow,
+            shadow_color:doc_view::to_slint(shade.color),
+            shadow_opacity:f32::from(shade.color.a)/255.,
+            shadow_distance:shade.distance as f32,
+            shadow_blur:shade.blur as f32,
+            shadow_angle:shade.angle as f32,
+            glow_on:text.glow.is_some(),
+            glow_color:doc_view::to_slint(glow.color),
+            glow_opacity:f32::from(glow.color.a)/255.,
+            glow_blur:glow.blur as f32,
             plate,
             plate_hex: hex_of(plate).into(),
             plated: plate.alpha() > 0,
@@ -3140,13 +3151,10 @@ impl Studio {
         }
     }
 
-    pub fn set_lane_size(&mut self, row: i32, size: TrackSize) {
+    pub fn set_lane_size(&mut self, row: i32, size: TrackSize, height: f32) {
         if let Some(lane) = self.row_track(row) {
-            self.lanes
-                .lane_view
-                .entry(lane.to_string())
-                .or_default()
-                .size = size;
+            let view = self.lanes.lane_view.entry(lane.to_string()).or_default();
+            view.resize(size, height);
         }
     }
 

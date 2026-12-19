@@ -76,6 +76,7 @@ mod chains;
 #[cfg(test)]
 mod copy_tests;
 mod edit;
+pub(crate) mod font_picker;
 mod gestures;
 mod inspector;
 mod keyboard;
@@ -895,7 +896,7 @@ pub struct Models {
     /// The families a title can be set in; see `Studio::font_families`.
     pub font_families: Rc<VecModel<SharedString>>,
     /// Those of them the font picker's search lets through.
-    pub font_matches: Rc<VecModel<SharedString>>,
+    pub font_matches: Rc<VecModel<FontChoice>>,
     /// The caption styles' cards.
     pub caption_cards: Rc<VecModel<crate::ui::CaptionStyleCard>>,
     /// The caption list's rows.
@@ -1088,6 +1089,8 @@ pub struct Studio {
     /// A copy of the document a gesture is changing. `doc()` reads it
     /// while it exists; a command replaces it.
     pub echo: Option<Doc>,
+    pub speech_preview: Option<Document<Doc>>,
+    pub single_caption: Option<String>,
     /// The session's document as of its last change, taken once per change
     /// so every reader has it by reference; empty when nothing is open.
     document: Document<Doc>,
@@ -1374,6 +1377,7 @@ pub struct Studio {
     fonts_published: std::cell::Cell<Option<u64>>,
     /// What the font picker's search box holds.
     pub font_query: String,
+    pub font_index: font_picker::FontIndex,
     /// The families and the query the search's matches were last
     /// published from, hashed.
     font_search_published: std::cell::Cell<Option<u64>>,
@@ -3068,6 +3072,8 @@ impl Studio {
             library: Default::default(),
             session: None,
             echo: None,
+            speech_preview: None,
+            single_caption: None,
             document: Document::default(),
             dirty: false,
             autosave: slint::Timer::default(),
@@ -3173,6 +3179,7 @@ impl Studio {
             system_fonts: Vec::new(),
             fonts_published: std::cell::Cell::new(None),
             font_query: String::new(),
+            font_index: Default::default(),
             font_search_published: std::cell::Cell::new(None),
             languages,
             brush: 0,

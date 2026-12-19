@@ -148,7 +148,12 @@ impl Studio {
                 &self.folded,
             )
         } else {
-            (&self.dock, &self.dock_aside, &self.folded, &self.folded_aside)
+            (
+                &self.dock,
+                &self.dock_aside,
+                &self.folded,
+                &self.folded_aside,
+            )
         };
         let mut layout = self.prefs.layout.clone().unwrap_or_default();
         layout.wide = Some(wide.to_saved());
@@ -282,7 +287,12 @@ impl Studio {
                 &self.folded,
             )
         } else {
-            (&self.dock, &self.dock_aside, &self.folded, &self.folded_aside)
+            (
+                &self.dock,
+                &self.dock_aside,
+                &self.folded,
+                &self.folded_aside,
+            )
         };
         crate::prefs::SavedLayout {
             wide: Some(wide.to_saved()),
@@ -350,6 +360,15 @@ impl Studio {
     /// event of a scrub, a drag, a trim or a knob.
     pub fn publish_lanes(&self, app: &App, models: &Models) {
         let editor = app.global::<Editor>();
+        let scope = app.global::<crate::ui::SpeechCut>();
+        let selected = self.sole_selection();
+        scope.set_caption_selected(selected.as_ref().and_then(|id| self.clip(id)).is_some_and(
+            |item| {
+                doc_view::title(item).is_some()
+                    && doc_view::lane(self.doc(), item.lane).is_some_and(|l| l.captions.is_some())
+            },
+        ));
+        scope.set_single_caption(selected.is_some() && selected == self.single_caption);
         let beats = self.beats_shown();
         editor.set_beats_shown(beats.shown);
         editor.set_beats_tempo(beats.tempo.into());
@@ -574,26 +593,20 @@ impl Studio {
         let rows = self.key_rows();
         keys.set_available(!rows.is_empty());
         sync(&models.key_rows, rows);
-        let fonts = Some(self.fonts_fingerprint());
+        let key = self.fonts_fingerprint();
+        self.update_font_files(key);
+        let fonts = Some(key);
         let searched = Some({
             use std::hash::{Hash, Hasher};
             let mut hasher = std::collections::hash_map::DefaultHasher::new();
-            (fonts, &self.font_query).hash(&mut hasher);
+            (fonts, &self.font_query,self.font_index.tab,self.font_index.revision).hash(&mut hasher);
             hasher.finish()
         });
         if self.fonts_published.get() != fonts || self.font_search_published.get() != searched {
             self.fonts_published.set(fonts);
             self.font_search_published.set(searched);
             let families = self.font_families();
-            let query = self.font_query.trim().to_lowercase();
-            sync(
-                &models.font_matches,
-                families
-                    .iter()
-                    .filter(|family| query.is_empty() || family.to_lowercase().contains(&query))
-                    .map(SharedString::from)
-                    .collect(),
-            );
+            self.publish_font_picker(app,models,&families);
             sync(
                 &models.font_families,
                 families.into_iter().map(SharedString::from).collect(),

@@ -563,6 +563,8 @@ mod tests {
     fn style_preserves_r6_and_omits_private_words() {
         let title = Title {
             content: "私人台词".into(),
+            shadow_style:Some(super::super::inspector::default_shadow()),
+            glow:Some(super::super::inspector::default_glow()),
             shadow: true,
             stroke_width: 0.03,
             ..Default::default()
@@ -573,6 +575,8 @@ mod tests {
             panic!()
         };
         assert!(t.to_title().shadow);
+        assert_eq!(t.to_title().shadow_style,title.shadow_style);
+        assert_eq!(t.to_title().glow,title.glow);
         let mut legacy = serde_json::to_value(save_text(&title, false)).unwrap();
         legacy.as_object_mut().unwrap().remove("style_only");
         let old: SavedAsset = serde_json::from_value(legacy).unwrap();

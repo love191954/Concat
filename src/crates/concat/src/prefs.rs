@@ -90,6 +90,8 @@ pub struct TitleLook {
     pub stroke_color: String,
     pub stroke_width: f64,
     pub shadow: bool,
+    pub shadow_style: Option<(String,f64,f64,f64)>,
+    pub glow: Option<(String,f64,f64,f64)>,
     /// The plate behind the words; none for none.
     pub plate: Option<String>,
     pub plate_padding_x: f64,
@@ -153,6 +155,8 @@ impl TitleLook {
             stroke_color: hex(title.stroke_color),
             stroke_width: title.stroke_width,
             shadow: title.shadow,
+            shadow_style: title.shadow_style.as_ref().map(|s|(hex(s.color),s.angle,s.distance,s.blur)),
+            glow: title.glow.as_ref().map(|s|(hex(s.color),s.angle,s.distance,s.blur)),
             plate: title.plate.map(hex),
             plate_padding_x: title.plate_padding_x,
             plate_padding_y: title.plate_padding_y,
@@ -238,6 +242,8 @@ impl TitleLook {
             stroke_color: colour(&self.stroke_color, base.stroke_color),
             stroke_width: finite(self.stroke_width, 0.0).max(0.0),
             shadow: self.shadow,
+            shadow_style: self.shadow_style.as_ref().map(|(c,a,d,b)|concat_doc::model::ShapeShadow{color:colour(c,base.stroke_color),angle:finite(*a,0.),distance:finite(*d,0.).max(0.),blur:finite(*b,0.).max(0.)}),
+            glow: self.glow.as_ref().map(|(c,a,d,b)|concat_doc::model::ShapeShadow{color:colour(c,base.stroke_color),angle:finite(*a,0.),distance:finite(*d,0.).max(0.),blur:finite(*b,0.).max(0.)}),
             plate: self.plate.as_deref().and_then(crate::doc_view::parse_hex),
             plate_padding_x: finite(self.plate_padding_x, base.plate_padding_x).max(0.0),
             plate_padding_y: finite(self.plate_padding_y, base.plate_padding_y).max(0.0),
@@ -372,6 +378,10 @@ pub struct Preferences {
     /// library it happens to be filed in is not part of it.
     #[serde(default)]
     pub favourites: Vec<String>,
+    /// Starred families, newest first.
+    pub(crate) font_stars: Vec<String>,
+    /// Family choices ranked by count, recent first on ties.
+    pub(crate) font_frequency: Vec<(String,u32)>,
     /// User-named media references and text templates, shared across projects.
     pub(crate) personal_assets: Vec<crate::studio::personal::SavedAsset>,
     /// The playhead stops at the end of the content instead of going where

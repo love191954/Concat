@@ -18,6 +18,8 @@ use concat_host::roughcut::{Kind, Options, Report};
 use slint::{ComponentHandle, ModelRc, VecModel};
 use std::{cell::RefCell, collections::BTreeSet, rc::Rc};
 
+mod transcript;
+
 type Doc = Document<Model>;
 type Result<T> = std::result::Result<T, String>;
 
@@ -116,6 +118,7 @@ fn publish_report(ui: &SpeechCut, state: &State) {
             SpeechWord {
                 label: label.into(),
                 start: word.start as f32,
+                deleted: false,
             }
         })
         .collect();
@@ -175,6 +178,8 @@ pub(super) fn reset(app: &App) {
         if state.epoch == epoch {
             return;
         }
+        transcript::forget();
+        app.global::<SpeechCut>().set_open(false);
         *state = State {
             epoch,
             ..Default::default()
@@ -305,6 +310,22 @@ fn start_analysis(studio: &mut crate::studio::Studio, app: &App) -> Result<()> {
 
 pub(super) fn bind(app: &App) {
     let ui = app.global::<SpeechCut>();
+    ui.on_set_single(move |single| {
+        host::Shell::with(|shell,app|{
+            let mut studio=shell.studio.borrow_mut();
+            studio.flush_commit();
+            studio.single_caption=if single {studio.sole_selection()} else {None};
+            studio.publish(&app,&shell.models);
+        });
+    });
+    ui.on_sentence(move |index,subs| {
+        host::Shell::with(|shell, app| {
+            let mut studio=shell.studio.borrow_mut();
+            let ui=app.global::<SpeechCut>();
+            if let Err(error)=transcript::change(&mut studio,&ui,index,subs){ui.set_status(error.into());}
+            studio.publish(&app,&shell.models);
+        });
+    });
     ui.on_seek(move |seconds| {
         host::Shell::with(|shell, app| {
             let mut studio = shell.studio.borrow_mut();
@@ -341,6 +362,24 @@ pub(super) fn bind(app: &App) {
             let mut studio = shell.studio.borrow_mut();
             let ui = app.global::<SpeechCut>();
             let action = action.as_str();
+            if matches!(action,"transcribe"|"close"|"analyze") {
+                transcript::discard(&mut studio);
+                ui.set_script(action!="analyze");
+                ui.set_open(action!="close");
+                if action != "close" {
+                    studio.expand_dock_pane(crate::ui::PaneKind::Inspector);
+                    app.global::<Rough>().set_open(false);
+                }
+                STATE.with_borrow_mut(|st| {
+                    st.generation=st.generation.wrapping_add(1);
+                    st.report=None; st.base=None; st.selected.clear();
+                });
+                ui.set_words(Default::default());
+                ui.set_summary("".into());
+                ui.set_busy(false);
+                if action=="transcribe" && let Err(error)=transcript::start(&mut studio,&ui){ui.set_status(error.into());}
+                studio.publish(&app,&shell.models);
+            }
             match action {
                 "analyze" => {
                     if !ui.get_open() {
