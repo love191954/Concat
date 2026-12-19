@@ -33,7 +33,7 @@ struct Settings {
 
 impl Settings {
     fn validate(&self) -> Result<(), String> {
-        if !(0..6).contains(&self.kind)
+        if !(0..12).contains(&self.kind)
             || !(0..3).contains(&self.font)
             || !(0..4).contains(&self.color)
             || !(0..3).contains(&self.speed)
@@ -64,6 +64,23 @@ impl Settings {
                 })
             {
                 return Err("请输入 1–5 组非负数，例如 一月:35,二月:62".into());
+            }
+        }
+        if self.kind == 10 {
+            let rows: Vec<_> = self.sub.split([',', '，', ';', '；']).collect();
+            if rows.is_empty()
+                || rows.len() > 3
+                || !rows.iter().all(|row| {
+                    row.split_once([':', '：']).is_some_and(|(k, v)| {
+                        !k.trim().is_empty()
+                            && v.trim()
+                                .trim_end_matches('%')
+                                .parse::<f64>()
+                                .is_ok_and(|v| v.is_finite())
+                    })
+                })
+            {
+                return Err("请输入 1–3 组「指标:数值」，例如 转化率:38%".into());
             }
         }
         Ok(())
@@ -260,4 +277,57 @@ pub(super) fn bind(app: &App) {
             );
         })
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Settings;
+
+    fn sample(kind: i32, title: &str, sub: &str) -> Settings {
+        Settings {
+            kind,
+            title: title.to_owned(),
+            sub: sub.to_owned(),
+            font: 0,
+            color: 0,
+            speed: 1,
+            seconds: 4,
+            width: 1920,
+            height: 1080,
+            fps: "30".to_owned(),
+        }
+    }
+
+    #[test]
+    fn every_new_template_accepts_its_example() {
+        let examples = [
+            (6, "把灵感剪成作品", "用镜头记录每一个高光"),
+            (7, "@Concat 剪辑", "点个关注，更新不迷路"),
+            (8, "今日看点", "城市更新 · 一线观察"),
+            (9, "把灵感剪成作品", "—— 每一位创作者"),
+            (10, "年度关键数据", "转化率:38%,复购率:62%,好评率:99%"),
+            (11, "限时 5 折", "今晚 8 点开抢"),
+        ];
+        for (kind, title, sub) in examples {
+            assert!(
+                sample(kind, title, sub).validate().is_ok(),
+                "kind {kind} should accept {title:?} / {sub:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn out_of_range_and_malformed_templates_are_refused() {
+        assert!(sample(12, "标题", "副标题").validate().is_err());
+        assert!(sample(6, " ", "副标题").validate().is_err());
+        assert!(sample(10, "数据", "A:1,B:2,C:3,D:4").validate().is_err());
+        assert!(sample(10, "数据", "转化率:高").validate().is_err());
+    }
+
+    #[test]
+    fn stats_accept_percent_values_with_up_to_three_rows() {
+        assert!(sample(10, "数据", "转化率:38%,复购率:62%").validate().is_ok());
+        assert!(sample(10, "数据", "转化率:38%,复购率:62%,好评率:99%").validate().is_ok());
+        assert!(sample(10, "数据", "完播:0.42").validate().is_ok());
+    }
 }
