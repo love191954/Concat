@@ -411,6 +411,35 @@ pub enum Request {
         /// Source-time spans to remove, in seconds into the clip's file.
         spans: Vec<RoughcutSpan>,
     },
+    /// Reads the caption-free loudness outline of a clip and suggests
+    /// cutting its silences: every stretch quieter than a dBFS threshold,
+    /// with a margin kept at both sides. Read only; apply the picked spans
+    /// with [`Request::RoughcutApply`].
+    #[serde(rename = "autocut.propose")]
+    AutocutPropose {
+        /// The project folder.
+        path: String,
+        /// The clip with sound; when absent, the earliest clip that plays
+        /// sound at one constant speed.
+        #[serde(default)]
+        clip_id: Option<String>,
+        /// Waveform peaks below this many dBFS count as silence; -35 when
+        /// absent (-60 to -5).
+        #[serde(default)]
+        threshold_db: Option<f64>,
+        /// Shortest silence offered as a cut, in timeline seconds; 0.40
+        /// when absent.
+        #[serde(default)]
+        min_silence: Option<f64>,
+        /// Audio kept at each side of a cut, in timeline seconds; 0.12
+        /// when absent.
+        #[serde(default)]
+        pad: Option<f64>,
+        /// Shortest cut worth offering, in timeline seconds; 0.20 when
+        /// absent.
+        #[serde(default)]
+        min_cut: Option<f64>,
+    },
     /// A strip of `count` pictures from a video file, side by side at
     /// `height` pixels, evenly across `from`..`to` seconds of it (the whole
     /// file when absent): what a clip's body on a timeline is tiled with.
@@ -1077,6 +1106,8 @@ pub enum Reply {
     CaptionsEdited(Box<CaptionsEdited>),
     /// [`Request::RoughcutPropose`].
     Roughcut(Box<RoughcutReport>),
+    /// [`Request::AutocutPropose`].
+    Autocut(Box<AutocutReport>),
     /// [`Request::ProxyEnsure`].
     Proxy(ProxyInfo),
     /// [`Request::EditPreview`].
@@ -1170,6 +1201,50 @@ pub struct RoughcutReport {
     /// Timeline seconds saved if all suggestions are applied.
     pub savings: f64,
     /// Plain-language note for the panel, if any.
+    pub note: Option<String>,
+}
+
+/// One suggested silence cut from [`AutocutReport`].
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AutocutSuggestion {
+    /// Stable id in the report; what a panel ticks and sends back.
+    pub id: String,
+    /// What a panel shows for it.
+    pub text: String,
+    /// Where the cut starts on the timeline, in seconds.
+    pub start: f64,
+    /// Where the cut ends on the timeline, in seconds.
+    pub end: f64,
+    /// Where the cut starts in the clip's source, in seconds.
+    pub cut_start: f64,
+    /// Where the cut ends in the clip's source, in seconds.
+    pub cut_end: f64,
+    /// Timeline seconds the cut saves.
+    pub duration: f64,
+}
+
+/// What [`Request::AutocutPropose`] found for a clip.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AutocutReport {
+    /// The clip analyzed.
+    pub clip_id: String,
+    /// Where it starts on the timeline, in seconds.
+    pub clip_start: f64,
+    /// Where it ends on the timeline, in seconds.
+    pub clip_end: f64,
+    /// Its constant playback speed.
+    pub speed: f64,
+    /// The loudness threshold used, in dBFS.
+    pub threshold_db: f64,
+    /// Suggested silence cuts, in timeline order.
+    pub suggestions: Vec<AutocutSuggestion>,
+    /// Timeline seconds saved if all suggestions are applied.
+    pub savings: f64,
+    /// Plain-language note for a panel, if any.
     pub note: Option<String>,
 }
 

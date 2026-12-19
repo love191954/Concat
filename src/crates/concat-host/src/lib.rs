@@ -21,6 +21,7 @@
 
 pub mod account;
 pub mod awake;
+pub mod autocut;
 pub mod brush;
 pub mod capcut;
 pub mod caption_styles;

@@ -59,7 +59,8 @@ use concat_host::{ProjectInfo, Session, Titles, lock, media, projects};
 pub use wire::{Command, VideoSettings};
 
 pub use message::{
-    API_VERSION, ApiError, CaptionEditOp, CaptionInfo, CaptionLayoutChange, CaptionLayoutInfo,
+    API_VERSION, ApiError, AutocutReport, AutocutSuggestion, CaptionEditOp, CaptionInfo,
+    CaptionLayoutChange, CaptionLayoutInfo,
     CaptionSegment, CaptionStyleInfo, CaptionWord, CaptionWordInfo, CaptionsEdited, ClipBounds,
     Dirs, Done, EditPreviewInfo, EditorView, ErrorCode, Event, ExportSpec, Fill, JobState,
     JobStatus, McpConfigInfo, ModelInfo, ModelsInfo, PackageInfo, ParamInfo, PeaksInfo, Picture,
@@ -645,6 +646,21 @@ impl Api {
                 clip_id,
                 spans,
             } => view(self.apply_roughcut(&path, &clip_id, &spans)?),
+            Request::AutocutPropose {
+                path,
+                clip_id,
+                threshold_db,
+                min_silence,
+                pad,
+                min_cut,
+            } => Ok(Reply::Autocut(Box::new(self.propose_autocut(
+                &path,
+                clip_id.as_deref(),
+                threshold_db,
+                min_silence,
+                pad,
+                min_cut,
+            )?))),
             Request::ModelsList => Ok(Reply::Models(self.models()?)),
             Request::MediaFilmstrip {
                 file,
@@ -1801,6 +1817,58 @@ impl Api {
             cuts.push(concat_doc::commands::CutSpan { from, to });
         }
         self.apply_doc(path, DocCommand::RoughCut { item: clip, spans: cuts })
+    }
+
+    /// [`Request::AutocutPropose`]: reads a clip's cached waveform and
+    /// suggests cutting its silences, without changing anything.
+    fn propose_autocut(
+        &self,
+        path: &str,
+        clip_id: Option<&str>,
+        threshold_db: Option<f64>,
+        min_silence: Option<f64>,
+        pad: Option<f64>,
+        min_cut: Option<f64>,
+    ) -> Result<AutocutReport, ApiError> {
+        let session = self.session(path)?;
+        let document = session.document();
+        let clip = clip_id
+            .map(|id| {
+                id.parse::<ItemId>()
+                    .map_err(|_| ApiError::invalid(format!("no clip {id} on the timeline")))
+            })
+            .transpose()?;
+        let defaults = concat_host::autocut::Options::default();
+        let options = concat_host::autocut::Options {
+            threshold_db: threshold_db.unwrap_or(defaults.threshold_db),
+            min_silence: min_silence.unwrap_or(defaults.min_silence),
+            pad: pad.unwrap_or(defaults.pad),
+            min_cut: min_cut.unwrap_or(defaults.min_cut),
+        };
+        let report = concat_host::autocut::analyze(&document, Some(session.path()), clip, options)
+            .map_err(refused)?;
+        Ok(AutocutReport {
+            clip_id: report.clip.to_string(),
+            clip_start: report.clip_start,
+            clip_end: report.clip_end,
+            speed: report.speed,
+            threshold_db: report.threshold_db,
+            suggestions: report
+                .suggestions
+                .into_iter()
+                .map(|s| AutocutSuggestion {
+                    id: s.id,
+                    text: s.text,
+                    start: s.start,
+                    end: s.end,
+                    cut_start: s.cut_start,
+                    cut_end: s.cut_end,
+                    duration: s.duration,
+                })
+                .collect(),
+            savings: report.savings,
+            note: report.note,
+        })
     }
 
     /// [`Request::CaptionsList`]: every caption of the timeline showing,

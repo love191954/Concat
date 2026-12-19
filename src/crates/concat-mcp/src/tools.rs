@@ -435,6 +435,14 @@ pub fn catalogue() -> Vec<Tool> {
             "roughcut.apply",
             Summary,
         ),
+        method(
+            "autocut_propose",
+            "Suggest silence cuts by loudness",
+            "Reads a clip's waveform (no transcript needed) and suggests cutting the stretches quieter than a loudness threshold, keeping a margin at both sides of every cut - the auto-editor first pass. Returns `clipId`, `thresholdDb` and suggestions with `id`, `text`, timeline `start`/`end`, source `cutStart`/`cutEnd` and `duration`, plus `savings` in timeline seconds and an optional `note`. Apply the picked spans with `roughcut_apply` (`spans` in source seconds). Options: `thresholdDb` (-35, range -60..-5), `minSilence` (0.40 s), `pad` (0.12 s), `minCut` (0.20 s); all durations are timeline seconds. `clipId` defaults to the earliest clip that plays sound at a constant speed.",
+            "autocut.propose",
+            Raw,
+        )
+        .reading(),
         command(
             "keyframe_set",
             "Set a keyframe",
@@ -1247,6 +1255,10 @@ mod tests {
             (
                 "roughcut_apply",
                 json!({ "path": "/tmp/Cut", "clipId": "c1", "spans": [{ "start": 1.0, "end": 1.4 }] }),
+            ),
+            (
+                "autocut_propose",
+                json!({ "path": "/tmp/Cut", "clipId": "c1", "thresholdDb": -35.0, "minSilence": 0.4, "pad": 0.12, "minCut": 0.2 }),
             ),
             (
                 "captions_add",
