@@ -33,6 +33,7 @@ impl Studio {
         crate::director::reset(app);
         crate::rough::reset(app);
         crate::speech_cut::reset(app);
+        crate::multicam::publish(self, app);
         // The tray's three menu labels and the tooltips' bare-letter
         // hints, spelled from the keymap so a rebind moves the words
         // with the key. An action left unbound shows an em dash rather
@@ -359,6 +360,10 @@ impl Studio {
     /// The timeline and the readouts that follow it: what runs on every
     /// event of a scrub, a drag, a trim or a knob.
     pub fn publish_lanes(&self, app: &App, models: &Models) {
+        // Selection and lane visibility change on the lanes' own path
+        // (`on_lanes!`), which skips `publish`: keep the 多机位 page's
+        // "which shot / which angle is picked" in step with the timeline.
+        crate::multicam::publish(self, app);
         let editor = app.global::<Editor>();
         let scope = app.global::<crate::ui::SpeechCut>();
         let selected = self.sole_selection();
@@ -443,11 +448,15 @@ impl Studio {
             self.clips()
                 .into_iter()
                 .filter(|(_, clip)| {
-                    crate::panes::timeline::TimelinePane::shows(
-                        span,
-                        doc_view::start_s(clip) as f32,
-                        doc_view::len_s(clip) as f32,
-                    )
+                    // A lane left out of the rows (a folded multicam group's
+                    // angle lanes) must not fall back to row 0 and draw over
+                    // the top row: skip its clips along with the lane.
+                    layout.iter().any(|r| r.id == clip.lane)
+                        && crate::panes::timeline::TimelinePane::shows(
+                            span,
+                            doc_view::start_s(clip) as f32,
+                            doc_view::len_s(clip) as f32,
+                        )
                 })
                 .map(|(id, clip)| {
                     let kind = self.kind(clip);

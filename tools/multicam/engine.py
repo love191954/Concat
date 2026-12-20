@@ -71,17 +71,27 @@ def export(root, cameras, tabs, video, seconds, master, lock_audio=True):
             wav=Path(path)/'master.flac'
             run(['ffmpeg','-v','error','-nostdin','-ss',str(cameras[master]['offset']),'-i',cameras[master]['path'],'-t',str(last/fps),'-map','0:a:0','-vn','-ar','48000','-c:a','flac',str(wav)])
             audio=call('media_import',file=str(wav))['createdId']
+        records=[]
         for num,tab in enumerate(tabs):
             if num:
                 v=edit('addTimeline')
                 edit('setTimelineVideo',timelineId=v['timeline']['id'],video=video)
             tl=v['timeline']
-            edit('renameTimeline',timelineId=tl['id'],name=tab['name'].strip()[:60] or '时间线 '+str(num+1))
+            tl_id=tl['id']
+            title=tab['name'].strip()[:60] or '时间线 '+str(num+1)
+            edit('renameTimeline',timelineId=tl_id,name=title)
             tracks=tl['tracks']
-            if audio:edit('addClip',mediaId=audio,trackId=tracks[-1]['id'],start=0)
+            # The default timeline has four lanes: two above the main video
+            # lane (tracks[-2]) and the audio lane at the bottom (tracks[-1]).
+            # New angle lanes are added below everything, so capture both ids
+            # before any more lanes exist.
+            shot_lane=tracks[-2]['id']
+            audio_lane=tracks[-1]['id']
+            if audio:edit('addClip',mediaId=audio,trackId=audio_lane,start=0)
+            shots=[]
             for span in cut_plan(cameras,tab['cuts'],last,fps):
                 k=span['camera'];start=span['start'];length=span['length'];source=span['source']
-                added=edit('addClip',mediaId=ids[k],trackId=tracks[-2]['id'],start=start)
+                added=edit('addClip',mediaId=ids[k],trackId=shot_lane,start=start)
                 cid=added['createdId']
                 clip=next(x for x in added['timeline']['clips'] if x['id']==cid)
                 tail=source+length-clip['duration']
@@ -95,7 +105,39 @@ def export(root, cameras, tabs, video, seconds, master, lock_audio=True):
                 out=next(x for x in result['timeline']['clips'] if x['id']==cid)
                 if max(abs(out['start']-start),abs(out['sourceStart']-source),abs(out['duration']-length))>0.51/fps:
                     raise RuntimeError('引擎返回的切点与导播记录不一致')
+                shots.append(dict(clipId=cid,start=start,end=span['end']/fps,angle=k))
+            # One lane per angle, beneath the cut lane: the original angle
+            # sources, full length and aligned. Folded away by default
+            # (hidden and muted) so the cut lane alone is what plays;
+            # Multicam panel -> 展开组合 makes them visible again.
+            angle_lanes=[]
+            for k,cam in enumerate(cameras):
+                made=edit('addTrack',bottom=True)
+                lane=made.get('createdId')
+                if not lane:raise RuntimeError('无法创建机位轨道')
+                off=float(cam.get('offset',0))
+                added=edit('addClip',mediaId=ids[k],trackId=lane,start=0)
+                aid=added['createdId']
+                aclip=next(x for x in added['timeline']['clips'] if x['id']==aid)
+                tail=off+seconds-aclip['duration']
+                acmds=[]
+                if tail>0.5/fps:raise ValueError('素材有效时长不足，请检查同步偏移')
+                if tail< -0.00001:acmds.append(dict(op='trimClip',clipId=aid,edge='end',delta=tail))
+                if off>0.00001:acmds.extend([dict(op='trimClip',clipId=aid,edge='start',delta=off),dict(op='moveClips',moves=[dict(clipId=aid,start=0)])])
+                ares=edit('batch',commands=acmds) if acmds else added
+                aout=next(x for x in ares['timeline']['clips'] if x['id']==aid)
+                if max(abs(aout['start']),abs(aout['sourceStart']-off),abs(aout['duration']-seconds))>0.51/fps:
+                    raise RuntimeError('引擎返回的机位素材与导播记录不一致')
+                edit('setTrackFlag',trackId=lane,flag='visible',value=False)
+                edit('setTrackFlag',trackId=lane,flag='muted',value=True)
+                angle_lanes.append(lane)
+            records.append(dict(timelineId=tl_id,name=title,shotLane=shot_lane,angleLanes=angle_lanes,shots=shots,folded=True))
         edit('selectTimeline',timelineId=first)
+        meta=dict(version=1,fps=dict(num=video['rateNum'],den=video['rateDen']),seconds=seconds,master=master,lockAudio=lock_audio,
+                  angles=[dict(name=c['name'],path=c['path'],mediaId=ids[i],offset=float(c.get('offset',0)),
+                               offsetFrames=int(round(float(c.get('offset',0))*fps))) for i,c in enumerate(cameras)],
+                  tabs=records)
+        (Path(path)/'multicam.json').write_text(json.dumps(meta,ensure_ascii=False,indent=1),encoding='utf8')
         call('project_close',save=True)
         return path
     finally:e.close()

@@ -1,0 +1,75 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Jareer Abdullah and Concat contributors
+
+// The multicam group page: switch the angle of a cut shot after the fact
+// and fold the original angle lanes in or out, without going back to the
+// director desk.
+import { Theme } from "../theme/theme.slint";
+import { Button } from "../primitives/modal.slint";
+
+export global Multicam {
+    /// The showing timeline belongs to a multicam group.
+    in property <bool> active;
+    in property <string> group;
+    /// One label per angle, e.g. "机位 1 · A001.mp4".
+    in property <[string]> angles;
+    /// The angle the selected shot currently plays, -1 when no shot of the
+    /// group's cut lane is selected.
+    in property <int> angle;
+    in property <bool> expanded;
+    in property <string> status;
+    callback switch-angle(int);
+    callback toggle-expanded();
+}
+
+component Note inherits Text {
+    color: Theme.fg-muted;
+    font-size: Theme.fs-prose;
+    wrap: word-wrap;
+}
+
+component Line inherits Text {
+    color: Theme.fg;
+    font-size: Theme.fs-prose;
+    wrap: word-wrap;
+}
+
+export component MulticamPanel inherits VerticalLayout {
+    padding: 10px;
+    spacing: 7px;
+
+    Note { text: "多机位组合  /  Multicam"; }
+
+    if !Multicam.active: VerticalLayout {
+        spacing: 6px;
+        Line { text: "当前时间线没有多机位组合。"; }
+        Note { text: "在时间线标签栏点「多机位导播」：选素材、对齐、切镜后生成 Concat 工程，时间线上就是一条多机位组合。"; }
+    }
+
+    if Multicam.active: VerticalLayout {
+        spacing: 7px;
+        Line { text: Multicam.group; }
+        Note { text: "在时间线上选中一个切好的镜头，再点下面的机位即可二次切换该镜头：只换机位，切点与时长不变，可 Ctrl+Z 撤销。"; }
+
+        for label[i] in Multicam.angles: Button {
+            label: label;
+            block: true;
+            primary: Multicam.angle == i;
+            clicked => { Multicam.switch-angle(i); }
+        }
+
+        if Multicam.angle < 0: Note { text: "尚未选中镜头：先在时间线上点一下「多机位组合」轨道里的任一镜头。"; }
+
+        Button {
+            label: Multicam.expanded ? "收起组合（隐藏机位原片）" : "展开组合（查看各机位原片）";
+            block: true;
+            clicked => { Multicam.toggle-expanded(); }
+        }
+        Note {
+            text: Multicam.expanded
+                ? "已展开：切镜轨下方显示每个机位的原片素材（已静音）。"
+                : "已收起：只显示切好的镜头；展开后在切镜轨下方看到每个机位的原片素材。";
+        }
+        if Multicam.status != "": Line { text: Multicam.status; }
+    }
+}

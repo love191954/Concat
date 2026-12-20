@@ -36,6 +36,7 @@ mod chips;
 mod data_i18n;
 mod copilot;
 mod director;
+mod multicam;
 mod doc_view;
 mod dock;
 mod fonts;
@@ -1941,6 +1942,7 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
         lottie_bank::bind(&app);
         studio::personal::bind(&app);
         director::bind(&app);
+        multicam::bind(&app);
         copilot::bind(&app);
         rough::bind(&app);
         speech_cut::bind(&app);

@@ -125,6 +125,11 @@ class Desk:
     def action(self,op,d):
         if op=='state':return self.public()
         if op=='restore':self.cams=self.saved['cams'];return True
+        if op=='new':
+            self.saved=None;self.cams=[];self.project=None
+            try:self.file.unlink()
+            except OSError:pass
+            return self.public()
         if op=='pick':
             paths=pick_paths()
             if not paths:return dict(cancelled=True)

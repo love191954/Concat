@@ -103,6 +103,9 @@ impl Row {
 pub(crate) fn rows(d: &Doc) -> Vec<Row> {
     let mut rows: Vec<_> = v::lanes(d)
         .into_iter()
+        // A multicam group's angle lanes stay out of the panel while the
+        // group is folded; the 多机位 page unfolds them.
+        .filter(|id| !crate::multicam::is_folded(id))
         .map(|id| {
             let mut role = if v::lane(d, id).is_some_and(|l| l.captions.is_some()) {
                 Caption

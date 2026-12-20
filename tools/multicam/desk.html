@@ -6,6 +6,7 @@
 <main><div id="status" role="status">正在读取本地工作区…</div>
 <section class="box" id="setup"><h2>建立同步机位组</h2><p class="muted">选择同一场拍摄的 2–9 条视频，每个机位一条。以主机位声音为准，生成共同覆盖时段的预览。原片不会改动。</p>
 <button id="first" class="primary">选择视频文件</button>
+<div id="resume" hidden><p class="muted" id="resume-text"></p><div class="bar"><button id="resume-go" class="primary">继续上次导播</button><button id="resume-new">新建多机位</button></div><p class="muted">「新建多机位」会清空上次的导播记录（已生成的 Concat 工程不受影响），重新选择机位素材。</p></div>
 <div id="config" hidden><div class="cam muted"><span>#</span><span>素材</span><span>时长 / 帧率</span><span>源偏移（帧）</span></div><div id="files"></div>
 <div class="bar">主机位<select id="master"></select><button id="sync">波形对齐</button><button id="zero">起点对齐</button></div>
 <p class="muted">源偏移按主机位工程帧率以整数帧设置，正值表示从该机位更靠后的位置取画面。波形对齐比较开头 3 分钟声音并归整到帧格；没有共同声音时请手动逐帧调整。预览与工程帧率一致，成片引用原片。</p>
@@ -24,7 +25,7 @@
 <script src="desk-core.js"></script>
 <script>
 const $=id=>document.getElementById(id),v=$('video'),ctx=$('program').getContext('2d');
-let session,cams=[],fps,last,side,unitFps=25,busy=false,undo=[],redo=[],pending=Promise.resolve(),current=-1;
+let session,cams=[],fps,last,side,unitFps=25,busy=false,undo=[],redo=[],pending=Promise.resolve(),current=-1,resumeSession=null;
 const tab=()=>session.tabs[session.active], frame=()=>Math.min(last-1,Math.max(0,Math.round(v.currentTime*fps)));
 const index=()=>tab().cuts.findLastIndex(([f])=>f<=frame());
 const fpsOf=c=>c.video.rateNum/c.video.rateDen;
@@ -100,5 +101,7 @@ $('remove').onclick=()=>{if(session.tabs.length>1&&confirm('删除时间线「'+
 $('export').onclick=()=>task('正在写入原片引用、切点和主音轨…',async()=>{await pending;let path=await api('export');$('path').textContent=path;$('result').hidden=false;$('result').scrollIntoView();status('已生成独立工程，包含 '+session.tabs.length+' 条时间线')})
 $('open').onclick=()=>task('正在打开 Concat…',()=>api('open'))
 document.onkeydown=e=>{if(!session||busy||$('edit').hidden)return;let k=e.key;if(k===' '){e.preventDefault();$('play').click()}else if(/^[1-9]$/.test(k)&&!e.ctrlKey&&!e.altKey)cut(+k-1);else if(k==='ArrowLeft'||k==='ArrowRight'){e.preventDefault();step(k==='ArrowLeft'?-1:1)}else if(k==='['||k===']'){e.preventDefault();nudge(k==='['?-1:1)}else if(e.ctrlKey&&k.toLowerCase()==='z'){e.preventDefault();$(e.shiftKey?'redo':'undo').click()}}
-task('正在读取工作区…',async()=>{let x=await api('state');if(x.ready)show(x.session);else status('本地剪辑 · 素材不会上传')})
+$('resume-go').onclick=()=>{$('resume').hidden=true;show(resumeSession)};
+$('resume-new').onclick=()=>task('正在开始新的多机位…',async()=>{await api('new');session=undefined;resumeSession=null;cams=[];$('resume').hidden=true;$('first').hidden=false;$('config').hidden=true;$('edit').hidden=true;$('setup').hidden=false;$('export').disabled=true;status('本地剪辑 · 素材不会上传')});
+task('正在读取工作区…',async()=>{let x=await api('state');if(x.ready){resumeSession=x.session;$('first').hidden=true;$('config').hidden=true;$('setup').hidden=false;$('edit').hidden=true;$('resume').hidden=false;$('export').disabled=true;$('resume-text').textContent='检测到上次导播记录：'+x.session.cams.length+' 个机位 · '+x.session.tabs.length+' 条时间线 · '+x.session.tabs[x.session.active||0].name+'（上次使用后自动保存）';}else status('本地剪辑 · 素材不会上传')})
 </script></html>

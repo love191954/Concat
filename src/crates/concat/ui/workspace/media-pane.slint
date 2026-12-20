@@ -7,6 +7,7 @@ import { PersonalPanel, PersonalShelf } from "personal.slint";
 import { TemplateShelf } from "template-shelf.slint";
 import { MotionPanel } from "motion.slint";
 import { LottiePanel } from "lottie.slint";
+import { MulticamPanel } from "multicam.slint";
 import { I18n } from "../i18n.slint";
 import { Theme, Fmt, Glyph, Icon, Payload, Tip } from "../primitives/primitives.slint";
 import { Pane, PaneScroll } from "pane.slint";
@@ -1944,6 +1945,14 @@ export component MediaPane inherits Rectangle {
                             current: root.tab == 6;
                             clicked => { root.tab = 6; }
                         }
+                        // The multicam group page: switch a shot's angle
+                        // after the fact and fold the angle lanes in or out.
+                        LibraryTab {
+                            glyph: Glyph.rows;
+                            label: "多机位";
+                            current: root.tab == 10;
+                            clicked => { root.tab = 10; }
+                        }
                         }
                     }
 
@@ -2241,6 +2250,21 @@ export component MediaPane inherits Rectangle {
                             label: "AI 副驾 Copilot";
                             current: root.copilot-open;
                             clicked => { root.copilot-open = true; root.director-open = false; }
+                        }
+                    }
+
+                    if root.tab == 10: VerticalLayout {
+                        spacing: 1px;
+                        CategoryHeading {
+                            height: 26px;
+                            title: "多机位组合";
+                            open: true;
+                            toggled => {}
+                        }
+                        CategoryRow {
+                            height: 24px;
+                            label: "切镜与机位";
+                            current: true;
                         }
                     }
 
@@ -2653,6 +2677,7 @@ export component MediaPane inherits Rectangle {
                 // The looks. Each card is a title in that look, placed at
                 // the playhead on a click or dragged onto a lane; a preset
                 // that brings a font installs it on the way.
+                if root.tab == 10: MulticamPanel {}
                 if root.tab == 9 && root.copilot-open: CopilotPanel {}
                 if root.tab == 9 && root.director-open: DirectorPanel {}
                 if root.tab == 9 && !root.director-open && !root.copilot-open: HorizontalLayout {
