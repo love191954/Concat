@@ -815,6 +815,18 @@ pub struct TextStyle {
     pub stroke_color: String,
     /// Outline thickness.
     pub stroke_width: f64,
+    /// A second, wider outline colour drawn under the first, `#rrggbb[aa]`;
+    /// none for no outer outline.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stroke2_color: Option<String>,
+    /// The second outline's thickness.
+    pub stroke2_width: f64,
+    /// A multi-colour gradient fill over `color`; none for a solid fill.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gradient: Option<TextGradient>,
+    /// A solid body extruded behind the letters; none for flat lettering.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub extrude: Option<Extrude>,
     /// A drop shadow.
     pub shadow: bool,
     /// Optional text effect, with distance and blur in em units.
@@ -1098,6 +1110,17 @@ impl TextStyle {
             max_height: title.max_height,
             stroke_color: hex(title.stroke_color),
             stroke_width: title.stroke_width,
+            stroke2_color: title.stroke2_color.map(hex),
+            stroke2_width: title.stroke2_width,
+            gradient: title.gradient.as_ref().map(|g| TextGradient {
+                colors: g.colors.iter().copied().map(hex).collect(),
+                angle: g.angle,
+            }),
+            extrude: title.extrude.as_ref().map(|e| Extrude {
+                color: hex(e.color),
+                depth: e.depth,
+                angle: e.angle,
+            }),
             shadow: title.shadow,
             shadow_style: title.shadow_style.as_ref().map(|s| ShapeShadow{color:hex(s.color),angle:s.angle,distance:s.distance,blur:s.blur}),
             glow: title.glow.as_ref().map(|s| ShapeShadow{color:hex(s.color),angle:s.angle,distance:s.distance,blur:s.blur}),
@@ -1178,6 +1201,38 @@ impl TextStyle {
             max_height: self.max_height,
             stroke_color: colour(&self.stroke_color)?,
             stroke_width: self.stroke_width,
+            stroke2_color: self
+                .stroke2_color
+                .as_deref()
+                .map(colour_or_none)
+                .transpose()?
+                .flatten(),
+            stroke2_width: self.stroke2_width,
+            gradient: self
+                .gradient
+                .as_ref()
+                .map(|g| {
+                    Ok::<_, String>(m::TextGradient {
+                        colors: g
+                            .colors
+                            .iter()
+                            .map(|stop| colour(stop))
+                            .collect::<Result<Vec<_>, String>>()?,
+                        angle: g.angle,
+                    })
+                })
+                .transpose()?,
+            extrude: self
+                .extrude
+                .as_ref()
+                .map(|e| {
+                    Ok::<_, String>(m::Extrude {
+                        color: colour(&e.color)?,
+                        depth: e.depth,
+                        angle: e.angle,
+                    })
+                })
+                .transpose()?,
             shadow: self.shadow,
             shadow_style: self.shadow_style.as_ref().map(|s| -> Result<m::ShapeShadow,String> { Ok(m::ShapeShadow{color:colour(&s.color)?,angle:s.angle,distance:s.distance,blur:s.blur}) }).transpose()?,
             glow: self.glow.as_ref().map(|s| -> Result<m::ShapeShadow,String> { Ok(m::ShapeShadow{color:colour(&s.color)?,angle:s.angle,distance:s.distance,blur:s.blur}) }).transpose()?,
@@ -1325,6 +1380,51 @@ impl Default for ShapeShadow {
             angle: 135.0,
             distance: 0.01,
             blur: 0.02,
+        }
+    }
+}
+
+/// A multi-colour fill running across a title's words: the colours spread
+/// evenly from the first to the last along `angle`, in degrees, 90 down.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct TextGradient {
+    /// The stops, first to last, each `#rrggbb[aa]`.
+    pub colors: Vec<String>,
+    /// Which way the blend runs, in degrees: 0 left to right, 90 down.
+    pub angle: f64,
+}
+
+impl Default for TextGradient {
+    fn default() -> TextGradient {
+        TextGradient {
+            colors: Vec::new(),
+            angle: 90.0,
+        }
+    }
+}
+
+/// A solid body extruded behind a title's letters for 3D lettering: the
+/// silhouette stepped back along `angle` for `depth` em, filled solid.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Extrude {
+    /// The side's colour, `#rrggbb[aa]`.
+    pub color: String,
+    /// How far the body reaches, in em; zero is none.
+    pub depth: f64,
+    /// Which way it is cast, in degrees: 90 down, 45 down-right.
+    pub angle: f64,
+}
+
+impl Default for Extrude {
+    fn default() -> Extrude {
+        Extrude {
+            color: "#000000".to_owned(),
+            depth: 0.0,
+            angle: 45.0,
         }
     }
 }

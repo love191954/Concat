@@ -89,6 +89,13 @@ pub struct TitleLook {
     pub max_height: f64,
     pub stroke_color: String,
     pub stroke_width: f64,
+    /// A second, wider outline under the first.
+    pub stroke2_color: Option<String>,
+    pub stroke2_width: f64,
+    /// A multi-colour gradient fill over `color`.
+    pub gradient: Option<TitleLookGradient>,
+    /// A solid extruded body behind the letters: `(colour, depth, angle)`.
+    pub extrude: Option<(String, f64, f64)>,
     pub shadow: bool,
     pub shadow_style: Option<(String,f64,f64,f64)>,
     pub glow: Option<(String,f64,f64,f64)>,
@@ -98,6 +105,23 @@ pub struct TitleLook {
     pub plate_padding_y: f64,
     pub plate_radius: f64,
     pub runs: Vec<TitleLookRun>,
+}
+
+/// A kept look's gradient fill: colours first to last and the angle.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct TitleLookGradient {
+    pub colors: Vec<String>,
+    pub angle: f64,
+}
+
+impl Default for TitleLookGradient {
+    fn default() -> TitleLookGradient {
+        TitleLookGradient {
+            colors: Vec::new(),
+            angle: 90.0,
+        }
+    }
 }
 
 /// Some of a kept look's words in a look of their own.
@@ -154,6 +178,16 @@ impl TitleLook {
             max_height: title.max_height,
             stroke_color: hex(title.stroke_color),
             stroke_width: title.stroke_width,
+            stroke2_color: title.stroke2_color.map(hex),
+            stroke2_width: title.stroke2_width,
+            gradient: title.gradient.as_ref().map(|g| TitleLookGradient {
+                colors: g.colors.iter().copied().map(hex).collect(),
+                angle: g.angle,
+            }),
+            extrude: title
+                .extrude
+                .as_ref()
+                .map(|e| (hex(e.color), e.depth, e.angle)),
             shadow: title.shadow,
             shadow_style: title.shadow_style.as_ref().map(|s|(hex(s.color),s.angle,s.distance,s.blur)),
             glow: title.glow.as_ref().map(|s|(hex(s.color),s.angle,s.distance,s.blur)),
@@ -241,6 +275,31 @@ impl TitleLook {
             max_height: finite(self.max_height, 0.0).max(0.0),
             stroke_color: colour(&self.stroke_color, base.stroke_color),
             stroke_width: finite(self.stroke_width, 0.0).max(0.0),
+            stroke2_color: self
+                .stroke2_color
+                .as_deref()
+                .and_then(crate::doc_view::parse_hex),
+            stroke2_width: finite(self.stroke2_width, 0.0).max(0.0),
+            gradient: self.gradient.as_ref().and_then(|gradient| {
+                let colors: Vec<Color> = gradient
+                    .colors
+                    .iter()
+                    .filter_map(|stop| crate::doc_view::parse_hex(stop))
+                    .collect();
+                (colors.len() >= 2).then_some(concat_doc::model::TextGradient {
+                    colors,
+                    angle: finite(gradient.angle, 90.0),
+                })
+            }),
+            extrude: self.extrude.as_ref().and_then(|(color, depth, angle)| {
+                let color = crate::doc_view::parse_hex(color)?;
+                let depth = finite(*depth, 0.0).max(0.0);
+                (depth > 0.0).then_some(concat_doc::model::Extrude {
+                    color,
+                    depth,
+                    angle: finite(*angle, 45.0),
+                })
+            }),
             shadow: self.shadow,
             shadow_style: self.shadow_style.as_ref().map(|(c,a,d,b)|concat_doc::model::ShapeShadow{color:colour(c,base.stroke_color),angle:finite(*a,0.),distance:finite(*d,0.).max(0.),blur:finite(*b,0.).max(0.)}),
             glow: self.glow.as_ref().map(|(c,a,d,b)|concat_doc::model::ShapeShadow{color:colour(c,base.stroke_color),angle:finite(*a,0.),distance:finite(*d,0.).max(0.),blur:finite(*b,0.).max(0.)}),

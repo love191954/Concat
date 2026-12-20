@@ -1,0 +1,24 @@
+id = "concat.hz.hollow"
+name = "荧光空心字"
+language = "Chinese"
+category = "art"
+order = 81
+fallbackFont = "Microsoft YaHei"
+
+[style]
+content = "高能预警"
+fontFamily = "Noto Sans CJK SC"
+fontWeight = 900
+fontSize = 0.125
+color = "#ffffff00"
+align = "center"
+lineHeight = 1.15
+tracking = 0.03
+maxWidth = 0.86
+strokeColor = "#ffffff"
+strokeWidth = 0.005
+stroke2Color = "#00f5d4"
+stroke2Width = 0.009
+shadow = false
+glowColor = "#00f5d4cc"
+glowBlur = 0.17

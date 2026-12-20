@@ -1,0 +1,22 @@
+id = "concat.hz.marker"
+name = "荧光笔高亮"
+language = "Chinese"
+category = "art"
+order = 77
+fallbackFont = "Microsoft YaHei"
+
+[style]
+content = "重点来了"
+fontFamily = "Noto Sans CJK SC"
+fontWeight = 800
+fontSize = 0.105
+color = "#141414"
+align = "center"
+lineHeight = 1.15
+tracking = 0.01
+maxWidth = 0.86
+background = "#ffe600"
+backgroundRadius = 0.024
+backgroundPaddingX = 0.06
+backgroundPaddingY = 0.035
+shadow = false

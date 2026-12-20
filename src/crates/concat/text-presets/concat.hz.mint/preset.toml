@@ -1,0 +1,33 @@
+id = "concat.hz.mint"
+name = "清爽薄荷"
+language = "Chinese"
+category = "art"
+order = 82
+fallbackFont = "Microsoft YaHei"
+
+[style]
+content = "清爽一夏"
+fontFamily = "Noto Sans CJK SC"
+fontWeight = 800
+fontSize = 0.125
+color = "#48e59a"
+align = "center"
+lineHeight = 1.1
+tracking = 0.015
+maxWidth = 0.86
+strokeColor = "#073d28"
+strokeWidth = 0.008
+shadow = true
+shadowColor = "#00000066"
+shadowAngle = 90
+shadowDistance = 0.05
+shadowBlur = 0.10
+
+[style.gradient]
+colors = ["#d9ffe8", "#48e59a", "#0fb87a"]
+angle = 90
+
+[style.extrude]
+color = "#065c3b"
+depth = 0.10
+angle = 45

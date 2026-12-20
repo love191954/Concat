@@ -1,0 +1,30 @@
+id = "concat.hz.rainbow"
+name = "彩虹糖果"
+language = "Chinese"
+category = "art"
+order = 80
+fallbackFont = "Microsoft YaHei"
+
+[style]
+content = "彩虹糖果"
+fontFamily = "Noto Sans CJK SC"
+fontWeight = 900
+fontSize = 0.12
+color = "#ff5f6d"
+align = "center"
+lineHeight = 1.1
+tracking = 0.02
+maxWidth = 0.86
+strokeColor = "#ffffff"
+strokeWidth = 0.012
+stroke2Color = "#1f2937"
+stroke2Width = 0.018
+shadow = true
+shadowColor = "#1f293780"
+shadowAngle = 90
+shadowDistance = 0.05
+shadowBlur = 0.08
+
+[style.gradient]
+colors = ["#ff5f6d", "#ffc371", "#ffee58", "#6ee7b7", "#38bdf8", "#a78bfa"]
+angle = 20

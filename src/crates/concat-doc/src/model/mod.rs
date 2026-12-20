@@ -244,9 +244,10 @@ pub use item::{
     Stabilize, Stroke, Subject, Take, VoiceKind, VoiceMix,
 };
 pub use look::{
-    CaptionLook, Gradient, LineHead, ShapeKind, ShapeShadow, ShapeStyle, StrokeAlign, StrokeDash,
-    TextAlign, TextCase, TextRun, TimedWord, Title, VarietyOrder, WordLook, WordLooks, WordMotion,
-    WordMotionKind, WordTime, WordVariety, realign_words, tidy_words, word_spans,
+    CaptionLook, Extrude, Gradient, LineHead, ShapeKind, ShapeShadow, ShapeStyle, StrokeAlign,
+    StrokeDash, TextAlign, TextCase, TextGradient, TextRun, TimedWord, Title, VarietyOrder,
+    WordLook, WordLooks, WordMotion, WordMotionKind, WordTime, WordVariety, realign_words,
+    tidy_words, word_spans,
 };
 pub use media::{
     BeatMarks, ColorRange, ColorSpace, Media, MediaKind, MediaOrigin, Size, SoundStream,

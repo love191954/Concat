@@ -1,0 +1,32 @@
+id = "concat.hz.candy"
+name = "糖果泡泡"
+language = "Chinese"
+category = "art"
+order = 71
+fallbackFont = "Microsoft YaHei"
+
+[style]
+content = "糖果泡泡"
+fontFamily = "Noto Sans CJK SC"
+fontWeight = 900
+fontSize = 0.12
+color = "#ffb3ec"
+align = "center"
+lineHeight = 1.1
+tracking = 0.01
+maxWidth = 0.86
+strokeColor = "#ffffff"
+strokeWidth = 0.012
+stroke2Color = "#6d28d9"
+stroke2Width = 0.018
+shadow = true
+shadowColor = "#7c3aed80"
+shadowAngle = 90
+shadowDistance = 0.05
+shadowBlur = 0.12
+glowColor = "#ff9bea66"
+glowBlur = 0.10
+
+[style.gradient]
+colors = ["#ff8ad8", "#a78bfa", "#5bc8ff"]
+angle = 90

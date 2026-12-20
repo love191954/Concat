@@ -476,14 +476,15 @@ pub(crate) fn bind(app: &App) {
     });
 }
 
-/// The templates shown on the template shelf for `group`: 0 all, 1 title,
-/// 2 nameplate, 3 emphasis, 4 chapter, 5 favourites.
+/// The templates shown on the template shelf for `group`: 0 all, 1 art
+/// text (花字), 2 title, 3 nameplate, 4 emphasis, 5 chapter, 6 favourites.
 fn template_cards(studio: &Studio, group: i32) -> Vec<TextPresetData> {
     let category = match group {
-        1 => Some(presets::TemplateCategory::Title),
-        2 => Some(presets::TemplateCategory::Nameplate),
-        3 => Some(presets::TemplateCategory::Emphasis),
-        4 => Some(presets::TemplateCategory::Chapter),
+        1 => Some(presets::TemplateCategory::ArtText),
+        2 => Some(presets::TemplateCategory::Title),
+        3 => Some(presets::TemplateCategory::Nameplate),
+        4 => Some(presets::TemplateCategory::Emphasis),
+        5 => Some(presets::TemplateCategory::Chapter),
         _ => None,
     };
     studio
@@ -491,12 +492,32 @@ fn template_cards(studio: &Studio, group: i32) -> Vec<TextPresetData> {
         .iter()
         .filter(|preset| preset.category.is_some())
         .filter(|preset| category.is_none_or(|wanted| preset.category == Some(wanted)))
-        .filter(|preset| group != 5 || studio.has_template(&preset.id))
+        .filter(|preset| group != 6 || studio.has_template(&preset.id))
         .map(|preset| {
-            super::keyframes::preset_card(preset, studio.has_template(&preset.id))
+            let mut card =
+                super::keyframes::preset_card(preset, studio.has_template(&preset.id));
+            // Every template card shows the look as it will be painted:
+            // its own words in its own style, on the dark card ground.
+            if let Ok(path) = studio.host.titles.preset_card(
+                &preset.id,
+                &preset.style,
+                TEMPLATE_CARD.0,
+                TEMPLATE_CARD.1,
+                TEMPLATE_CARD_GROUND,
+            ) && let Ok(image) = slint::Image::load_from_path(&path)
+            {
+                card.preview = image;
+                card.previewed = true;
+            }
+            card
         })
         .collect()
 }
+
+/// A template card's still: 16:9, the size the shelf's wide tile draws.
+const TEMPLATE_CARD: (u32, u32) = (384, 216);
+/// The dark neutral ground a template card is painted on.
+const TEMPLATE_CARD_GROUND: &str = "#1c1c1e";
 
 fn refresh_templates(studio: &Studio, app: &App) {
     let ui = app.global::<TemplateShelf>();

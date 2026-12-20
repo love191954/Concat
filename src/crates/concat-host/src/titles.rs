@@ -421,6 +421,40 @@ impl Titles {
         Ok(path)
     }
 
+    /// A template preset's card: the preset's own look and words painted
+    /// on a solid `ground` at `width` × `height` by the same painter the
+    /// timeline and export use - gradient, glow, extrude, double stroke and
+    /// plate included - as the path of a PNG kept by content. Painted once,
+    /// then reused for as long as the look is unchanged.
+    pub fn preset_card(
+        &self,
+        id: &str,
+        title: &Title,
+        width: u32,
+        height: u32,
+        ground: &str,
+    ) -> Result<PathBuf, String> {
+        let style = title_style(title);
+        let mut bytes = format!("preset:{id}:{style:?}:{ground}").into_bytes();
+        bytes.extend_from_slice(&width.to_le_bytes());
+        bytes.extend_from_slice(&height.to_le_bytes());
+        let path = self
+            .previews
+            .join(format!("preset-{:016x}.png", crate::media::fnv1a(&bytes)));
+        if path.is_file() {
+            return Ok(path);
+        }
+        let png = {
+            let mut fonts = self.fonts.lock().unwrap_or_else(|e| e.into_inner());
+            let fonts = fonts.get_or_insert_with(Fonts::new);
+            concat_text::render_over(fonts, &style, width, height, ground)
+                .map_err(|error| error.to_string())?
+        };
+        std::fs::create_dir_all(&self.previews).map_err(|error| error.to_string())?;
+        std::fs::write(&path, png).map_err(|error| error.to_string())?;
+        Ok(path)
+    }
+
     /// Caption style `package` playing `line` on its card, word by word:
     /// the line cut into captions as the style cuts them, and a frame for
     /// each word as it is said - the whole caption, or for a style whose
@@ -1454,6 +1488,17 @@ fn title_style(style: &Title) -> TitleStyle {
         },
         stroke_width: style.stroke_width,
         stroke_color: hex(style.stroke_color),
+        stroke2_color: style.stroke2_color.map(hex).unwrap_or_default(),
+        stroke2_width: style.stroke2_width,
+        gradient: style.gradient.as_ref().map(|g| concat_text::TextGradient {
+            colors: g.colors.iter().copied().map(hex).collect(),
+            angle: g.angle,
+        }),
+        extrude: style.extrude.as_ref().map(|e| concat_text::Extrude {
+            color: hex(e.color),
+            depth: e.depth,
+            angle: e.angle,
+        }),
         shadow: style.shadow,
         shadow_style: style.shadow_style.as_ref().map(|s|concat_text::Shadow{color:hex(s.color),angle:s.angle,distance:s.distance,blur:s.blur}),
         glow: style.glow.as_ref().map(|s|concat_text::Shadow{color:hex(s.color),angle:s.angle,distance:s.distance,blur:s.blur}),

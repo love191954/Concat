@@ -31,14 +31,14 @@ use crate::id::TypedId;
 use crate::model::{
     Animated, Background, BeatMarks, Blend, BrushTool, CaptionLook, ChannelMix, ChannelSource,
     Color, ColorRange, ColorSpace, Content, Cover, Crop, CutIn, Cutout, CutoutMode, Derived, Ease,
-    Effect, EffectId, Enhanced, Entry, Font, Frame, Gradient, GraphFault, Heard, HeldId, Item,
-    ItemId, Key, Lane, LaneId, LineHead, Link, LinkKind, Loop, Marker, MarkerId, Mask, MaskId,
-    MaskMode, MaskShape, MaskSource, Media, MediaCut, MediaId, MediaKind, MediaOrigin, Motion,
-    Move, Nest, OrderKey, Param, Picture, Raw, Residual, Sequence, SequenceId, ShapeKind,
+    Effect, EffectId, Enhanced, Entry, Extrude, Font, Frame, Gradient, GraphFault, Heard, HeldId,
+    Item, ItemId, Key, Lane, LaneId, LineHead, Link, LinkKind, Loop, Marker, MarkerId, Mask,
+    MaskId, MaskMode, MaskShape, MaskSource, Media, MediaCut, MediaId, MediaKind, MediaOrigin,
+    Motion, Move, Nest, OrderKey, Param, Picture, Raw, Residual, Sequence, SequenceId, ShapeKind,
     ShapeShadow, ShapeStyle, Size, Sound, SoundStream, Speed, SpeedGraph, SpeedPoint, Stabilize,
-    Stroke, StrokeAlign, StrokeDash, Subject, Take, TextAlign, TextCase, TextRun, TimeCurve,
-    TimeMap, TimePoint, TimedWord, Title, VarietyOrder, VoiceKind, VoiceMix, WordLook, WordLooks,
-    WordMotion, WordMotionKind, WordVariety,
+    Stroke, StrokeAlign, StrokeDash, Subject, Take, TextAlign, TextCase, TextGradient, TextRun,
+    TimeCurve, TimeMap, TimePoint, TimedWord, Title, VarietyOrder, VoiceKind, VoiceMix, WordLook,
+    WordLooks, WordMotion, WordMotionKind, WordVariety,
 };
 use crate::time::{Rate, Tick, TickDur, TickLen};
 
@@ -1105,6 +1105,15 @@ part!(Gradient {
     angle,
     radial
 });
+part!(TextGradient {
+    colors,
+    angle
+});
+part!(Extrude {
+    color,
+    depth,
+    angle
+});
 part!(ShapeShadow {
     color,
     angle,
@@ -1177,8 +1186,8 @@ over!(Picture = Picture::default();
 over!(Title = Title::default();
     content, font_family, font_size, font_weight, italic, underline, strikethrough, color,
     opacity, align, case, line_height, tracking, max_width, max_height, stroke_color,
-    stroke_width, shadow, shadow_style, glow, plate, plate_padding_x, plate_padding_y, plate_radius, runs, words,
-    word_looks);
+    stroke_width, stroke2_color, stroke2_width, gradient, extrude, shadow, shadow_style, glow,
+    plate, plate_padding_x, plate_padding_y, plate_radius, runs, words, word_looks);
 over!(ShapeStyle = ShapeStyle::default();
     kind, width, height, corner_radius, sides, points, inner_radius, fill, gradient, stroke,
     stroke_width, stroke_align, dash, trim_start, trim_end, start_head, end_head, shadow);

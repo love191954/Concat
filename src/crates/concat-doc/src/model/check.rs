@@ -1206,6 +1206,24 @@ fn title(cx: &mut Check<'_>, id: AnyId, title: &Title) {
     );
     cx.number(
         id,
+        "title.stroke2_width",
+        title.stroke2_width,
+        Domain::NonNegative,
+    );
+    if let Some(extrude) = &title.extrude {
+        cx.number(
+            id,
+            "title.extrude.depth",
+            extrude.depth,
+            Domain::NonNegative,
+        );
+        cx.number(id, "title.extrude.angle", extrude.angle, Domain::Any);
+    }
+    if let Some(gradient) = &title.gradient {
+        cx.number(id, "title.gradient.angle", gradient.angle, Domain::Any);
+    }
+    cx.number(
+        id,
         "title.plate_padding_x",
         title.plate_padding_x,
         Domain::NonNegative,

@@ -1,0 +1,28 @@
+id = "concat.hz.neon"
+name = "霓虹夜"
+language = "Chinese"
+category = "art"
+order = 72
+fallbackFont = "Microsoft YaHei"
+
+[style]
+content = "霓虹之夜"
+fontFamily = "Noto Sans CJK SC"
+fontWeight = 800
+fontSize = 0.125
+color = "#e8ffff"
+align = "center"
+lineHeight = 1.15
+tracking = 0.03
+maxWidth = 0.86
+strokeColor = "#06121f"
+strokeWidth = 0.010
+stroke2Color = "#0b2a45"
+stroke2Width = 0.016
+shadow = false
+glowColor = "#22e6ffcc"
+glowBlur = 0.16
+
+[style.gradient]
+colors = ["#d8ffff", "#35e7ff", "#ff6be6"]
+angle = 90

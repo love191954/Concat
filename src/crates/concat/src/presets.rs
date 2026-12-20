@@ -46,7 +46,9 @@
 
 use std::path::{Path, PathBuf};
 
-use concat_doc::model::{Color, TextAlign, TextCase, TextRun, Title};
+use concat_doc::model::{
+    Color, Extrude, ShapeShadow, TextAlign, TextCase, TextGradient, TextRun, Title,
+};
 use concat_host::AppDirs;
 use serde::Deserialize;
 
@@ -63,6 +65,8 @@ pub enum TemplateCategory {
     Emphasis,
     /// A chapter or section card.
     Chapter,
+    /// A styled display word ("花字"): 综艺花字, 渐变霓虹, 3D 立体, 描边大字.
+    ArtText,
 }
 
 impl TemplateCategory {
@@ -73,6 +77,7 @@ impl TemplateCategory {
             "nameplate" => Some(TemplateCategory::Nameplate),
             "emphasis" => Some(TemplateCategory::Emphasis),
             "chapter" => Some(TemplateCategory::Chapter),
+            "art" => Some(TemplateCategory::ArtText),
             _ => None,
         }
     }
@@ -84,6 +89,7 @@ impl TemplateCategory {
             TemplateCategory::Nameplate => "人名条",
             TemplateCategory::Emphasis => "口播强调",
             TemplateCategory::Chapter => "章节",
+            TemplateCategory::ArtText => "花字",
         }
     }
 }
@@ -158,6 +164,24 @@ struct PresetStyle {
     opacity: Option<f64>,
     stroke_width: Option<f64>,
     stroke_color: Option<String>,
+    /// A second, wider outline under the first (the outer ring of a
+    /// double-stroked 花字).
+    stroke2_color: Option<String>,
+    stroke2_width: Option<f64>,
+    /// The drop shadow's own settings; `shadow` turns it on.
+    shadow_color: Option<String>,
+    shadow_angle: Option<f64>,
+    shadow_distance: Option<f64>,
+    shadow_blur: Option<f64>,
+    /// A glow round the words; set when any glow field is given.
+    glow_color: Option<String>,
+    glow_angle: Option<f64>,
+    glow_distance: Option<f64>,
+    glow_blur: Option<f64>,
+    /// A multi-colour gradient fill over `color`.
+    gradient: Option<PresetGradient>,
+    /// A solid extruded body behind the letters.
+    extrude: Option<PresetExtrude>,
     shadow: Option<bool>,
     background: Option<String>,
     background_radius: Option<f64>,
@@ -169,6 +193,26 @@ struct PresetStyle {
     max_height: Option<f64>,
     /// Some of the words in a look of their own; see `Title::runs`.
     runs: Option<Vec<PresetRun>>,
+}
+
+/// A preset's gradient fill, as a preset file writes it.
+#[derive(Deserialize, Clone)]
+#[serde(rename_all = "camelCase")]
+struct PresetGradient {
+    colors: Vec<String>,
+    #[serde(default)]
+    angle: Option<f64>,
+}
+
+/// A preset's extruded body, as a preset file writes it.
+#[derive(Deserialize, Clone)]
+#[serde(rename_all = "camelCase")]
+struct PresetExtrude {
+    color: String,
+    #[serde(default)]
+    depth: Option<f64>,
+    #[serde(default)]
+    angle: Option<f64>,
 }
 
 /// How a preset cases its words, as a preset file names it.
@@ -282,9 +326,52 @@ impl PresetStyle {
             opacity: self.opacity.unwrap_or(1.0).clamp(0.0, 1.0),
             stroke_width: self.stroke_width.unwrap_or(0.0).max(0.0),
             stroke_color: colour(self.stroke_color, base.stroke_color),
+            stroke2_color: self
+                .stroke2_color
+                .as_deref()
+                .and_then(doc_view::parse_hex),
+            stroke2_width: self.stroke2_width.unwrap_or(0.0).max(0.0),
+            gradient: self.gradient.and_then(|gradient| {
+                let colors: Vec<Color> = gradient
+                    .colors
+                    .iter()
+                    .filter_map(|stop| doc_view::parse_hex(stop))
+                    .collect();
+                (colors.len() >= 2).then_some(TextGradient {
+                    colors,
+                    angle: gradient.angle.unwrap_or(90.0),
+                })
+            }),
+            extrude: self.extrude.and_then(|extrude| {
+                let color = doc_view::parse_hex(&extrude.color)?;
+                let depth = extrude.depth.unwrap_or(0.0).max(0.0);
+                (depth > 0.0).then_some(Extrude {
+                    color,
+                    depth,
+                    angle: extrude.angle.unwrap_or(45.0),
+                })
+            }),
             shadow: self.shadow.unwrap_or(true),
-            shadow_style: None,
-            glow: None,
+            shadow_style: (self.shadow_color.is_some()
+                || self.shadow_angle.is_some()
+                || self.shadow_distance.is_some()
+                || self.shadow_blur.is_some())
+            .then(|| ShapeShadow {
+                color: colour(self.shadow_color, Color { r: 0, g: 0, b: 0, a: 150 }),
+                angle: self.shadow_angle.unwrap_or(90.0),
+                distance: self.shadow_distance.unwrap_or(0.05).clamp(0.0, 1.0),
+                blur: self.shadow_blur.unwrap_or(0.04).clamp(0.0, 0.5),
+            }),
+            glow: (self.glow_color.is_some()
+                || self.glow_angle.is_some()
+                || self.glow_distance.is_some()
+                || self.glow_blur.is_some())
+            .then(|| ShapeShadow {
+                color: colour(self.glow_color, Color::WHITE),
+                angle: self.glow_angle.unwrap_or(0.0),
+                distance: self.glow_distance.unwrap_or(0.0).clamp(0.0, 1.0),
+                blur: self.glow_blur.unwrap_or(0.12).clamp(0.0, 0.5),
+            }),
             plate: self.background.as_deref().and_then(doc_view::parse_hex),
             plate_radius: self.background_radius.unwrap_or(base.plate_radius).max(0.0),
             plate_padding_x: self

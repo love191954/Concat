@@ -1,0 +1,33 @@
+id = "concat.hz.three-d"
+name = "立体橙光"
+language = "Chinese"
+category = "art"
+order = 74
+fallbackFont = "Microsoft YaHei"
+
+[style]
+content = "立体橙光"
+fontFamily = "Noto Sans CJK SC"
+fontWeight = 900
+fontSize = 0.125
+color = "#ffb347"
+align = "center"
+lineHeight = 1.1
+tracking = 0.015
+maxWidth = 0.86
+strokeColor = "#7a2100"
+strokeWidth = 0.008
+shadow = true
+shadowColor = "#00000066"
+shadowAngle = 90
+shadowDistance = 0.05
+shadowBlur = 0.10
+
+[style.gradient]
+colors = ["#fff6c9", "#ffb347", "#ff6a00"]
+angle = 90
+
+[style.extrude]
+color = "#a63a00"
+depth = 0.18
+angle = 45

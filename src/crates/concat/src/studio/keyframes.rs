@@ -3370,6 +3370,8 @@ fn look_card(id: &str, name: &str, language: &str, sample: &str, style: &Title) 
         stroke_width: style.stroke_width as f32,
         align: align_of(&style.align),
         favorited: false,
+        preview: slint::Image::default(),
+        previewed: false,
     }
 }
 

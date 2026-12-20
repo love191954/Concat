@@ -1,0 +1,27 @@
+id = "concat.hz.comic"
+name = "漫画粗描边"
+language = "Chinese"
+category = "art"
+order = 75
+fallbackFont = "Microsoft YaHei"
+
+[style]
+content = "漫画描边"
+fontFamily = "Noto Sans CJK SC"
+fontWeight = 900
+fontSize = 0.12
+color = "#ffffff"
+align = "center"
+lineHeight = 1.1
+tracking = 0.01
+maxWidth = 0.86
+strokeColor = "#101010"
+strokeWidth = 0.018
+stroke2Color = "#ffd400"
+stroke2Width = 0.027
+shadow = false
+
+[style.extrude]
+color = "#101010"
+depth = 0.08
+angle = 45

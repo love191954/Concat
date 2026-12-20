@@ -11,6 +11,29 @@
 use super::ids::Raw;
 use super::sequence::Color;
 
+/// A multi-colour fill running across the words: the colours spread
+/// evenly from the first to the last along `angle`, in degrees, 90
+/// straight down (top to bottom) like a shadow's.
+#[derive(Clone, PartialEq, Debug)]
+pub struct TextGradient {
+    /// The stops, first to last; two or more paint a gradient.
+    pub colors: Vec<Color>,
+    /// Which way the blend runs, in degrees: 0 left to right, 90 down.
+    pub angle: f64,
+}
+
+/// A solid body extruded behind the letters, for 3D lettering: the words'
+/// silhouette stepped back along `angle` for `depth` em, filled solid.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Extrude {
+    /// The side's colour; its alpha is its strength.
+    pub color: Color,
+    /// How far the body reaches, in em; zero is none.
+    pub depth: f64,
+    /// Which way it is cast, in degrees: 90 straight down, 45 down-right.
+    pub angle: f64,
+}
+
 /// A title: its words and their look.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Title {
@@ -51,6 +74,14 @@ pub struct Title {
     pub stroke_color: Color,
     /// The outline's thickness; zero is none.
     pub stroke_width: f64,
+    /// A second, wider outline drawn under the first, or none.
+    pub stroke2_color: Option<Color>,
+    /// The second outline's thickness; zero is none.
+    pub stroke2_width: f64,
+    /// A multi-colour fill over `color`, or none for a solid fill.
+    pub gradient: Option<TextGradient>,
+    /// A solid body extruded behind the letters, or none.
+    pub extrude: Option<Extrude>,
     /// A drop shadow.
     pub shadow: bool,
     /// Text effect with blur and distance in em units.
@@ -99,6 +130,10 @@ impl Default for Title {
             max_height: 0.0,
             stroke_color: Color::BLACK,
             stroke_width: 0.0,
+            stroke2_color: None,
+            stroke2_width: 0.0,
+            gradient: None,
+            extrude: None,
             shadow: true,
             shadow_style: None,
             glow: None,

@@ -1,0 +1,35 @@
+id = "concat.hz.sweet"
+name = "甜心粉"
+language = "Chinese"
+category = "art"
+order = 78
+fallbackFont = "Microsoft YaHei"
+
+[style]
+content = "甜心来袭"
+fontFamily = "Noto Sans CJK SC"
+fontWeight = 900
+fontSize = 0.125
+color = "#ff5fa2"
+align = "center"
+lineHeight = 1.1
+tracking = 0.01
+maxWidth = 0.86
+strokeColor = "#ffffff"
+strokeWidth = 0.012
+shadow = true
+shadowColor = "#00000066"
+shadowAngle = 90
+shadowDistance = 0.05
+shadowBlur = 0.10
+glowColor = "#ff8ac2aa"
+glowBlur = 0.12
+
+[style.gradient]
+colors = ["#ff9ccf", "#ff5fa2", "#ff2d78"]
+angle = 90
+
+[style.extrude]
+color = "#b0124f"
+depth = 0.08
+angle = 45

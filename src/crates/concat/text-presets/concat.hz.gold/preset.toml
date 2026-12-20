@@ -1,0 +1,35 @@
+id = "concat.hz.gold"
+name = "鎏金标题"
+language = "Chinese"
+category = "art"
+order = 73
+fallbackFont = "Microsoft YaHei"
+
+[style]
+content = "鎏金标题"
+fontFamily = "Noto Sans CJK SC"
+fontWeight = 900
+fontSize = 0.125
+color = "#ffd24a"
+align = "center"
+lineHeight = 1.1
+tracking = 0.02
+maxWidth = 0.86
+strokeColor = "#3a1d00"
+strokeWidth = 0.010
+stroke2Color = "#fff0b0"
+stroke2Width = 0.016
+shadow = true
+shadowColor = "#00000080"
+shadowAngle = 90
+shadowDistance = 0.06
+shadowBlur = 0.08
+
+[style.gradient]
+colors = ["#fff6c2", "#ffd24a", "#b87400", "#ffe27a"]
+angle = 90
+
+[style.extrude]
+color = "#5b2b00"
+depth = 0.10
+angle = 45

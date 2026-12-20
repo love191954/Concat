@@ -1119,6 +1119,9 @@ component PresetCard inherits Rectangle {
     /// Templates carry a star in the tile's corner so they can be kept in
     /// the person's shelf; plain looks have no star.
     in property <bool> favoritable: false;
+    /// A 16:9 tile showing the painted still of the template (the template
+    /// shelf), rather than the square swatch of a plain look.
+    in property <bool> wide: false;
 
     callback applied();
     callback favorite();
@@ -1143,14 +1146,26 @@ component PresetCard inherits Rectangle {
 
             tile := Rectangle {
                 y: 0;
-                height: root.width;
+                height: root.wide ? root.width * 9 / 16 : root.width;
                 border-radius: Theme.r;
-                background: Theme.sample-ground;
+                background: root.preset.previewed ? #1c1c1e : Theme.sample-ground;
                 border-width: 1px;
                 border-color: touch.has-hover ? Theme.line-strong : Theme.line;
                 clip: true;
 
-                if root.preset.plated: Rectangle {
+                // A template's real look, painted by the same title painter
+                // the timeline and export use, so gradients, glow, extrude
+                // and plates show as they will on the video.
+                if root.preset.previewed: Image {
+                    x: 0;
+                    y: 0;
+                    width: parent.width;
+                    height: parent.height;
+                    source: root.preset.preview;
+                    image-fit: contain;
+                }
+
+                if !root.preset.previewed && root.preset.plated: Rectangle {
                     x: (parent.width - self.width) / 2;
                     y: (parent.height - self.height) / 2;
                     width: Math.min(parent.width - 8px, sample.preferred-width + 14px);
@@ -1160,6 +1175,7 @@ component PresetCard inherits Rectangle {
                 }
 
                 sample := Text {
+                    visible: !root.preset.previewed;
                     x: (parent.width - self.width) / 2;
                     y: (parent.height - self.height) / 2;
                     width: Math.min(parent.width - 12px, self.preferred-width);
@@ -1390,17 +1406,21 @@ export component ShelfSearch inherits HorizontalLayout {
 export component PresetGrid inherits Rectangle {
     in property <[TextPresetData]> items;
     in property <bool> favoritable: false;
+    /// Wide 16:9 tiles carrying each template's painted still, for the
+    /// template shelf.
+    in property <bool> wide: false;
 
     callback applied(id: string);
     callback favorite(id: string);
 
     property <length> gap: 8px;
-    property <length> min-card: 88px;
+    // A wide tile wants room for the phrase inside it, so fewer per row.
+    property <length> min-card: root.wide ? 148px : 88px;
     property <int> cols: Math.max(1,
         Math.floor((root.width + root.gap) / (root.min-card + root.gap)));
     property <length> card-w: (root.width - (root.cols - 1) * root.gap) / root.cols;
-    // A square tile, then the name under it.
-    property <length> card-h: root.card-w + 4px + 14px;
+    // A square tile (or a 16:9 one for templates), then the name under it.
+    property <length> card-h: (root.wide ? root.card-w * 9 / 16 : root.card-w) + 4px + 14px;
     property <int> rows: Math.ceil(root.items.length / root.cols);
 
     height: root.rows > 0 ? root.rows * (root.card-h + root.gap) - root.gap : 0px;
@@ -1412,6 +1432,7 @@ export component PresetGrid inherits Rectangle {
         height: root.card-h;
         preset: entry;
         favoritable: root.favoritable;
+        wide: root.wide;
 
         applied => { root.applied(entry.id); }
         favorite => { root.favorite(entry.id); }
@@ -2726,13 +2747,13 @@ export component MediaPane inherits Rectangle {
                     spacing: 7px;
 
                     Select {
-                        options: ["全部模板", "标题", "人名条", "口播强调", "章节", "已收藏"];
+                        options: ["全部模板", "花字", "标题", "人名条", "口播强调", "章节", "已收藏"];
                         current: TemplateShelf.group;
                         changed(i) => { TemplateShelf.group = i; TemplateShelf.refresh(); }
                     }
                     if TemplateShelf.entries.length == 0: Text {
                         width: parent.width;
-                        text: TemplateShelf.group == 5
+                        text: TemplateShelf.group == 6
                             ? "还没有收藏的模板。点模板卡片右上角的星标即可收藏。"
                             : "这个分类暂无模板。";
                         color: Theme.fg-muted;
@@ -2741,6 +2762,7 @@ export component MediaPane inherits Rectangle {
                     }
                     PresetGrid {
                         horizontal-stretch: 1;
+                        wide: true;
                         items: TemplateShelf.entries;
                         favoritable: true;
                         applied(id) => { root.add-text(id); }

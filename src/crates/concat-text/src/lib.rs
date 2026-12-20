@@ -54,8 +54,8 @@ use std::sync::{Arc, Mutex};
 
 use colour_glyphs::{FaceKey, Mark, Pictures, Rendition};
 use tiny_skia::{
-    Color, FillRule, LineCap, LineJoin, Paint, Path, PathBuilder, Pixmap, PixmapPaint, Rect,
-    Stroke, Transform,
+    Color, FillRule, GradientStop, LineCap, LineJoin, LinearGradient, Paint, Path, PathBuilder,
+    Pixmap, PixmapPaint, Point, Rect, SpreadMode, Stroke, Transform,
 };
 use unicode_bidi::ParagraphBidiInfo;
 use unicode_linebreak::BreakOpportunity;
@@ -102,6 +102,16 @@ pub struct TitleStyle {
     pub stroke_width: f64,
     /// Outline colour.
     pub stroke_color: String,
+    /// A second, wider outline drawn under the first, `#rrggbb[aa]`; empty
+    /// for none.
+    pub stroke2_color: String,
+    /// The second outline's thickness as a fraction of frame height; zero
+    /// for none.
+    pub stroke2_width: f64,
+    /// A multi-colour gradient fill over `color`; none for a solid fill.
+    pub gradient: Option<TextGradient>,
+    /// A solid body extruded behind the letters; none for flat lettering.
+    pub extrude: Option<Extrude>,
     /// A soft drop shadow behind the words.
     pub shadow: bool,
     /// Text effect in em units.
@@ -134,6 +144,30 @@ pub struct TitleStyle {
     /// Stretches of the words in a look of their own over the rest; see
     /// [`TitleRun`]. Empty for a title in one look.
     pub runs: Vec<TitleRun>,
+}
+
+/// A multi-colour fill running across the words: the colours are spread
+/// evenly from the first to the last along `angle`, in degrees, 90 straight
+/// down (top to bottom).
+#[derive(Clone, PartialEq, Debug)]
+pub struct TextGradient {
+    /// The stops, first to last, each `#rrggbb[aa]`; two or more paint a
+    /// gradient.
+    pub colors: Vec<String>,
+    /// Which way the blend runs, in degrees: 0 left to right, 90 down.
+    pub angle: f64,
+}
+
+/// A solid body extruded behind the letters, for 3D lettering: the words'
+/// silhouette stepped back along `angle` for `depth` em, filled solid.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Extrude {
+    /// The side's colour, `#rrggbb[aa]`.
+    pub color: String,
+    /// How far the body reaches, in em; zero is none.
+    pub depth: f64,
+    /// Which way it is cast, in degrees: 90 straight down, 45 down-right.
+    pub angle: f64,
 }
 
 /// Some of a title's words in a look of their own: the characters
@@ -1932,6 +1966,24 @@ fn paint(fonts: &Fonts, style: &TitleStyle, width: u32, height: u32) -> Result<P
     // grows the canvas by that much on both sides, so it is painted
     // rather than cut, and the canvas's centre stays the frame's.
     let stroke_w = style.stroke_width.max(0.0) as f32 * frame_h;
+    // The second outline, under the first: a stroke of its own colour and
+    // width when both are given. Zero otherwise.
+    let stroke2_w = if style.stroke2_color.trim().is_empty() {
+        0.0
+    } else {
+        style.stroke2_width.max(0.0) as f32 * frame_h
+    };
+    // The extruded body: how far it reaches in pixels along which way, and
+    // its colour. None when there is nothing to draw.
+    let extrude = style.extrude.as_ref().and_then(|body| {
+        let depth = body.depth.max(0.0) as f32 * em;
+        let side = colour(&body.color)?;
+        if depth < 0.5 || side.alpha() <= 0.0 {
+            return None;
+        }
+        let (sin, cos) = (body.angle as f32).to_radians().sin_cos();
+        Some(((cos, sin), depth, side))
+    });
     // Geometry and painting use the same offsets and radii. Keep the legacy
     // shadow pixel-identical until its settings are edited.
     let effect = |fx: &Shadow, glow: bool| {
@@ -1955,12 +2007,18 @@ fn paint(fonts: &Fonts, style: &TitleStyle, width: u32, height: u32) -> Result<P
         ink.add(*rect, (0.0, 0.0), 1.0);
     }
     for (look, path) in &words {
-        let edge = if stroke_w > 0.0 && looks[*look].edge.is_some() {
+        let mut edge = if stroke_w > 0.0 && looks[*look].edge.is_some() {
             stroke_w
         } else {
             0.0
         };
+        if stroke2_w > 0.0 {
+            edge = edge.max(stroke2_w);
+        }
         ink.add(path.bounds(), (0.0, 0.0), edge + 1.0);
+        if let Some(((dx, dy), depth, _)) = extrude {
+            ink.add(path.bounds(), (dx * depth, dy * depth), edge + 1.0);
+        }
         for &(shadow_offset,shadow_blur,_) in effects.iter().flatten() {
             // The blur is a box run twice, so it spreads twice its radius.
             ink.add(path.bounds(), shadow_offset, 2.0 * shadow_blur as f32 + 1.0);
@@ -2114,6 +2172,52 @@ fn paint(fonts: &Fonts, style: &TitleStyle, width: u32, height: u32) -> Result<P
         }
     }
 
+    // The extruded body, behind the outline and the fill: the words'
+    // silhouette stepped back from the deepest slice to the nearest, each
+    // slice a solid copy of the letter (outline included) in the body's
+    // colour, so the letters stand in front of a solid side.
+    if let Some(((dx, dy), depth, side)) = extrude
+        && !words.is_empty()
+    {
+        let steps = depth.ceil().max(1.0) as usize;
+        let solid_edge = stroke_w.max(stroke2_w);
+        let side_stroke = Stroke {
+            width: solid_edge * 2.0,
+            line_join: LineJoin::Round,
+            line_cap: LineCap::Round,
+            ..Stroke::default()
+        };
+        paint.set_color(side);
+        for step in (1..=steps).rev() {
+            let at = step as f32;
+            let slice =
+                Transform::from_translate(shift_x + dx * at, shift_y + dy * at);
+            for (_, path) in &words {
+                canvas.fill_path(path, &paint, FillRule::Winding, slice, None);
+                if solid_edge > 0.0 {
+                    canvas.stroke_path(path, &paint, &side_stroke, slice, None);
+                }
+            }
+        }
+    }
+
+    // The second outline, the wider one, under the first: drawn before the
+    // inner outline so only its outer part shows.
+    if stroke2_w > 0.0
+        && let Some(edge) = colour(&style.stroke2_color)
+    {
+        let stroke = Stroke {
+            width: stroke2_w * 2.0,
+            line_join: LineJoin::Round,
+            line_cap: LineCap::Round,
+            ..Stroke::default()
+        };
+        paint.set_color(edge);
+        for (_, path) in &words {
+            canvas.stroke_path(path, &paint, &stroke, shift, None);
+        }
+    }
+
     // The outline, under the fill so only its outer half shows - which is
     // why it is drawn at twice the asked-for width. Every look's outline
     // goes down before any fill, so one word's outline never covers its
@@ -2133,10 +2237,53 @@ fn paint(fonts: &Fonts, style: &TitleStyle, width: u32, height: u32) -> Result<P
         }
     }
 
-    // The words, each look in its own colour.
+    // The gradient's stops, parsed once: two or more paint the fill as a
+    // blend across each word's own outline box along its angle.
+    let gradient: Option<Vec<Color>> = style.gradient.as_ref().and_then(|g| {
+        let stops: Vec<Color> = g.colors.iter().filter_map(|stop| colour(stop)).collect();
+        (stops.len() >= 2).then_some(stops)
+    });
+    let gradient_angle = style
+        .gradient
+        .as_ref()
+        .map_or(90.0, |g| g.angle) as f32;
+    // The words, each look in its own colour, or in the gradient's blend.
     for (look, path) in &words {
-        paint.set_color(looks[*look].fill);
-        canvas.fill_path(path, &paint, FillRule::Winding, shift, None);
+        let mut painted = false;
+        if let Some(stops) = &gradient {
+            let bounds = path.bounds();
+            let (sin, cos) = gradient_angle.to_radians().sin_cos();
+            let centre = Point::from_xy(
+                bounds.x() + bounds.width() / 2.0,
+                bounds.y() + bounds.height() / 2.0,
+            );
+            let reach = (bounds.width() * cos.abs() + bounds.height() * sin.abs()) / 2.0;
+            let last = (stops.len() - 1) as f32;
+            let points: Vec<GradientStop> = stops
+                .iter()
+                .enumerate()
+                .map(|(at, colour)| GradientStop::new(at as f32 / last, *colour))
+                .collect();
+            if let Some(shader) = LinearGradient::new(
+                Point::from_xy(centre.x - cos * reach, centre.y - sin * reach),
+                Point::from_xy(centre.x + cos * reach, centre.y + sin * reach),
+                points,
+                SpreadMode::Pad,
+                Transform::identity(),
+            ) {
+                let shade = Paint {
+                    shader,
+                    anti_alias: true,
+                    ..Paint::default()
+                };
+                canvas.fill_path(path, &shade, FillRule::Winding, shift, None);
+                painted = true;
+            }
+        }
+        if !painted {
+            paint.set_color(looks[*look].fill);
+            canvas.fill_path(path, &paint, FillRule::Winding, shift, None);
+        }
     }
 
     // Last, over everything - plate, shadow, outlines, fills and rules -
@@ -2419,6 +2566,10 @@ mod tests {
             align: Align::Center,
             stroke_width: 0.0,
             stroke_color: "#000000".to_owned(),
+            stroke2_color: String::new(),
+            stroke2_width: 0.0,
+            gradient: None,
+            extrude: None,
             shadow: true,
             shadow_style: None,
             glow: None,

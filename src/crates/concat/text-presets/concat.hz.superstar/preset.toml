@@ -1,0 +1,35 @@
+id = "concat.hz.superstar"
+name = "综艺爆款"
+language = "Chinese"
+category = "art"
+order = 70
+fallbackFont = "Microsoft YaHei"
+
+[style]
+content = "爆款综艺"
+fontFamily = "Noto Sans CJK SC"
+fontWeight = 900
+fontSize = 0.125
+color = "#fff7d6"
+align = "center"
+lineHeight = 1.1
+tracking = 0.01
+maxWidth = 0.86
+strokeColor = "#1b1208"
+strokeWidth = 0.014
+stroke2Color = "#ffffff"
+stroke2Width = 0.022
+shadow = true
+shadowColor = "#00000099"
+shadowAngle = 90
+shadowDistance = 0.08
+shadowBlur = 0.10
+
+[style.gradient]
+colors = ["#fffbe0", "#ffe14d", "#ffb300"]
+angle = 90
+
+[style.extrude]
+color = "#1b1208"
+depth = 0.16
+angle = 45

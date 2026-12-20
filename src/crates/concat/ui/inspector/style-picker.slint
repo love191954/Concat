@@ -40,6 +40,12 @@ export struct TextPresetData {
     align: TextAlignment,
     /// Whether the template on this card is in the person's favourites.
     favorited: bool,
+    /// A still of the template painted in its real look (gradient, glow,
+    /// extrude, plate and all); empty unless `previewed`.
+    preview: image,
+    /// Whether `preview` carries a painted still to show instead of the
+    /// plain sample drawn in Slint's own text.
+    previewed: bool,
 }
 
 /// A preset's sample in its look, set straight on the field or the list it

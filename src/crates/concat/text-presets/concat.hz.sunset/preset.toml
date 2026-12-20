@@ -1,0 +1,32 @@
+id = "concat.hz.sunset"
+name = "落日余晖"
+language = "Chinese"
+category = "art"
+order = 83
+fallbackFont = "Microsoft YaHei"
+
+[style]
+content = "落日余晖"
+fontFamily = "Noto Sans CJK SC"
+fontWeight = 900
+fontSize = 0.125
+color = "#ff9a3c"
+align = "center"
+lineHeight = 1.1
+tracking = 0.015
+maxWidth = 0.86
+strokeColor = "#ffffff"
+strokeWidth = 0.010
+stroke2Color = "#5b1233"
+stroke2Width = 0.016
+shadow = true
+shadowColor = "#00000066"
+shadowAngle = 90
+shadowDistance = 0.05
+shadowBlur = 0.10
+glowColor = "#ff8a3caa"
+glowBlur = 0.14
+
+[style.gradient]
+colors = ["#fff1a8", "#ff9a3c", "#ff4e8e"]
+angle = 90
