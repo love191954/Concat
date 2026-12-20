@@ -6,6 +6,7 @@ import { CopilotPanel } from "copilot.slint";
 import { PersonalPanel, PersonalShelf } from "personal.slint";
 import { TemplateShelf } from "template-shelf.slint";
 import { MotionPanel } from "motion.slint";
+import { LottiePanel } from "lottie.slint";
 import { I18n } from "../i18n.slint";
 import { Theme, Fmt, Glyph, Icon, Payload, Tip } from "../primitives/primitives.slint";
 import { Pane, PaneScroll } from "pane.slint";
@@ -1635,6 +1636,15 @@ export component MediaPane inherits Rectangle {
         root.tab = 9;
         root.captions-open = true;
     }
+    /// See Editor.copilot-jump-token: the title bar's AI 副驾 button turns
+    /// the library to the Captions page with the Copilot panel showing.
+    in property <int> copilot-jump-token;
+    changed copilot-jump-token => {
+        root.tab = 9;
+        root.captions-open = true;
+        root.director-open = false;
+        root.copilot-open = true;
+    }
     /// The Captions page is up: Rust lists the clips with sound and the
     /// languages only while it is, as it does for the phone's sheet.
     property <bool> director-open;
@@ -2185,6 +2195,15 @@ export component MediaPane inherits Rectangle {
                             current: root.text-category == 2;
                             clicked => { root.text-category = 2; }
                         }
+                        // Lottie on its own shelf, beside the HyperFrames
+                        // motion packs, so the panel is one click from the
+                        // Text page rather than the bottom of another form.
+                        if root.text-open: CategoryRow {
+                            height: 24px;
+                            label: "Lottie 动画";
+                            current: root.text-category == 5;
+                            clicked => { root.text-category = 5; }
+                        }
                         // Beside Styles: the looks for other writing.
                         if root.text-open: CategoryRow {
                             height: 24px;
@@ -2658,6 +2677,11 @@ export component MediaPane inherits Rectangle {
                     }
                 }
                 if root.tab == 1 && root.text-category == 2: MotionPanel {}
+                if root.tab == 1 && root.text-category == 5: VerticalLayout {
+                    padding: 10px;
+                    spacing: 7px;
+                    LottiePanel {}
+                }
                 if root.tab == 1 && root.text-category == 4: VerticalLayout {
                     padding: 8px;
                     spacing: 7px;

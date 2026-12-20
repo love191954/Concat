@@ -517,6 +517,9 @@ export global Editor {
     /// Bumped when the library should turn to the Captions page:
     /// the tray's Captions button, or Generate captions on a clip's menu.
     in-out property <int> captions-jump-token;
+    /// Bumped when the title bar's AI 副驾 button should open the Copilot
+    /// panel: turns the library to the Captions page and selects Copilot.
+    in-out property <int> copilot-jump-token;
     /// The library's Captions page came into view, or went out of it.
     callback captions-shown(shown: bool);
     callback captions-voice-toggled(on: bool);

@@ -19,6 +19,7 @@ import { TimelineTray } from "../timeline/tray.slint";
 import { TrackHeaders } from "../timeline/track-header.slint";
 import { Lanes } from "../timeline/lanes.slint";
 import { VuMeter } from "../timeline/vu-meter.slint";
+import { SpeechCut } from "speech-cut.slint";
 
 // The timeline pane: tabs, tray, and then the lane grid — a fixed header
 // column beside the lanes themselves, and the VU meters at their far edge.
@@ -460,6 +461,50 @@ export component TimelinePane inherits Rectangle {
                     gap-touch := TouchArea {
                         mouse-cursor: pointer;
                         clicked => { Editor.close-main-gaps(); }
+                    }
+                }
+                // One-click rough cutting beside the timeline's other quick
+                // actions: they used to live only inside the 口播粗剪 panel.
+                if root.width > 612px: Rectangle {
+                    width: 64px;
+                    height: 24px;
+                    border-radius: Theme.r-xs;
+                    background: autocut-touch.has-hover ? Theme.field : Theme.raised;
+                    Text {
+                        text: "自动粗剪";
+                        font-size: Theme.fs;
+                        color: Theme.fg;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                    autocut-touch := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            SpeechCut.open = true;
+                            SpeechCut.script = false;
+                            SpeechCut.run("autocut");
+                        }
+                    }
+                }
+                if root.width > 680px: Rectangle {
+                    width: 64px;
+                    height: 24px;
+                    border-radius: Theme.r-xs;
+                    background: scene-touch.has-hover ? Theme.field : Theme.raised;
+                    Text {
+                        text: "场景切分";
+                        font-size: Theme.fs;
+                        color: Theme.fg;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                    scene-touch := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            SpeechCut.open = true;
+                            SpeechCut.script = false;
+                            SpeechCut.run("scene-split");
+                        }
                     }
                 }
                 if Editor.multicam-available && root.width > 325px: Rectangle {

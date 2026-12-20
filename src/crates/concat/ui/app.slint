@@ -812,6 +812,7 @@ export component App inherits Window {
                 }
                 add-pane(kind) => { Editor.dock-add(kind); }
                 export-clicked => { root.export-clicked(); }
+                copilot-clicked => { Editor.copilot-jump-token += 1; }
             }
 
             if root.on-start: StartScreen {

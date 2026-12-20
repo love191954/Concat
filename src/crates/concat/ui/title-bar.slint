@@ -169,6 +169,8 @@ export component TitleBar inherits Rectangle {
     /// A view was picked from the add-panel list.
     callback add-pane(kind: PaneKind);
     callback export-clicked();
+    /// The AI 副驾 button: jump straight to the Copilot panel.
+    callback copilot-clicked();
 
     height: 32px;
     // The window's ground, not a panel's: the strip is the frame the panes
@@ -334,6 +336,50 @@ export component TitleBar inherits Rectangle {
             HeaderIconButton {
                 glyph: Glyph.settings;
                 clicked => { root.open-settings(); }
+            }
+        }
+
+        // The AI 副驾 sits beside Export on the strip: Copilot used to be
+        // reachable only through a narrow row in the Captions page's sidebar,
+        // where the truncated label was easy to miss.
+        if !root.minimal && !root.covered: VerticalLayout {
+            alignment: center;
+            padding-left: 4px;
+
+            copilot-button := Rectangle {
+                width: copilot-label.width + copilot-icon.width + 22px;
+                height: 24px;
+                border-radius: Theme.r-sm;
+                background: copilot-touch.has-hover ? Theme.field : Theme.raised;
+
+                animate background { duration: 100ms; easing: cubic-bezier(0.4, 0, 0.2, 1); }
+
+                copilot-icon := Icon {
+                    x: 8px;
+                    y: (parent.height - self.height) / 2;
+                    glyph: Glyph.sparkle;
+                    size: 12px;
+                    tint: Theme.accent;
+                }
+
+                copilot-label := Text {
+                    x: copilot-icon.x + copilot-icon.width + 5px;
+                    y: (parent.height - self.height) / 2;
+                    text: "AI 副驾";
+                    color: Theme.fg;
+                    font-size: Theme.fs;
+                    font-weight: Theme.weight-title;
+                }
+
+                copilot-touch := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.copilot-clicked(); }
+                }
+
+                Tip {
+                    text: "打开 AI 副驾 Copilot（用聊天直接操作当前工程）";
+                    active: copilot-touch.has-hover;
+                }
             }
         }
 

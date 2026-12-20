@@ -130,3 +130,12 @@
 - **根因**：`updates::download_package` 只调用一次 `models::download`（单次 `attempt`），连接中途被切断就直接失败；断点分片虽保留，但需用户手动再点安装才会续传。
 - **修复**：`models` 新增 `AttemptEnd` 与 `download_once`，区分「网络原因可重试」「本机写盘/服务器明确拒绝不可重试」「取消」；`download_package` 改为带退避的自动重试循环——每次沿用 `.part` 分片经 Range 续传，连续 4 次无新增字节或累计 40 次才失败；重试间隔 1/2/4/5 秒，等待期间可响应取消；下载完成但 SHA-256 不符（旧版本同名残留分片）时删除分片并从零重下一次。
 - **验证**：`cargo test --release -p concat-host --lib updates::tests`：10 passed（新增 `a_package_download_cut_partway_takes_up_and_finishes` 与 `a_part_file_from_another_build_is_thrown_away_and_fetched_again`）。真机 live 测试（`--ignored`）直接调用 `download_package` 经本机系统代理拉取 GitHub Release v0.10.0 安装包。
+## 0.10.2 入口显眼化（2026-12-20）
+
+用户反馈「Lottie 面板、Copilot 等新功能在最新版里看不到」：代码与二进制里都已有这些功能，但入口藏在二级面板里（Copilot 在「字幕」页窄侧栏的第三行，标签还被截断成「AI 副驾 Copl…」；Lottie 在「文本 → 动态包装」表单最底部；自动粗剪/场景切分只在「口播粗剪」面板里）。本版将入口提到明面：
+
+- **顶栏「AI 副驾」按钮**：`title-bar.slint` 新增 `copilot-clicked` 回调与按钮（导出左侧，`Glyph.sparkle`）；`editor.slint` 新增 `copilot-jump-token`，`seat.slint` 透传给 `MediaPane`；`media-pane.slint` 收到 token 后切到字幕页（tab 9）并打开 `copilot-open`（同时关闭 `director-open`）。
+- **「Lottie 动画」独立分类**：`media-pane.slint` 文本页侧栏新增 `text-category == 5` 的「Lottie 动画」行，正文区直接渲染 `LottiePanel`；`motion.slint` 移除原本嵌在表单底部的 `LottiePanel`。
+- **时间线快捷按钮**：`timeline-pane.slint` 在时间线标签栏「闭合主轨空隙」旁新增「自动粗剪」「场景切分」两个按钮（`SpeechCut.open = true; SpeechCut.script = false` 后调用 `SpeechCut.run("autocut" / "scene-split")`），点完右侧「口播粗剪」面板直接显示进度与结果。
+- **口播粗剪逐词视图**：`speech-cut.slint` 的 `!script` 分支补齐「按镜头自动切分（场景检测）」按钮。
+- 版本号 `0.10.2`（`src/Cargo.toml` + `Cargo.lock`）。

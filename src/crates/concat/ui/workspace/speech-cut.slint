@@ -142,6 +142,12 @@ export component SpeechCutPanel inherits Rectangle {
                 enabled: !SpeechCut.busy;
                 clicked => { SpeechCut.run("autocut"); }
             }
+            Button {
+                label: SpeechCut.busy ? "处理中…" : "按镜头自动切分（场景检测）";
+                block: true;
+                enabled: !SpeechCut.busy;
+                clicked => { SpeechCut.run("scene-split"); }
+            }
             Note { text: SpeechCut.status; }
             if SpeechCut.summary != "": Line { text: SpeechCut.summary; }
             if SpeechCut.note != "": Note { text: SpeechCut.note; }
