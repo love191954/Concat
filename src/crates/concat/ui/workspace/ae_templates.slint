@@ -1,0 +1,89 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Jareer Abdullah and Concat contributors
+
+// 第三方 AE 模板库（已离线烘焙）：模板来自本机安装的 AtomX / FxMonster
+// 等 AE 插件素材，已一次性转换成 Concat 原生素材——透明装饰动画 +
+// 可编辑的原生字幕文字。使用模板时不启动 After Effects。
+import { Theme } from "../theme/theme.slint";
+import { Select } from "../primitives/select.slint";
+import { Field, Button } from "../primitives/modal.slint";
+
+export global AeTemplates {
+    /// The words the native title carries when a template is applied.
+    in-out property <string> caption: "字幕示例";
+    /// One label per baked template, "来源 · 名称 · 秒数".
+    in property <[string]> labels;
+    /// Index into `labels`, -1 when the library is empty or nothing is chosen.
+    in-out property <int> selected: -1;
+    in property <bool> busy;
+    in property <string> status;
+    in property <image> preview;
+    in property <bool> has-preview;
+    in property <string> details;
+    callback refresh();
+    callback choose(int);
+    callback apply();
+}
+
+component Hint inherits Text {
+    color: Theme.fg-muted;
+    font-size: Theme.fs-prose;
+    wrap: word-wrap;
+}
+
+export component AePanel inherits VerticalLayout {
+    padding: 10px;
+    spacing: 7px;
+
+    Rectangle { height: 1px; background: Theme.field; }
+    Hint { text: "AE 模板库  /  已离线烘焙，使用时无需启动 AE"; }
+
+    if AeTemplates.labels.length == 0: VerticalLayout {
+        spacing: 6px;
+        Hint { text: "还没有烘焙好的 AE 模板。"; }
+        Hint { text: "把 AtomX / FxMonster 插件里的标题模板一次性烘焙成 Concat 模板包（配置目录 ae-templates）后，这里会自动列出：透明装饰动画 + 可编辑字幕文字，剪辑全程不依赖 AE。"; }
+        Button { label: "刷新模板库"; block: true; clicked => { AeTemplates.refresh(); } }
+    }
+
+    if AeTemplates.labels.length > 0: VerticalLayout {
+        spacing: 7px;
+
+        Select {
+            options: AeTemplates.labels;
+            current <=> AeTemplates.selected;
+            changed(i) => { AeTemplates.choose(i); }
+        }
+        if AeTemplates.details != "": Hint { text: AeTemplates.details; }
+
+        if AeTemplates.has-preview: Rectangle {
+            height: 148px;
+            border-radius: 6px;
+            background: Theme.field;
+            clip: true;
+
+            Image {
+                width: 100%;
+                height: 100%;
+                source: AeTemplates.preview;
+                image-fit: contain;
+            }
+        }
+
+        Field {
+            horizontal-stretch: 1;
+            value: AeTemplates.caption;
+            placeholder: "字幕文字（叠加后仍是原生文字，可继续修改）";
+            edited(s) => { AeTemplates.caption = s; }
+        }
+        Button {
+            label: AeTemplates.busy ? "正在叠加…" : "叠加到播放头：装饰动画 + 可编辑字幕";
+            block: true;
+            primary: true;
+            enabled: !AeTemplates.busy;
+            clicked => { AeTemplates.apply(); }
+        }
+        if AeTemplates.status != "": Hint { text: AeTemplates.status; }
+        Button { label: "刷新模板库"; block: true; enabled: !AeTemplates.busy; clicked => { AeTemplates.refresh(); } }
+        Hint { text: "模板由本机 AtomX / FxMonster 等插件的标题工程一次性烘焙而来：透明装饰动画（ProRes 4444 带 Alpha）+ 原生可编辑字幕。插入后不在时间线上启动 After Effects。"; }
+    }
+}

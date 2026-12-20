@@ -7,6 +7,7 @@ import { PersonalPanel, PersonalShelf } from "personal.slint";
 import { TemplateShelf } from "template-shelf.slint";
 import { MotionPanel } from "motion.slint";
 import { LottiePanel } from "lottie.slint";
+import { AePanel, AeTemplates } from "ae_templates.slint";
 import { MulticamPanel } from "multicam.slint";
 import { I18n } from "../i18n.slint";
 import { Theme, Fmt, Glyph, Icon, Payload, Tip } from "../primitives/primitives.slint";
@@ -2213,6 +2214,14 @@ export component MediaPane inherits Rectangle {
                             current: root.text-category == 5;
                             clicked => { root.text-category = 5; }
                         }
+                        // Baked third-party AE templates (AtomX / FxMonster):
+                        // native overlay + editable text, no After Effects.
+                        if root.text-open: CategoryRow {
+                            height: 24px;
+                            label: "AE 模板库";
+                            current: root.text-category == 6;
+                            clicked => { root.text-category = 6; AeTemplates.refresh(); }
+                        }
                         // Beside Styles: the looks for other writing.
                         if root.text-open: CategoryRow {
                             height: 24px;
@@ -2706,6 +2715,11 @@ export component MediaPane inherits Rectangle {
                     padding: 10px;
                     spacing: 7px;
                     LottiePanel {}
+                }
+                if root.tab == 1 && root.text-category == 6: VerticalLayout {
+                    padding: 10px;
+                    spacing: 7px;
+                    AePanel {}
                 }
                 if root.tab == 1 && root.text-category == 4: VerticalLayout {
                     padding: 8px;
