@@ -1356,5 +1356,10 @@
   "studio.trimStretch": "Rate stretch clip duration",
   "captionStyle.neonpop": "Neon Pop",
   "captionStyle.punchbox": "Punch Box",
-  "captionStyle.goldrush": "Gold Card"
+  "captionStyle.goldrush": "Gold Card",
+  "tray.freeLayers": "ترتیب آزاد لایه‌ها — جابه‌جایی ردیف‌ها",
+  "tray.mixMedia": "ترکیب رسانه — انواع متفاوت در یک ردیف",
+  "trackHeader.moveUp": "ردیف را بالا ببر",
+  "trackHeader.moveDown": "ردیف را پایین ببر",
+  "templateShelf.previewSize": "اندازه پیش‌نمایش"
 }

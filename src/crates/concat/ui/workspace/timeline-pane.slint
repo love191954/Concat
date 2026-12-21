@@ -45,6 +45,8 @@ export component TimelinePane inherits Rectangle {
     in property <bool> playhead-snap: true;
     in property <bool> magnetic: false;
     in property <bool> linkage: true;
+    in property <bool> free-layers: false;
+    in property <bool> mix-media: false;
     in property <bool> pan-mode: false;
     in property <bool> trim-follow: false;
     in property <bool> click-moves-playhead: true;
@@ -71,6 +73,8 @@ export component TimelinePane inherits Rectangle {
     callback playhead-snap-changed(on: bool);
     callback magnetic-changed(on: bool);
     callback linkage-changed(on: bool);
+    callback free-layers-changed(on: bool);
+    callback mix-media-changed(on: bool);
     callback pan-changed(on: bool);
     callback trim-follow-changed(on: bool);
     callback preview-axis-changed(on: bool);
@@ -181,6 +185,8 @@ export component TimelinePane inherits Rectangle {
     callback track-removed(index: int);
     callback track-merged(index: int);
     callback track-expanded(index: int);
+    callback track-moved-up(index: int);
+    callback track-moved-down(index: int);
 
     /// The corner button: show something else in this pane's seat.
     callback pane-picked(kind: PaneKind);
@@ -385,27 +391,31 @@ export component TimelinePane inherits Rectangle {
                 Glyph.fold, "", true, true, root.magnetic),
             more-row(15, "linkage", I18n.t("tray.linkage"), Glyph.link, "",
                 true, true, root.linkage),
-            more-rule(16),
-            more-row(16, "captions", I18n.t("tray.generateCaptions"), Glyph.text-mark, "",
+            more-row(16, "free-layers", I18n.t("tray.freeLayers"), Glyph.rows, "",
+                true, true, root.free-layers),
+            more-row(17, "mix-media", I18n.t("tray.mixMedia"), Glyph.shapes, "",
+                true, true, root.mix-media),
+            more-rule(18),
+            more-row(18, "captions", I18n.t("tray.generateCaptions"), Glyph.text-mark, "",
                 true, true, Editor.captions-open),
-            more-row(17, "speak", I18n.t("tray.textToSpeech"), Glyph.volume, "",
+            more-row(19, "speak", I18n.t("tray.textToSpeech"), Glyph.volume, "",
                 true, true, Editor.speech-open),
-            more-row(18, "voiceover", root.recording ? I18n.t("tray.stopRecording")
+            more-row(20, "voiceover", root.recording ? I18n.t("tray.stopRecording")
                 : I18n.t("tray.recordVoiceover"), root.recording ? Glyph.stop : Glyph.mic,
                 "", true, !root.recording, Editor.voiceover-open && !root.recording),
-            more-rule(19),
-            more-row(19, "axis", I18n.t("shortcuts.previewAxis"), Glyph.axis,
+            more-rule(21),
+            more-row(21, "axis", I18n.t("shortcuts.previewAxis"), Glyph.axis,
                 Editor.keys-preview-axis, true, true, root.preview-axis),
-            more-row(19, "axis-options", I18n.t("tray.previewAxisOptions"), Glyph.none,
+            more-row(21, "axis-options", I18n.t("tray.previewAxisOptions"), Glyph.none,
                 "", true, false, false),
-            more-rule(20),
-            more-row(20, "fit", I18n.t("tray.zoomToFit"), Glyph.fit, "", true, false, false),
-            more-row(21, "zoom-out", I18n.t("common.zoomOut"), Glyph.minus, "",
+            more-rule(22),
+            more-row(22, "fit", I18n.t("tray.zoomToFit"), Glyph.fit, "", true, false, false),
+            more-row(23, "zoom-out", I18n.t("common.zoomOut"), Glyph.minus, "",
                 true, false, false),
-            more-row(22, "zoom-in", I18n.t("common.zoomIn"), Glyph.plus, "",
+            more-row(24, "zoom-in", I18n.t("common.zoomIn"), Glyph.plus, "",
                 true, false, false),
-            more-rule(23),
-            more-row(23, "meters", I18n.t("tray.showMeters"), Glyph.meter, "",
+            more-rule(25),
+            more-row(25, "meters", I18n.t("tray.showMeters"), Glyph.meter, "",
                 true, true, root.meters-shown),
         ];
         menu-height: tray.more-height;
@@ -542,6 +552,8 @@ export component TimelinePane inherits Rectangle {
             playhead-snap: root.playhead-snap;
             magnetic: root.magnetic;
             linkage: root.linkage;
+            free-layers: root.free-layers;
+            mix-media: root.mix-media;
             pan-mode: root.pan-mode;
             trim-follow: root.trim-follow;
             preview-axis: root.preview-axis;
@@ -564,6 +576,8 @@ export component TimelinePane inherits Rectangle {
             playhead-snap-changed(on) => { root.playhead-snap-changed(on); }
             magnetic-changed(on) => { root.magnetic-changed(on); }
             linkage-changed(on) => { root.linkage-changed(on); }
+            free-layers-changed(on) => { root.free-layers-changed(on); }
+            mix-media-changed(on) => { root.mix-media-changed(on); }
             pan-changed(on) => { root.pan-changed(on); }
             trim-follow-changed(on) => { root.trim-follow-changed(on); }
             preview-axis-changed(on) => { root.preview-axis-changed(on); }
@@ -623,6 +637,7 @@ export component TimelinePane inherits Rectangle {
                 ruler-height: root.ruler-height;
                 track-scroll: root.at;
                 overflow: root.overflow;
+                free-layers: root.free-layers;
 
                 scrolled(to) => {
                     root.track-scroll = Math.max(0px, Math.min(root.overflow, root.overflow - to));
@@ -634,6 +649,8 @@ export component TimelinePane inherits Rectangle {
                 removed(index) => { root.track-removed(index); }
                 merged(index) => { root.track-merged(index); }
                 expanded(index) => { root.track-expanded(index); }
+                moved-up(index) => { root.track-moved-up(index); }
+                moved-down(index) => { root.track-moved-down(index); }
             }
 
             HairlineSplitter {

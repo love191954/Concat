@@ -395,7 +395,7 @@ impl Studio {
         );
 
         let mut top = 0.0;
-        let layout = tracks::rows(doc);
+        let layout = self.layout();
         editor.set_main_track_row(layout.iter().position(|r| r.main).map_or(-1, |i| i as i32));
         sync(
             &models.tracks,
@@ -676,7 +676,10 @@ impl Studio {
         editor.set_placement_mode(self.placement_index());
         editor.set_magnetic(self.prefs.magnetic());
         editor.set_linkage(doc_view::sequence(doc).is_some_and(|sequence| sequence.linkage));
+        editor.set_free_layers(self.prefs.free_layers);
+        editor.set_mix_media(self.prefs.mix_media);
         editor.set_trim_follow(self.prefs.trim_follow);
+        app.global::<crate::ui::TemplateShelf>().set_scale(self.prefs.template_scale());
         editor.set_meters_shown(self.prefs.meters_shown());
         editor.set_click_moves_playhead(self.prefs.click_moves_playhead());
         editor.set_preview_full(self.preview_full());

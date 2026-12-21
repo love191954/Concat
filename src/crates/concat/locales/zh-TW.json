@@ -1356,5 +1356,10 @@
   "studio.trimStretch": "Rate stretch clip duration",
   "captionStyle.neonpop": "Neon Pop",
   "captionStyle.punchbox": "Punch Box",
-  "captionStyle.goldrush": "Gold Card"
+  "captionStyle.goldrush": "Gold Card",
+  "tray.freeLayers": "自由層級 — 可上下調整軌道順序",
+  "tray.mixMedia": "素材混排 — 不同類型素材可放同一軌道",
+  "trackHeader.moveUp": "上移軌道",
+  "trackHeader.moveDown": "下移軌道",
+  "templateShelf.previewSize": "預覽大小"
 }

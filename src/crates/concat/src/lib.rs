@@ -1387,6 +1387,12 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     editor.on_linkage_changed(on_window!(|state, on: bool| {
         state.handle(Msg::Timeline(TimelineMsg::LinkageChanged(on)));
     }));
+    editor.on_free_layers_changed(on_window!(|state, on: bool| {
+        state.handle(Msg::Timeline(TimelineMsg::FreeLayersChanged(on)));
+    }));
+    editor.on_mix_media_changed(on_window!(|state, on: bool| {
+        state.handle(Msg::Timeline(TimelineMsg::MixMediaChanged(on)));
+    }));
     editor.on_trim_follow_changed(on_window!(|state, on: bool| {
         state.handle(Msg::Timeline(TimelineMsg::TrimFollowChanged(on)));
     }));
@@ -1469,6 +1475,12 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     }));
     editor.on_track_expanded(on_window!(|state, row: i32| {
         state.expand_track(row);
+    }));
+    editor.on_track_moved_up(on_window!(|state, row: i32| {
+        state.move_track(row, true);
+    }));
+    editor.on_track_moved_down(on_window!(|state, row: i32| {
+        state.move_track(row, false);
     }));
 
     // ── the gestures ──

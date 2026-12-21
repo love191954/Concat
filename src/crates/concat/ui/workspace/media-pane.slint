@@ -16,7 +16,7 @@ import { HairlineSplitter } from "splitter.slint";
 import { PaneKind, PaneSwitcher } from "pane-switcher.slint";
 import { TextAlignment } from "../timeline/model.slint";
 import { CatalogueEntryData, Library } from "../inspector/clip-inspector.slint";
-import { SearchField } from "../inspector/controls.slint";
+import { Rail, SearchField } from "../inspector/controls.slint";
 import { TextPresetData } from "../inspector/style-picker.slint";
 export { TextPresetData }
 import { Select } from "../primitives/select.slint";
@@ -1409,13 +1409,16 @@ export component PresetGrid inherits Rectangle {
     /// Wide 16:9 tiles carrying each template's painted still, for the
     /// template shelf.
     in property <bool> wide: false;
+    /// Preview scale from the template shelf's slider: multiplies the
+    /// wide tile's minimum width so every card grows together.
+    in property <float> scale: 1.0;
 
     callback applied(id: string);
     callback favorite(id: string);
 
     property <length> gap: 8px;
     // A wide tile wants room for the phrase inside it, so fewer per row.
-    property <length> min-card: root.wide ? 148px : 88px;
+    property <length> min-card: (root.wide ? 148px : 88px) * root.scale;
     property <int> cols: Math.max(1,
         Math.floor((root.width + root.gap) / (root.min-card + root.gap)));
     property <length> card-w: (root.width - (root.cols - 1) * root.gap) / root.cols;
@@ -2751,6 +2754,35 @@ export component MediaPane inherits Rectangle {
                         current: TemplateShelf.group;
                         changed(i) => { TemplateShelf.group = i; TemplateShelf.refresh(); }
                     }
+                    // One slider sizes every template card together, so
+                    // comparing looks at a glance and reading ornate
+                    // strokes both work without leaving the shelf.
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Text {
+                            text: I18n.t("templateShelf.previewSize");
+                            color: Theme.fg-muted;
+                            font-size: Theme.fs-sm;
+                            vertical-alignment: center;
+                        }
+                        Rail {
+                            horizontal-stretch: 1;
+                            value <=> TemplateShelf.scale;
+                            minimum: 0.75;
+                            maximum: 2.0;
+                            step: 0.05;
+                            default-value: 1.0;
+                            changed(v) => { TemplateShelf.scale-changed(v); }
+                        }
+                        Text {
+                            width: 38px;
+                            text: "\{round(TemplateShelf.scale * 100)}%";
+                            color: Theme.fg-muted;
+                            font-size: Theme.fs-sm;
+                            horizontal-alignment: right;
+                            vertical-alignment: center;
+                        }
+                    }
                     if TemplateShelf.entries.length == 0: Text {
                         width: parent.width;
                         text: TemplateShelf.group == 6
@@ -2763,6 +2795,7 @@ export component MediaPane inherits Rectangle {
                     PresetGrid {
                         horizontal-stretch: 1;
                         wide: true;
+                        scale: TemplateShelf.scale;
                         items: TemplateShelf.entries;
                         favoritable: true;
                         applied(id) => { root.add-text(id); }

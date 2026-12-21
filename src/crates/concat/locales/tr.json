@@ -1356,5 +1356,10 @@
   "studio.trimStretch": "Rate stretch clip duration",
   "captionStyle.neonpop": "Neon Pop",
   "captionStyle.punchbox": "Punch Box",
-  "captionStyle.goldrush": "Gold Card"
+  "captionStyle.goldrush": "Gold Card",
+  "tray.freeLayers": "Serbest katman sırası — izleri yukarı/aşağı taşı",
+  "tray.mixMedia": "Medyayı karıştır — farklı klipler aynı izde",
+  "trackHeader.moveUp": "İzi yukarı taşı",
+  "trackHeader.moveDown": "İzi aşağı taşı",
+  "templateShelf.previewSize": "Önizleme boyutu"
 }

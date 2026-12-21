@@ -47,6 +47,15 @@ impl Role {
     fn same_family(self, other: Self) -> bool {
         self == other || (self.text() && other.text()) || (self.audio() && other.audio())
     }
+    /// Whether this kind can share a lane with the other picture-layer
+    /// kinds under Mix media: pictures, text, shapes and the three layer
+    /// kinds. Audio and transitions keep lanes of their own.
+    fn mixable(self) -> bool {
+        matches!(
+            self,
+            Video | Text | Caption | Shape | Filter | Effect | Adjustment | Mixed
+        )
+    }
     fn label(self) -> &'static str {
         match self {
             Empty => "叠加轨",
@@ -69,13 +78,39 @@ pub(crate) struct Row {
     pub id: LaneId,
     pub role: Role,
     pub main: bool,
+    /// Whether this layout was built with Mix media on.
+    pub mix: bool,
 }
 impl Row {
     pub(super) fn accepts(&self, role: Role) -> bool {
         if self.main {
-            return role == Video;
+            if role == Video {
+                return true;
+            }
+            // Mix media lets text and shapes join a main lane that already
+            // holds pictures, as in Jianying; an empty main lane stays
+            // picture-only so it always reads as the main track, and
+            // filters, effects and adjustments stay off it.
+            return self.mix
+                && !matches!(self.role, Empty)
+                && matches!(role, Text | Caption | Shape);
         }
-        self.role == Empty || self.role.same_family(role)
+        if !self.mix {
+            return self.role == Empty || self.role.same_family(role);
+        }
+        if self.role == Empty {
+            return true;
+        }
+        if self.role.audio() || role.audio() {
+            return self.role.same_family(role);
+        }
+        if self.role == Transition || role == Transition {
+            return self.role == Transition && role == Transition;
+        }
+        if self.role == Mixed {
+            return role.mixable();
+        }
+        self.role.mixable() && role.mixable()
     }
     pub(super) fn label(&self, rows: &[Row]) -> String {
         if self.main {
@@ -110,6 +145,14 @@ impl Row {
 }
 
 pub(crate) fn rows(d: &Doc) -> Vec<Row> {
+    rows_with(d, false, false)
+}
+
+/// The panel's rows for the two editing modes: with `free_layers` the
+/// semantic band sort is skipped so the panel reads in the document's own
+/// stack order (top row drawn last); `mix_media` is carried on every row
+/// so `accepts` lets different picture-layer kinds share a lane.
+pub(crate) fn rows_with(d: &Doc, free_layers: bool, mix_media: bool) -> Vec<Row> {
     let mut rows: Vec<_> = v::lanes(d)
         .into_iter()
         // A multicam group's angle lanes stay out of the panel while the
@@ -140,6 +183,7 @@ pub(crate) fn rows(d: &Doc) -> Vec<Row> {
                 id,
                 role,
                 main: false,
+                mix: mix_media,
             }
         })
         .collect();
@@ -175,15 +219,18 @@ pub(crate) fn rows(d: &Doc) -> Vec<Row> {
         }
     }
     rows.reverse();
-    rows.sort_by_key(|r| {
-        if r.role.audio() {
-            2
-        } else if r.main {
-            1
-        } else {
-            0
-        }
-    });
+    if !free_layers {
+        // Fixed hierarchy: picture layers, main lane, then audio.
+        rows.sort_by_key(|r| {
+            if r.role.audio() {
+                2
+            } else if r.main {
+                1
+            } else {
+                0
+            }
+        });
+    }
     rows
 }
 pub(crate) fn main_lane(d: &Doc) -> Option<LaneId> {
@@ -191,13 +238,16 @@ pub(crate) fn main_lane(d: &Doc) -> Option<LaneId> {
 }
 
 fn pick(rows: &[Row], role: Role, ok: impl Fn(LaneId) -> bool) -> Option<LaneId> {
+    // Auto-placement keeps overlays off the main picture lane even with
+    // Mix media on: only pictures route themselves to main.
+    let main_ok = role == Video;
     rows.iter()
         .rev()
-        .filter(|r| r.accepts(role) && ok(r.id))
+        .filter(|r| r.accepts(role) && ok(r.id) && (main_ok || !r.main))
         .min_by_key(|r| {
             if r.main {
                 0
-            } else if r.role.same_family(role) {
+            } else if r.role == Mixed || r.role.same_family(role) {
                 1
             } else {
                 2
@@ -209,8 +259,17 @@ fn pick(rows: &[Row], role: Role, ok: impl Fn(LaneId) -> bool) -> Option<LaneId>
 // Plan the lane creation and first clip together, so a single undo removes both.
 fn route(
     d: &Document<Doc>,
+    cmd: Command,
+    locked: impl Fn(LaneId) -> bool,
+) -> Result<Command, &'static str> {
+    route_with(d, cmd, locked, false)
+}
+
+fn route_with(
+    d: &Document<Doc>,
     mut cmd: Command,
     locked: impl Fn(LaneId) -> bool,
+    mix_media: bool,
 ) -> Result<Command, &'static str> {
     let media_role = |id| {
         if v::media(d, id).is_some_and(|m| m.kind == model::MediaKind::Audio) {
@@ -220,14 +279,11 @@ fn route(
         }
     };
     let length = |id| v::media(d, id).and_then(|m| m.length).unwrap_or(STILL_LEN);
-    let layout = rows(d);
+    let layout = rows_with(d, false, mix_media);
     // Keep every kind of material to lanes of its own kind: a lane's
     // role from its contents, or Empty for a fresh lane, decides.
     let check = |lane: LaneId, want: Role| -> Result<(), &'static str> {
-        if let Some(row) = layout.iter().find(|r| r.id == lane)
-            && !row.accepts(want)
-            && row.role != Mixed
-        {
+        if let Some(row) = layout.iter().find(|r| r.id == lane) && !row.accepts(want) {
             return Err("不能把素材放到其他类型的轨道");
         }
         Ok(())
@@ -514,7 +570,32 @@ pub(super) fn detach_to_audio(
 }
 impl Studio {
     pub(super) fn routed(&self, cmd: Command) -> Result<Command, &'static str> {
-        route(&self.document, cmd, |id| self.lane_locked(id))
+        route_with(&self.document, cmd, |id| self.lane_locked(id), self.prefs.mix_media)
+    }
+
+    /// The panel's rows under this studio's two timeline modes.
+    pub(crate) fn layout(&self) -> Vec<Row> {
+        rows_with(self.doc(), self.prefs.free_layers, self.prefs.mix_media)
+    }
+
+    /// Move the lane at `row` one place up or down the stack. Only
+    /// meaningful with Free layer order on, where the panel is the stack.
+    pub fn move_track(&mut self, row: i32, up: bool) {
+        if !self.prefs.free_layers {
+            self.notify("请先开启工具栏的“自由层级”再调整轨道顺序", true);
+            return;
+        }
+        let Some(lane) = self.row_track(row) else {
+            return;
+        };
+        if self.lane_locked(lane) {
+            self.notify("轨道已锁定，无法移动", true);
+            return;
+        }
+        self.apply(Command::MoveTrack {
+            lane,
+            offset: if up { 1 } else { -1 },
+        });
     }
 
     /// Merge same-kind tracks from the menu on the row at `row`: clips of
@@ -538,7 +619,7 @@ impl Studio {
             self.notify("请先显示这条轨道再合并", true);
             return;
         }
-        let layout = rows(doc);
+        let layout = rows_with(doc, self.prefs.free_layers, self.prefs.mix_media);
         let Some(here) = layout.iter().find(|r| r.id == lane) else {
             return;
         };
@@ -567,6 +648,7 @@ impl Studio {
                 id: r.id,
                 role: r.role,
                 main: r.main,
+                mix: r.mix,
             })
             .collect();
         if candidates.len() < 2 {
@@ -660,7 +742,7 @@ impl Studio {
         self.apply(Command::ExpandTrack { lane });
     }
     pub(super) fn landing_row(&self, row: i32, kind: ClipKind) -> Option<i32> {
-        let layout = rows(self.doc());
+        let layout = self.layout();
         let want = Role::of(kind);
         drop_row(
             &layout,
@@ -958,5 +1040,108 @@ mod tests {
             text_lane
         );
         assert_eq!(v::on_lane(&b.document, text_lane).count(), 3);
+    }
+
+    #[test]
+    fn free_layer_order_and_mix_media_open_the_stack_and_lanes() {
+        let mut b = Bench::new();
+        let main = b.main_lane();
+        let text = Command::AddTextClip {
+            lane: None,
+            start: Tick::ZERO,
+            len: None,
+            above: true,
+            title: None,
+            offset_y: None,
+        };
+        let cmd = route_with(&b.document, text, |_| false, true).unwrap();
+        let first: ItemId = b.apply(&cmd).created.unwrap().typed().unwrap();
+        let lane = v::item(&b.document, first).unwrap().lane;
+        assert_ne!(lane, main, "auto-placement keeps text off the main lane");
+        assert!(
+            route_with(
+                &b.document,
+                Command::AddTextClip {
+                    lane: Some(main),
+                    start: Tick::ZERO,
+                    len: None,
+                    above: true,
+                    title: None,
+                    offset_y: None,
+                },
+                |_| false,
+                true,
+            )
+            .is_err(),
+            "an empty main lane stays picture-only under mix media"
+        );
+
+        // Mix media lets a picture join the text lane in one undo step.
+        let movie = b.add_media("mix.mp4", model::MediaKind::Video, 3.);
+        let join = Command::AddClip {
+            media: movie,
+            lane,
+            start: v::tick(10.),
+            ripple: false,
+        };
+        let cmd = route_with(&b.document, join, |_| false, true).unwrap();
+        b.apply(&cmd);
+        assert_eq!(v::on_lane(&b.document, lane).count(), 2);
+        // Audio and the three layer kinds still respect the mixed rules.
+        let music = b.add_media("mix.wav", model::MediaKind::Audio, 3.);
+        assert!(
+            route_with(
+                &b.document,
+                Command::AddClip {
+                    media: music,
+                    lane,
+                    start: v::tick(20.),
+                    ripple: false,
+                },
+                |_| false,
+                true,
+            )
+            .is_err(),
+            "audio stays off a mixed picture lane"
+        );
+        assert!(
+            route_with(
+                &b.document,
+                Command::AddLayerClip {
+                    lane: Some(main),
+                    start: Tick::ZERO,
+                    len: None,
+                    name: "look".into(),
+                    package: "test.filter".into(),
+                    sound: false,
+                },
+                |_| false,
+                true,
+            )
+            .is_err(),
+            "a filter cannot land on the main lane even with mix media on"
+        );
+
+        // With free layers on, the panel is the document's stack reversed.
+        let free = rows_with(&b.document, true, true);
+        let stack: Vec<LaneId> = v::lanes(&b.document).into_iter().rev().collect();
+        assert_eq!(free.iter().map(|r| r.id).collect::<Vec<_>>(), stack);
+        assert!(free[0].mix && free.iter().all(|r| r.mix));
+
+        // Moving the second row up swaps it above the top row in the panel,
+        // and the move is one document command.
+        let moving = free[1].id;
+        let before_top = free[0].id;
+        let (after, _) = made(
+            &b.document,
+            &Command::MoveTrack {
+                lane: moving,
+                offset: 1,
+            },
+        )
+        .unwrap();
+        let moved = rows_with(&after, true, true);
+        assert_eq!(moved[0].id, moving);
+        assert_eq!(moved[1].id, before_top);
     }
 }

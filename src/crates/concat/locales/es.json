@@ -1356,5 +1356,10 @@
   "studio.trimStretch": "Rate stretch clip duration",
   "captionStyle.neonpop": "Neon Pop",
   "captionStyle.punchbox": "Punch Box",
-  "captionStyle.goldrush": "Gold Card"
+  "captionStyle.goldrush": "Gold Card",
+  "tray.freeLayers": "Orden libre de capas — mover pistas arriba o abajo",
+  "tray.mixMedia": "Mezclar medios — distintos tipos comparten pista",
+  "trackHeader.moveUp": "Subir pista",
+  "trackHeader.moveDown": "Bajar pista",
+  "templateShelf.previewSize": "Tamaño de vista previa"
 }

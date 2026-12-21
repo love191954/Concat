@@ -1356,5 +1356,10 @@
   "studio.trimStretch": "Rate stretch clip duration",
   "captionStyle.neonpop": "Neon Pop",
   "captionStyle.punchbox": "Punch Box",
-  "captionStyle.goldrush": "Gold Card"
+  "captionStyle.goldrush": "Gold Card",
+  "tray.freeLayers": "Thứ tự lớp tự do — di chuyển rãnh",
+  "tray.mixMedia": "Trộn phương tiện — loại khác nhau cùng rãnh",
+  "trackHeader.moveUp": "Chuyển rãnh lên",
+  "trackHeader.moveDown": "Chuyển rãnh xuống",
+  "templateShelf.previewSize": "Cỡ xem trước"
 }

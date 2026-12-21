@@ -1356,5 +1356,10 @@
   "studio.trimStretch": "变速拉伸片段时长",
   "captionStyle.neonpop": "霓虹脉冲",
   "captionStyle.punchbox": "冲击大字报",
-  "captionStyle.goldrush": "鎏金卡片"
+  "captionStyle.goldrush": "鎏金卡片",
+  "tray.freeLayers": "自由层级 — 可上下调整轨道顺序",
+  "tray.mixMedia": "素材混排 — 不同类型素材可放同一轨道",
+  "trackHeader.moveUp": "上移轨道",
+  "trackHeader.moveDown": "下移轨道",
+  "templateShelf.previewSize": "预览大小"
 }

@@ -122,7 +122,7 @@ impl Studio {
         }
         let row = row.clamp(0, lanes - 1);
         if plan.kind == ClipKind::Video
-            && tracks::rows(self.doc()).get(row as usize)?.role == tracks::Role::Audio
+            && self.layout().get(row as usize)?.role == tracks::Role::Audio
         {
             let id = doc_view::parse::<MediaId>(&plan.media)?;
             let has_sound = doc_view::media(self.doc(), id)?.has_sound;
@@ -208,7 +208,8 @@ impl Studio {
             if files.iter().any(|&file| {
                 doc_view::media(self.doc(), file).is_some_and(|m| m.kind == MediaKind::Video)
             }) {
-                if !tracks::rows(self.doc())
+                if !self
+                    .layout()
                     .iter()
                     .any(|r| r.id == lane && r.role == tracks::Role::Audio)
                 {

@@ -1356,5 +1356,10 @@
   "studio.trimStretch": "Rate stretch clip duration",
   "captionStyle.neonpop": "Neon Pop",
   "captionStyle.punchbox": "Punch Box",
-  "captionStyle.goldrush": "Gold Card"
+  "captionStyle.goldrush": "Gold Card",
+  "tray.freeLayers": "Slobodan redoslijed slojeva — pomicanje staza",
+  "tray.mixMedia": "Miješaj medije — različite vrste na jednoj stazi",
+  "trackHeader.moveUp": "Pomakni stazu gore",
+  "trackHeader.moveDown": "Pomakni stazu dolje",
+  "templateShelf.previewSize": "Veličina pretpregleda"
 }

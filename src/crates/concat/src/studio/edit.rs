@@ -193,12 +193,16 @@ impl Studio {
 
     /// The lane on row `row` of the panel, rows counted from the top.
     pub fn row_track(&self, row: i32) -> Option<LaneId> {
-        doc_view::lane_at_row(self.doc(), usize::try_from(row).ok()?)
+        let row = usize::try_from(row).ok()?;
+        self.layout().get(row).map(|r| r.id)
     }
 
     /// The row of a lane; the top row for one not showing.
     pub fn row_of_lane(&self, lane: LaneId) -> i32 {
-        doc_view::row_of(self.doc(), lane).map_or(0, |row| row as i32)
+        self.layout()
+            .iter()
+            .position(|r| r.id == lane)
+            .map_or(0, |row| row as i32)
     }
 
     /// Whether a lane is locked on the panel.
@@ -251,7 +255,7 @@ impl Studio {
 
     /// Every lane's height, top-most first.
     pub fn lane_heights(&self) -> Vec<f32> {
-        tracks::rows(self.doc())
+        self.layout()
             .into_iter()
             .map(|r| self.lane_height(r.id))
             .collect()

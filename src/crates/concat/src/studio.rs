@@ -2140,6 +2140,7 @@ fn command_kind(command: &Command) -> &'static str {
         Command::DetachAudio { .. } => "Detach audio",
         Command::ReattachAudio { .. } => "Reattach audio",
         Command::AddTrack { .. } => "Add track",
+        Command::MoveTrack { .. } => "Move track",
         Command::RemoveTrack { .. } => "Delete track",
         Command::SetTrackFlag {
             flag: LaneFlag::Visible,

@@ -1356,5 +1356,10 @@
   "studio.trimStretch": "Rate stretch clip duration",
   "captionStyle.neonpop": "Neon Pop",
   "captionStyle.punchbox": "Punch Box",
-  "captionStyle.goldrush": "Gold Card"
+  "captionStyle.goldrush": "Gold Card",
+  "tray.freeLayers": "סדר שכבות חופשי — הזזת מסלולים",
+  "tray.mixMedia": "מיזוג מדיה — סוגים שונים במסלול אחד",
+  "trackHeader.moveUp": "הזז מסלול למעלה",
+  "trackHeader.moveDown": "הזז מסלול למטה",
+  "templateShelf.previewSize": "גודל תצוגה מקדימה"
 }

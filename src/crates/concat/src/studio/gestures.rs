@@ -259,7 +259,7 @@ impl Studio {
                     })
                     .collect();
                 let rows = nearest_row(lanes, row_top(lanes, anchor.row) + pixels) - anchor.row;
-                let layout = tracks::rows(self.committed());
+                let layout = self.layout();
                 let count = layout.len() as i32;
                 // The lane each clip lands on: the pointer's rows away from
                 // its own, or its own when that one is locked.

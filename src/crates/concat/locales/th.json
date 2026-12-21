@@ -1356,5 +1356,10 @@
   "studio.trimStretch": "Rate stretch clip duration",
   "captionStyle.neonpop": "Neon Pop",
   "captionStyle.punchbox": "Punch Box",
-  "captionStyle.goldrush": "Gold Card"
+  "captionStyle.goldrush": "Gold Card",
+  "tray.freeLayers": "ลำดับเลเยอร์อิสระ — เลื่อนแทร็กขึ้น/ลง",
+  "tray.mixMedia": "ผสมสื่อ — คลิปต่างชนิดอยู่แทร็กเดียวกัน",
+  "trackHeader.moveUp": "เลื่อนแทร็กขึ้น",
+  "trackHeader.moveDown": "เลื่อนแทร็กลง",
+  "templateShelf.previewSize": "ขนาดตัวอย่าง"
 }

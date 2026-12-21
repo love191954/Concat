@@ -6,7 +6,7 @@
 use crate::id::TypedId;
 use crate::model::{
     Background, CaptionLook, Content, Cover, Frame, Item, ItemId, LaneId, Media, MediaId, Model,
-    Sequence, SequenceId,
+    OrderKey, Sequence, SequenceId,
 };
 use crate::time::{Tick, TickLen};
 
@@ -278,6 +278,37 @@ impl Ed<'_> {
                 }
             })?;
         }
+        Ok(())
+    }
+
+    /// `moveTrack`.
+    pub(crate) fn move_lane(&mut self, lane: LaneId, offset: i32) -> Result<(), CommandError> {
+        if offset == 0 || !self.d.lanes.contains(lane) {
+            return Ok(());
+        }
+        let sequence = self.sequence_of(lane)?;
+        let mut keys: Vec<(LaneId, OrderKey)> = self
+            .d
+            .lanes
+            .index()
+            .of(sequence)
+            .map(|(id, key)| (id, key.clone()))
+            .collect();
+        let Some(at) = keys.iter().position(|(id, _)| *id == lane) else {
+            return Ok(());
+        };
+        let target = at as i64 + i64::from(offset);
+        if target < 0 || target >= keys.len() as i64 {
+            return Ok(());
+        }
+        keys.remove(at);
+        let target = target as usize;
+        let low = target.checked_sub(1).map(|i| &keys[i].1);
+        let high = keys.get(target).map(|(_, key)| key);
+        let Some(order) = OrderKey::between(low, high) else {
+            return refuse("Cannot move the lane there.");
+        };
+        self.d.lanes.update(lane, |l| l.order = order)?;
         Ok(())
     }
 

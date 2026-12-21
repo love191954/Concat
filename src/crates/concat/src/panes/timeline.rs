@@ -88,6 +88,12 @@ pub enum TimelineMsg {
     MagneticToggled,
     /// Linkage on or off for the active timeline: an edit, undone as one.
     LinkageChanged(bool),
+    /// Free layer order from the tray: tracks list in stack order and can
+    /// move up or down. A remembered preference.
+    FreeLayersChanged(bool),
+    /// Mix media from the tray: different picture-layer kinds may share a
+    /// lane. A remembered preference.
+    MixMediaChanged(bool),
     /// The tray's preview axis button: the monitor follows the pointer.
     /// A preference, remembered.
     TrimFollowChanged(bool),
@@ -174,6 +180,14 @@ impl TimelinePane {
             }
             TimelineMsg::TrimFollowChanged(on) => {
                 studio.prefs.trim_follow = on;
+                studio.prefs.save(&studio.host.dirs);
+            }
+            TimelineMsg::FreeLayersChanged(on) => {
+                studio.prefs.free_layers = on;
+                studio.prefs.save(&studio.host.dirs);
+            }
+            TimelineMsg::MixMediaChanged(on) => {
+                studio.prefs.mix_media = on;
                 studio.prefs.save(&studio.host.dirs);
             }
             TimelineMsg::MetersShownChanged(on) => {

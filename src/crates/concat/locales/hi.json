@@ -1356,5 +1356,10 @@
   "studio.trimStretch": "Rate stretch clip duration",
   "captionStyle.neonpop": "Neon Pop",
   "captionStyle.punchbox": "Punch Box",
-  "captionStyle.goldrush": "Gold Card"
+  "captionStyle.goldrush": "Gold Card",
+  "tray.freeLayers": "मुक्त परत क्रम — ट्रैक ऊपर/नीचे करें",
+  "tray.mixMedia": "मीडिया मिश्रण — अलग प्रकार एक ट्रैक पर",
+  "trackHeader.moveUp": "ट्रैक ऊपर करें",
+  "trackHeader.moveDown": "ट्रैक नीचे करें",
+  "templateShelf.previewSize": "पूर्वावलोकन आकार"
 }

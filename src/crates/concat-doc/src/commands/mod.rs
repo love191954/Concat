@@ -990,6 +990,15 @@ pub enum Command {
         /// Under every other.
         bottom: bool,
     },
+    /// `moveTrack`: a lane moved `offset` places up or down its sequence's
+    /// stack. Positive is up, the direction drawn later; only the moved
+    /// lane's order key changes, so one move is one step of undo.
+    MoveTrack {
+        /// The lane.
+        lane: LaneId,
+        /// Places up (positive) or down (negative).
+        offset: i32,
+    },
     /// `removeTrack`: a lane and every clip on it. A sequence keeps one.
     RemoveTrack {
         /// The lane.
@@ -1169,6 +1178,7 @@ impl Command {
             Command::DetachAudio { .. } => "Detach audio",
             Command::ReattachAudio { .. } => "Reattach audio",
             Command::AddTrack { .. } => "Add lane",
+            Command::MoveTrack { .. } => "Move lane",
             Command::RemoveTrack { .. } => "Delete lane",
             Command::SetTrackFlag {
                 flag: LaneFlag::Visible,
@@ -1605,6 +1615,7 @@ impl Ed<'_> {
                 self.out.created = Some(lane.any());
                 Ok(())
             }
+            C::MoveTrack { lane, offset } => self.move_lane(*lane, *offset),
             C::RemoveTrack { lane } => self.remove_lane(*lane),
             C::SetTrackFlag { lane, flag, value } => self.set_lane_flag(*lane, *flag, *value),
             C::AddTimeline => self.add_timeline(),

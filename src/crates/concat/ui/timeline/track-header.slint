@@ -133,10 +133,16 @@ component SizeMenu inherits Rectangle {
 // Choosing it asks before anything goes; see the confirmation sheet.
 component MoreMenu inherits Rectangle {
     in property <bool> removable;
+    /// Free layer order shows the two move verbs at the top of the menu.
+    in property <bool> free-layers;
+    in property <bool> can-up;
+    in property <bool> can-down;
 
     callback removed();
     callback merged();
     callback expanded();
+    callback moved-up();
+    callback moved-down();
 
     width: 26px;
     min-height: 26px;
@@ -157,7 +163,7 @@ component MoreMenu inherits Rectangle {
         x: 26px - self.width;
         y: 26px;
         width: 184px;
-        height: 3 * root.row-h + 8px;
+        height: (root.free-layers ? 5 : 3) * root.row-h + 8px;
         close-policy: close-on-click-outside;
 
         Rectangle {
@@ -170,6 +176,64 @@ component MoreMenu inherits Rectangle {
             VerticalLayout {
                 padding: 4px;
                 alignment: start;
+
+                if root.free-layers: Rectangle {
+                    height: root.row-h;
+                    border-radius: Theme.r-sm;
+                    background: up-row.has-hover && root.can-up ? Theme.field-hover : Colors.transparent;
+
+                    HorizontalLayout {
+                        padding-left: 8px;
+                        padding-right: 8px;
+
+                        Text {
+                            horizontal-stretch: 1;
+                            text: I18n.t("trackHeader.moveUp");
+                            color: !root.can-up ? Theme.fg-dim
+                                : up-row.has-hover ? Theme.fg : Theme.fg-muted;
+                            font-size: Theme.fs;
+                            vertical-alignment: center;
+                        }
+                    }
+
+                    up-row := TouchArea {
+                        enabled: root.can-up;
+                        mouse-cursor: root.can-up ? pointer : default;
+                        clicked => {
+                            list.close();
+                            root.moved-up();
+                        }
+                    }
+                }
+
+                if root.free-layers: Rectangle {
+                    height: root.row-h;
+                    border-radius: Theme.r-sm;
+                    background: down-row.has-hover && root.can-down ? Theme.field-hover : Colors.transparent;
+
+                    HorizontalLayout {
+                        padding-left: 8px;
+                        padding-right: 8px;
+
+                        Text {
+                            horizontal-stretch: 1;
+                            text: I18n.t("trackHeader.moveDown");
+                            color: !root.can-down ? Theme.fg-dim
+                                : down-row.has-hover ? Theme.fg : Theme.fg-muted;
+                            font-size: Theme.fs;
+                            vertical-alignment: center;
+                        }
+                    }
+
+                    down-row := TouchArea {
+                        enabled: root.can-down;
+                        mouse-cursor: root.can-down ? pointer : default;
+                        clicked => {
+                            list.close();
+                            root.moved-down();
+                        }
+                    }
+                }
 
                 Rectangle {
                     height: root.row-h;
@@ -272,12 +336,17 @@ component MoreMenu inherits Rectangle {
 component Header inherits Rectangle {
     in property <TrackData> track;
     in property <bool> removable;
+    in property <bool> free-layers;
+    in property <bool> can-up;
+    in property <bool> can-down;
 
     callback flag-changed(visible: bool, muted: bool, locked: bool);
     callback sized(size: TrackSize, pixels: float);
     callback removed();
     callback merged();
     callback expanded();
+    callback moved-up();
+    callback moved-down();
 
     Rectangle {
         x: 0;
@@ -388,9 +457,14 @@ component Header inherits Rectangle {
                 alignment: start;
                 MoreMenu {
                     removable: root.removable;
+                    free-layers: root.free-layers;
+                    can-up: root.can-up;
+                    can-down: root.can-down;
                     removed => { root.removed(); }
                     merged => { root.merged(); }
                     expanded => { root.expanded(); }
+                    moved-up => { root.moved-up(); }
+                    moved-down => { root.moved-down(); }
                 }
             }
         }
@@ -420,6 +494,8 @@ export component TrackHeaders inherits Rectangle {
     /// than measured here: the pane already works it out to clamp the offset,
     /// and two answers to one question is one answer too many.
     in property <length> overflow;
+    /// Free layer order: show move up/down in each lane's menu.
+    in property <bool> free-layers;
 
     /// The bar was dragged, or the column wheeled. Absolute, and already
     /// inside 0..overflow.
@@ -430,6 +506,8 @@ export component TrackHeaders inherits Rectangle {
     callback removed(index: int);
     callback merged(index: int);
     callback expanded(index: int);
+    callback moved-up(index: int);
+    callback moved-down(index: int);
 
     clip: true;
 
@@ -462,6 +540,9 @@ export component TrackHeaders inherits Rectangle {
 
             track: track;
             removable: root.tracks.length > 1;
+            free-layers: root.free-layers;
+            can-up: index > 0;
+            can-down: index < root.tracks.length - 1;
 
             flag-changed(visible, muted, locked) => {
                 root.flag-changed(index, visible, muted, locked);
@@ -470,6 +551,8 @@ export component TrackHeaders inherits Rectangle {
             removed => { root.removed(index); }
             merged => { root.merged(index); }
             expanded => { root.expanded(index); }
+            moved-up => { root.moved-up(index); }
+            moved-down => { root.moved-down(index); }
         }
 
         // The bar, over the rows and under the corner. On the trailing edge,

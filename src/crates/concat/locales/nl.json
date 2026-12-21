@@ -1356,5 +1356,10 @@
   "studio.trimStretch": "Rate stretch clip duration",
   "captionStyle.neonpop": "Neon Pop",
   "captionStyle.punchbox": "Punch Box",
-  "captionStyle.goldrush": "Gold Card"
+  "captionStyle.goldrush": "Gold Card",
+  "tray.freeLayers": "Vrije laagvolgorde — sporen omhoog/omlaag",
+  "tray.mixMedia": "Media mengen — verschillende clips op één spoor",
+  "trackHeader.moveUp": "Spoor omhoog",
+  "trackHeader.moveDown": "Spoor omlaag",
+  "templateShelf.previewSize": "Voorbeeldgrootte"
 }

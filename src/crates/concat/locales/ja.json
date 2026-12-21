@@ -1356,5 +1356,10 @@
   "studio.trimStretch": "Rate stretch clip duration",
   "captionStyle.neonpop": "Neon Pop",
   "captionStyle.punchbox": "Punch Box",
-  "captionStyle.goldrush": "Gold Card"
+  "captionStyle.goldrush": "Gold Card",
+  "tray.freeLayers": "自由レイヤー順 — トラックを上下に移動",
+  "tray.mixMedia": "メディア混在 — 種類の異なる素材を同じトラックに",
+  "trackHeader.moveUp": "トラックを上へ",
+  "trackHeader.moveDown": "トラックを下へ",
+  "templateShelf.previewSize": "プレビューサイズ"
 }

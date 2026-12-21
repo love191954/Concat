@@ -234,12 +234,13 @@ fn placement(
     at: Tick,
     media: Vec<MediaId>,
     mode: Placement,
+    mix: bool,
     locked: impl Fn(LaneId) -> bool,
 ) -> Plan {
     if locked(lane) {
         return Err(LOCKED);
     }
-    let sound_only = tracks::rows(d)
+    let sound_only = tracks::rows_with(d, false, mix)
         .iter()
         .any(|r| r.id == lane && r.role == tracks::Role::Audio)
         && media
@@ -282,7 +283,8 @@ fn placement(
     } else {
         mode
     };
-    if mode == Placement::Overwrite
+    if !mix
+        && mode == Placement::Overwrite
         && v::on_lane(d, lane).any(|(_, c)| {
             c.start < end
                 && at < v::end(c)
@@ -481,9 +483,15 @@ impl Studio {
     ) -> Option<String> {
         self.flush_commit();
         let point = self.drop_point(lane, at);
-        match placement(&self.document, lane, point, files, self.placement, |l| {
-            self.lane_locked(l)
-        }) {
+        match placement(
+            &self.document,
+            lane,
+            point,
+            files,
+            self.placement,
+            self.prefs.mix_media,
+            |l| self.lane_locked(l),
+        ) {
             Ok(cmd) => self.apply_making(cmd),
             Err(message) => {
                 self.notify(message, true);
@@ -671,7 +679,7 @@ mod tests {
             .unwrap();
         let audio = v::item(&b.document, sound).unwrap();
         for (mode, expected) in [(Placement::Auto, 5.), (Placement::Insert, 8.)] {
-            let cmd = placement(&b.document, audio.lane, Tick::ZERO, vec![src], mode, |_| {
+            let cmd = placement(&b.document, audio.lane, Tick::ZERO, vec![src], mode, false, |_| {
                 false
             })
             .unwrap();
@@ -699,6 +707,7 @@ mod tests {
                 v::tick(2.),
                 vec![file, file],
                 mode,
+                false,
                 |_| false,
             )
             .unwrap();
@@ -737,6 +746,7 @@ mod tests {
                 Tick::ZERO,
                 vec![id],
                 Placement::Overwrite,
+                false,
                 |_| false
             )
             .is_err()
@@ -748,6 +758,7 @@ mod tests {
                 Tick::ZERO,
                 vec![file],
                 Placement::Auto,
+                false,
                 |l| l == audio
             )
             .is_err()
@@ -777,6 +788,7 @@ mod tests {
             v::tick(4.),
             vec![m],
             Placement::Insert,
+            false,
             |_| false,
         )
         .unwrap();
@@ -803,6 +815,7 @@ mod tests {
                 v::tick(at),
                 vec![m],
                 Placement::Overwrite,
+                false,
                 |_| false,
             )
             .unwrap();
@@ -814,6 +827,7 @@ mod tests {
             v::tick(8.),
             vec![m, m],
             Placement::Overwrite,
+            false,
             |_| false,
         )
         .unwrap();
@@ -840,6 +854,7 @@ mod tests {
             v::tick(4.),
             vec![m],
             Placement::Overwrite,
+            false,
             |_| false,
         ) {
             let (after, _) = made(&b.document, &cmd).unwrap();
@@ -917,7 +932,7 @@ mod tests {
             s.undo().unwrap();
         }
         for mode in [Placement::Insert, Placement::Overwrite] {
-            let cmd = placement(&s.document(), lane, v::tick(4.), vec![ids[1]], mode, |_| {
+            let cmd = placement(&s.document(), lane, v::tick(4.), vec![ids[1]], mode, false, |_| {
                 false
             })
             .unwrap();
@@ -968,7 +983,7 @@ mod tests {
         assert_eq!(magnet(d, l, v::tick(11.)), v::tick(10.));
         assert_eq!(magnet(d, l, v::tick(6.)), v::tick(6.));
         assert_eq!(magnet(d, l, v::tick(35.)), v::tick(22.));
-        assert!(placement(d, l, v::tick(2.), vec![m], Placement::Insert, |x| x == l).is_err());
+        assert!(placement(d, l, v::tick(2.), vec![m], Placement::Insert, false, |x| x == l).is_err());
         assert!(close_gaps(d, |x| x == l).is_err());
         let (after, _) = made(d, &close_gaps(d, |x| x == other).unwrap()).unwrap();
         assert_eq!(spans(&after, l)[1].0, 10.);

@@ -530,6 +530,15 @@ pub struct Preferences {
     /// default: a burst of sound on every pass of the pointer is a lot to
     /// ask of a room.
     pub preview_axis_audio: bool,
+    /// Free layer order: the panel lists tracks in their real stack order
+    /// and a track can move up or down, changing what covers what.
+    pub free_layers: bool,
+    /// Mix media: image/video, text, shapes, filters, effects and
+    /// adjustments may share a track; audio stays on tracks of its own.
+    pub mix_media: bool,
+    /// Template-shelf preview scale: 1.0 at default, 0.75 to 2.0. `None`
+    /// is 1.0.
+    pub template_scale: Option<f32>,
     /// The VU meters at the timeline's right edge. `None` is shown: how
     /// loud the cut plays is worth seeing before anyone thinks to ask, and
     /// the tray's meter button puts them away.
@@ -661,6 +670,11 @@ impl Preferences {
     /// the same name.
     pub fn click_moves_playhead(&self) -> bool {
         self.click_moves_playhead.unwrap_or(true)
+    }
+
+    /// The template shelf's preview scale, held to the slider's range.
+    pub fn template_scale(&self) -> f32 {
+        self.template_scale.unwrap_or(1.0).clamp(0.75, 2.0)
     }
 
     /// Whether a scrubbed playhead snaps and steps; see `playhead_snap`.

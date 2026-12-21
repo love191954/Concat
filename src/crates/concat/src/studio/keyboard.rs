@@ -343,7 +343,7 @@ impl Studio {
                 let preferred = items.iter().find_map(|id| {
                     doc_view::item(doc, *id).map(|c| c.lane)
                 });
-                let layout = tracks::rows(doc);
+                let layout = self.layout();
                 let target = layout
                     .iter()
                     .filter(|r| {

@@ -11,6 +11,10 @@ export global TemplateShelf {
     /// 0 all, 1 art text (花字), 2 title, 3 nameplate, 4 emphasis, 5 chapter,
     /// 6 favourites.
     in-out property <int> group: 0;
+    /// The shelf's preview size: 1.0 is the default tile width,
+    /// 0.75–2.0 the slider's range. Remembered in Rust.
+    in-out property <float> scale: 1.0;
     callback refresh();
     callback favorite(id: string);
+    callback scale-changed(value: float);
 }

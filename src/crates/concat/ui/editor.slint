@@ -393,6 +393,13 @@ export global Editor {
     /// Linkage: the other lanes follow an edit that closes up or opens
     /// the main one. The active timeline's, which Rust owns.
     in-out property <bool> linkage: true;
+    /// Free layer order: the timeline lists tracks in their real stack
+    /// order and each track's menu can move it up or down. A remembered
+    /// preference, which Rust owns.
+    in-out property <bool> free-layers: false;
+    /// Mix media: different picture-layer kinds may share one track. A
+    /// remembered preference, which Rust owns.
+    in-out property <bool> mix-media: false;
     /// Hand tool: wheel and drag pan time instead of scrolling the stack.
     in-out property <bool> pan-mode: false;
     /// Trim follow: the playhead rides a clip edge while it is dragged. A
@@ -480,6 +487,8 @@ export global Editor {
     callback playhead-snap-changed(on: bool);
     callback magnetic-changed(on: bool);
     callback linkage-changed(on: bool);
+    callback free-layers-changed(on: bool);
+    callback mix-media-changed(on: bool);
     callback pan-changed(on: bool);
     callback trim-follow-changed(on: bool);
     callback meters-shown-changed(on: bool);
@@ -593,6 +602,8 @@ export global Editor {
     callback track-removed(index: int);
     callback track-merged(index: int);
     callback track-expanded(index: int);
+    callback track-moved-up(index: int);
+    callback track-moved-down(index: int);
     /// A tab dragged to a new place in the strip. `to` is counted with the
     /// tab already out of its old slot, the way MoveTimeline counts.
     callback tab-moved(from: int, to: int);

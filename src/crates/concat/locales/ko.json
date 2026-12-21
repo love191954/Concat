@@ -1356,5 +1356,10 @@
   "studio.trimStretch": "Rate stretch clip duration",
   "captionStyle.neonpop": "Neon Pop",
   "captionStyle.punchbox": "Punch Box",
-  "captionStyle.goldrush": "Gold Card"
+  "captionStyle.goldrush": "Gold Card",
+  "tray.freeLayers": "자유 레이어 순서 — 트랙 위아래 이동",
+  "tray.mixMedia": "미디어 혼합 — 다른 종류의 소재를 한 트랙에",
+  "trackHeader.moveUp": "트랙 위로 이동",
+  "trackHeader.moveDown": "트랙 아래로 이동",
+  "templateShelf.previewSize": "미리보기 크기"
 }

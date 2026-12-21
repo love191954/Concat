@@ -474,6 +474,15 @@ pub(crate) fn bind(app: &App) {
             studio.publish(&app, &shell.models);
         });
     });
+    templates.on_scale_changed(|value| {
+        host::Shell::with(|shell, app| {
+            let mut studio = shell.studio.borrow_mut();
+            studio.prefs.template_scale = Some(value);
+            let held = studio.prefs.template_scale();
+            studio.prefs.save(&studio.host.dirs);
+            app.global::<TemplateShelf>().set_scale(held);
+        });
+    });
 }
 
 /// The templates shown on the template shelf for `group`: 0 all, 1 art
@@ -514,8 +523,9 @@ fn template_cards(studio: &Studio, group: i32) -> Vec<TextPresetData> {
         .collect()
 }
 
-/// A template card's still: 16:9, the size the shelf's wide tile draws.
-const TEMPLATE_CARD: (u32, u32) = (384, 216);
+/// A template card's still: 16:9, twice the default 384×216 tile so the
+/// preview stays sharp when the shelf's size slider enlarges the cards.
+const TEMPLATE_CARD: (u32, u32) = (768, 432);
 /// The dark neutral ground a template card is painted on.
 const TEMPLATE_CARD_GROUND: &str = "#1c1c1e";
 

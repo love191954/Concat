@@ -1356,5 +1356,10 @@
   "studio.trimStretch": "Rate stretch clip duration",
   "captionStyle.neonpop": "Neon Pop",
   "captionStyle.punchbox": "Punch Box",
-  "captionStyle.goldrush": "Gold Card"
+  "captionStyle.goldrush": "Gold Card",
+  "tray.freeLayers": "মুক্ত স্তর ক্রম — ট্র্যাক উপরে/নিচে সরান",
+  "tray.mixMedia": "মিডিয়া মেশান — বিভিন্ন ধরনের ক্লিপ একই ট্র্যাকে",
+  "trackHeader.moveUp": "ট্র্যাক উপরে সরান",
+  "trackHeader.moveDown": "ট্র্যাক নিচে সরান",
+  "templateShelf.previewSize": "প্রিভিউ আকার"
 }
