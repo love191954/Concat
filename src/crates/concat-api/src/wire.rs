@@ -2203,6 +2203,22 @@ pub enum Command {
         clip_ids: Vec<String>,
         item: NewMedia,
     },
+    GroupClips {
+        clip_ids: Vec<String>,
+    },
+    UngroupClips {
+        clip_ids: Vec<String>,
+    },
+    MakeCompound {
+        clip_ids: Vec<String>,
+        #[serde(default)]
+        name: Option<String>,
+        #[serde(default)]
+        track_id: Option<String>,
+    },
+    ExpandTrack {
+        track_id: String,
+    },
     RemoveClips {
         clip_ids: Vec<String>,
         #[serde(default)]
@@ -3123,6 +3139,24 @@ pub fn to_doc(model: &Model, command: &Command) -> Result<doc::Command, String> 
         W::ConsolidateClips { clip_ids, item } => D::ConsolidateClips {
             items: ids(clip_ids)?,
             file: item.doc()?,
+        },
+        W::GroupClips { clip_ids } => D::GroupClips {
+            items: ids(clip_ids)?,
+        },
+        W::UngroupClips { clip_ids } => D::UngroupClips {
+            items: ids(clip_ids)?,
+        },
+        W::MakeCompound {
+            clip_ids,
+            name,
+            track_id,
+        } => D::MakeCompound {
+            items: ids(clip_ids)?,
+            name: name.clone(),
+            lane: track_id.as_deref().map(id).transpose()?,
+        },
+        W::ExpandTrack { track_id } => D::ExpandTrack {
+            lane: id(track_id)?,
         },
         W::RemoveClips { clip_ids, ripple } => D::RemoveClips {
             items: ids(clip_ids)?,

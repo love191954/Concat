@@ -2555,3 +2555,117 @@ fn labels_are_plain_words() {
         "Split clip"
     );
 }
+
+#[test]
+fn captions_that_do_not_overlap_share_one_lane() {
+    let mut h = project();
+    let lane_count = lanes(&h).len();
+    let cue = |start: f64, len_s: f64, words: &str| Cue {
+        start: secs(start),
+        len: len(len_s),
+        words: words.into(),
+        times: Vec::new(),
+        heard: None,
+    };
+    let first: LaneId = created(&exec(
+        &mut h,
+        Command::PlaceCaptions {
+            cues: vec![cue(0.0, 1.0, "one"), cue(1.0, 1.0, "two")],
+            look: CaptionLook::default(),
+            lane: None,
+        },
+    ));
+    let second: LaneId = created(&exec(
+        &mut h,
+        Command::PlaceCaptions {
+            cues: vec![cue(2.0, 1.0, "three")],
+            look: CaptionLook::default(),
+            lane: None,
+        },
+    ));
+    assert_eq!(first, second, "a second import reuses the caption lane");
+    assert_eq!(lanes(&h).len(), lane_count, "no extra lane is made");
+    assert_eq!(m(&h).items.index().on_lane(first).count(), 3);
+}
+
+#[test]
+fn grouping_and_ungrouping_clips() {
+    let mut h = project();
+    let media = add_media(&mut h, video("a", 4.0));
+    let a = clip_at(&mut h, media, 0.0);
+    let b = clip_at(&mut h, media, 2.0);
+    exec(&mut h, Command::GroupClips { items: vec![a, b] });
+    let ga = item(&h, a).group;
+    let gb = item(&h, b).group;
+    assert!(ga.is_some());
+    assert_eq!(ga, gb, "grouped clips share one key");
+    exec(&mut h, Command::UngroupClips { items: vec![a] });
+    assert_eq!(item(&h, a).group, None);
+    assert_eq!(item(&h, b).group, None, "ungroup releases the whole group");
+}
+
+#[test]
+fn make_compound_moves_clips_into_a_sub_timeline() {
+    let mut h = project();
+    let media = add_media(&mut h, video("a", 2.0));
+    let a = clip_at(&mut h, media, 0.0);
+    let b = clip_at(&mut h, media, 2.0);
+    let parent = showing(&h);
+    let lane = item(&h, a).lane;
+    let applied = exec(
+        &mut h,
+        Command::MakeCompound {
+            items: vec![a, b],
+            name: Some("镜头 1".into()),
+            lane: None,
+        },
+    );
+    let compound = created::<ItemId>(&applied);
+    let made = item(&h, compound);
+    assert_eq!(made.start, Tick::ZERO);
+    assert_eq!(made.len, len(4.0));
+    let Content::Nest(nest) = &made.content else {
+        panic!("compound clip should hold a nest");
+    };
+    let child = nest.sequence;
+    assert_ne!(child, parent);
+    assert!(m(&h).sequences.contains(child));
+    assert!(m(&h).view.tabs.contains(&child), "sub-timeline opens as a tab");
+    assert_eq!(m(&h).sequences.get(child).unwrap().name, "镜头 1");
+    assert!(!m(&h).items.contains(a) && !m(&h).items.contains(b));
+    assert_eq!(m(&h).items.len(), 3, "two in the sub-timeline, one compound");
+    let _ = lane;
+    let child_lanes: Vec<LaneId> = m(&h)
+        .lanes
+        .index()
+        .of(child)
+        .map(|(id, _)| id)
+        .collect();
+    let mut starts: Vec<Tick> = child_lanes
+        .iter()
+        .flat_map(|lane| m(&h).items.index().on_lane(*lane).map(|(_, start, _)| start).collect::<Vec<_>>())
+        .collect();
+    starts.sort();
+    assert_eq!(starts, vec![Tick::ZERO, secs(2.0)], "relative times kept");
+}
+
+#[test]
+fn expand_track_spreads_clips_onto_lanes_above() {
+    let mut h = project();
+    let media = add_media(&mut h, video("a", 2.0));
+    let a = clip_at(&mut h, media, 0.0);
+    let b = clip_at(&mut h, media, 2.0);
+    let lane = item(&h, a).lane;
+    let before = lanes(&h).len();
+    exec(&mut h, Command::ExpandTrack { lane });
+    let la = item(&h, a).lane;
+    let lb = item(&h, b).lane;
+    assert_eq!(la, lane, "first clip stays on its lane");
+    assert_ne!(lb, la, "second clip gets a lane of its own");
+    assert_eq!(lanes(&h).len(), before + 1);
+    let order = lanes(&h);
+    let ia = order.iter().position(|l| *l == la).unwrap();
+    let ib = order.iter().position(|l| *l == lb).unwrap();
+    assert!(ib > ia, "new lane sits above the original");
+    assert_eq!((item(&h, a).start, item(&h, b).start), (Tick::ZERO, secs(2.0)));
+}

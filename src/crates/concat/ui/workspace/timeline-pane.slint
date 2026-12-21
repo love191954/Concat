@@ -179,6 +179,8 @@ export component TimelinePane inherits Rectangle {
     callback track-flag-changed(index: int, visible: bool, muted: bool, locked: bool);
     callback track-sized(index: int, size: TrackSize, pixels: float);
     callback track-removed(index: int);
+    callback track-merged(index: int);
+    callback track-expanded(index: int);
 
     /// The corner button: show something else in this pane's seat.
     callback pane-picked(kind: PaneKind);
@@ -630,6 +632,8 @@ export component TimelinePane inherits Rectangle {
                 }
                 sized(index, size, pixels) => { root.track-sized(index, size, pixels); }
                 removed(index) => { root.track-removed(index); }
+                merged(index) => { root.track-merged(index); }
+                expanded(index) => { root.track-expanded(index); }
             }
 
             HairlineSplitter {

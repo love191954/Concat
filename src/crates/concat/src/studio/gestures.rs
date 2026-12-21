@@ -54,6 +54,31 @@ fn resting_start(wanted: Tick, free: Tick, seconds_per_pixel: f32, lifted: bool)
 }
 
 impl Studio {
+    /// Picks the whole group too when a right-click lands on a grouped clip, so
+/// group actions see every member.
+    pub fn select_group_at(&mut self, id: &str) {
+        let Some(clip) = self.clip(id).cloned() else {
+            return;
+        };
+        if self.selection.iter().any(|held| held == id) {
+            return;
+        }
+        if let Some(group) = clip.group.clone() {
+            let mut members: Vec<String> = self
+                .clips()
+                .into_iter()
+                .filter(|(_, item)| item.group.as_deref() == Some(group.as_str()))
+                .map(|(id, _)| id)
+                .collect();
+            if !members.iter().any(|held| held == id) {
+                members.push(id.to_owned());
+            }
+            self.selection = members;
+        } else {
+            self.selection = vec![id.to_owned()];
+        }
+    }
+
     // ── gestures ──
 
     /// A press resolves the selection before anything moves, so a drag that
@@ -87,22 +112,46 @@ impl Studio {
         }
         self.transition_selected = None;
         let already = self.selection.iter().any(|held| held == id);
+        // A grouped clip picks its whole group on the timeline showing.
+        let members = match &clip.group {
+            Some(group) => {
+                let group = group.clone();
+                let mut found: Vec<String> = self
+                    .clips()
+                    .into_iter()
+                    .filter(|(_, item)| item.group.as_deref() == Some(group.as_str()))
+                    .map(|(id, _)| id)
+                    .collect();
+                if !found.iter().any(|held| held == id) {
+                    found.push(id.to_owned());
+                }
+                found
+            }
+            None => vec![id.to_owned()],
+        };
         self.selection = if additive {
-            if already {
+            let all = members
+                .iter()
+                .all(|member| self.selection.iter().any(|held| held == member));
+            if all {
                 self.selection
                     .iter()
-                    .filter(|held| held.as_str() != id)
+                    .filter(|held| !members.iter().any(|member| member == *held))
                     .cloned()
                     .collect()
             } else {
                 let mut next = self.selection.clone();
-                next.push(id.to_owned());
+                for member in members {
+                    if !next.iter().any(|held| held == &member) {
+                        next.push(member);
+                    }
+                }
                 next
             }
         } else if already {
             self.selection.clone()
         } else {
-            vec![id.to_owned()]
+            members
         };
 
         self.begin_echo();
@@ -214,7 +263,7 @@ impl Studio {
                 let count = layout.len() as i32;
                 // The lane each clip lands on: the pointer's rows away from
                 // its own, or its own when that one is locked.
-                let lands_on: Vec<LaneId> = before
+                let wanted: Vec<LaneId> = before
                     .iter()
                     .map(|(_, item)| {
                         let origin =
@@ -227,6 +276,23 @@ impl Studio {
                             .unwrap_or(item.lane)
                     })
                     .collect();
+                // A mixed-kind group stays on its own kinds of lane when the
+                // pointer moves up or down; horizontal moves still work.
+                let committed = self.committed();
+                let fits = before.iter().zip(&wanted).all(|((_, item), lane)| {
+                    layout
+                        .iter()
+                        .find(|r| r.id == *lane)
+                        .is_some_and(|r| {
+                            *lane == item.lane
+                                || r.accepts(tracks::Role::of(kind_of(committed, item)))
+                        })
+                });
+                let lands_on: Vec<LaneId> = if fits || before.len() < 2 {
+                    wanted
+                } else {
+                    before.iter().map(|(_, item)| item.lane).collect()
+                };
                 // Every moving clip's two edges, where the pointer would
                 // put them, and the shift that lands the nearest on a target.
                 let moving: Vec<&str> = origins.iter().map(|origin| origin.clip.as_str()).collect();
@@ -254,9 +320,13 @@ impl Studio {
                 let ids: Vec<ItemId> = before.iter().map(|(id, _)| *id).collect();
                 let doc = self.committed();
                 let invalid = before.iter().zip(&moves).any(|((_, c), m)| {
-                    let origin = layout.iter().position(|r| r.id == c.lane).unwrap_or(0) as i32;
-                    let dest = &layout[(origin + rows).clamp(0, count - 1) as usize];
-                    m.lane != Some(dest.id)
+                    let Some(lane) = m.lane else {
+                        return false;
+                    };
+                    let Some(dest) = layout.iter().find(|r| r.id == lane) else {
+                        return true;
+                    };
+                    self.lane_locked(lane)
                         || (dest.id != c.lane && !dest.accepts(tracks::Role::of(kind_of(doc, c))))
                 });
                 if invalid {

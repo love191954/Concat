@@ -38,6 +38,15 @@ impl Role {
     fn audio(self) -> bool {
         matches!(self, Audio | Sound)
     }
+    fn text(self) -> bool {
+        matches!(self, Text | Caption)
+    }
+    /// Whether a clip of `other` belongs on a lane of this role: text and
+    /// captions share their lanes, as detaching sound keeps sound and
+    /// audio together.
+    fn same_family(self, other: Self) -> bool {
+        self == other || (self.text() && other.text()) || (self.audio() && other.audio())
+    }
     fn label(self) -> &'static str {
         match self {
             Empty => "叠加轨",
@@ -66,7 +75,7 @@ impl Row {
         if self.main {
             return role == Video;
         }
-        self.role == Empty || self.role == role
+        self.role == Empty || self.role.same_family(role)
     }
     pub(super) fn label(&self, rows: &[Row]) -> String {
         if self.main {
@@ -116,15 +125,15 @@ pub(crate) fn rows(d: &Doc) -> Vec<Row> {
                 let next = Role::of(kind_of(d, c));
                 if role == Empty {
                     role = next
-                } else if role != next && !(role == Caption && next == Text) {
-                    role = if role.audio() && next.audio() {
-                        Audio
-                    } else {
-                        Mixed
-                    };
-                    if role == Mixed {
-                        break;
+                } else if role != next && role.same_family(next) {
+                    // Text and captions share a lane, shown as captions
+                    // once the lane has a caption look.
+                    if next == Caption || (role == Caption && next == Text) {
+                        role = Caption;
                     }
+                } else if role != next {
+                    role = Mixed;
+                    break;
                 }
             }
             Row {
@@ -188,7 +197,7 @@ fn pick(rows: &[Row], role: Role, ok: impl Fn(LaneId) -> bool) -> Option<LaneId>
         .min_by_key(|r| {
             if r.main {
                 0
-            } else if r.role == role {
+            } else if r.role.same_family(role) {
                 1
             } else {
                 2
@@ -211,6 +220,67 @@ fn route(
         }
     };
     let length = |id| v::media(d, id).and_then(|m| m.length).unwrap_or(STILL_LEN);
+    let layout = rows(d);
+    // Keep every kind of material to lanes of its own kind: a lane's
+    // role from its contents, or Empty for a fresh lane, decides.
+    let check = |lane: LaneId, want: Role| -> Result<(), &'static str> {
+        if let Some(row) = layout.iter().find(|r| r.id == lane)
+            && !row.accepts(want)
+            && row.role != Mixed
+        {
+            return Err("不能把素材放到其他类型的轨道");
+        }
+        Ok(())
+    };
+    match &cmd {
+        Command::AddClip { media, lane, .. } => check(*lane, media_role(*media))?,
+        Command::AddSoundClips { lane, .. } => check(*lane, Audio)?,
+        Command::AddClipsInSequence {
+            media,
+            lane: Some(lane),
+            ..
+        } => {
+            for &id in media {
+                check(*lane, media_role(id))?;
+            }
+        }
+        Command::AddTextClip {
+            lane: Some(lane), ..
+        } => check(*lane, Text)?,
+        Command::AddShapeClip {
+            lane: Some(lane), ..
+        } => check(*lane, Shape)?,
+        Command::AddTransitionClip {
+            lane: Some(lane), ..
+        } => check(*lane, Transition)?,
+        Command::AddLayerClip {
+            lane: Some(lane),
+            package,
+            sound,
+            ..
+        } => check(
+            *lane,
+            if *sound {
+                Sound
+            } else {
+                Role::of(layer_kind(Some(package)))
+            },
+        )?,
+        Command::MoveClips { moves } => {
+            for mv in moves {
+                if let Some(lane) = mv.lane
+                    && let Some(item) = v::item(d, mv.item)
+                    && item.lane != lane
+                {
+                    check(lane, Role::of(kind_of(d, item)))?;
+                }
+            }
+        }
+        Command::MakeCompound {
+            lane: Some(lane), ..
+        } => check(*lane, Video)?,
+        _ => {}
+    }
     let (role, start, len) = match &cmd {
         Command::AddClipAtFirstFree { media, start } => {
             (media_role(*media), *start, length(*media))
@@ -267,9 +337,53 @@ fn route(
             *start,
             len.unwrap_or(TITLE_LEN),
         ),
+        Command::PlaceCaptions {
+            cues,
+            lane: None,
+            ..
+        } => {
+            // Captions join an existing visible text or caption lane when
+            // every cue fits on it; otherwise the document reuses the top
+            // empty lane or makes a caption lane there.
+            let mut sorted: Vec<_> = cues
+                .iter()
+                .filter(|cue| !cue.words.trim().is_empty())
+                .collect();
+            sorted.sort_by_key(|cue| cue.start);
+            let mut spans: Vec<(Tick, TickLen)> = Vec::new();
+            for (n, cue) in sorted.iter().enumerate() {
+                let at = cue.start.max(Tick::ZERO);
+                let mut end = at + cue.len;
+                if let Some(next) = sorted.get(n + 1)
+                    && next.start > at
+                {
+                    end = end.min(next.start);
+                }
+                if let Some(len) = (end - at).to_len() {
+                    spans.push((at, len));
+                }
+            }
+            let chosen = layout
+                .iter()
+                .filter(|row| {
+                    matches!(row.role, Caption | Text)
+                        && !locked(row.id)
+                        && v::lane(d, row.id).is_some_and(|l| l.visible)
+                        && spans
+                            .iter()
+                            .all(|(at, len)| v::is_free(d, row.id, *at, *len, &[]))
+                })
+                .min_by_key(|row| if row.role == Caption { 0 } else { 1 })
+                .map(|row| row.id);
+            if let Some(lane) = chosen
+                && let Command::PlaceCaptions { lane: target, .. } = &mut cmd
+            {
+                *target = Some(lane);
+            }
+            return Ok(cmd);
+        }
         _ => return Ok(cmd),
     };
-    let layout = rows(d);
     let mut create = None;
     let lane = if let Some(id) = pick(&layout, role, |id| {
         !locked(id) && v::is_free(d, id, start, len, &[])
@@ -401,6 +515,149 @@ pub(super) fn detach_to_audio(
 impl Studio {
     pub(super) fn routed(&self, cmd: Command) -> Result<Command, &'static str> {
         route(&self.document, cmd, |id| self.lane_locked(id))
+    }
+
+    /// Merge same-kind tracks from the menu on the row at `row`: clips of
+    /// the same role family, shown and muted alike, are packed into as
+    /// few lanes as their spans need; lanes left with nothing are removed.
+    pub fn merge_same_tracks(&mut self, row: i32) {
+        let Some(lane) = self.row_track(row) else {
+            return;
+        };
+        let doc = self.doc();
+        let Some(clicked) = v::lane(doc, lane) else {
+            return;
+        };
+        let clicked_visible = clicked.visible;
+        let clicked_muted = clicked.muted;
+        if self.lane_locked(lane) {
+            self.notify("轨道已锁定，无法合并", true);
+            return;
+        }
+        if !clicked_visible {
+            self.notify("请先显示这条轨道再合并", true);
+            return;
+        }
+        let layout = rows(doc);
+        let Some(here) = layout.iter().find(|r| r.id == lane) else {
+            return;
+        };
+        let role = here.role;
+        if here.main {
+            self.notify("主轨请单独使用；请点击同类型的叠加轨进行合并", false);
+            return;
+        }
+        if matches!(role, Empty | Mixed) {
+            self.notify("这条轨道没有可合并的同类轨道", false);
+            return;
+        }
+        // Only lanes that look and sound the same are merged together, so
+        // packing never shows hidden material or unmutes muted material.
+        let candidates: Vec<Row> = layout
+            .iter()
+            .filter(|r| {
+                !r.main
+                    && r.role.same_family(role)
+                    && !self.lane_locked(r.id)
+                    && v::lane(doc, r.id).is_some_and(|l| {
+                        l.visible && l.muted == clicked_muted
+                    })
+            })
+            .map(|r| Row {
+                id: r.id,
+                role: r.role,
+                main: r.main,
+            })
+            .collect();
+        if candidates.len() < 2 {
+            self.notify("没有其他同类型轨道需要合并", false);
+            return;
+        }
+        let mut clips: Vec<(ItemId, Tick, TickLen)> = Vec::new();
+        for candidate in &candidates {
+            for (id, item) in v::on_lane(doc, candidate.id) {
+                clips.push((id, item.start, item.len));
+            }
+        }
+        if clips.is_empty() {
+            return;
+        }
+        clips.sort_by_key(|(id, start, _)| (*start, *id));
+        // Interval-graph colouring: each clip takes the first lane whose
+        // last clip ends before it starts, else a fresh lane.
+        let mut last_ends: Vec<Tick> = Vec::new();
+        let mut assigned: Vec<usize> = Vec::with_capacity(clips.len());
+        for (_, start, len) in &clips {
+            let end = *start + *len;
+            if let Some(bin) = last_ends.iter().position(|last| *last <= *start) {
+                last_ends[bin] = end;
+                assigned.push(bin);
+            } else {
+                last_ends.push(end);
+                assigned.push(last_ends.len() - 1);
+            }
+        }
+        let mut targets: Vec<LaneId> = vec![lane];
+        for candidate in &candidates {
+            if candidate.id != lane {
+                targets.push(candidate.id);
+            }
+        }
+        if last_ends.len() > targets.len() {
+            self.notify("同类轨道存在无法排开的时间重叠，已取消合并", true);
+            return;
+        }
+        let kept = &targets[..last_ends.len()];
+        let mut commands: Vec<Command> = Vec::new();
+        let mut moves: Vec<ClipMove> = Vec::new();
+        for ((id, start, _), bin) in clips.iter().zip(&assigned) {
+            let target = targets[*bin];
+            if v::item(doc, *id).is_some_and(|c| c.lane != target) {
+                moves.push(ClipMove {
+                    item: *id,
+                    start: *start,
+                    lane: Some(target),
+                });
+            }
+        }
+        if !moves.is_empty() {
+            commands.push(Command::MoveClips { moves });
+        }
+        for candidate in &candidates {
+            if !kept.contains(&candidate.id) {
+                commands.push(Command::RemoveTrack {
+                    lane: candidate.id,
+                });
+            }
+        }
+        if commands.is_empty() {
+            self.notify("同类轨道已经合并完成", false);
+            return;
+        }
+        let count = kept.len();
+        let removed = candidates.len().saturating_sub(count);
+        self.apply(Command::Batch { commands });
+        if removed > 0 {
+            self.notify(&format!("已合并为 {count} 条同类轨道"), false);
+        }
+    }
+
+    /// Spread the lane at `row` so each clip after the first gets a lane
+    /// of its own directly above, keeping its place in time.
+    pub fn expand_track(&mut self, row: i32) {
+        let Some(lane) = self.row_track(row) else {
+            return;
+        };
+        if self.lane_locked(lane) {
+            self.notify("轨道已锁定，无法展开", true);
+            return;
+        }
+        let count = v::on_lane(self.doc(), lane).count();
+        if count < 2 {
+            self.notify("这条轨道只有一个素材，无需展开", false);
+            return;
+        }
+        self.apply(Command::ExpandTrack { lane });
     }
     pub(super) fn landing_row(&self, row: i32, kind: ClipKind) -> Option<i32> {
         let layout = rows(self.doc());
@@ -609,5 +866,97 @@ mod tests {
         );
         assert_eq!(rows(&after).len(), before.len() + 1);
         assert_eq!(main_lane(&after), Some(main));
+    }
+    #[test]
+    fn text_and_captions_share_a_lane_and_other_types_are_refused() {
+        let mut b = Bench::new();
+        let main = b.main_lane();
+        let video = b.add_media("v.mp4", model::MediaKind::Video, 5.);
+        b.add_clip(video, main, 0.);
+        let add_text = |start: f64| Command::AddTextClip {
+            lane: None,
+            start: v::tick(start),
+            len: None,
+            above: true,
+            title: None,
+            offset_y: None,
+        };
+        assert!(
+            route(
+                &b.document,
+                Command::AddTextClip {
+                    lane: Some(main),
+                    start: v::tick(0.),
+                    len: None,
+                    above: true,
+                    title: None,
+                    offset_y: None,
+                },
+                |_| false,
+            )
+            .is_err(),
+            "text cannot go on the main video lane"
+        );
+        let cmd = route(&b.document, add_text(0.), |_| false).unwrap();
+        let first: ItemId = b.apply(&cmd).created.unwrap().typed().unwrap();
+        let text_lane = v::item(&b.document, first).unwrap().lane;
+        let before = rows(&b.document).len();
+        let cmd = route(&b.document, add_text(10.), |_| false).unwrap();
+        let second: ItemId = b.apply(&cmd).created.unwrap().typed().unwrap();
+        assert_eq!(v::item(&b.document, second).unwrap().lane, text_lane);
+        assert_eq!(rows(&b.document).len(), before, "a second text reuses its lane");
+        assert!(
+            route(
+                &b.document,
+                Command::AddShapeClip {
+                    lane: Some(text_lane),
+                    start: v::tick(30.),
+                    len: None,
+                    name: "图形".into(),
+                    style: None,
+                    above: true,
+                },
+                |_| false,
+            )
+            .is_err(),
+            "a shape cannot go on a text lane"
+        );
+        assert!(
+            route(
+                &b.document,
+                Command::MoveClips {
+                    moves: vec![ClipMove {
+                        item: first,
+                        lane: Some(main),
+                        start: v::tick(0.),
+                    }],
+                },
+                |_| false,
+            )
+            .is_err(),
+            "text cannot be moved onto the main video lane"
+        );
+        let captions = Command::PlaceCaptions {
+            cues: vec![concat_doc::commands::Cue {
+                start: v::tick(20.),
+                len: v::len(1.),
+                words: "字幕".into(),
+                times: Vec::new(),
+                heard: None,
+            }],
+            look: model::CaptionLook::default(),
+            lane: None,
+        };
+        let routed = route(&b.document, captions, |_| false).unwrap();
+        assert!(matches!(
+            &routed,
+            Command::PlaceCaptions { lane: Some(lane), .. } if *lane == text_lane
+        ));
+        let applied = b.apply(&routed);
+        assert_eq!(
+            applied.created.unwrap().typed::<LaneId>().unwrap(),
+            text_lane
+        );
+        assert_eq!(v::on_lane(&b.document, text_lane).count(), 3);
     }
 }

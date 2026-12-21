@@ -472,10 +472,21 @@ impl Ed<'_> {
         known.sort_by_key(|(id, item)| (std::cmp::Reverse(item.start), *id));
         known.dedup_by_key(|(id, _)| *id);
         let mut copies = Vec::new();
+        // Duplicated group members become a group of their own rather than
+        // joining the originals.
+        let fresh_group = if known.iter().any(|(_, item)| item.group.is_some()) {
+            let id: ItemId = self.mint()?;
+            Some(format!("grp-{id}"))
+        } else {
+            None
+        };
         for (_, item) in &known {
             let mut copy = self.copy_of(item)?;
             copy.cut_in = None;
             copy.link = None;
+            if copy.group.is_some() {
+                copy.group = fresh_group.clone();
+            }
             copy.start =
                 super::place::gap_from(self.d, item.lane, item.start + item.len, item.len, &[]);
             copies.push(self.insert_item(copy)?);

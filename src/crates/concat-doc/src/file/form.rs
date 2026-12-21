@@ -1629,6 +1629,7 @@ impl Form for Item {
         entries_field(out, obj, "markers", &self.markers);
         field(out, obj, "cut_in", &self.cut_in, &None);
         field(out, obj, "link", &self.link, &None);
+        field(out, obj, "group", &self.group, &None);
         field(out, obj, "heard", &self.heard, &None);
         field(out, obj, "unheard", &self.unheard, &Vec::new());
         out.end(rec);
@@ -1642,6 +1643,7 @@ impl Form for Item {
         let (mut effects, mut filters, mut masks, mut markers) =
             (Vec::new(), Vec::new(), Vec::new(), Vec::new());
         let (mut cut_in, mut link, mut heard) = (None, None, None);
+        let mut group = None;
         let mut unheard = Vec::new();
         let (own, derived) = record(node, cx, |key, node, cx| {
             match key {
@@ -1659,6 +1661,7 @@ impl Form for Item {
                 "markers" => markers = get_entries(node, cx, "a marker")?,
                 "cut_in" => cut_in = Option::get(node, cx)?,
                 "link" => link = Option::get(node, cx)?,
+                "group" => group = Option::get(node, cx)?,
                 "heard" => heard = Option::get(node, cx)?,
                 "unheard" => unheard = Vec::get(node, cx)?,
                 _ => return Ok(false),
@@ -1680,6 +1683,7 @@ impl Form for Item {
             markers,
             cut_in,
             link,
+            group,
             heard,
             unheard,
             residual: Residual {

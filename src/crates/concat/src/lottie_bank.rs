@@ -19,7 +19,7 @@ use std::{
     process::{Command as Process, Stdio},
 };
 
-#[derive(serde::Serialize, serde::Deserialize)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 struct Settings {
     file: String,
     width: u32,

@@ -17,6 +17,7 @@
 //! does *not* key on is where it sits or when it plays: moving one is free.
 //! A shape is a title with no words, as far as this file is concerned.
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -27,9 +28,11 @@ use concat_core::shader::RevealMap;
 use concat_media::SparseStill;
 
 use concat_doc::model::{
-    Color, Content, Item, ItemId, LineHead, Model, ShapeKind, ShapeStyle, StrokeAlign, StrokeDash,
-    TextAlign, TextRun, Title, WordMotion, WordMotionKind, WordTime,
+    Color, Content, Item, ItemId, LineHead, Model, ShapeKind, ShapeStyle, SequenceId,
+    StrokeAlign, StrokeDash, TextAlign, TextRun, TimeMap, Title, WordMotion, WordMotionKind,
+    WordTime,
 };
+use concat_doc::time::{Tick, TickDur, TickLen};
 use concat_export::{ClipKind, ExportClip};
 use concat_text::{Align, Figure, Fonts, TitleRun, TitleStyle, WordRect};
 
@@ -343,10 +346,11 @@ impl Titles {
         height: u32,
         most: usize,
     ) -> (Vec<TitleClip>, bool) {
+        let placed_items = placed(project);
         let missing = {
             let live = self.live.lock().unwrap_or_else(|e| e.into_inner());
             let mut seen = HashSet::new();
-            keys_of(project, width, height)
+            keys_of(project, &placed_items, width, height)
                 .into_iter()
                 .flatten()
                 .filter(|(key, _)| seen.insert(*key) && !live.has(*key))
@@ -362,7 +366,8 @@ impl Titles {
     /// Paints in memory every title on the timeline not painted there yet,
     /// on every core: the work [`Titles::ready_live`] leaves.
     pub fn paint_live_all(&self, project: &Model, width: u32, height: u32) {
-        let keys = keys_of(project, width, height);
+        let placed_items = placed(project);
+        let keys = keys_of(project, &placed_items, width, height);
         self.paint_ahead(project, width, height, true, &keys, &|| false);
         // One alone is left to the pass by paint_ahead; paint it here.
         for (key, painting) in keys.into_iter().flatten() {
@@ -590,7 +595,8 @@ impl Titles {
         if live {
             self.live.lock().unwrap_or_else(|e| e.into_inner()).begin();
         }
-        let keys = keys_of(project, width, height);
+        let placed_items = placed(project);
+        let keys = keys_of(project, &placed_items, width, height);
         if paint {
             self.paint_ahead(project, width, height, live, &keys, &stopped);
         }
@@ -603,11 +609,11 @@ impl Titles {
         // caption's lane at once, and a lane draws one picture at a time:
         // it goes on a lane of its own above every lane, in the order of
         // the lanes the words are on.
-        let lanes = project
-            .view
-            .showing
-            .map_or(0, |sequence| project.lanes.index().of(sequence).count());
-        for (placed, key) in placed(project).into_iter().zip(keys) {
+        let lanes = project.view.showing.map_or(0, |sequence| {
+            concat_export::flatten::virtual_lanes(project, sequence)
+        });
+        for (at, key) in keys.into_iter().enumerate() {
+            let placed = placed_items[at].clone();
             let Placed {
                 id,
                 item: clip,
@@ -661,7 +667,7 @@ impl Titles {
                 self.painted(project, key, painting, width, height)
                     .map(|(path, art)| (path, art, None))
             };
-            let base = picture_base(clip, index);
+            let base = picture_base(clip.as_ref(), index);
             let (path, art, held) = match painted {
                 Ok(art) => art,
                 Err(error) => {
@@ -676,7 +682,7 @@ impl Titles {
                 volume: 0.0,
                 // A title's width and height keys go the way its
                 // constant pull does, below: never onto the glyphs.
-                animation: concat_export::flatten::keys(clip)
+                animation: concat_export::flatten::keys(clip.as_ref())
                     .into_iter()
                     .filter(|key| {
                         painting.text().is_none()
@@ -689,13 +695,13 @@ impl Titles {
                 // fades. Without them no In, Out or Loop played on any
                 // title, caption or shape.
                 motion: base.motion,
-                masks: concat_export::flatten::masks(clip),
+                masks: concat_export::flatten::masks(clip.as_ref()),
                 fade_in: base.fade_in,
                 fade_out: base.fade_out,
                 flip_h: clip.picture.flip_h,
                 flip_v: clip.picture.flip_v,
                 blend: base.blend.clone(),
-                effects: concat_export::flatten::links(clip, &clip.effects),
+                effects: concat_export::flatten::links(clip.as_ref(), &clip.effects),
                 // A keyed property's keys travel absolute, on a
                 // neutral base, as a media clip's do: the clip's own
                 // offset under keys put the title at the two added,
@@ -1064,9 +1070,14 @@ impl Titles {
 /// Each clip's key and painting, in the timeline's order - `None` for a
 /// clip that is neither a title nor a shape - so a pass names each once.
 /// A clip with no style of its own is painted in `plain`.
-fn keys_of(project: &Model, width: u32, height: u32) -> Vec<Option<(u64, Painting<'_>)>> {
-    placed(project)
-        .into_iter()
+fn keys_of<'a>(
+    project: &Model,
+    placed_items: &'a [Placed<'_>],
+    width: u32,
+    height: u32,
+) -> Vec<Option<(u64, Painting<'a>)>> {
+    placed_items
+        .iter()
         .map(|placed| {
             let painting = match (&placed.item.content, placed.word) {
                 (Content::Title(title), Some(word)) => Painting::Spoken(
@@ -1087,11 +1098,14 @@ fn keys_of(project: &Model, width: u32, height: u32) -> Vec<Option<(u64, Paintin
 }
 
 /// An item of the sequence showing, where it is drawn: the whole of it, or
-/// for a title drawn a word at a time, one word's share.
+/// for a title drawn a word at a time, one word's share. A title inside a
+/// compound clip carries its adjusted time and window, owned here.
+#[derive(Clone)]
 struct Placed<'a> {
     id: ItemId,
-    item: &'a Item,
-    /// Its lane's place in the stack, from the bottom.
+    item: Cow<'a, Item>,
+    /// Its lane's place in the stack, from the bottom, with compound
+    /// clips expanded as the flattener expands them.
     index: usize,
     /// Whether its lane's pictures are drawn.
     visible: bool,
@@ -1169,51 +1183,199 @@ fn word_parts(item: &Item, title: &Title, tint: Option<Color>) -> Vec<WordPart> 
         .collect()
 }
 
+/// A window in a sequence's own time mapped onto the timeline that shows
+/// it, mirroring the flattener's nested-sequence mapping for titles.
+#[derive(Clone, Copy)]
+struct TitleSlice {
+    from: Tick,
+    to: Tick,
+    start: f64,
+    speed: f64,
+}
+
+impl TitleSlice {
+    fn top() -> Self {
+        TitleSlice {
+            from: Tick::ZERO,
+            to: Tick::MAX,
+            start: 0.0,
+            speed: 1.0,
+        }
+    }
+
+    fn overlap(&self, start: Tick, end: Tick) -> Option<(Tick, Tick)> {
+        let a = start.max(self.from);
+        let b = end.min(self.to);
+        (b > a).then_some((a, b))
+    }
+
+    fn outer_start(&self, at: Tick) -> f64 {
+        self.start + (at - self.from).display_seconds() / self.speed.max(1e-9)
+    }
+
+    fn outer_len(&self, span: TickDur) -> Option<TickLen> {
+        TickDur::from_display_seconds(span.display_seconds() / self.speed.max(1e-9))?.to_len()
+    }
+
+    fn is_top(&self) -> bool {
+        self.from == Tick::ZERO
+            && self.to == Tick::MAX
+            && self.start == 0.0
+            && (self.speed - 1.0).abs() < 1e-9
+    }
+}
+
 /// Every item of the sequence showing, lane by lane from the bottom and in
 /// time order on each: the order the flattener lists them in. A title
-/// drawn a word at a time is there once a word, in order.
+/// drawn a word at a time is there once a word, in order. Titles and
+/// shapes inside compound clips are included with their outer timing.
 fn placed(model: &Model) -> Vec<Placed<'_>> {
     let Some(sequence) = model.view.showing else {
         return Vec::new();
     };
     let mut out = Vec::new();
-    for (index, (lane_id, _)) in model.lanes.index().of(sequence).enumerate() {
-        let visible = model.lanes.get(lane_id).is_none_or(|lane| lane.visible);
+    let mut chain = Vec::new();
+    placed_in(
+        model,
+        sequence,
+        &TitleSlice::top(),
+        0,
+        true,
+        &mut chain,
+        &mut out,
+    );
+    out
+}
+
+fn placed_in<'a>(
+    model: &'a Model,
+    sequence: SequenceId,
+    view: &TitleSlice,
+    base: usize,
+    visible_above: bool,
+    chain: &mut Vec<SequenceId>,
+    out: &mut Vec<Placed<'a>>,
+) {
+    if chain.contains(&sequence) {
+        return;
+    }
+    chain.push(sequence);
+    let mut next = base;
+    for (lane_id, _) in model.lanes.index().of(sequence) {
+        let index = next;
+        next += 1;
+        let visible = visible_above && model.lanes.get(lane_id).is_none_or(|lane| lane.visible);
         // The captions along the lane that take a variety's colours in
         // turn, counted, and the colour the one before took.
         let (mut varied, mut before) = (0usize, None);
         for (id, _, _) in model.items.index().on_lane(lane_id) {
-            if let Some(item) = model.items.get(id) {
-                let item = item.as_ref();
-                let parts = match &item.content {
-                    Content::Title(title) => {
-                        let variety = title
-                            .word_looks
-                            .as_ref()
-                            .and_then(|looks| looks.variety.as_ref())
-                            .filter(|_| !title.words.is_empty());
-                        let tint = variety.and_then(|variety| {
-                            let pick = variety.pick(varied, before)?;
-                            varied += 1;
-                            before = Some(pick);
-                            variety.colors.get(pick).copied()
-                        });
-                        word_parts(item, title, tint)
-                    }
-                    _ => Vec::new(),
+            let Some(item) = model.items.get(id) else {
+                continue;
+            };
+            if let Content::Nest(nest) = &item.content {
+                let nested_base = next;
+                next += concat_export::flatten::virtual_lanes(model, nest.sequence);
+                let Some(end) = item.end() else {
+                    continue;
                 };
-                if parts.is_empty() {
-                    out.push(Placed {
-                        id,
-                        item,
-                        index,
-                        visible,
-                        word: None,
-                    });
+                let Some((a, b)) = view.overlap(item.start, end) else {
+                    continue;
+                };
+                if chain.contains(&nest.sequence)
+                    || !model.sequences.contains(nest.sequence)
+                {
+                    continue;
                 }
+                let Some(span) = (b - a).to_len() else {
+                    continue;
+                };
+                let from_content = item.offset + (a - item.start);
+                let Some(to_content) = from_content.checked_add(span) else {
+                    continue;
+                };
+                let (Some(child_from), Some(child_to)) = (
+                    nest.time.source_of(from_content),
+                    nest.time.source_of(to_content),
+                ) else {
+                    continue;
+                };
+                if child_to <= child_from {
+                    continue;
+                }
+                let nest_speed = match &nest.time {
+                    TimeMap::Linear { speed, .. } => {
+                        let pace = speed.display().abs();
+                        if pace > 1e-9 { pace } else { 1.0 }
+                    }
+                    _ => 1.0,
+                };
+                let child_view = TitleSlice {
+                    from: child_from,
+                    to: child_to,
+                    start: view.outer_start(a),
+                    speed: view.speed * nest_speed,
+                };
+                placed_in(
+                    model,
+                    nest.sequence,
+                    &child_view,
+                    nested_base,
+                    visible,
+                    chain,
+                    out,
+                );
+                continue;
+            }
+            let Some(end) = item.end() else {
+                continue;
+            };
+            let Some((a, b)) = view.overlap(item.start, end) else {
+                continue;
+            };
+            let adjusted: Cow<'a, Item> = if view.is_top() && a == item.start && b == end {
+                Cow::Borrowed(item)
+            } else {
+                let Some(len) = view.outer_len(b - a) else {
+                    continue;
+                };
+                let Some(start) = Tick::from_display_seconds(view.outer_start(a)) else {
+                    continue;
+                };
+                let mut shown = (**item).clone();
+                shown.start = start;
+                shown.offset += a - item.start;
+                shown.len = len;
+                Cow::Owned(shown)
+            };
+            let parts = match &adjusted.content {
+                Content::Title(title) => {
+                    let variety = title
+                        .word_looks
+                        .as_ref()
+                        .and_then(|looks| looks.variety.as_ref())
+                        .filter(|_| !title.words.is_empty());
+                    let tint = variety.and_then(|variety| {
+                        let pick = variety.pick(varied, before)?;
+                        varied += 1;
+                        before = Some(pick);
+                        variety.colors.get(pick).copied()
+                    });
+                    word_parts(adjusted.as_ref(), title, tint)
+                }
+                _ => Vec::new(),
+            };
+            if parts.is_empty() {
+                out.push(Placed {
+                    id,
+                    item: adjusted,
+                    index,
+                    visible,
+                    word: None,
+                });
+            } else {
                 out.extend(parts.into_iter().map(|part| Placed {
                     id,
-                    item,
+                    item: adjusted.clone(),
                     index,
                     visible,
                     word: Some(part),
@@ -1221,7 +1383,7 @@ fn placed(model: &Model) -> Vec<Placed<'_>> {
             }
         }
     }
-    out
+    chain.pop();
 }
 
 /// What a title or a shape shares with any picture of a file: its time,

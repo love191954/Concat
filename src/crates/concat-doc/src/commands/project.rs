@@ -5,10 +5,10 @@
 
 use crate::id::TypedId;
 use crate::model::{
-    Background, CaptionLook, Content, Cover, Frame, Item, ItemId, LaneId, Media, MediaId, Sequence,
-    SequenceId,
+    Background, CaptionLook, Content, Cover, Frame, Item, ItemId, LaneId, Media, MediaId, Model,
+    Sequence, SequenceId,
 };
-use crate::time::Tick;
+use crate::time::{Tick, TickLen};
 
 use super::place::{Stack, is_free, lanes, nearest_gap};
 use super::speed::with_in_point;
@@ -126,6 +126,23 @@ impl Ed<'_> {
         look: &CaptionLook,
         lane: Option<LaneId>,
     ) -> Result<(), CommandError> {
+        let mut cues: Vec<&Cue> = cues.iter().filter(|c| !c.words.trim().is_empty()).collect();
+        cues.sort_by_key(|c| c.start);
+        // The span each caption will take, before choosing a lane, so an
+        // existing caption lane is reused only when every cue fits on it.
+        let mut placed: Vec<(&Cue, Tick, TickLen)> = Vec::new();
+        for (n, cue) in cues.iter().enumerate() {
+            let start = cue.start.max(Tick::ZERO);
+            let mut end = start + cue.len;
+            if let Some(next) = cues.get(n + 1)
+                && next.start > start
+            {
+                end = end.min(next.start);
+            }
+            if let Some(len) = (end - start).to_len() {
+                placed.push((cue, start, len));
+            }
+        }
         let (lane, look) = match lane {
             Some(lane) => {
                 let held = self
@@ -148,17 +165,36 @@ impl Ed<'_> {
                     }
                 }
             }
-            // The top lane when nothing is on it and it is shown, so a
-            // timeline with an empty lane up there does not grow another.
+            // Reuse a visible caption lane when every cue fits on it, so
+            // importing subtitles twice does not pile up caption tracks.
+            // Otherwise use the top lane when it is empty and shown, and
+            // make a new caption lane on top when even that is taken.
             None => {
                 let sequence = self.showing()?;
-                let empty_top = lanes(self.d, sequence).last().copied().filter(|lane| {
-                    self.d.lanes.get(*lane).is_some_and(|l| l.visible)
-                        && self.d.items.index().on_lane(*lane).next().is_none()
+                let fits = |m: &Model, lane: LaneId| {
+                    placed
+                        .iter()
+                        .all(|(_, start, len)| is_free(m, lane, *start, *len, &[]))
+                };
+                let existing = lanes(self.d, sequence).into_iter().rev().find(|lane| {
+                    self.d
+                        .lanes
+                        .get(*lane)
+                        .is_some_and(|l| l.visible && l.captions.is_some())
+                        && fits(self.d, *lane)
                 });
-                let lane = match empty_top {
+                let lane = match existing {
                     Some(lane) => lane,
-                    None => self.new_lane(sequence, Stack::Top)?,
+                    None => {
+                        let empty_top = lanes(self.d, sequence).last().copied().filter(|lane| {
+                            self.d.lanes.get(*lane).is_some_and(|l| l.visible)
+                                && self.d.items.index().on_lane(*lane).next().is_none()
+                        });
+                        match empty_top {
+                            Some(lane) => lane,
+                            None => self.new_lane(sequence, Stack::Top)?,
+                        }
+                    }
                 };
                 let look = tidy_look(look);
                 let set = look.clone();
@@ -166,19 +202,7 @@ impl Ed<'_> {
                 (lane, look)
             }
         };
-        let mut cues: Vec<&Cue> = cues.iter().filter(|c| !c.words.trim().is_empty()).collect();
-        cues.sort_by_key(|c| c.start);
-        for (n, cue) in cues.iter().enumerate() {
-            let start = cue.start.max(Tick::ZERO);
-            let mut end = start + cue.len;
-            if let Some(next) = cues.get(n + 1)
-                && next.start > start
-            {
-                end = end.min(next.start);
-            }
-            let Some(len) = (end - start).to_len() else {
-                continue;
-            };
+        for (cue, start, len) in placed {
             let start = if is_free(self.d, lane, start, len, &[]) {
                 start
             } else {

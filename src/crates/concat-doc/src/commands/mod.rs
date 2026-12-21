@@ -44,6 +44,7 @@
 mod captions;
 mod clips;
 pub mod consolidation;
+mod group;
 mod heard;
 mod look;
 mod place;
@@ -774,6 +775,34 @@ pub enum Command {
         /// The rendered file.
         file: Media,
     },
+    /// `groupClips`: clips tied into one group, so selecting one selects
+    /// them all.
+    GroupClips {
+        /// The clips.
+        items: Vec<ItemId>,
+    },
+    /// `ungroupClips`: the groups the named clips belong to are let go.
+    UngroupClips {
+        /// The clips.
+        items: Vec<ItemId>,
+    },
+    /// `makeCompound`: the named clips moved into a new nested sequence
+    /// and replaced at the same place by one compound clip playing it, as
+    /// a video editor's compound clip or sub-draft.
+    MakeCompound {
+        /// The clips.
+        items: Vec<ItemId>,
+        /// The sub-timeline's name; a numbered one when none.
+        name: Option<String>,
+        /// The lane for the compound clip; none picks a free one.
+        lane: Option<LaneId>,
+    },
+    /// `expandTrack`: each clip after the first on a lane gets a lane of
+    /// its own directly above, keeping its place in time.
+    ExpandTrack {
+        /// The lane to spread.
+        lane: LaneId,
+    },
     /// `removeClips`: clips deleted, with anything tied to them untied
     /// and any transition left over nothing. With `ripple`, each lane
     /// they came off closes up.
@@ -1038,6 +1067,10 @@ impl Command {
             Command::FreezeFrame { .. } => "Freeze frame",
             Command::MergeClips { .. } => "Merge clips",
             Command::ConsolidateClips { .. } => "Consolidate clips",
+            Command::GroupClips { .. } => "Group clips",
+            Command::UngroupClips { .. } => "Ungroup clips",
+            Command::MakeCompound { .. } => "Make compound clip",
+            Command::ExpandTrack { .. } => "Expand track",
             Command::RemoveClips { .. } => "Delete",
             Command::UpdateClip { .. } => "Edit clip",
             Command::StyleTextRange { .. } | Command::ClearTextStyles { .. } => "Style words",
@@ -1421,6 +1454,12 @@ impl Ed<'_> {
             } => self.freeze(*item, *at, *len, still.as_ref()),
             C::MergeClips { items } => self.merge(items),
             C::ConsolidateClips { items, file } => self.consolidate(items, file),
+            C::GroupClips { items } => self.group_clips(items),
+            C::UngroupClips { items } => self.ungroup_clips(items),
+            C::MakeCompound { items, name, lane } => {
+                self.make_compound(items, name.as_deref(), *lane)
+            }
+            C::ExpandTrack { lane } => self.expand_track(*lane),
             C::RemoveClips { items, ripple } => self.remove_clips(items, *ripple),
             C::UpdateClip { item, patch } => self.update_clip(*item, patch),
             C::StyleTextRange {

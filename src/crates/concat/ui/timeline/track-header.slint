@@ -135,6 +135,8 @@ component MoreMenu inherits Rectangle {
     in property <bool> removable;
 
     callback removed();
+    callback merged();
+    callback expanded();
 
     width: 26px;
     min-height: 26px;
@@ -154,8 +156,8 @@ component MoreMenu inherits Rectangle {
         // the row, and a list opening rightwards would open over the lanes.
         x: 26px - self.width;
         y: 26px;
-        width: 140px;
-        height: root.row-h + 8px;
+        width: 184px;
+        height: 3 * root.row-h + 8px;
         close-policy: close-on-click-outside;
 
         Rectangle {
@@ -168,6 +170,60 @@ component MoreMenu inherits Rectangle {
             VerticalLayout {
                 padding: 4px;
                 alignment: start;
+
+                Rectangle {
+                    height: root.row-h;
+                    border-radius: Theme.r-sm;
+                    background: merge-row.has-hover ? Theme.field-hover : Colors.transparent;
+
+                    HorizontalLayout {
+                        padding-left: 8px;
+                        padding-right: 8px;
+
+                        Text {
+                            horizontal-stretch: 1;
+                            text: I18n.t("trackHeader.mergeSameType");
+                            color: merge-row.has-hover ? Theme.fg : Theme.fg-muted;
+                            font-size: Theme.fs;
+                            vertical-alignment: center;
+                        }
+                    }
+
+                    merge-row := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            list.close();
+                            root.merged();
+                        }
+                    }
+                }
+
+                Rectangle {
+                    height: root.row-h;
+                    border-radius: Theme.r-sm;
+                    background: expand-row.has-hover ? Theme.field-hover : Colors.transparent;
+
+                    HorizontalLayout {
+                        padding-left: 8px;
+                        padding-right: 8px;
+
+                        Text {
+                            horizontal-stretch: 1;
+                            text: I18n.t("trackHeader.expandTrack");
+                            color: expand-row.has-hover ? Theme.fg : Theme.fg-muted;
+                            font-size: Theme.fs;
+                            vertical-alignment: center;
+                        }
+                    }
+
+                    expand-row := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            list.close();
+                            root.expanded();
+                        }
+                    }
+                }
 
                 Rectangle {
                     height: root.row-h;
@@ -220,6 +276,8 @@ component Header inherits Rectangle {
     callback flag-changed(visible: bool, muted: bool, locked: bool);
     callback sized(size: TrackSize, pixels: float);
     callback removed();
+    callback merged();
+    callback expanded();
 
     Rectangle {
         x: 0;
@@ -331,6 +389,8 @@ component Header inherits Rectangle {
                 MoreMenu {
                     removable: root.removable;
                     removed => { root.removed(); }
+                    merged => { root.merged(); }
+                    expanded => { root.expanded(); }
                 }
             }
         }
@@ -368,6 +428,8 @@ export component TrackHeaders inherits Rectangle {
     callback flag-changed(index: int, visible: bool, muted: bool, locked: bool);
     callback sized(index: int, size: TrackSize, pixels: float);
     callback removed(index: int);
+    callback merged(index: int);
+    callback expanded(index: int);
 
     clip: true;
 
@@ -406,6 +468,8 @@ export component TrackHeaders inherits Rectangle {
             }
             sized(size, pixels) => { root.sized(index, size, pixels); }
             removed => { root.removed(index); }
+            merged => { root.merged(index); }
+            expanded => { root.expanded(index); }
         }
 
         // The bar, over the rows and under the corner. On the trailing edge,

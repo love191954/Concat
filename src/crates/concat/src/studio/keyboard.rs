@@ -274,6 +274,122 @@ impl Studio {
                 });
             }
             "lock" => self.toggle_lock(&clip.lane.to_string()),
+            "group" => {
+                let mut items = self.selected_ids();
+                if !items.contains(&item_id) {
+                    items.push(item_id);
+                }
+                if items.len() < 2 {
+                    self.notify("请先选择至少两个素材再组合", false);
+                } else if items.iter().any(|id| {
+                    doc_view::item(self.doc(), *id)
+                        .is_some_and(|c| self.lane_locked(c.lane))
+                }) {
+                    self.notify("锁定轨道上的素材不能组合", true);
+                } else {
+                    self.apply(Command::GroupClips { items });
+                }
+            }
+            "ungroup" => {
+                let mut items = self.selected_ids();
+                if !items.contains(&item_id) {
+                    items.push(item_id);
+                }
+                if items.iter().any(|id| {
+                    doc_view::item(self.doc(), *id)
+                        .is_some_and(|c| self.lane_locked(c.lane))
+                }) {
+                    self.notify("锁定轨道上的素材不能解组", true);
+                } else {
+                    self.apply(Command::UngroupClips { items });
+                }
+            }
+            "make-compound" => {
+                let mut items = self.selected_ids();
+                if !items.contains(&item_id) {
+                    items.push(item_id);
+                }
+                let doc = self.doc();
+                if items.iter().any(|id| {
+                    doc_view::item(doc, *id)
+                        .is_some_and(|c| self.lane_locked(c.lane))
+                }) {
+                    self.notify("锁定轨道上的素材不能新建复合片段", true);
+                    return;
+                }
+                let mut span_start: Option<Tick> = None;
+                let mut span_end: Option<Tick> = None;
+                for id in &items {
+                    if let Some(c) = doc_view::item(doc, *id) {
+                        span_start = Some(span_start.map_or(c.start, |at| at.min(c.start)));
+                        let end = c.start + c.len;
+                        span_end = Some(span_end.map_or(end, |at| at.max(end)));
+                    }
+                }
+                let (Some(at), Some(end)) = (span_start, span_end) else {
+                    return;
+                };
+                let Some(len) = (end - at).to_len() else {
+                    return;
+                };
+                let preferred = items.iter().find_map(|id| {
+                    doc_view::item(doc, *id).map(|c| c.lane)
+                });
+                let layout = tracks::rows(doc);
+                let target = layout
+                    .iter()
+                    .filter(|r| {
+                        r.accepts(tracks::Role::Video)
+                            && !self.lane_locked(r.id)
+                            && doc_view::is_free(doc, r.id, at, len, &items)
+                    })
+                    .min_by_key(|r| {
+                        if Some(r.id) == preferred {
+                            0
+                        } else if r.main {
+                            1
+                        } else {
+                            2
+                        }
+                    })
+                    .map(|r| r.id);
+                let command = if let Some(lane) = target {
+                    Command::MakeCompound {
+                        items,
+                        name: None,
+                        lane: Some(lane),
+                    }
+                } else {
+                    let add = Command::AddTrack { bottom: false };
+                    let Some(lane) = concat_doc::commands::made(&self.document, &add)
+                        .ok()
+                        .and_then(|(_, out)| out.created)
+                        .and_then(|id| id.typed::<LaneId>())
+                    else {
+                        self.notify("无法创建复合片段轨道", true);
+                        return;
+                    };
+                    Command::Batch {
+                        commands: vec![
+                            add,
+                            Command::MakeCompound {
+                                items,
+                                name: None,
+                                lane: Some(lane),
+                            },
+                        ],
+                    }
+                };
+                self.apply(command);
+            }
+            "open-compound" => {
+                if let Content::Nest(nest) = &clip.content {
+                    self.flush_commit();
+                    self.apply(Command::SelectTimeline {
+                        sequence: nest.sequence,
+                    });
+                }
+            }
             // A clip that is part of the selection takes the selection with
             // it: Delete on one of five selected clips means the five.
             "delete" | "ripple-delete" => {

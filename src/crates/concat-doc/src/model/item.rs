@@ -58,6 +58,9 @@ pub struct Item {
     pub cut_in: Option<CutIn>,
     /// What it is tied to, if anything.
     pub link: Option<Link>,
+    /// A grouping key shared by clips combined as one, as in a video
+    /// editor's Group command: clicking one selects the whole group.
+    pub group: Option<String>,
     /// For a caption placed from what a clip said: the clip, and the
     /// moments of its source the caption covers, so it stays with them
     /// as the clip is moved, trimmed, split or played at another speed.
@@ -90,6 +93,7 @@ impl Item {
             markers: Vec::new(),
             cut_in: None,
             link: None,
+            group: None,
             heard: None,
             unheard: Vec::new(),
             residual: Residual::default(),
@@ -697,6 +701,7 @@ impl Weigh for Item {
         });
         std::mem::size_of::<Item>()
             + self.name.len()
+            + self.group.as_ref().map_or(0, String::len)
             + keys
             + content
             + strokes

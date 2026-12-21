@@ -13,7 +13,10 @@
 //!
 //! Titles and shapes are not flattened here: they are drawn to pictures
 //! by the host and join the list as stills (`concat-host`'s titles).
-//! Nested sequences are not drawn yet.
+//! Nested sequences (compound clips) are flattened recursively: each
+//! inner lane takes its own renderer track directly above the compound
+//! clip's outer lane, and item times are mapped through the nest's time
+//! map and clipped to the compound clip's window.
 
 use std::path::Path;
 
@@ -36,8 +39,9 @@ use crate::{ClipKind, ExportBackdrop, ExportClip, ExportKey, TransitionSpec};
 const PIECES: u32 = 8;
 
 /// Every item of `sequence` the renderer draws, in lane order from the
-/// bottom, as [`ExportClip`]s. Titles, shapes and nested sequences are
-/// left out; an item whose file or lane has gone is skipped.
+/// bottom, as [`ExportClip`]s. Titles and shapes are left out (the host
+/// draws those); compound clips are expanded into the clips of the
+/// sequences they nest; an item whose file or lane has gone is skipped.
 ///
 /// With the project folder, a clip with a cutout is told where its file's
 /// masks are, a stabilized one where its file's movement is, and one whose
@@ -48,37 +52,170 @@ pub fn clips(model: &Model, sequence: SequenceId, project_dir: Option<&Path>) ->
 }
 
 /// [`clips`] of some of the sequence's items alone, `only`, as if nothing
-/// else were on it: what a render of a selection draws.
+/// else were on it: what a render of a selection draws. A selected
+/// compound clip contributes all of its contents.
 pub fn clips_of(
     model: &Model,
     sequence: SequenceId,
     only: Option<&[ItemId]>,
     project_dir: Option<&Path>,
 ) -> Vec<ExportClip> {
+    let mut out = Vec::new();
+    let mut chain = Vec::new();
+    let view = Slice {
+        from: Tick::ZERO,
+        to: Tick::new(i64::MAX / 4),
+        start: 0.0,
+        speed: 1.0,
+    };
+    flatten_sequence(
+        model,
+        sequence,
+        only,
+        project_dir,
+        0,
+        &view,
+        &mut chain,
+        &mut out,
+    );
+    out
+}
+
+/// The number of renderer tracks `sequence` uses with its compound clips
+/// expanded, so title clips can put word layers above every one of them.
+pub fn virtual_lanes(model: &Model, sequence: SequenceId) -> usize {
+    let mut chain = Vec::new();
+    virtual_lanes_of(model, sequence, &mut chain)
+}
+
+fn virtual_lanes_of(model: &Model, sequence: SequenceId, chain: &mut Vec<SequenceId>) -> usize {
+    if chain.contains(&sequence) {
+        return 0;
+    }
+    chain.push(sequence);
+    let lanes: Vec<LaneId> = model.lanes.index().of(sequence).map(|(id, _)| id).collect();
+    let mut total = 0usize;
+    for lane in lanes {
+        total += 1;
+        for (id, _, _) in model.items.index().on_lane(lane) {
+            if let Some(item) = model.items.get(id)
+                && let Content::Nest(nest) = &item.content
+            {
+                total += virtual_lanes_of(model, nest.sequence, chain);
+            }
+        }
+    }
+    chain.pop();
+    total
+}
+
+/// A window in a sequence's own time, mapped onto the timeline that
+/// renders it: `from..to` in this sequence's ticks sits at `start` outer
+/// seconds, with `speed` of this sequence's ticks per outer tick.
+#[derive(Clone, Copy)]
+struct Slice {
+    from: Tick,
+    to: Tick,
+    start: f64,
+    speed: f64,
+}
+
+impl Slice {
+    /// The part of an item's timeline span inside this slice.
+    fn overlap(&self, start: Tick, end: Tick) -> Option<(Tick, Tick)> {
+        let a = start.max(self.from);
+        let b = end.min(self.to);
+        (b > a).then_some((a, b))
+    }
+
+    fn outer_start(&self, at: Tick) -> f64 {
+        self.start + dur(at - self.from) / self.speed.max(1e-9)
+    }
+
+    fn outer_dur(&self, span: TickDur) -> f64 {
+        dur(span) / self.speed.max(1e-9)
+    }
+}
+
+fn flatten_sequence(
+    model: &Model,
+    sequence: SequenceId,
+    only: Option<&[ItemId]>,
+    project_dir: Option<&Path>,
+    base_track: usize,
+    view: &Slice,
+    chain: &mut Vec<SequenceId>,
+    out: &mut Vec<ExportClip>,
+) -> usize {
+    if chain.contains(&sequence) {
+        return 0;
+    }
+    let Some(seq) = model.sequences.get(sequence) else {
+        return 0;
+    };
+    chain.push(sequence);
     let wanted = |id: ItemId| only.is_none_or(|only| only.contains(&id));
     let lanes: Vec<LaneId> = model.lanes.index().of(sequence).map(|(id, _)| id).collect();
-    let Some(seq) = model.sequences.get(sequence) else {
-        return Vec::new();
-    };
-    // The lowest lane with a picture on it: where the backgrounds draw.
+    // The lowest lane with a picture on it that is actually in view: where
+    // the backgrounds draw.
     let ground = lanes.iter().position(|lane| {
-        model.items.index().on_lane(*lane).any(|(id, _, _)| {
+        model.items.index().on_lane(*lane).any(|(id, start, end)| {
             wanted(id)
+                && view.overlap(start, end).is_some()
                 && model
                     .items
                     .get(id)
                     .is_some_and(|item| is_picture(model, item))
         })
     });
-    let mut out = Vec::new();
+    let mut next = base_track;
     for (index, lane_id) in lanes.iter().enumerate() {
         let Some(lane) = model.lanes.get(*lane_id) else {
             continue;
         };
+        let lane_track = next;
+        next += 1;
         for (id, _, _) in model.items.index().on_lane(*lane_id) {
             let Some(item) = model.items.get(id).filter(|_| wanted(id)) else {
                 continue;
             };
+            if let Content::Nest(nest) = &item.content {
+                let base = next;
+                let mut fresh = Vec::new();
+                next += virtual_lanes_of(model, nest.sequence, &mut fresh);
+                if let Some(end) = item.end()
+                    && let Some((a, b)) = view.overlap(item.start, end)
+                {
+                    flatten_nest(
+                        model,
+                        item,
+                        nest,
+                        a,
+                        b,
+                        project_dir,
+                        base,
+                        view,
+                        !lane.visible,
+                        lane.muted,
+                        chain,
+                        out,
+                    );
+                }
+                continue;
+            }
+            let Some(end) = item.end() else {
+                continue;
+            };
+            let Some((a, b)) = view.overlap(item.start, end) else {
+                continue;
+            };
+            // The item clipped to the view, in its own sequence's time.
+            let Some(len) = (b - a).to_len() else {
+                continue;
+            };
+            let mut adjusted = (**item).clone();
+            adjusted.offset += a - item.start;
+            adjusted.len = len;
             let backdrop = if ground == Some(index) {
                 item.picture
                     .background
@@ -88,7 +225,20 @@ pub fn clips_of(
             } else {
                 None
             };
-            if let Some(mut clip) = clip_of(model, item, index, project_dir) {
+            if let Some(mut clip) = clip_of(model, &adjusted, lane_track, project_dir) {
+                clip.start = view.outer_start(a);
+                clip.duration = view.outer_dur(b - a);
+                if (view.speed - 1.0).abs() > 1e-9 {
+                    clip.speed *= view.speed;
+                    for (_, speed) in &mut clip.speed_curve {
+                        *speed *= view.speed;
+                    }
+                    clip.fade_in /= view.speed;
+                    clip.fade_out /= view.speed;
+                }
+                if let Some(transition) = &mut clip.transition {
+                    transition.duration /= view.speed;
+                }
                 clip.hidden |= !lane.visible;
                 clip.muted |= lane.muted;
                 clip.backdrop = backdrop.filter(|_| clip.kind.is_visual());
@@ -96,7 +246,74 @@ pub fn clips_of(
             }
         }
     }
-    out
+    chain.pop();
+    let _ = base_track;
+    next - base_track
+}
+
+#[allow(clippy::too_many_arguments)]
+fn flatten_nest(
+    model: &Model,
+    item: &Item,
+    nest: &concat_doc::model::Nest,
+    a: Tick,
+    b: Tick,
+    project_dir: Option<&Path>,
+    base_track: usize,
+    view: &Slice,
+    hidden: bool,
+    muted: bool,
+    chain: &mut Vec<SequenceId>,
+    out: &mut Vec<ExportClip>,
+) -> usize {
+    let before = out.len();
+    let child = nest.sequence;
+    if chain.contains(&child) || !model.sequences.contains(child) {
+        return 0;
+    }
+    // The part of the compound clip's outer window `a..b` in the nested
+    // sequence's own time.
+    let from_content = item.offset + (a - item.start);
+    let Some(to_content) = from_content.checked_add((b - a).to_len().unwrap_or(TickLen::ONE)) else {
+        return 0;
+    };
+    let (Some(child_from), Some(child_to)) = (
+        nest.time.source_of(from_content),
+        nest.time.source_of(to_content),
+    ) else {
+        return 0;
+    };
+    if child_to <= child_from {
+        return 0;
+    }
+    let nest_speed = match &nest.time {
+        TimeMap::Linear { speed, .. } => {
+            let pace = speed.display().abs();
+            if pace > 1e-9 { pace } else { 1.0 }
+        }
+        _ => 1.0,
+    };
+    let child_view = Slice {
+        from: child_from,
+        to: child_to,
+        start: view.outer_start(a),
+        speed: view.speed * nest_speed,
+    };
+    let used = flatten_sequence(
+        model,
+        child,
+        None,
+        project_dir,
+        base_track,
+        &child_view,
+        chain,
+        out,
+    );
+    for clip in &mut out[before..] {
+        clip.hidden |= hidden;
+        clip.muted |= muted;
+    }
+    used
 }
 
 /// Whether an item puts a picture of a file on the screen.
@@ -109,6 +326,7 @@ fn is_picture(model: &Model, item: &Item) -> bool {
                     .get(cut.media)
                     .is_some_and(|media| media.kind.has_picture() == Some(true))
         }
+        Content::Nest(_) => true,
         _ => false,
     }
 }
@@ -765,5 +983,160 @@ mod tests {
             clip.duration
         );
         assert!((clip.speed - 1.5).abs() < 0.01);
+    }
+
+    #[test]
+    fn a_compound_clip_flattens_its_sub_timeline_items() {
+        let mut document = Document::new();
+        run(&mut document, Command::AddTimeline);
+        let sequence = document.view.showing.expect("a timeline shows");
+        let lane = document
+            .lanes
+            .index()
+            .of(sequence)
+            .next()
+            .expect("a lane")
+            .0;
+        let media: concat_doc::model::MediaId = run(
+            &mut document,
+            Command::AddMedia {
+                media: video("/a.mp4", 2),
+            },
+        )
+        .created
+        .expect("a file")
+        .typed()
+        .expect("a file id");
+        let mut clips_on = Vec::new();
+        for start in [0, 2] {
+            let id = run(
+                &mut document,
+                Command::AddClip {
+                    media,
+                    lane,
+                    start: Tick::from_whole_seconds(start).expect("a tick"),
+                    ripple: false,
+                },
+            )
+            .created
+            .expect("a clip")
+            .typed()
+            .expect("a clip id");
+            clips_on.push(id);
+        }
+        let applied = run(
+            &mut document,
+            Command::MakeCompound {
+                items: clips_on,
+                name: Some("组合".into()),
+                lane: None,
+            },
+        );
+        let compound: ItemId = applied.created.expect("a clip").typed().expect("id");
+        let flat = clips(&document, sequence, None);
+        assert_eq!(flat.len(), 2, "both sub-timeline clips are exported");
+        assert!((flat[0].start - 0.0).abs() < 1e-6);
+        assert!((flat[1].start - 2.0).abs() < 1e-6);
+        assert!((flat[0].duration - 2.0).abs() < 1e-6);
+        assert_eq!(flat[0].track, flat[1].track);
+        assert_eq!(virtual_lanes(&document, sequence), 5, "four outer lanes plus one nested lane");
+
+        run(
+            &mut document,
+            Command::SetTrackFlag {
+                lane,
+                flag: concat_doc::commands::LaneFlag::Visible,
+                value: false,
+            },
+        );
+        let hidden = clips(&document, sequence, None);
+        assert_eq!(hidden.len(), 2);
+        assert!(hidden.iter().all(|clip| clip.hidden), "outer lane visibility reaches nested clips");
+        let _ = compound;
+    }
+
+    #[test]
+    fn nested_compounds_flatten_recursively() {
+        let mut document = Document::new();
+        run(&mut document, Command::AddTimeline);
+        let sequence = document.view.showing.expect("a timeline shows");
+        let lane = document.lanes.index().of(sequence).next().expect("a lane").0;
+        let media: concat_doc::model::MediaId = run(
+            &mut document,
+            Command::AddMedia {
+                media: video("/a.mp4", 2),
+            },
+        )
+        .created
+        .expect("a file")
+        .typed()
+        .expect("a file id");
+        let first = run(
+            &mut document,
+            Command::AddClip {
+                media,
+                lane,
+                start: Tick::from_whole_seconds(0).expect("a tick"),
+                ripple: false,
+            },
+        )
+        .created
+        .expect("a clip")
+        .typed()
+        .expect("a clip id");
+        let second = run(
+            &mut document,
+            Command::AddClip {
+                media,
+                lane,
+                start: Tick::from_whole_seconds(2).expect("a tick"),
+                ripple: false,
+            },
+        )
+        .created
+        .expect("a clip")
+        .typed()
+        .expect("a clip id");
+        let compound = run(
+            &mut document,
+            Command::MakeCompound {
+                items: vec![first, second],
+                name: None,
+                lane: None,
+            },
+        )
+        .created
+        .expect("a clip")
+        .typed()
+        .expect("a clip id");
+        let third = run(
+            &mut document,
+            Command::AddClip {
+                media,
+                lane,
+                start: Tick::from_whole_seconds(4).expect("a tick"),
+                ripple: false,
+            },
+        )
+        .created
+        .expect("a clip")
+        .typed()
+        .expect("a clip id");
+        run(
+            &mut document,
+            Command::MakeCompound {
+                items: vec![compound, third],
+                name: None,
+                lane: None,
+            },
+        );
+        let flat = clips(&document, sequence, None);
+        assert_eq!(flat.len(), 3, "all three leaves survive two nesting levels");
+        let starts: Vec<f64> = flat.iter().map(|clip| clip.start).collect();
+        assert_eq!(starts.len(), 3);
+        for (got, want) in starts.iter().zip([0.0, 2.0, 4.0]) {
+            assert!((got - want).abs() < 1e-6, "{got} != {want}");
+        }
+        assert!(flat.iter().all(|clip| (clip.duration - 2.0).abs() < 1e-6));
     }
 }

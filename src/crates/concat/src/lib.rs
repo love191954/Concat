@@ -1464,6 +1464,12 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     editor.on_track_removed(on_window!(|state, row: i32| {
         state.ask_remove_track(row);
     }));
+    editor.on_track_merged(on_window!(|state, row: i32| {
+        state.merge_same_tracks(row);
+    }));
+    editor.on_track_expanded(on_window!(|state, row: i32| {
+        state.expand_track(row);
+    }));
 
     // ── the gestures ──
     editor.on_clip_pressed(on_lanes!(
@@ -2120,9 +2126,7 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
             state.menu_target = None;
             return;
         }
-        if !state.selection.iter().any(|held| held == id.as_str()) {
-            state.selection = vec![id.to_string()];
-        }
+        state.select_group_at(id.as_str());
         state.menu_target = Some(id.to_string());
     }));
     // The bin's cards share the menu's rows and token with the clips; which
