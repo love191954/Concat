@@ -84,6 +84,14 @@ impl Studio {
                 let after = self.sole_selection();
                 self.paste_clips(after.as_deref());
             }
+            "roll-back" | "roll-forward" | "slip-back" | "slip-forward" | "slide-back"
+            | "slide-forward" | "stretch-shorter" | "stretch-longer" => {
+                if let Some(id) = self.sole_selection() {
+                    if let Some(item) = doc_view::parse::<ItemId>(&id) {
+                        self.trim_step(action, Some(item));
+                    }
+                }
+            }
             _ => {}
         }
     }
@@ -407,6 +415,10 @@ impl Studio {
                 self.set_matte_from_selection(item_id, model::MatteMode::LumaInverted)
             }
             "matte-clear" => self.clear_matte(item_id),
+            "trim-roll" => self.trim_step("roll-forward", Some(item_id)),
+            "trim-slip" => self.trim_step("slip-forward", Some(item_id)),
+            "trim-slide" => self.trim_step("slide-forward", Some(item_id)),
+            "trim-stretch" => self.trim_step("stretch-longer", Some(item_id)),
             "delete" | "ripple-delete" => {
                 let whole =
                     self.selection.len() > 1 && self.selection.iter().any(|held| held == id);

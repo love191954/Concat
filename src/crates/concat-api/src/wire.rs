@@ -2214,6 +2214,26 @@ pub enum Command {
         #[serde(default)]
         ripple: bool,
     },
+    RollEdit {
+        clip_id: String,
+        #[serde(default)]
+        next_clip_id: Option<String>,
+        delta: f64,
+    },
+    SlipClip {
+        clip_id: String,
+        delta: f64,
+    },
+    SlideClip {
+        clip_id: String,
+        delta: f64,
+    },
+    RateStretch {
+        clip_id: String,
+        delta: f64,
+        #[serde(default)]
+        ripple: bool,
+    },
     SplitClips {
         clip_ids: Vec<String>,
         time: f64,
@@ -3144,6 +3164,32 @@ pub fn to_doc(model: &Model, command: &Command) -> Result<doc::Command, String> 
                 TrimEdge::Start => doc::Edge::Head,
                 TrimEdge::End => doc::Edge::Tail,
             },
+            delta: distance(*delta, "delta")?,
+            ripple: *ripple,
+        },
+        W::RollEdit {
+            clip_id,
+            next_clip_id,
+            delta,
+        } => D::RollEdit {
+            left: id(clip_id)?,
+            right: next_clip_id.as_deref().map(id).transpose()?,
+            delta: distance(*delta, "delta")?,
+        },
+        W::SlipClip { clip_id, delta } => D::SlipClip {
+            item: id(clip_id)?,
+            delta: distance(*delta, "delta")?,
+        },
+        W::SlideClip { clip_id, delta } => D::SlideClip {
+            item: id(clip_id)?,
+            delta: distance(*delta, "delta")?,
+        },
+        W::RateStretch {
+            clip_id,
+            delta,
+            ripple,
+        } => D::RateStretch {
+            item: id(clip_id)?,
             delta: distance(*delta, "delta")?,
             ripple: *ripple,
         },

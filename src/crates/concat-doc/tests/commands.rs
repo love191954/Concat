@@ -1141,6 +1141,189 @@ fn a_head_trim_with_ripple_keeps_the_start() {
 }
 
 #[test]
+fn a_roll_edit_keeps_the_pair_in_place() {
+    let mut h = project();
+    let a = add_media(&mut h, video("a", 5.0));
+    let left = clip_at(&mut h, a, 0.0);
+    exec(
+        &mut h,
+        Command::TrimClip {
+            item: left,
+            edge: Edge::Tail,
+            delta: dur(-1.0),
+            ripple: false,
+        },
+    );
+    let right = clip_at(&mut h, a, 4.0);
+    assert_eq!(item(&h, left).len, len(4.0));
+    assert_eq!(item(&h, right).start, secs(4.0));
+    exec(
+        &mut h,
+        Command::RollEdit {
+            left,
+            right: None,
+            delta: dur(0.5),
+        },
+    );
+    let l = item(&h, left);
+    let r = item(&h, right);
+    assert_eq!(l.start, secs(0.0));
+    assert_eq!(l.len, len(4.5));
+    assert_eq!(l.offset, secs(0.0));
+    assert_eq!(r.start, secs(4.5), "the cut moved");
+    assert_eq!(r.len, len(4.5));
+    assert_eq!(r.offset, secs(0.5), "the right head gave way");
+    assert_eq!(end(&r), secs(9.0), "the pair keeps its total length");
+    exec(
+        &mut h,
+        Command::RollEdit {
+            left,
+            right: Some(right),
+            delta: dur(50.0),
+        },
+    );
+    assert_eq!(item(&h, left).len, len(5.0), "stops at the file's end");
+    assert_eq!(item(&h, right).len, len(4.0), "and never below the floor");
+}
+
+#[test]
+fn a_slip_moves_the_source_window_only() {
+    let mut h = project();
+    let a = add_media(&mut h, video("a", 12.0));
+    let one = clip_at(&mut h, a, 1.0);
+    exec(
+        &mut h,
+        Command::TrimClip {
+            item: one,
+            edge: Edge::Tail,
+            delta: dur(-2.0),
+            ripple: false,
+        },
+    );
+    exec(
+        &mut h,
+        Command::TrimClip {
+            item: one,
+            edge: Edge::Head,
+            delta: dur(2.0),
+            ripple: false,
+        },
+    );
+    exec(
+        &mut h,
+        Command::SlipClip {
+            item: one,
+            delta: dur(1.0),
+        },
+    );
+    let i = item(&h, one);
+    assert_eq!(i.start, secs(3.0), "start stays where the trim put it");
+    assert_eq!(i.len, len(8.0));
+    assert_eq!(i.offset, secs(3.0), "the source window moved");
+    exec(
+        &mut h,
+        Command::SlipClip {
+            item: one,
+            delta: dur(100.0),
+        },
+    );
+    assert_eq!(item(&h, one).offset, secs(4.0), "stops at the tail handle");
+    exec(
+        &mut h,
+        Command::SlipClip {
+            item: one,
+            delta: dur(-100.0),
+        },
+    );
+    assert_eq!(item(&h, one).offset, secs(0.0), "stops at the head handle");
+}
+
+#[test]
+fn a_slide_moves_the_clip_and_its_neighbours_follow() {
+    let mut h = project();
+    let a = add_media(&mut h, video("a", 6.0));
+    let b = add_media(&mut h, video("b", 4.0));
+    let c = add_media(&mut h, video("c", 6.0));
+    let first = clip_at(&mut h, a, 0.0);
+    exec(
+        &mut h,
+        Command::TrimClip {
+            item: first,
+            edge: Edge::Tail,
+            delta: dur(-2.0),
+            ripple: false,
+        },
+    );
+    let middle = clip_at(&mut h, b, 4.0);
+    let last = clip_at(&mut h, c, 8.0);
+    exec(
+        &mut h,
+        Command::SlideClip {
+            item: middle,
+            delta: dur(1.0),
+        },
+    );
+    assert_eq!(item(&h, first).len, len(5.0), "previous tail fills");
+    let m = item(&h, middle);
+    assert_eq!(m.start, secs(5.0), "the clip slid right");
+    assert_eq!(m.len, len(4.0), "its length is unchanged");
+    let l = item(&h, last);
+    assert_eq!(l.start, secs(9.0), "next head moved with it");
+    assert_eq!(l.len, len(5.0));
+    assert_eq!(l.offset, secs(1.0));
+    assert_eq!(end(&l), secs(14.0), "the lane end is unchanged");
+    exec(
+        &mut h,
+        Command::SlideClip {
+            item: middle,
+            delta: dur(100.0),
+        },
+    );
+    assert_eq!(item(&h, first).len, len(6.0), "clamped by the source end");
+    assert_eq!(item(&h, middle).start, secs(6.0));
+    assert_eq!(end(&item(&h, last)), secs(14.0));
+}
+
+#[test]
+fn a_rate_stretch_retimes_in_place() {
+    let mut h = project();
+    let a = add_media(&mut h, video("a", 4.0));
+    let one = clip_at(&mut h, a, 0.0);
+    let two = clip_at(&mut h, a, 4.0);
+    exec(
+        &mut h,
+        Command::RateStretch {
+            item: one,
+            delta: dur(1.0),
+            ripple: true,
+        },
+    );
+    let i = item(&h, one);
+    assert_eq!(i.len, len(5.0));
+    assert_eq!(item(&h, two).start, secs(5.0), "the lane closes up");
+    let Content::Media(cut) = &i.content else {
+        panic!()
+    };
+    assert_eq!(
+        cut.time.source_at(i.offset + i.len),
+        Some(secs(4.0)),
+        "still plays the whole source"
+    );
+    assert!(
+        try_exec(
+            &mut h,
+            Command::RateStretch {
+                item: one,
+                delta: dur(1000.0),
+                ripple: true,
+            }
+        )
+        .is_ok()
+    );
+    assert!(item(&h, one).len >= len(1.0), "not slower than 1/16x");
+}
+
+#[test]
 fn split_keeps_keys_in_content_time_and_merge_gives_back_the_clip() {
     let mut h = project();
     let a = add_media(&mut h, video("a", 2.0));

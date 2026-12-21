@@ -706,6 +706,50 @@ pub enum Request {
         #[serde(default)]
         proxy: Option<bool>,
     },
+
+    /// Reads colour scopes (luma histogram, luma waveform and a 32×32
+    /// vectorscope) off the composited frame at `time` in project `path`.
+    /// The frame is measured at a reduced size unless `width`/`height` ask
+    /// otherwise; the grids are scaled to their own peaks.
+    #[serde(rename = "color.scopes")]
+    ColorScopes {
+        /// The project folder.
+        path: String,
+        /// The timeline instant, in seconds.
+        time: f64,
+        /// Sample width; 320 when absent.
+        #[serde(default)]
+        width: Option<u32>,
+        /// Sample height; 180 when absent.
+        #[serde(default)]
+        height: Option<u32>,
+    },
+
+    /// Measures integrated loudness, true peak and loudness range with
+    /// FFmpeg's `loudnorm` meter. Either a finished `file` (with optional
+    /// `start`/`duration`), or a project `path` plus `clip_id` to measure
+    /// the clip's source window. `target_lufs` defaults to -14.
+    #[serde(rename = "audio.loudness")]
+    AudioLoudness {
+        /// A finished audio or video file to measure.
+        #[serde(default)]
+        file: Option<String>,
+        /// The project folder when measuring a clip.
+        #[serde(default)]
+        path: Option<String>,
+        /// The clip id inside project `path`; its source window is measured.
+        #[serde(default)]
+        clip_id: Option<String>,
+        /// Start offset in seconds when measuring a file.
+        #[serde(default)]
+        start: Option<f64>,
+        /// Span in seconds when measuring a file.
+        #[serde(default)]
+        duration: Option<f64>,
+        /// Loudness target in LUFS; -14 when absent.
+        #[serde(default)]
+        target_lufs: Option<f64>,
+    },
 }
 
 /// Where a bin file's proxy stands, as [`Reply::Proxy`] reports it.
@@ -793,6 +837,52 @@ pub struct QaAudio {
     pub target_lufs: f64,
     /// True peak over 0 dBFS.
     pub clipping: bool,
+}
+
+/// One column of the luma waveform in [`ScopesReport`].
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScopesWaveBand {
+    /// Lowest luma in the column, 0..=255.
+    pub min: u8,
+    /// Highest luma in the column, 0..=255.
+    pub max: u8,
+}
+
+/// Colour scopes read off one frame.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScopesReport {
+    /// Sampled frame width in pixels.
+    pub width: u32,
+    /// Sampled frame height in pixels.
+    pub height: u32,
+    /// Darkest luma in the frame, 0..=255.
+    pub luma_min: u8,
+    /// Brightest luma in the frame, 0..=255.
+    pub luma_max: u8,
+    /// Mean luma of the frame, 0..=255.
+    pub luma_mean: f64,
+    /// 5th percentile luma, 0..=255.
+    pub luma_p05: u8,
+    /// Median luma, 0..=255.
+    pub luma_p50: u8,
+    /// 95th percentile luma, 0..=255.
+    pub luma_p95: u8,
+    /// Mean saturation (0 = grey, 1 = fully saturated).
+    pub saturation_mean: f64,
+    /// Share of pixels at or above 250 luma, 0..=1.
+    pub highlights_clipped: f64,
+    /// Share of pixels at or below 5 luma, 0..=1.
+    pub shadows_clipped: f64,
+    /// 64 luma histogram bins, each scaled to the peak (0..=1).
+    pub histogram: Vec<f64>,
+    /// 64 columns of luma min/max.
+    pub waveform: Vec<ScopesWaveBand>,
+    /// 32 × 32 Cb/Cr occupancy grid, scaled to its peak, row-major.
+    pub vectorscope: Vec<f64>,
 }
 
 /// One QA finding.
@@ -1135,6 +1225,10 @@ pub enum Reply {
     EditPreview(Box<EditPreviewInfo>),
     /// [`Request::QaCheck`].
     Qa(Box<QaReport>),
+    /// [`Request::ColorScopes`].
+    Scopes(Box<ScopesReport>),
+    /// [`Request::AudioLoudness`].
+    Loudness(Box<QaAudio>),
     /// [`Request::McpConfig`].
     McpConfig(Box<McpConfigInfo>),
 }

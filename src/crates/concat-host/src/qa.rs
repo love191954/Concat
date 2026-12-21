@@ -352,6 +352,51 @@ fn subtract(spans: &[Span], holes: &[Span]) -> Vec<Span> {
     out
 }
 
+/// Measures loudness of one file, or of a span inside it, with FFmpeg's
+/// `loudnorm` meter. `start` and `duration` are in seconds; this is the same
+/// `Audio` summary the QA report carries.
+pub fn measure_loudness(
+    file: &str,
+    start: Option<f64>,
+    duration: Option<f64>,
+    target_lufs: f64,
+) -> Result<Audio, String> {
+    let path = Path::new(file);
+    if !path.is_file() {
+        return Err(format!("Media file is missing: {file}"));
+    }
+    let ffmpeg = locate_ffmpeg()?;
+    let filter = format!(
+        "loudnorm=I={target_lufs}:TP=-1.5:LRA=11:print_format=json"
+    );
+    let mut cmd = command(&ffmpeg);
+    cmd.args(["-hide_banner", "-nostats"]);
+    if let Some(start) = start.filter(|s| s.is_finite() && *s > 0.0) {
+        cmd.args(["-ss", &format!("{start:.6}")]);
+    }
+    if let Some(duration) = duration.filter(|d| d.is_finite() && *d > 0.0) {
+        cmd.args(["-t", &format!("{duration:.6}")]);
+    }
+    let output = cmd
+        .arg("-i")
+        .arg(path)
+        .args(["-vn", "-af", &filter, "-f", "null", "-"])
+        .output()
+        .map_err(|error| format!("could not start ffmpeg: {error}"))?;
+    let text = String::from_utf8_lossy(&output.stderr).into_owned();
+    if let Some(audio) = parse_loudness(&text, target_lufs) {
+        return Ok(audio);
+    }
+    if !output.status.success() {
+        let tail: Vec<&str> = text.lines().rev().take(6).collect();
+        return Err(format!(
+            "ffmpeg could not measure loudness: {}",
+            tail.into_iter().rev().collect::<Vec<_>>().join(" | ")
+        ));
+    }
+    Err(format!("No audio stream was found in {file}."))
+}
+
 /// The JSON block `loudnorm=print_format=json` writes at the end of its
 /// pass. A file with no sound writes none.
 fn parse_loudness(text: &str, target_lufs: f64) -> Option<Audio> {

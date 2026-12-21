@@ -63,8 +63,10 @@ fn colour_of_showing(doc: &Doc) -> model::ColorSpace {
 }
 
 pub(crate) mod auto_edit;
+pub(crate) mod analysis;
 mod backdrop;
 mod beats;
+pub(crate) mod trim_tools;
 mod caption_style;
 mod consolidate;
 mod crop;
@@ -2098,6 +2100,10 @@ fn command_kind(command: &Command) -> &'static str {
         Command::MoveClips { .. } => "Move",
         Command::MoveClipsToNewTrack { .. } => "Move to a new lane",
         Command::TrimClip { .. } => "Trim",
+        Command::RollEdit { .. } => "Roll edit",
+        Command::SlipClip { .. } => "Slip",
+        Command::SlideClip { .. } => "Slide",
+        Command::RateStretch { .. } => "Rate stretch",
         Command::SplitClips { .. } => "Split",
         Command::DuplicateClips { .. } => "Duplicate",
         Command::ReplaceClipMedia { .. } => "Replace clip's file",
@@ -2296,6 +2302,19 @@ fn command_words(command: &Command) -> String {
             let how = if *ripple { ", rippling" } else { "" };
             format!(
                 "{kind} a clip's {edge} by {:+.2} s{how}",
+                doc_view::dur_secs(*delta)
+            )
+        }
+        Command::RollEdit { delta, .. } => {
+            format!("{kind} the cut by {:+.2} s", doc_view::dur_secs(*delta))
+        }
+        Command::SlipClip { delta, .. } | Command::SlideClip { delta, .. } => {
+            format!("{kind} a clip by {:+.2} s", doc_view::dur_secs(*delta))
+        }
+        Command::RateStretch { delta, ripple, .. } => {
+            let how = if *ripple { ", rippling" } else { "" };
+            format!(
+                "{kind} a clip by {:+.2} s{how}",
                 doc_view::dur_secs(*delta)
             )
         }

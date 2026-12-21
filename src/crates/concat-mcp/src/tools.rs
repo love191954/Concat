@@ -312,6 +312,30 @@ pub fn catalogue() -> Vec<Tool> {
             "trimClip",
         ),
         command(
+            "clip_roll",
+            "Roll edit a cut",
+            "Rolls the cut between two touching clips by `delta` seconds without moving their shared span: the clip named `clipId` (left side) grows at its tail and the next clip's head gives way, or the reverse for a negative delta. `nextClipId` may name the right clip; when omitted the clip starting at the left clip's end on the same lane is used. Both clips keep at least 1/60 s and stay inside their media.",
+            "rollEdit",
+        ),
+        command(
+            "clip_slip",
+            "Slip a clip's content",
+            "Slips a clip's source window by `delta` seconds (positive looks later in the source) while keeping its start and length on the timeline, clamped to the media. No neighbour moves.",
+            "slipClip",
+        ),
+        command(
+            "clip_slide",
+            "Slide a clip along its lane",
+            "Slides a clip by `delta` seconds along its lane (positive moves right), trimming or extending the touching neighbours by the same amount so the lane stays closed. The clip keeps its own content window and length.",
+            "slideClip",
+        ),
+        command(
+            "clip_rate_stretch",
+            "Rate-stretch a clip",
+            "Changes a constant-speed clip's timeline length by `delta` seconds (positive makes it longer) and inverse-scales its speed so the same source window plays; the pace is held to 1/16x–16x. `ripple: true` moves what follows on the lane to keep it closed. Speed-curve clips are refused.",
+            "rateStretch",
+        ),
+        command(
             "clips_split",
             "Split clips",
             "Cuts each named clip in two at `time` seconds on the timeline. The first part keeps the id; the second gets a new one. Clips the time does not fall inside are left alone.",
@@ -565,6 +589,22 @@ pub fn catalogue() -> Vec<Tool> {
             "Check an exported file",
             "Runs quality checks on a finished video or audio file (`file`) without touching any project: black frames, frozen frames, audio clipping (true peak above 0 dBFS) and loudness against a target (default -14 LUFS, ±2 LU tolerance). Returns `passed`, `duration`, `blackFrames` and `frozenFrames` spans, `audio` (integratedLufs, truePeakDb, loudnessRange, clipping) and an `issues` list with `kind` (black, freeze, clipping, loudness), `severity` (error fails the report, warning is advisory) and a plain-language `message`. With `contactSheet` (a .jpg/.png path) it also writes a 4×3 grid of 12 frames for visual review.",
             "qa.check",
+            Raw,
+        )
+        .reading(),
+        method(
+            "color_scopes",
+            "Read colour scopes",
+            "Reads colour scopes off the composited frame at `time` seconds in project `path`: luma min/max/mean and p05/p50/p95, mean saturation, clipped highlight/shadow shares, a 64-bin normalised luma histogram, a 64-column luma waveform (`waveform`: min/max pairs) and a 32×32 normalised Cb/Cr vectorscope grid. Samples at 320×180 unless `width` and `height` are given.",
+            "color.scopes",
+            Raw,
+        )
+        .reading(),
+        method(
+            "audio_loudness",
+            "Measure loudness",
+            "Measures integrated loudness (LUFS), true peak (dBTP), loudness range (LU) and clipping with FFmpeg's loudnorm meter. Give `file` (optionally `start` and `duration` in seconds), or give project `path` and `clipId` to measure that clip's source window. `targetLufs` defaults to -14.",
+            "audio.loudness",
             Raw,
         )
         .reading(),
@@ -1347,6 +1387,30 @@ mod tests {
             (
                 "qa_check",
                 json!({ "file": "/tmp/cut.mp4", "contactSheet": "/tmp/sheet.jpg", "targetLufs": -14.0 }),
+            ),
+            (
+                "color_scopes",
+                json!({ "path": "/tmp/Cut", "time": 1.5, "width": 320, "height": 180 }),
+            ),
+            (
+                "audio_loudness",
+                json!({ "path": "/tmp/Cut", "clipId": "c1", "targetLufs": -14.0 }),
+            ),
+            (
+                "clip_roll",
+                json!({ "path": "/tmp/Cut", "clipId": "c1", "delta": 0.25 }),
+            ),
+            (
+                "clip_slip",
+                json!({ "path": "/tmp/Cut", "clipId": "c1", "delta": 0.25 }),
+            ),
+            (
+                "clip_slide",
+                json!({ "path": "/tmp/Cut", "clipId": "c1", "delta": 0.25 }),
+            ),
+            (
+                "clip_rate_stretch",
+                json!({ "path": "/tmp/Cut", "clipId": "c1", "delta": 1.0 }),
             ),
             ("mcp_config", json!({})),
             (

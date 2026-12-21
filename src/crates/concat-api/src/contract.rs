@@ -15,8 +15,8 @@ use serde_json::{Map, Value, json};
 use crate::message::{
     API_VERSION, ApiError, AutocutReport, CaptionInfo, CaptionStyleInfo, CaptionsEdited, ClipBounds, Done,
     EditPreviewInfo, ErrorCode, Event, JobStatus, McpConfigInfo, ModelsInfo, PackageInfo,
-    PeaksInfo, Picture, ProxyInfo, QaReport, Request, RoughcutReport, SceneReport, ShapeCard, Started,
-    VersionInfo, Written,
+    PeaksInfo, Picture, ProxyInfo, QaAudio, QaReport, Request, RoughcutReport, SceneReport, ScopesReport,
+    ShapeCard, Started, VersionInfo, Written,
 };
 
 /// Where the published document lives: the website (ConcatApp/website)
@@ -110,6 +110,8 @@ fn reply_schema(method: &str, generator: &mut SchemaGenerator) -> Option<Value> 
         "scene.detect" => of::<SceneReport>(generator),
         "edit.preview" => of::<EditPreviewInfo>(generator),
         "qa.check" => of::<QaReport>(generator),
+        "color.scopes" => of::<ScopesReport>(generator),
+        "audio.loudness" => of::<QaAudio>(generator),
         "mcp.config" => of::<McpConfigInfo>(generator),
         "proxy.ensure" => of::<ProxyInfo>(generator),
         "clips.bounds" => of::<Vec<ClipBounds>>(generator),

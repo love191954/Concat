@@ -1,0 +1,79 @@
+format = 2
+
+[effect]
+id = "concat.hsl-secondary"
+name = "HSL Secondary"
+kind = "effect"
+category = "Color"
+order = 15
+intensity = "strength"
+description = "Pick one hue range and shift, saturate or lighten only those colours, leaving the rest of the frame alone."
+
+[[param]]
+key = "hue"
+label = "Target hue"
+min = 0
+max = 360
+default = 0
+step = 1
+unit = "°"
+
+[[param]]
+key = "range"
+label = "Range"
+min = 5
+max = 90
+default = 30
+step = 1
+unit = "°"
+
+[[param]]
+key = "softness"
+label = "Softness"
+min = 0
+max = 100
+default = 40
+step = 1
+unit = "%"
+
+[[param]]
+key = "shift"
+label = "Hue shift"
+min = -180
+max = 180
+default = 0
+step = 1
+unit = "°"
+
+[[param]]
+key = "saturation"
+label = "Saturation"
+min = -100
+max = 100
+default = 0
+step = 1
+unit = "%"
+
+[[param]]
+key = "lightness"
+label = "Lightness"
+min = -100
+max = 100
+default = 0
+step = 1
+unit = "%"
+
+[[param]]
+key = "strength"
+label = "Strength"
+min = 0
+max = 100
+default = 100
+step = 1
+unit = "%"
+
+[wgsl]
+entry = "effect.wgsl"
+
+[card]
+params = { hue = 10, saturation = 45, lightness = 10 }

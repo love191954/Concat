@@ -14,6 +14,239 @@ import { KeyCluster } from "controls.slint";
 // with the pointer; a wheel's puck and a dragged point follow the pointer
 // here until Rust has caught up.
 
+// The colour scopes panel's readings, filled by Rust from the frame under
+// the playhead: three SVG path commands plus a one-line summary.
+export global ColorTools {
+    in-out property <bool> has-scopes: false;
+    in-out property <string> summary: "";
+    in-out property <string> histogram-path: "";
+    in-out property <string> waveform-path: "";
+    in-out property <string> vectorscope-path: "";
+    in-out property <string> message: I18n.t("studio.scopeHint");
+    callback read-scopes();
+}
+
+// The loudness readout under a sound clip's treatments, measured on a
+// worker by FFmpeg's loudnorm meter.
+export global AudioMeter {
+    in-out property <bool> busy: false;
+    in-out property <string> reading: "";
+    callback read-loudness();
+}
+
+/// The colour scopes: a button to read the current frame and, once read,
+/// the luma histogram, luma waveform and vectorscope drawn side by side.
+export component ScopePanel inherits VerticalLayout {
+    padding-left: Theme.pad;
+    padding-right: Theme.pad;
+    padding-top: 4px;
+    padding-bottom: 8px;
+    spacing: 6px;
+
+    HorizontalLayout {
+        spacing: 8px;
+        alignment: start;
+
+        Text {
+            text: I18n.t("studio.scopes");
+            color: Theme.fg-muted;
+            font-size: Theme.fs;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+        }
+
+        read := Rectangle {
+            height: 24px;
+            width: read-label.preferred-width + 20px;
+            border-radius: Theme.r-xs;
+            background: read-area.has-hover ? Theme.field-hover : Theme.field;
+            border-width: 1px;
+            border-color: Theme.line;
+
+            read-label := Text {
+                text: I18n.t("studio.readScopes");
+                color: Theme.fg;
+                font-size: Theme.fs-sm;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            read-area := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { ColorTools.read-scopes(); }
+            }
+        }
+    }
+
+    if ColorTools.message != "": Text {
+        text: ColorTools.message;
+        color: Theme.fg-muted;
+        font-size: Theme.fs-sm;
+        wrap: word-wrap;
+    }
+
+    if ColorTools.has-scopes: VerticalLayout {
+        spacing: 6px;
+
+        Text {
+            text: ColorTools.summary;
+            color: Theme.fg-muted;
+            font-size: Theme.fs-sm;
+            wrap: word-wrap;
+        }
+
+        HorizontalLayout {
+            spacing: 6px;
+
+            Rectangle {
+                height: 88px;
+                horizontal-stretch: 1;
+                background: Theme.well;
+                border-width: 1px;
+                border-color: Theme.line;
+                border-radius: Theme.r-xs;
+
+                Path {
+                    x: 4px;
+                    y: 18px;
+                    width: parent.width - 8px;
+                    height: parent.height - 22px;
+                    viewbox-width: 100;
+                    viewbox-height: 100;
+                    fit: fill;
+                    commands: ColorTools.histogram-path;
+                    fill: #4c7df080;
+                    stroke: #4c7df0;
+                    stroke-width: 1px;
+                }
+                Text {
+                    x: 6px;
+                    y: 3px;
+                    text: I18n.t("studio.scopeHistogram");
+                    color: Theme.fg-muted;
+                    font-size: Theme.fs-sm;
+                }
+            }
+
+            Rectangle {
+                height: 88px;
+                horizontal-stretch: 1;
+                background: Theme.well;
+                border-width: 1px;
+                border-color: Theme.line;
+                border-radius: Theme.r-xs;
+
+                Path {
+                    x: 4px;
+                    y: 18px;
+                    width: parent.width - 8px;
+                    height: parent.height - 22px;
+                    viewbox-width: 100;
+                    viewbox-height: 100;
+                    fit: fill;
+                    commands: ColorTools.waveform-path;
+                    fill: Colors.transparent;
+                    stroke: #f5f5f5;
+                    stroke-width: 1px;
+                }
+                Text {
+                    x: 6px;
+                    y: 3px;
+                    text: I18n.t("studio.scopeWaveform");
+                    color: Theme.fg-muted;
+                    font-size: Theme.fs-sm;
+                }
+            }
+
+            Rectangle {
+                height: 88px;
+                horizontal-stretch: 1;
+                background: Theme.well;
+                border-width: 1px;
+                border-color: Theme.line;
+                border-radius: Theme.r-xs;
+
+                Path {
+                    x: 4px;
+                    y: 18px;
+                    width: parent.width - 8px;
+                    height: parent.height - 22px;
+                    viewbox-width: 100;
+                    viewbox-height: 100;
+                    fit: fill;
+                    commands: ColorTools.vectorscope-path;
+                    fill: #f5b942cc;
+                    stroke: Colors.transparent;
+                }
+                Text {
+                    x: 6px;
+                    y: 3px;
+                    text: I18n.t("studio.scopeVector");
+                    color: Theme.fg-muted;
+                    font-size: Theme.fs-sm;
+                }
+            }
+        }
+    }
+}
+
+/// The loudness readout: one click measures the selected sound clip's
+/// source window and leaves the LUFS/true-peak/LRA line under it.
+export component LoudnessPanel inherits VerticalLayout {
+    padding-left: Theme.pad;
+    padding-right: Theme.pad;
+    padding-top: 4px;
+    padding-bottom: 8px;
+    spacing: 6px;
+
+    HorizontalLayout {
+        spacing: 8px;
+        alignment: start;
+
+        Text {
+            text: I18n.t("studio.loudness");
+            color: Theme.fg-muted;
+            font-size: Theme.fs;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+        }
+
+        read := Rectangle {
+            height: 24px;
+            width: read-label.preferred-width + 20px;
+            border-radius: Theme.r-xs;
+            background: read-area.has-hover ? Theme.field-hover : Theme.field;
+            border-width: 1px;
+            border-color: Theme.line;
+            opacity: AudioMeter.busy ? 0.55 : 1;
+
+            read-label := Text {
+                text: I18n.t("studio.readLoudness");
+                color: Theme.fg;
+                font-size: Theme.fs-sm;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            read-area := TouchArea {
+                enabled: !AudioMeter.busy;
+                mouse-cursor: pointer;
+                clicked => { AudioMeter.read-loudness(); }
+            }
+        }
+    }
+
+    if AudioMeter.busy: Text {
+        text: I18n.t("studio.loudnessBusy");
+        color: Theme.fg-muted;
+        font-size: Theme.fs-sm;
+    }
+    if AudioMeter.reading != "" && !AudioMeter.busy: Text {
+        text: AudioMeter.reading;
+        color: Theme.fg;
+        font-size: Theme.fs-sm;
+        wrap: word-wrap;
+    }
+}
+
 /// One colour wheel of one link: its puck in the unit disc and its master,
 /// as the document holds them, and its keys where it can carry them.
 export struct WheelData {

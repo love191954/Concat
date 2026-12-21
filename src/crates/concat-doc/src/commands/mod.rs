@@ -714,6 +714,44 @@ pub enum Command {
         /// clip's start and moves what follows.
         ripple: bool,
     },
+    /// `rollEdit`: move the cut between two touching clips without moving
+    /// the span they share. The left clip's tail and the right clip's head
+    /// trade frames; without `right`, the clip that starts at the left
+    /// clip's end is used.
+    RollEdit {
+        /// The clip on the left of the cut.
+        left: ItemId,
+        /// The clip on the right; none finds it on the same lane.
+        right: Option<ItemId>,
+        /// How far the cut moves; right is above zero.
+        delta: TickDur,
+    },
+    /// `slipClip`: shift the source window inside a clip, keeping its place
+    /// and length on the timeline.
+    SlipClip {
+        /// The clip.
+        item: ItemId,
+        /// How far the source moves; later in the file is above zero.
+        delta: TickDur,
+    },
+    /// `slideClip`: move a clip along its lane, trimming and extending the
+    /// neighbours it touches so the lane stays closed.
+    SlideClip {
+        /// The clip.
+        item: ItemId,
+        /// How far it moves; right is above zero.
+        delta: TickDur,
+    },
+    /// `rateStretch`: change a clip's length and its constant pace together,
+    /// keeping the same source window.
+    RateStretch {
+        /// The clip.
+        item: ItemId,
+        /// How much the timeline length changes; longer is above zero.
+        delta: TickDur,
+        /// Move what follows on the lane to keep it closed.
+        ripple: bool,
+    },
     /// `splitClips`: each clip under the playhead cut in two. The head
     /// keeps the id, the transition in and the fade in; the tail is new,
     /// shows the content time on from the cut, and keeps the fade out.
@@ -1069,6 +1107,10 @@ impl Command {
             Command::AddCutoutStroke { .. } => "Brush cutout",
             Command::MoveClips { .. } | Command::MoveClipsToNewTrack { .. } => "Move clips",
             Command::TrimClip { .. } => "Trim clip",
+            Command::RollEdit { .. } => "Roll edit",
+            Command::SlipClip { .. } => "Slip clip",
+            Command::SlideClip { .. } => "Slide clip",
+            Command::RateStretch { .. } => "Rate stretch",
             Command::SplitClips { .. } => "Split clip",
             Command::DuplicateClips { .. } => "Duplicate",
             Command::ReplaceClipMedia { .. } => "Replace file",
@@ -1446,6 +1488,14 @@ impl Ed<'_> {
                 delta,
                 ripple,
             } => self.trim(*item, *edge, *delta, *ripple),
+            C::RollEdit { left, right, delta } => self.roll_edit(*left, *right, *delta),
+            C::SlipClip { item, delta } => self.slip(*item, *delta),
+            C::SlideClip { item, delta } => self.slide(*item, *delta),
+            C::RateStretch {
+                item,
+                delta,
+                ripple,
+            } => self.rate_stretch(*item, *delta, *ripple),
             C::SplitClips { items, at } => self.split_clips(items, *at),
             C::DuplicateClips { items } => self.duplicate(items),
             C::ReplaceClipMedia {

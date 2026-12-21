@@ -411,6 +411,177 @@ impl Ed<'_> {
         Ok(())
     }
 
+    /// `rollEdit`: move the cut between two touching clips. The left clip
+    /// grows or shrinks at its tail and the right clip's head gives or takes
+    /// the same amount, so the pair keeps its place and total length.
+    pub(crate) fn roll_edit(
+        &mut self,
+        left_id: ItemId,
+        right_id: Option<ItemId>,
+        delta: TickDur,
+    ) -> Result<(), CommandError> {
+        let Some(left) = self.d.items.get(left_id).cloned() else {
+            return Ok(());
+        };
+        let left_end = left.start + left.len;
+        let right_id = match right_id {
+            Some(id) => id,
+            None => self
+                .d
+                .items
+                .index()
+                .on_lane(left.lane)
+                .find(|(id, start, _)| *id != left_id && *start == left_end)
+                .map(|(id, _, _)| id)
+                .ok_or_else(|| {
+                    CommandError::Refused(
+                        "Roll edit needs a clip starting at the selected clip's end.".into(),
+                    )
+                })?,
+        };
+        let Some(right) = self.d.items.get(right_id).cloned() else {
+            return Ok(());
+        };
+        if right.lane != left.lane || right.start != left_end {
+            return refuse("Roll edit needs two touching clips on the same lane.");
+        }
+        let floor_left = MIN_LEN.min(left.len).dur();
+        let floor_right = MIN_LEN.min(right.len).dur();
+        let (_, left_high) = window_limits(self.d, &left);
+        let (right_low, _) = window_limits(self.d, &right);
+        let mut move_by = delta;
+        move_by = move_by.max(floor_left - left.len.dur());
+        if let Some(high) = left_high {
+            move_by = move_by.min(high - (left.offset + left.len));
+        }
+        move_by = move_by.min(right.len.dur() - floor_right);
+        if let Some(low) = right_low {
+            move_by = move_by.max(low - right.offset);
+        }
+        if move_by == TickDur::ZERO {
+            return Ok(());
+        }
+        let (Some(left_len), Some(right_len)) = (
+            (left.len.dur() + move_by).to_len(),
+            (right.len.dur() - move_by).to_len(),
+        ) else {
+            return Ok(());
+        };
+        self.update(left_id, |item| item.len = left_len)?;
+        self.update(right_id, |item| {
+            item.offset += move_by;
+            item.start += move_by;
+            item.len = right_len;
+        })?;
+        Ok(())
+    }
+
+    /// `slipClip`: move the source window inside a clip without changing
+    /// where or how long it plays on the timeline.
+    pub(crate) fn slip(&mut self, id: ItemId, delta: TickDur) -> Result<(), CommandError> {
+        let Some(item) = self.d.items.get(id).cloned() else {
+            return Ok(());
+        };
+        let mut shift = delta;
+        let (low, high) = window_limits(self.d, &item);
+        if let Some(low) = low {
+            shift = shift.max(low - item.offset);
+        }
+        if let Some(high) = high {
+            shift = shift.min(high - (item.offset + item.len));
+        }
+        if shift == TickDur::ZERO {
+            return Ok(());
+        }
+        self.update(id, |item| item.offset += shift)?;
+        Ok(())
+    }
+
+    /// `slideClip`: move a clip along its lane and trim or extend the
+    /// touching neighbours so no gap opens at either side.
+    pub(crate) fn slide(&mut self, id: ItemId, delta: TickDur) -> Result<(), CommandError> {
+        let Some(item) = self.d.items.get(id).cloned() else {
+            return Ok(());
+        };
+        let end = item.start + item.len;
+        let neighbours: Vec<(ItemId, Tick, Tick)> =
+            self.d.items.index().on_lane(item.lane).collect();
+        let prev_id = neighbours
+            .iter()
+            .filter(|(other, _, e)| *other != id && *e == item.start)
+            .map(|(other, _, _)| *other)
+            .next();
+        let next_id = neighbours
+            .iter()
+            .find(|(other, start, _)| *other != id && *start == end)
+            .map(|(other, _, _)| *other);
+        let prev = prev_id.and_then(|pid| self.d.items.get(pid).cloned());
+        let next = next_id.and_then(|nid| self.d.items.get(nid).cloned());
+        // How far the clip may move right and left, before neighbour and
+        // source-window limits clamp it.
+        let mut max_right = i64::MAX;
+        let mut max_left = item.start.get();
+        if prev_id.is_some() {
+            let other = prev.as_ref().expect("looked up");
+            let floor = MIN_LEN.min(other.len).dur().get();
+            max_left = max_left.min(other.len.get() - floor);
+            let (_, high) = window_limits(self.d, other);
+            if let Some(high) = high {
+                max_right = max_right.min(high.get() - (other.offset.get() + other.len.get()));
+            }
+        } else {
+            // No clip ending here: a gap or the lane start is the limit.
+            let previous_end = neighbours
+                .iter()
+                .filter(|(other, _, e)| *other != id && *e <= item.start)
+                .map(|(_, _, e)| e.get())
+                .max()
+                .unwrap_or(0);
+            max_left = max_left.min(item.start.get() - previous_end);
+        }
+        if next_id.is_some() {
+            let other = next.as_ref().expect("looked up");
+            let floor = MIN_LEN.min(other.len).dur().get();
+            max_right = max_right.min(other.len.get() - floor);
+            let (low, _) = window_limits(self.d, other);
+            if let Some(low) = low {
+                max_left = max_left.min(other.offset.get() - low.get());
+            }
+        } else {
+            let next_start = neighbours
+                .iter()
+                .filter(|(other, start, _)| *other != id && *start > end)
+                .map(|(_, start, _)| start.get())
+                .min();
+            if let Some(next_start) = next_start {
+                max_right = max_right.min(next_start - end.get());
+            }
+        }
+        let move_by = delta.get().clamp(-max_left, max_right.max(0));
+        if move_by == 0 {
+            return Ok(());
+        }
+        let move_by = TickDur::new(move_by);
+        if let (Some(pid), Some(other)) = (prev_id, prev.as_ref()) {
+            let Some(len) = (other.len.dur() + move_by).to_len() else {
+                return Ok(());
+            };
+            self.update(pid, |item| item.len = len)?;
+        }
+        if let (Some(nid), Some(other)) = (next_id, next.as_ref()) {
+            let Some(len) = (other.len.dur() - move_by).to_len() else {
+                return Ok(());
+            };
+            self.update(nid, |item| {
+                item.offset += move_by;
+                item.start += move_by;
+                item.len = len;
+            })?;
+        }
+        self.update(id, |item| item.start += move_by)?;
+        Ok(())
+    }
+
     /// Cuts one item in two at a timeline tick strictly inside it, and
     /// gives the tail's id.
     pub(crate) fn split_one(

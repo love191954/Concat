@@ -2614,6 +2614,47 @@ impl Studio {
             }
             rows.push(rule());
         }
+        // Professional trim tools: one frame per use, the reverse on the
+        // paired keyboard chord (Alt+, / Alt+. and friends).
+        if !locked {
+            if let Some(item_id) = doc_view::parse::<ItemId>(id) {
+                if self.has_touching_neighbour(item_id) {
+                rows.push(action(
+                    "trim-roll",
+                    t("studio.trimRoll"),
+                    Glyph::None,
+                    &keymap::label(&self.prefs, "roll-forward"),
+                    true,
+                ));
+                }
+                if matches!(clip.content, Content::Media(_) | Content::Nest(_)) {
+                rows.push(action(
+                    "trim-slip",
+                    t("studio.trimSlip"),
+                    Glyph::None,
+                    &keymap::label(&self.prefs, "slip-forward"),
+                    true,
+                ));
+            }
+            rows.push(action(
+                "trim-slide",
+                t("studio.trimSlide"),
+                Glyph::None,
+                &keymap::label(&self.prefs, "slide-forward"),
+                true,
+            ));
+            if matches!(kind, Kind::Video | Kind::Audio) {
+                rows.push(action(
+                    "trim-stretch",
+                    t("studio.trimStretch"),
+                    Glyph::None,
+                    &keymap::label(&self.prefs, "stretch-longer"),
+                    true,
+                ));
+            }
+            }
+            rows.push(rule());
+        }
         // Duck the selected music under dialogue, or proofread a caption lane.
         if kind.is_audible() && !locked {
             rows.push(action(

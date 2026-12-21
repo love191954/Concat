@@ -132,6 +132,39 @@ pub const ACTIONS: &[Action] = &[
         id: "split-tool",
         defaults: &["b"],
     },
+    // Professional trims: roll, slip, slide and rate stretch by a frame.
+    Action {
+        id: "roll-back",
+        defaults: &["alt+,"],
+    },
+    Action {
+        id: "roll-forward",
+        defaults: &["alt+."],
+    },
+    Action {
+        id: "slip-back",
+        defaults: &["alt+["],
+    },
+    Action {
+        id: "slip-forward",
+        defaults: &["alt+]"],
+    },
+    Action {
+        id: "slide-back",
+        defaults: &["ctrl+alt+["],
+    },
+    Action {
+        id: "slide-forward",
+        defaults: &["ctrl+alt+]"],
+    },
+    Action {
+        id: "stretch-shorter",
+        defaults: &["ctrl+alt+,"],
+    },
+    Action {
+        id: "stretch-longer",
+        defaults: &["ctrl+alt+."],
+    },
     Action {
         id: "mute",
         defaults: &["m"],
@@ -279,6 +312,10 @@ pub fn name(id: &str) -> String {
         "step-forward" => i18n::t("shortcuts.stepForward"),
         "prev-edit" => i18n::t("shortcuts.prevEdit"),
         "next-edit" => i18n::t("shortcuts.nextEdit"),
+        "roll-back" | "roll-forward" => i18n::t("studio.trimRoll"),
+        "slip-back" | "slip-forward" => i18n::t("studio.trimSlip"),
+        "slide-back" | "slide-forward" => i18n::t("studio.trimSlide"),
+        "stretch-shorter" | "stretch-longer" => i18n::t("studio.trimStretch"),
         _ => String::new(),
     }
 }

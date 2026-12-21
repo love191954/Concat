@@ -19,7 +19,7 @@ use crate::model::{
 };
 use crate::time::{Tick, TickDur, TickLen, rescale};
 
-use super::{CommandError, Ed};
+use super::{CommandError, Ed, MIN_LEN, refuse};
 
 /// A pace from a decimal, to a hundred-thousandth, held from a sixteenth
 /// to sixteen times either way. `None` for zero or a number that is not
@@ -530,6 +530,55 @@ pub fn speed_graph(item: &Item) -> Option<Vec<SpeedPoint>> {
 }
 
 impl Ed<'_> {
+    /// `rateStretch`: change the clip's timeline length and inverse-scale
+    /// its constant speed so the same source window still plays.
+    pub(crate) fn rate_stretch(
+        &mut self,
+        id: ItemId,
+        delta: TickDur,
+        ripple: bool,
+    ) -> Result<(), CommandError> {
+        let Some(item) = self.d.items.get(id).cloned() else {
+            return Ok(());
+        };
+        let Some((from, _span)) = covered(&item) else {
+            return Ok(());
+        };
+        let Some(TimeMap::Linear { speed, .. }) = map_of(&item) else {
+            return refuse("Speed curves cannot be rate-stretched; use the speed panel instead.");
+        };
+        let speed = *speed;
+        let old_len = item.len.get() as f64;
+        let floor = MIN_LEN.min(item.len).get() as f64;
+        let wanted = (old_len + delta.get() as f64).max(floor);
+        let slowest = SLOWEST.display();
+        let fastest = FASTEST.display();
+        let mut new_len = wanted;
+        let ratio = speed.display().abs() * old_len / new_len;
+        if ratio > fastest {
+            new_len = speed.display().abs() * old_len / fastest;
+        } else if ratio < slowest {
+            new_len = speed.display().abs() * old_len / slowest;
+        }
+        let Some(len) = TickLen::new(new_len.round().max(floor) as i64) else {
+            return Ok(());
+        };
+        if len == item.len && (new_len - old_len).abs() < 0.5 {
+            return Ok(());
+        }
+        let paced = speed.display().abs() * old_len / len.get() as f64;
+        let signed = if speed.is_reverse() { -paced } else { paced };
+        let Some(speed) = speed_from_decimal(signed) else {
+            return refuse("The new pace is outside the supported 1/16x to 16x range.");
+        };
+        let at = TickDur::new(item.offset.get());
+        let Some(src_in) = speed.of(at).and_then(|moved| from.checked_sub(moved)) else {
+            return Ok(());
+        };
+        let map = TimeMap::Linear { src_in, speed };
+        self.retime(id, &item, map, len, ripple)
+    }
+
     /// `setClipSpeed`.
     pub(crate) fn set_speed(
         &mut self,

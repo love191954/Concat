@@ -205,6 +205,10 @@ fn is_mutating(name: &str) -> bool {
             | "auto_reframe"
             | "set_clip_matte"
             | "cut_on_beats"
+            | "clip_roll"
+            | "clip_slip"
+            | "clip_slide"
+            | "clip_rate_stretch"
     )
 }
 
@@ -220,6 +224,10 @@ fn tool_label(name: &str) -> &'static str {
         "auto_reframe" => "自动重构竖屏/方形画面",
         "set_clip_matte" => "设置轨道遮罩",
         "cut_on_beats" => "按音乐节拍自动卡点切分",
+        "clip_roll" => "滚动编辑剪接点",
+        "clip_slip" => "滑移片段内容",
+        "clip_slide" => "滑移片段位置",
+        "clip_rate_stretch" => "变速拉伸片段时长",
         _ => "修改工程",
     }
 }
@@ -312,6 +320,12 @@ fn execute_tool(
         "auto_reframe" => auto_reframe(studio, arguments),
         "set_clip_matte" => set_clip_matte(studio, arguments),
         "cut_on_beats" => cut_on_beats(studio, arguments),
+        "clip_roll" => clip_trim_tool(studio, arguments, "roll"),
+        "clip_slip" => clip_trim_tool(studio, arguments, "slip"),
+        "clip_slide" => clip_trim_tool(studio, arguments, "slide"),
+        "clip_rate_stretch" => clip_trim_tool(studio, arguments, "stretch"),
+        "color_scope_read" => color_scope_read(studio, arguments),
+        "audio_loudness" => audio_loudness(studio, arguments),
         other => Err(format!("未知工具：{other}")),
     }
 }
@@ -394,6 +408,65 @@ fn set_clip_matte(
     studio.selection = previous;
     let changed = !Doc::ptr_eq(&before, &studio.session.as_ref().ok_or("当前没有打开的工程")?.document());
     Ok(serde_json::json!({ "ok": true, "changed": changed }))
+}
+
+fn clip_trim_tool(
+    studio: &mut Studio,
+    arguments: &serde_json::Value,
+    base: &str,
+) -> Result<serde_json::Value, String> {
+    let direction = match arguments
+        .get("direction")
+        .and_then(|value| value.as_str())
+        .unwrap_or("forward")
+    {
+        "forward" | "later" | "longer" | "right" => "forward",
+        "back" | "earlier" | "shorter" | "left" => "back",
+        other => return Err(format!("不支持的方向：{other}，请用 forward 或 back")),
+    };
+    let frames = arguments
+        .get("frames")
+        .and_then(|value| value.as_u64())
+        .unwrap_or(1)
+        .clamp(1, 240);
+    let clip = parse_clip_id(arguments)?;
+    studio.flush_commit();
+    let before = studio.session.as_ref().ok_or("当前没有打开的工程")?.document().clone();
+    let action = format!("{base}-{direction}");
+    for _ in 0..frames {
+        studio.trim_step(&action, clip);
+    }
+    let changed = !Doc::ptr_eq(&before, &studio.session.as_ref().ok_or("当前没有打开的工程")?.document());
+    if !changed {
+        return Err(match base {
+            "roll" => "滚动编辑没有生效：需要片段与相邻片段紧贴，并且有时间线空间".to_owned(),
+            "slip" => "滑移没有生效：片段没有可移动的源素材余量".to_owned(),
+            "slide" => "滑移位置没有生效：片段被相邻片段或边界挡住".to_owned(),
+            _ => "变速拉伸没有生效：仅支持线性变速的视频/音频片段".to_owned(),
+        });
+    }
+    Ok(serde_json::json!({ "ok": true, "changed": true, "frames": frames }))
+}
+
+fn color_scope_read(
+    studio: &mut Studio,
+    arguments: &serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    let time = arguments
+        .get("time")
+        .and_then(|value| value.as_f64())
+        .filter(|time| time.is_finite() && *time >= 0.0);
+    let report = studio.read_scopes(time)?;
+    serde_json::to_value(report).map_err(|error| format!("无法序列化示波器读数：{error}"))
+}
+
+fn audio_loudness(
+    studio: &mut Studio,
+    arguments: &serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    let clip = parse_clip_id(arguments)?;
+    let audio = studio.read_loudness(clip)?;
+    serde_json::to_value(audio).map_err(|error| format!("无法序列化响度读数：{error}"))
 }
 
 fn parse_clip_id(arguments: &serde_json::Value) -> Result<Option<ItemId>, String> {

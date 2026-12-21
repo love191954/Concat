@@ -66,7 +66,7 @@ pub use message::{
     JobStatus, McpConfigInfo, ModelInfo, ModelsInfo, PackageInfo, ParamInfo, PeaksInfo, Picture,
     ProxyInfo, ProxyState, QaAudio, QaIssue, QaReport, QaSpan, Reply, Request, Response,
     RoughcutReport, RoughcutSpan, RoughcutSuggestion, RoughcutWord, SceneCut, SceneReport,
-    SettingsView, ShapeCard,
+    SettingsView, ScopesReport, ScopesWaveBand, ShapeCard,
     Started, VersionInfo, VoiceItem, Written,
 };
 
@@ -509,6 +509,35 @@ impl Api {
             } => Ok(Reply::Qa(Box::new(self.qa_check(
                 &file,
                 contact_sheet.as_deref(),
+                target_lufs.unwrap_or(-14.0),
+            )?))),
+            Request::ColorScopes {
+                path,
+                time,
+                width,
+                height,
+            } => {
+                let size = match (width, height) {
+                    (Some(width), Some(height)) => Some((width, height)),
+                    (Some(width), None) => Some((width, (width * 9 / 16).max(1))),
+                    (None, Some(height)) => Some(((height * 16 / 9).max(1), height)),
+                    (None, None) => None,
+                };
+                Ok(Reply::Scopes(Box::new(self.color_scopes(&path, time, size)?)))
+            }
+            Request::AudioLoudness {
+                file,
+                path,
+                clip_id,
+                start,
+                duration,
+                target_lufs,
+            } => Ok(Reply::Loudness(Box::new(self.audio_loudness(
+                file.as_deref(),
+                path.as_deref(),
+                clip_id.as_deref(),
+                start,
+                duration,
                 target_lufs.unwrap_or(-14.0),
             )?))),
             Request::ProjectCreate {
@@ -1016,6 +1045,114 @@ impl Api {
             duration_seconds,
             preview,
         })
+    }
+
+    /// [`Request::ColorScopes`]: colour scopes off the composited frame.
+    pub fn color_scopes(
+        &mut self,
+        path: &str,
+        time: f64,
+        size: Option<(u32, u32)>,
+    ) -> Result<ScopesReport, ApiError> {
+        if !time.is_finite() || time < 0.0 {
+            return Err(ApiError::invalid(format!(
+                "time {time} is not a non-negative instant"
+            )));
+        }
+        let (width, height) = size.unwrap_or((320, 180));
+        let (width, height, pixels) = self.pixels(path, time, Some((width, height)))?;
+        let report = concat_host::scopes::analyze_rgba(width, height, &pixels)
+            .map_err(ApiError::failed)?;
+        Ok(ScopesReport {
+            width: report.width,
+            height: report.height,
+            luma_min: report.luma_min,
+            luma_max: report.luma_max,
+            luma_mean: report.luma_mean,
+            luma_p05: report.luma_p05,
+            luma_p50: report.luma_p50,
+            luma_p95: report.luma_p95,
+            saturation_mean: report.saturation_mean,
+            highlights_clipped: report.highlights_clipped,
+            shadows_clipped: report.shadows_clipped,
+            histogram: report.histogram,
+            waveform: report
+                .waveform
+                .into_iter()
+                .map(|band| ScopesWaveBand {
+                    min: band.min,
+                    max: band.max,
+                })
+                .collect(),
+            vectorscope: report.vectorscope,
+        })
+    }
+
+    /// [`Request::AudioLoudness`]: measure a file or a clip's source window.
+    pub fn audio_loudness(
+        &mut self,
+        file: Option<&str>,
+        path: Option<&str>,
+        clip_id: Option<&str>,
+        start: Option<f64>,
+        duration: Option<f64>,
+        target_lufs: f64,
+    ) -> Result<QaAudio, ApiError> {
+        if !target_lufs.is_finite() || !(-70.0..=-5.0).contains(&target_lufs) {
+            return Err(ApiError::invalid(format!(
+                "target LUFS {target_lufs} is outside -70..-5"
+            )));
+        }
+        if let Some(file) = file.filter(|file| !file.trim().is_empty()) {
+            let audio = concat_host::qa::measure_loudness(file, start, duration, target_lufs)
+                .map_err(ApiError::failed)?;
+            return Ok(qa_audio(audio));
+        }
+        let path = path.ok_or_else(|| {
+            ApiError::invalid("audio.loudness needs either `file` or `path` with `clip_id`")
+        })?;
+        let clip_id = clip_id.ok_or_else(|| {
+            ApiError::invalid("audio.loudness needs `clip_id` when measuring a project clip")
+        })?;
+        let id: ItemId = clip_id
+            .parse()
+            .map_err(|error| ApiError::invalid(format!("{clip_id:?} is not a clip id: {error}")))?;
+        let session = self.session(path)?;
+        let document = session.document();
+        let item = document.items.get(id).ok_or_else(|| {
+            ApiError::invalid(format!("no clip {clip_id} in this project"))
+        })?;
+        let dm::Content::Media(cut) = &item.content else {
+            return Err(ApiError::invalid(format!(
+                "clip {clip_id} is not a media clip and has no sound"
+            )));
+        };
+        let media = document
+            .media
+            .get(cut.media)
+            .ok_or_else(|| ApiError::failed(format!("clip {clip_id} has no media entry")))?;
+        let begin = cut.time.source_at(item.offset);
+        let end = cut.time.source_at(item.offset + item.len);
+        let (begin, end) = match (begin, end) {
+            (Some(begin), Some(end)) => (
+                begin.get() as f64 / concat_doc::TICKS_PER_SECOND as f64,
+                end.get() as f64 / concat_doc::TICKS_PER_SECOND as f64,
+            ),
+            _ => {
+                return Err(ApiError::failed(format!(
+                    "clip {clip_id} has no readable source window"
+                )));
+            }
+        };
+        let span = (end - begin).max(0.0);
+        let audio = concat_host::qa::measure_loudness(
+            &media.path,
+            Some(begin.max(0.0)),
+            (span > 0.0).then_some(span),
+            target_lufs,
+        )
+        .map_err(ApiError::failed)?;
+        Ok(qa_audio(audio))
     }
 
     /// [`Request::QaCheck`]: export quality checks on a finished file.
@@ -3337,6 +3474,16 @@ fn refused(message: String) -> ApiError {
 
 /// Whether two paths name the same existing file, after resolving as far
 /// as the filesystem can.
+fn qa_audio(audio: concat_host::qa::Audio) -> QaAudio {
+    QaAudio {
+        integrated_lufs: audio.integrated_lufs,
+        true_peak_db: audio.true_peak_db,
+        loudness_range: audio.loudness_range,
+        target_lufs: audio.target_lufs,
+        clipping: audio.clipping,
+    }
+}
+
 fn same_file(a: &str, b: &str) -> bool {
     match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
         (Ok(a), Ok(b)) => a == b,
@@ -4129,7 +4276,10 @@ mod tests {
                 "concat.pop",
                 "concat.flash",
                 "concat.box",
-                "concat.subtle"
+                "concat.subtle",
+                "concat.neonpop",
+                "concat.goldrush",
+                "concat.punchbox"
             ]
         );
         assert_eq!(styles[1]["name"], "Highlight");

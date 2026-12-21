@@ -1644,6 +1644,86 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
             state.speed_remove_chosen();
         }));
     }
+    // The colour scopes: read the composited frame at the playhead on the
+    // spot (320×180, quick) and hand the panel its paths and summary.
+    {
+        app.global::<ColorTools>().on_read_scopes(on_window!(|state| {
+            match state.read_scopes(None) {
+                Ok(report) => {
+                    let (histogram, waveform, vectorscope) =
+                        crate::studio::analysis::scope_paths(&report);
+                    let summary = crate::studio::analysis::scopes_summary(&report);
+                    crate::host::Shell::with(|_, app| {
+                        let tools = app.global::<ColorTools>();
+                        tools.set_histogram_path(histogram.into());
+                        tools.set_waveform_path(waveform.into());
+                        tools.set_vectorscope_path(vectorscope.into());
+                        tools.set_summary(summary.into());
+                        tools.set_message("".into());
+                        tools.set_has_scopes(true);
+                    });
+                }
+                Err(error) => {
+                    let message = format!("无法读取示波器：{error}");
+                    crate::host::Shell::with(|_, app| {
+                        let tools = app.global::<ColorTools>();
+                        tools.set_has_scopes(false);
+                        tools.set_message(message.into());
+                    });
+                }
+            }
+        }));
+    }
+    // The loudness meter: FFmpeg's `loudnorm` on the selected sound clip's
+    // source window is blocking, so it runs on a worker and posts the line
+    // back to the panel when done.
+    {
+        app.global::<AudioMeter>().on_read_loudness({
+            let weak = app.as_weak();
+            move || {
+                let Some(app) = weak.upgrade() else {
+                    return;
+                };
+                let meter = app.global::<AudioMeter>();
+                if meter.get_busy() {
+                    return;
+                }
+                let mut job = Err("当前没有打开的工程".to_owned());
+                crate::host::Shell::with(|shell, _| {
+                    job = shell.studio.borrow().loudness_window(None);
+                });
+                let (file, start, span) = match job {
+                    Ok(job) => job,
+                    Err(error) => {
+                        meter.set_reading(format!("无法测量：{error}").into());
+                        return;
+                    }
+                };
+                meter.set_busy(true);
+                meter.set_reading("".into());
+                let weak = weak.clone();
+                std::thread::spawn(move || {
+                    let result = concat_host::qa::measure_loudness(
+                        &file,
+                        Some(start),
+                        (span > 0.0).then_some(span),
+                        -14.0,
+                    );
+                    let text = match result {
+                        Ok(audio) => crate::studio::analysis::loudness_summary(&audio),
+                        Err(error) => format!("无法测量：{error}"),
+                    };
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(app) = weak.upgrade() {
+                            let meter = app.global::<AudioMeter>();
+                            meter.set_busy(false);
+                            meter.set_reading(text.into());
+                        }
+                    });
+                });
+            }
+        });
+    }
     // The Keyframes panel's verbs; its rows go out with every publish.
     {
         let editor = app.global::<KeyEditor>();

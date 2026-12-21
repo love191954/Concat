@@ -100,7 +100,13 @@ duck_audio 压低选中背景音乐，在其他人声/声音出现时自动生�
 polish_captions 用内置规则和个人词典 caption-dictionary.txt 智能纠错字幕；\
 auto_reframe 把画面自动重构为 9:16 竖屏或 1:1 方形（有主体遮罩时自动跟随）；\
 set_clip_matte 把另一个画面片段设为某片段的轨道遮罩（luma/lumaInverted/alpha/alphaInverted）；\
-cut_on_beats 按选中音乐片段的节拍点，把其他轨道上的片段自动切分卡点（需先在音频面板开启该音乐文件的节拍检测）。\n\
+cut_on_beats 按选中音乐片段的节拍点，把其他轨道上的片段自动切分卡点（需先在音频面板开启该音乐文件的节拍检测）；\
+clip_roll 在剪接点做滚动编辑（两侧片段同时伸缩，时间线总长不变）；\
+clip_slip 滑移片段内容（时间线位置不变，只改素材入点）；\
+clip_slide 滑移片段位置（前后相邻片段同步让位或补齐）；\
+clip_rate_stretch 变速拉伸片段时长（线性变速片段）；\
+color_scope_read 读取当前预览帧或 time 秒处的示波器数据（亮度直方图、波形、矢量示波器统计）；\
+audio_loudness 测量选中片段（或 clipId）的响度（LUFS、真峰值、响度范围、是否削波）；这四个专业修剪工具都用 direction=forward/back 与 frames 控制方向和帧数。\n\
 每次会改动工程的工具在真正执行前都会弹窗请用户逐条确认，被拒绝时不要重试同一操作，改为询问用户。\n\
 apply_edit 的 command 是 Concat wire 命令对象，用 op 字段标明操作，字段名为 camelCase，例如：\n\
 {\"op\":\"splitClips\",\"clipIds\":[\"c1\"],\"time\":2.0}（在时间线 2.0 秒处切开片段）\n\
@@ -263,6 +269,92 @@ pub fn tools() -> Vec<Value> {
                     "type": "object",
                     "properties": {
                         "clipId": { "type": "string", "description": "音乐/带声音的片段 id，省略则使用当前唯一选中的片段" }
+                    }
+                }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
+                "name": "clip_roll",
+                "description": "滚动编辑：移动片段与相邻片段紧贴的剪接点一帧或多帧，两侧片段同时伸缩，时间线总长不变。",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "clipId": { "type": "string", "description": "剪接点旁的片段 id，省略则使用当前唯一选中的片段" },
+                        "direction": { "type": "string", "enum": ["forward", "back"], "description": "forward 向右/变长，back 向左/变短，默认 forward" },
+                        "frames": { "type": "integer", "description": "移动帧数，默认 1" }
+                    }
+                }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
+                "name": "clip_slip",
+                "description": "滑移片段内容：时间线位置和长度不变，只移动素材在源文件中的入出点。",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "clipId": { "type": "string", "description": "片段 id，省略则使用当前唯一选中的片段" },
+                        "direction": { "type": "string", "enum": ["forward", "back"], "description": "forward 向后看素材，back 向前看素材，默认 forward" },
+                        "frames": { "type": "integer", "description": "滑移帧数，默认 1" }
+                    }
+                }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
+                "name": "clip_slide",
+                "description": "滑移片段位置：把片段整体沿轨道前后移动，并让相邻片段同步伸缩填补空隙。",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "clipId": { "type": "string", "description": "片段 id，省略则使用当前唯一选中的片段" },
+                        "direction": { "type": "string", "enum": ["forward", "back"], "description": "forward 向右移动，back 向左移动，默认 forward" },
+                        "frames": { "type": "integer", "description": "移动帧数，默认 1" }
+                    }
+                }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
+                "name": "clip_rate_stretch",
+                "description": "变速拉伸：把线性变速的视频或音频片段拉长或缩短，速度按比例反向变化，整条时间线自动合拢。",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "clipId": { "type": "string", "description": "片段 id，省略则使用当前唯一选中的片段" },
+                        "direction": { "type": "string", "enum": ["forward", "back"], "description": "forward 拉长，back 缩短，默认 forward" },
+                        "frames": { "type": "integer", "description": "每次拉伸的帧数，默认 1" }
+                    }
+                }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
+                "name": "color_scope_read",
+                "description": "读取示波器（只读）：当前预览帧或指定 time 秒处的亮度直方图、亮度波形、矢量示波器，以及平均亮度、饱和度、高光/阴影剪切比例。",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "time": { "type": "number", "description": "时间线时间（秒），省略则读取播放头所在帧" }
+                    }
+                }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
+                "name": "audio_loudness",
+                "description": "读取响度（只读）：用 ffmpeg loudnorm 测量片段的 integrated LUFS、真峰值 dBTP、响度范围 LU 和是否削波，目标 -14 LUFS。",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "clipId": { "type": "string", "description": "音频/视频片段 id，省略则使用当前唯一选中的片段" }
                     }
                 }
             }

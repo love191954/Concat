@@ -16,7 +16,7 @@ import {
     TransitionPanel, VideoPanel,
 } from "../inspector/clip-inspector.slint";
 import {
-    CurveData, CurveGroupData, WheelData, WheelGroupData,
+    CurveData, CurveGroupData, LoudnessPanel, ScopePanel, WheelData, WheelGroupData,
 } from "../inspector/grading.slint";
 import { TextPanel } from "../inspector/text-panel.slint";
 import { ShapePanel } from "../inspector/shape-panel.slint";
@@ -937,14 +937,17 @@ export component ConfigPane inherits Rectangle {
                     enhance-run => { root.clip-enhance-run(); }
                 }
 
-                if root.showing == "Adjust": AdjustPanel {
-                    params: root.adjust-params;
-                    wheels: root.adjust-wheels;
-                    curves: root.adjust-curves;
-                    set(key, value) => { root.adjust-set(key, value); }
-                    curve-point(key, point, x, y) => { root.curve-point(-1, key, point, x, y); }
-                    curve-remove(key, point) => { root.curve-remove(-1, key, point); }
-                    commit => { root.clip-commit(); }
+                if root.showing == "Adjust": VerticalLayout {
+                    AdjustPanel {
+                        params: root.adjust-params;
+                        wheels: root.adjust-wheels;
+                        curves: root.adjust-curves;
+                        set(key, value) => { root.adjust-set(key, value); }
+                        curve-point(key, point, x, y) => { root.curve-point(-1, key, point, x, y); }
+                        curve-remove(key, point) => { root.curve-remove(-1, key, point); }
+                        commit => { root.clip-commit(); }
+                    }
+                    ScopePanel {}
                 }
 
                 if root.showing == "Layer": FilterPanel {
@@ -1008,6 +1011,7 @@ export component ConfigPane inherits Rectangle {
                         }
                         commit => { root.clip-commit(); }
                     }
+                    if root.selected.batch == 0: LoudnessPanel {}
                     // The file's beats: what was heard, the marks and Cut
                     // on beats - a song's, or a video's soundtrack. Its own
                     // switch: another file's beats are another matter.

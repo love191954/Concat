@@ -58,6 +58,7 @@ pub mod reverse;
 pub mod roughcut;
 mod route;
 pub mod scene;
+pub mod scopes;
 pub mod session;
 pub mod sounds;
 pub mod srt;
