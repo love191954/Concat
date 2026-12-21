@@ -34,6 +34,93 @@ pub struct Extrude {
     pub angle: f64,
 }
 
+/// A chiselled edge on the letters: a highlight on the side facing `angle`
+/// and a shadow on the opposite side, `depth` em apart, for a raised or
+/// carved metal look.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Bevel {
+    /// The colour of the lit edge.
+    pub highlight: Color,
+    /// The colour of the shaded edge.
+    pub shadow: Color,
+    /// How far the edges sit from the letter, in em; zero is none.
+    pub depth: f64,
+    /// Which way the light falls from, in degrees: 45 lights the top-left
+    /// and shades the bottom-right, like a shadow's angle turned round.
+    pub angle: f64,
+}
+
+impl Default for Bevel {
+    fn default() -> Bevel {
+        Bevel {
+            highlight: Color::WHITE,
+            shadow: Color::BLACK,
+            depth: 0.06,
+            angle: 45.0,
+        }
+    }
+}
+
+/// The kind of entrance a title's letters or words play.
+#[derive(Clone, PartialEq, Debug)]
+pub enum TextAnimKind {
+    /// Letters appear one after another, like being typed.
+    Typewriter,
+    /// Units pop in from small to full size with a little overshoot.
+    Pop,
+    /// Units rise into place, then ride a gentle wave for the title's life.
+    Wave,
+    /// An entrance this build does not know.
+    Unknown(Raw),
+}
+
+/// What a text animator steps through.
+#[derive(Clone, PartialEq, Debug)]
+pub enum TextUnit {
+    /// One character at a time, spaces and punctuation included in the count.
+    Character,
+    /// One word at a time, on the spaces.
+    Word,
+    /// A unit this build does not know.
+    Unknown(Raw),
+}
+
+/// A preset entrance animation applied to a title's characters or words.
+#[derive(Clone, PartialEq, Debug)]
+pub struct TextAnimator {
+    /// Which entrance to play.
+    pub kind: TextAnimKind,
+    /// Whether the steps are characters or words.
+    pub unit: TextUnit,
+    /// Seconds before the first unit starts.
+    pub delay: f64,
+    /// Seconds each unit takes to reach its resting look.
+    pub duration: f64,
+    /// Seconds between one unit's start and the next's.
+    pub stagger: f64,
+    /// How strong the effect is, as a multiple; 1 is the preset's own.
+    pub strength: f64,
+    /// The first share of units animated, 0 to 1.
+    pub range_start: f64,
+    /// The last share of units animated, 0 to 1.
+    pub range_end: f64,
+}
+
+impl Default for TextAnimator {
+    fn default() -> TextAnimator {
+        TextAnimator {
+            kind: TextAnimKind::Typewriter,
+            unit: TextUnit::Character,
+            delay: 0.0,
+            duration: 0.35,
+            stagger: 0.04,
+            strength: 1.0,
+            range_start: 0.0,
+            range_end: 1.0,
+        }
+    }
+}
+
 /// A title: its words and their look.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Title {
@@ -88,6 +175,10 @@ pub struct Title {
     pub shadow_style: Option<ShapeShadow>,
     /// Text effect with blur and distance in em units.
     pub glow: Option<ShapeShadow>,
+    /// A chiselled highlight and shadow on the letters, or none.
+    pub bevel: Option<Bevel>,
+    /// A preset entrance animation on the letters or words, or none.
+    pub animator: Option<TextAnimator>,
     /// A plate behind the words, or none.
     pub plate: Option<Color>,
     /// The air between the words and the plate's sides; not below zero.
@@ -137,6 +228,8 @@ impl Default for Title {
             shadow: true,
             shadow_style: None,
             glow: None,
+            bevel: None,
+            animator: None,
             plate: None,
             plate_padding_x: 0.0315,
             plate_padding_y: 0.018,

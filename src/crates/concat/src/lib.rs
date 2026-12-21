@@ -1644,6 +1644,10 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
             state.speed_remove_chosen();
         }));
     }
+    // The expression editor: apply one formula to the selected picture clip.
+    app.global::<Expressions>().on_apply(on_window!(|state, property: SharedString, source: SharedString| {
+        state.set_expression_note(property.as_str(), source.as_str());
+    }));
     // The colour scopes: read the composited frame at the playhead on the
     // spot (320×180, quick) and hand the panel its paths and summary.
     {

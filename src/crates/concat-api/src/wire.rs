@@ -1236,6 +1236,8 @@ impl TextStyle {
             shadow: self.shadow,
             shadow_style: self.shadow_style.as_ref().map(|s| -> Result<m::ShapeShadow,String> { Ok(m::ShapeShadow{color:colour(&s.color)?,angle:s.angle,distance:s.distance,blur:s.blur}) }).transpose()?,
             glow: self.glow.as_ref().map(|s| -> Result<m::ShapeShadow,String> { Ok(m::ShapeShadow{color:colour(&s.color)?,angle:s.angle,distance:s.distance,blur:s.blur}) }).transpose()?,
+            bevel: None,
+            animator: None,
             plate: colour_or_none(&self.background)?,
             plate_padding_x: self.background_padding_x,
             plate_padding_y: self.background_padding_y,
@@ -1703,6 +1705,59 @@ pub struct RunStyle {
     pub strikethrough: Option<bool>,
     /// Outline colour.
     pub stroke_color: Option<String>,
+}
+
+/// A chiselled text edge, for `setTextBevel`.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TextBevel {
+    /// The lit edge's colour, `#rrggbb[aa]`.
+    pub highlight: String,
+    /// The shaded edge's colour, `#rrggbb[aa]`.
+    pub shadow: String,
+    /// How far the edges reach inside the letters, in em.
+    pub depth: f64,
+    /// Which way the light falls, in degrees; 45 lights top-left.
+    pub angle: f64,
+}
+
+/// A preset text entrance, for `setTextAnimator`.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct TextAnimator {
+    /// "typewriter", "pop" or "wave".
+    pub kind: String,
+    /// "character" or "word".
+    pub unit: String,
+    /// Seconds before the first unit starts.
+    pub delay: f64,
+    /// Seconds each unit takes.
+    pub duration: f64,
+    /// Seconds between units.
+    pub stagger: f64,
+    /// Effect strength, 1 is normal.
+    pub strength: f64,
+    /// First share of units animated, 0 to 1.
+    pub range_start: f64,
+    /// Last share of units animated, 0 to 1.
+    pub range_end: f64,
+}
+
+impl Default for TextAnimator {
+    fn default() -> TextAnimator {
+        TextAnimator {
+            kind: "typewriter".to_owned(),
+            unit: "character".to_owned(),
+            delay: 0.0,
+            duration: 0.35,
+            stagger: 0.04,
+            strength: 1.0,
+            range_start: 0.0,
+            range_end: 1.0,
+        }
+    }
 }
 
 /// How the captions on a caption lane look and sit.
@@ -2307,6 +2362,22 @@ pub enum Command {
         start: Option<u32>,
         #[serde(default)]
         end: Option<u32>,
+    },
+    SetTextBevel {
+        clip_id: String,
+        #[serde(default)]
+        bevel: Option<TextBevel>,
+    },
+    SetTextAnimator {
+        clip_id: String,
+        #[serde(default)]
+        animator: Option<TextAnimator>,
+    },
+    SetClipExpression {
+        clip_id: String,
+        property: String,
+        #[serde(default)]
+        source: Option<String>,
     },
     SetClipSpeed {
         clip_id: String,
@@ -3293,6 +3364,79 @@ pub fn to_doc(model: &Model, command: &Command) -> Result<doc::Command, String> 
             item: id(clip_id)?,
             start: *start,
             end: *end,
+        },
+        W::SetTextBevel { clip_id, bevel } => D::SetTextBevel {
+            item: id(clip_id)?,
+            bevel: bevel
+                .as_ref()
+                .map(|b| {
+                    Ok::<_, String>(m::Bevel {
+                        highlight: colour(&b.highlight)?,
+                        shadow: colour(&b.shadow)?,
+                        depth: finite(b.depth, "depth")?,
+                        angle: finite(b.angle, "angle")?,
+                    })
+                })
+                .transpose()?,
+        },
+        W::SetTextAnimator { clip_id, animator } => D::SetTextAnimator {
+            item: id(clip_id)?,
+            animator: animator
+                .as_ref()
+                .map(|a| {
+                    let kind = match a.kind.as_str() {
+                        "typewriter" => m::TextAnimKind::Typewriter,
+                        "pop" => m::TextAnimKind::Pop,
+                        "wave" => m::TextAnimKind::Wave,
+                        other => {
+                            return Err(format!(
+                                "unknown text animation `{other}` (use typewriter, pop or wave)"
+                            ));
+                        }
+                    };
+                    let unit = match a.unit.as_str() {
+                        "character" => m::TextUnit::Character,
+                        "word" => m::TextUnit::Word,
+                        other => {
+                            return Err(format!(
+                                "unknown text animation unit `{other}` (use character or word)"
+                            ));
+                        }
+                    };
+                    Ok::<_, String>(m::TextAnimator {
+                        kind,
+                        unit,
+                        delay: finite(a.delay, "delay")?,
+                        duration: finite(a.duration, "duration")?,
+                        stagger: finite(a.stagger, "stagger")?,
+                        strength: finite(a.strength, "strength")?,
+                        range_start: finite(a.range_start, "rangeStart")?,
+                        range_end: finite(a.range_end, "rangeEnd")?,
+                    })
+                })
+                .transpose()?,
+        },
+        W::SetClipExpression {
+            clip_id,
+            property,
+            source,
+        } => D::SetClipExpression {
+            item: id(clip_id)?,
+            property: match property.as_str() {
+                "scale" => m::ExprProperty::Scale,
+                "offsetX" | "offset_x" => m::ExprProperty::OffsetX,
+                "offsetY" | "offset_y" => m::ExprProperty::OffsetY,
+                "rotation" => m::ExprProperty::Rotation,
+                "stretchX" | "stretch_x" => m::ExprProperty::StretchX,
+                "stretchY" | "stretch_y" => m::ExprProperty::StretchY,
+                "opacity" => m::ExprProperty::Opacity,
+                other => {
+                    return Err(format!(
+                        "unknown expression property `{other}` (use scale, offsetX, offsetY, rotation, stretchX, stretchY or opacity)"
+                    ));
+                }
+            },
+            source: source.clone(),
         },
         W::SetClipSpeed {
             clip_id,

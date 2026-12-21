@@ -178,6 +178,8 @@ pub(crate) fn title(
         shadow,
         shadow_style: None,
         glow: None,
+        bevel: None,
+        animator: None,
         plate,
         plate_padding_x,
         plate_padding_y,

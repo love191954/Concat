@@ -200,6 +200,14 @@ fn text_style_field(field: ClipField) -> bool {
             | ClipField::ShadowAngle
             | ClipField::GlowOpacity
             | ClipField::GlowBlur
+            | ClipField::BevelOn
+            | ClipField::BevelDepth
+            | ClipField::BevelAngle
+            | ClipField::TextAnimKind
+            | ClipField::TextAnimUnit
+            | ClipField::TextAnimDuration
+            | ClipField::TextAnimStagger
+            | ClipField::TextAnimStrength
             | ClipField::LineHeight
             | ClipField::Tracking
             | ClipField::TextWidth
@@ -500,6 +508,45 @@ fn set_motion(motion: &mut model::Motion, field: ClipField, value: f64) {
 }
 
 /// One of the Text tab's numbers onto a title's look.
+impl Studio {
+/// Sets or clears one picture property's expression on the sole selected
+/// clip, from the inspector's expression editor. The note shown under the
+/// fields says whether it took.
+pub(crate) fn set_expression_note(&mut self, property: &str, source: &str) {
+    let property = match property {
+        "scale" => model::ExprProperty::Scale,
+        "offsetX" | "offset_x" => model::ExprProperty::OffsetX,
+        "offsetY" | "offset_y" => model::ExprProperty::OffsetY,
+        "rotation" => model::ExprProperty::Rotation,
+        "stretchX" | "stretch_x" => model::ExprProperty::StretchX,
+        "stretchY" | "stretch_y" => model::ExprProperty::StretchY,
+        "opacity" => model::ExprProperty::Opacity,
+        _ => {
+            self.expression_note = format!("未知属性：{property}");
+            return;
+        }
+    };
+    let Some(id) = self.sole_selection() else {
+        self.expression_note = "请先选中一个画面片段".to_owned();
+        return;
+    };
+    let Some(item) = doc_view::parse::<ItemId>(&id) else {
+        self.expression_note = "选中的片段无效".to_owned();
+        return;
+    };
+    let source = source.trim();
+    let source = (!source.is_empty()).then(|| source.to_owned());
+    match self.apply_remote(Command::SetClipExpression {
+        item,
+        property,
+        source,
+    }) {
+        Ok(_) => self.expression_note = "表达式已应用".to_owned(),
+        Err(error) => self.expression_note = format!("表达式错误：{error}"),
+    }
+}
+}
+
 pub(super) fn default_shadow() -> model::ShapeShadow {
     model::ShapeShadow {color:model::Color{a:150,..model::Color::BLACK},angle:54.4623,distance:0.086023,blur:0.04}
 }
@@ -539,6 +586,56 @@ fn set_title(text: &mut Title, field: ClipField, value: f64) {
         ClipField::GlowOn => {if value==0. {text.glow=None;} else {text.glow.get_or_insert_with(default_glow);}}
         ClipField::GlowOpacity => text.glow.get_or_insert_with(default_glow).color.a=(value.clamp(0.,1.)*255.).round() as u8,
         ClipField::GlowBlur => text.glow.get_or_insert_with(default_glow).blur=value.clamp(0.,0.5),
+        ClipField::BevelOn => {
+            if value == 0.0 {
+                text.bevel = None;
+            } else {
+                text.bevel.get_or_insert_with(model::Bevel::default);
+            }
+        }
+        ClipField::BevelDepth => {
+            text.bevel.get_or_insert_with(model::Bevel::default).depth = value.clamp(0.0, 0.5);
+        }
+        ClipField::BevelAngle => {
+            text.bevel.get_or_insert_with(model::Bevel::default).angle = value.clamp(0.0, 360.0);
+        }
+        ClipField::TextAnimKind => {
+            let place = value.max(0.0) as i32;
+            if place == 0 {
+                text.animator = None;
+            } else {
+                let held = text.animator.get_or_insert_with(model::TextAnimator::default);
+                held.kind = match place {
+                    1 => model::TextAnimKind::Typewriter,
+                    2 => model::TextAnimKind::Pop,
+                    _ => model::TextAnimKind::Wave,
+                };
+            }
+        }
+        ClipField::TextAnimUnit => {
+            if let Some(animator) = text.animator.as_mut() {
+                animator.unit = if value as i32 == 1 {
+                    model::TextUnit::Word
+                } else {
+                    model::TextUnit::Character
+                };
+            }
+        }
+        ClipField::TextAnimDuration => {
+            if let Some(animator) = text.animator.as_mut() {
+                animator.duration = value.clamp(0.02, 10.0);
+            }
+        }
+        ClipField::TextAnimStagger => {
+            if let Some(animator) = text.animator.as_mut() {
+                animator.stagger = value.clamp(0.0, 5.0);
+            }
+        }
+        ClipField::TextAnimStrength => {
+            if let Some(animator) = text.animator.as_mut() {
+                animator.strength = value.clamp(0.0, 3.0);
+            }
+        }
         ClipField::LineHeight => text.line_height = value.clamp(0.7, 2.5),
         ClipField::Tracking => text.tracking = value.clamp(-0.05, 0.3),
         ClipField::TextWidth => text.max_width = value.clamp(0.0, 2.0),

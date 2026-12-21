@@ -303,6 +303,8 @@ impl TitleLook {
             shadow: self.shadow,
             shadow_style: self.shadow_style.as_ref().map(|(c,a,d,b)|concat_doc::model::ShapeShadow{color:colour(c,base.stroke_color),angle:finite(*a,0.),distance:finite(*d,0.).max(0.),blur:finite(*b,0.).max(0.)}),
             glow: self.glow.as_ref().map(|(c,a,d,b)|concat_doc::model::ShapeShadow{color:colour(c,base.stroke_color),angle:finite(*a,0.),distance:finite(*d,0.).max(0.),blur:finite(*b,0.).max(0.)}),
+            bevel: None,
+            animator: None,
             plate: self.plate.as_deref().and_then(crate::doc_view::parse_hex),
             plate_padding_x: finite(self.plate_padding_x, base.plate_padding_x).max(0.0),
             plate_padding_y: finite(self.plate_padding_y, base.plate_padding_y).max(0.0),

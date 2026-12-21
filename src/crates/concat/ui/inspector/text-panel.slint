@@ -78,6 +78,13 @@ export component TextPanel inherits VerticalLayout {
     property <float> shadow-angle;
     property <float> glow-opacity;
     property <float> glow-blur;
+    property <float> bevel-depth;
+    property <float> bevel-angle;
+    property <float> anim-duration;
+    property <float> anim-stagger;
+    property <float> anim-strength;
+    property <int> anim-kind;
+    property <int> anim-unit;
 
     property <float> plate-alpha;
     property <float> plate-radius;
@@ -120,6 +127,13 @@ export component TextPanel inherits VerticalLayout {
         root.shadow-angle = root.selected.shadow-angle;
         root.glow-opacity = root.selected.glow-opacity;
         root.glow-blur = root.selected.glow-blur;
+        root.bevel-depth = root.selected.bevel-depth;
+        root.bevel-angle = root.selected.bevel-angle;
+        root.anim-duration = root.selected.text-anim-duration;
+        root.anim-stagger = root.selected.text-anim-stagger;
+        root.anim-strength = root.selected.text-anim-strength;
+        root.anim-kind = root.selected.text-anim-kind;
+        root.anim-unit = root.selected.text-anim-unit;
 
         root.plate-alpha = root.selected.plate-opacity;
         root.plate-radius = root.selected.plate-radius;
@@ -659,6 +673,99 @@ export component TextPanel inherits VerticalLayout {
             unit: "%";
             unit-scale: 100;
             changed(v) => { root.set(ClipField.glow-blur, v); root.commit(); }
+        }
+
+        // 浮雕斜角：亮边 + 暗边，像刻进字面里的斜面。
+        SwitchRow {
+            label: "文字浮雕";
+            checked: root.selected.bevel-on;
+            toggled(on) => { root.set(ClipField.bevel-on, on ? 1 : 0); root.commit(); }
+        }
+        if root.selected.bevel-on: ColourField {
+            label: "高光颜色";
+            value: root.selected.bevel-highlight;
+            alpha: true;
+            changed(shade) => { root.set-colour(ClipTextField.bevel-highlight, shade); root.commit(); }
+        }
+        if root.selected.bevel-on: ColourField {
+            label: "暗部颜色";
+            value: root.selected.bevel-shadow;
+            alpha: true;
+            changed(shade) => { root.set-colour(ClipTextField.bevel-shadow, shade); root.commit(); }
+        }
+        if root.selected.bevel-on: Param {
+            label: "浮雕深度";
+            value <=> root.bevel-depth;
+            minimum: 0.01;
+            maximum: 0.25;
+            step: 0.005;
+            default-value: 0.06;
+            fmt: ParamFormat.fraction;
+            changed(v) => { root.set(ClipField.bevel-depth, v); root.commit(); }
+        }
+        if root.selected.bevel-on: Param {
+            label: "光照角度";
+            value <=> root.bevel-angle;
+            minimum: 0;
+            maximum: 360;
+            step: 1;
+            default-value: 45;
+            fmt: ParamFormat.degrees;
+            changed(v) => { root.set(ClipField.bevel-angle, v); root.commit(); }
+        }
+
+        // 文字动画预设：打字机 / 弹入 / 波浪，逐字或逐词依次入场。
+        HorizontalLayout {
+            spacing: 8px;
+            Text {
+                text: "文字动画";
+                color: Theme.fg;
+                font-size: Theme.fs;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+            }
+            Select {
+                width: 130px;
+                options: ["无", "打字机", "弹入", "波浪"];
+                current <=> anim-kind;
+                changed(i) => { root.set(ClipField.text-anim-kind, i); root.commit(); }
+            }
+            Select {
+                width: 86px;
+                options: ["逐字", "逐词"];
+                current <=> anim-unit;
+                enabled: root.selected.text-anim-kind > 0;
+                changed(i) => { root.set(ClipField.text-anim-unit, i); root.commit(); }
+            }
+        }
+        if root.selected.text-anim-kind > 0: Param {
+            label: "单字时长";
+            value <=> root.anim-duration;
+            minimum: 0.05;
+            maximum: 2;
+            step: 0.05;
+            default-value: 0.35;
+            unit: "s";
+            changed(v) => { root.set(ClipField.text-anim-duration, v); root.commit(); }
+        }
+        if root.selected.text-anim-kind > 0: Param {
+            label: "依次间隔";
+            value <=> root.anim-stagger;
+            minimum: 0;
+            maximum: 0.5;
+            step: 0.01;
+            default-value: 0.04;
+            unit: "s";
+            changed(v) => { root.set(ClipField.text-anim-stagger, v); root.commit(); }
+        }
+        if root.selected.text-anim-kind > 0: Param {
+            label: "动画强度";
+            value <=> root.anim-strength;
+            minimum: 0;
+            maximum: 2;
+            step: 0.05;
+            default-value: 1;
+            changed(v) => { root.set(ClipField.text-anim-strength, v); root.commit(); }
         }
 
         // The background: the plate, to the painter and the document. A

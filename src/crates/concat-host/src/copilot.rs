@@ -113,6 +113,9 @@ apply_edit 的 command 是 Concat wire 命令对象，用 op 字段标明操作�
 {\"op\":\"removeClips\",\"clipIds\":[\"c1\"],\"ripple\":true}（删除片段并合拢空隙）\n\
 {\"op\":\"trimClip\",\"clipId\":\"c1\",\"edge\":\"start\",\"delta\":1.0,\"ripple\":false}\n\
 {\"op\":\"addTextClip\",\"start\":1.0,\"duration\":3.0,\"above\":true}（新增文字片段）\n\
+{\"op\":\"setTextAnimator\",\"clipId\":\"c1\",\"animator\":{\"kind\":\"pop\",\"unit\":\"word\",\"duration\":0.35,\"stagger\":0.06,\"strength\":1}}（文字逐词弹入；kind 还可 typewriter、wave；animator:null 取消）\n\
+{\"op\":\"setTextBevel\",\"clipId\":\"c1\",\"bevel\":{\"highlight\":\"#fff2b0\",\"shadow\":\"#3a1c00\",\"depth\":0.06,\"angle\":45}}（文字浮雕斜角；bevel:null 取消）\n\
+{\"op\":\"setClipExpression\",\"clipId\":\"c1\",\"property\":\"scale\",\"source\":\"1 + 0.05 * sin(t * 6.28)\"}（用表达式驱动画面属性；source:null 清除）\n\
 {\"op\":\"batch\",\"commands\":[ ...多条命令... ]}（一次完成多步，算一步撤销）\n\
 先用 project_summary 了解工程再动手；命令报错会原样返回原因，可据此修正重试。\n\
 每次 apply_edit 都是一步可撤销的编辑；用中文简洁回答，说明你做了什么、结果如何。"
@@ -134,7 +137,7 @@ pub fn tools() -> Vec<Value> {
             "type": "function",
             "function": {
                 "name": "apply_edit",
-                "description": "对当前工程应用一条 Concat wire 编辑命令（如 splitClips、removeClips、trimClip、addTextClip、batch 等，字段为 camelCase，用 op 字段标明操作）。成功返回 createdId；失败返回错误原因。",
+                "description": "对当前工程应用一条 Concat wire 编辑命令（如 splitClips、removeClips、trimClip、addTextClip、setTextAnimator、setTextBevel、setClipExpression、batch 等，字段为 camelCase，用 op 字段标明操作）。成功返回 createdId；失败返回错误原因。",
                 "parameters": {
                     "type": "object",
                     "properties": {

@@ -29,8 +29,8 @@ use concat_media::SparseStill;
 
 use concat_doc::model::{
     Color, Content, Item, ItemId, LineHead, Model, ShapeKind, ShapeStyle, SequenceId,
-    StrokeAlign, StrokeDash, TextAlign, TextRun, TimeMap, Title, WordMotion, WordMotionKind,
-    WordTime,
+    StrokeAlign, StrokeDash, TextAlign, TextAnimKind, TextAnimator, TextRun, TextUnit, TimeMap,
+    Title, WordMotion, WordMotionKind, WordTime,
 };
 use concat_doc::time::{Tick, TickDur, TickLen};
 use concat_export::{ClipKind, ExportClip};
@@ -66,14 +66,26 @@ enum Painting<'a> {
     /// A title while one of its timed words is said: each word in its
     /// look by where it stands against that one.
     Spoken(&'a Title, Moment),
+    /// A title painted a unit at a time by its animator: one character or
+    /// word shown, the rest holding their room hidden, or the plate alone.
+    Animator(&'a Title, AnimMoment),
     Shape(&'a ShapeStyle),
+}
+
+/// Which unit of a title's animator is painted, or its plate alone.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+struct AnimMoment {
+    unit: usize,
+    backdrop: bool,
 }
 
 impl<'a> Painting<'a> {
     /// The title painted, for a title in either of its paintings.
     fn text(self) -> Option<&'a Title> {
         match self {
-            Painting::Title(title) | Painting::Spoken(title, _) => Some(title),
+            Painting::Title(title) | Painting::Spoken(title, _) | Painting::Animator(title, _) => {
+                Some(title)
+            }
             Painting::Shape(_) => None,
         }
     }
@@ -620,10 +632,17 @@ impl Titles {
                 index,
                 visible,
                 word,
+                anim,
             } = placed;
             let slot = (
                 id,
-                word.map_or(0, |word| 3 * word.index + word.layer as usize),
+                match (word, anim) {
+                    (Some(word), _) => 3 * word.index + word.layer as usize,
+                    (_, Some(anim)) => {
+                        4 + anim.index * 2 + usize::from(anim.backdrop)
+                    }
+                    _ => 0,
+                },
             );
             let Some((key, painting)) = key else {
                 continue;
@@ -767,8 +786,8 @@ impl Titles {
                 clip_id: id,
                 // A word's painting plays its share of the title's time,
                 // and a word alone the move it comes in with.
-                clip: match word {
-                    Some(word) => {
+                clip: match (word, anim) {
+                    (Some(word), _) => {
                         let mut share = cut_to(whole, word.from, word.to);
                         if word.layer == Layer::Alone
                             && let Some(motion) = painting
@@ -789,7 +808,27 @@ impl Titles {
                         }
                         share
                     }
-                    None => whole,
+                    (None, Some(anim)) => {
+                        let mut share = whole;
+                        if let Some(animator) = painting.text().and_then(|text| text.animator.as_ref()) {
+                            let keys = animator_keys(
+                                animator,
+                                &anim,
+                                &share,
+                                art.focus,
+                                art.canvas,
+                                (width, height),
+                            );
+                            share.animation.extend(keys);
+                        }
+                        // Each unit overlaps the next, so each needs its own
+                        // track above the sequence's lanes; the plate's
+                        // backdrop layer goes above every unit.
+                        share.track += lanes
+                            + if anim.backdrop { anim.total } else { anim.index };
+                        share
+                    }
+                    (None, None) => whole,
                 },
                 block: art.block,
                 offset: art.offset,
@@ -849,6 +888,14 @@ impl Titles {
                 let mut rendered = concat_text::render_frame(fonts, &style, width, height)
                     .map_err(|error| error.to_string())?;
                 focus = spoken.and_then(|run| rendered.runs.get(run).copied().flatten());
+                rendered.runs.clear();
+                rendered
+            }
+            Painting::Animator(style, moment) => {
+                let (style, unit) = animator_style(style, moment);
+                let mut rendered = concat_text::render_frame(fonts, &style, width, height)
+                    .map_err(|error| error.to_string())?;
+                focus = unit.and_then(|run| rendered.runs.get(run).copied().flatten());
                 rendered.runs.clear();
                 rendered
             }
@@ -941,6 +988,13 @@ impl Titles {
                 let rendered = concat_text::render(fonts, &style, width, height)
                     .map_err(|error| error.to_string())?;
                 focus = spoken.and_then(|run| rendered.runs.get(run).copied().flatten());
+                rendered
+            }
+            Painting::Animator(style, moment) => {
+                let (style, unit) = animator_style(style, moment);
+                let rendered = concat_text::render(fonts, &style, width, height)
+                    .map_err(|error| error.to_string())?;
+                focus = unit.and_then(|run| rendered.runs.get(run).copied().flatten());
                 rendered
             }
             Painting::Shape(style) => concat_text::render_shape(&shape_style(style), width, height)
@@ -1096,8 +1150,8 @@ fn keys_of<'a>(
     placed_items
         .iter()
         .map(|placed| {
-            let painting = match (&placed.item.content, placed.word) {
-                (Content::Title(title), Some(word)) => Painting::Spoken(
+            let painting = match (&placed.item.content, placed.word, placed.anim) {
+                (Content::Title(title), Some(word), _) => Painting::Spoken(
                     title,
                     Moment {
                         word: word.index,
@@ -1105,8 +1159,15 @@ fn keys_of<'a>(
                         tint: word.tint,
                     },
                 ),
-                (Content::Title(title), None) => Painting::Title(title),
-                (Content::Shape(shape), _) => Painting::Shape(shape),
+                (Content::Title(title), None, Some(anim)) => Painting::Animator(
+                    title,
+                    AnimMoment {
+                        unit: anim.index,
+                        backdrop: anim.backdrop,
+                    },
+                ),
+                (Content::Title(title), None, None) => Painting::Title(title),
+                (Content::Shape(shape), _, _) => Painting::Shape(shape),
                 _ => return None,
             };
             Some((key_of(project, painting, width, height), painting))
@@ -1128,6 +1189,19 @@ struct Placed<'a> {
     visible: bool,
     /// The word said in this share of the title, or none for the whole.
     word: Option<WordPart>,
+    /// The animator unit drawn in this layer, or none.
+    anim: Option<AnimPart>,
+}
+
+/// One unit's layer of a title drawn by its animator.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct AnimPart {
+    /// Which character or word, in order.
+    index: usize,
+    /// How many units the title has.
+    total: usize,
+    /// Whether this layer paints only the plate, with the words hidden.
+    backdrop: bool,
 }
 
 /// One timed word's share of a title drawn a word at a time: which word,
@@ -1198,6 +1272,76 @@ fn word_parts(item: &Item, title: &Title, tint: Option<Color>) -> Vec<WordPart> 
             })
         })
         .collect()
+}
+
+/// The layers an animator draws a title in: one per unit (character or
+/// word), plus one for the plate alone when the title has one. Empty when
+/// the title has no animator, has timed-word looks (which take priority),
+/// or has no units to animate.
+fn animator_parts(title: &Title) -> Vec<AnimPart> {
+    let Some(animator) = &title.animator else {
+        return Vec::new();
+    };
+    if !title.words.is_empty() || title.word_looks.is_some() {
+        return Vec::new();
+    }
+    if matches!(animator.kind, TextAnimKind::Unknown(_))
+        || matches!(animator.unit, TextUnit::Unknown(_))
+    {
+        return Vec::new();
+    }
+    let ranges = unit_ranges(&title.content, &animator.unit);
+    if ranges.is_empty() {
+        return Vec::new();
+    }
+    let total = ranges.len();
+    let mut parts: Vec<AnimPart> = (0..total)
+        .map(|index| AnimPart {
+            index,
+            total,
+            backdrop: false,
+        })
+        .collect();
+    if title.plate.is_some() {
+        parts.push(AnimPart {
+            index: 0,
+            total,
+            backdrop: true,
+        });
+    }
+    parts
+}
+
+/// The character index ranges of a title's animation units. Characters
+/// skip whitespace; words are runs of non-whitespace characters.
+fn unit_ranges(content: &str, unit: &TextUnit) -> Vec<(u32, u32)> {
+    match unit {
+        TextUnit::Character => content
+            .chars()
+            .enumerate()
+            .filter(|(_, ch)| !ch.is_whitespace())
+            .map(|(at, _)| (at as u32, at as u32 + 1))
+            .collect(),
+        TextUnit::Word => {
+            let mut out = Vec::new();
+            let mut start: Option<u32> = None;
+            for (at, ch) in content.chars().enumerate() {
+                match (ch.is_whitespace(), start) {
+                    (false, None) => start = Some(at as u32),
+                    (true, Some(from)) => {
+                        out.push((from, at as u32));
+                        start = None;
+                    }
+                    _ => {}
+                }
+            }
+            if let Some(from) = start {
+                out.push((from, content.chars().count() as u32));
+            }
+            out
+        }
+        TextUnit::Unknown(_) => Vec::new(),
+    }
 }
 
 /// A window in a sequence's own time mapped onto the timeline that shows
@@ -1364,7 +1508,7 @@ fn placed_in<'a>(
                 shown.len = len;
                 Cow::Owned(shown)
             };
-            let parts = match &adjusted.content {
+            let (parts, anims) = match &adjusted.content {
                 Content::Title(title) => {
                     let variety = title
                         .word_looks
@@ -1377,17 +1521,24 @@ fn placed_in<'a>(
                         before = Some(pick);
                         variety.colors.get(pick).copied()
                     });
-                    word_parts(adjusted.as_ref(), title, tint)
+                    let words = word_parts(adjusted.as_ref(), title, tint);
+                    let anims = if words.is_empty() {
+                        animator_parts(title)
+                    } else {
+                        Vec::new()
+                    };
+                    (words, anims)
                 }
-                _ => Vec::new(),
+                _ => (Vec::new(), Vec::new()),
             };
-            if parts.is_empty() {
+            if parts.is_empty() && anims.is_empty() {
                 out.push(Placed {
                     id,
                     item: adjusted,
                     index,
                     visible,
                     word: None,
+                    anim: None,
                 });
             } else {
                 out.extend(parts.into_iter().map(|part| Placed {
@@ -1396,6 +1547,15 @@ fn placed_in<'a>(
                     index,
                     visible,
                     word: Some(part),
+                    anim: None,
+                }));
+                out.extend(anims.into_iter().map(|part| Placed {
+                    id,
+                    item: adjusted.clone(),
+                    index,
+                    visible,
+                    word: None,
+                    anim: Some(part),
                 }));
             }
         }
@@ -1409,7 +1569,11 @@ fn placed_in<'a>(
 fn picture_base(item: &Item, index: usize) -> ExportClip {
     let p = &item.picture;
     let base = |n: &concat_doc::model::Animated<f64>, neutral: f64| {
-        if n.is_keyed() { neutral } else { n.value }
+        if n.is_keyed() || concat_export::flatten::is_expressed(item, n) {
+            neutral
+        } else {
+            n.value
+        }
     };
     let blank = ExportClip::blank(
         ClipKind::Image,
@@ -1458,6 +1622,11 @@ fn key_of(project: &Model, painting: Painting<'_>, width: u32, height: u32) -> u
         Painting::Spoken(style, moment) => {
             bytes.extend_from_slice(format!("spoken:{:?}", spoken_style(style, moment)).as_bytes());
         }
+        Painting::Animator(style, moment) => {
+            bytes.extend_from_slice(
+                format!("animator:{:?}", animator_style(style, moment)).as_bytes(),
+            );
+        }
         Painting::Shape(style) => {
             bytes.extend_from_slice(b"shape:");
             bytes.extend_from_slice(format!("{style:?}").as_bytes());
@@ -1484,7 +1653,9 @@ fn key_of(project: &Model, painting: Painting<'_>, width: u32, height: u32) -> u
     // 9: a run can have a box behind it, and a title its spoken word.
     // 10: every word has a look by its time, a run an opacity, and the
     // sidecar the spoken word's box.
-    bytes.extend_from_slice(&10u32.to_le_bytes());
+    // 11: titles can be drawn a unit at a time by an animator, and carry
+    // a bevel.
+    bytes.extend_from_slice(&11u32.to_le_bytes());
     crate::media::fnv1a(&bytes)
 }
 
@@ -1681,6 +1852,12 @@ fn title_style(style: &Title) -> TitleStyle {
         shadow: style.shadow,
         shadow_style: style.shadow_style.as_ref().map(|s|concat_text::Shadow{color:hex(s.color),angle:s.angle,distance:s.distance,blur:s.blur}),
         glow: style.glow.as_ref().map(|s|concat_text::Shadow{color:hex(s.color),angle:s.angle,distance:s.distance,blur:s.blur}),
+        bevel: style.bevel.as_ref().map(|b| concat_text::Bevel {
+            highlight: hex(b.highlight),
+            shadow: hex(b.shadow),
+            depth: b.depth,
+            angle: b.angle,
+        }),
         background: style.plate.map(hex).unwrap_or_default(),
         background_radius: style.plate_radius,
         background_padding_x: style.plate_padding_x,
@@ -1856,6 +2033,53 @@ fn spoken_style(title: &Title, moment: Moment) -> (TitleStyle, Option<usize>) {
     (style, spoken)
 }
 
+/// A title painted a unit at a time by its animator: every character (or
+/// word) becomes a run, all hidden with opacity zero except the one named,
+/// which keeps its own look. The plate is painted only by the backdrop
+/// layer, with all units hidden, so overlapping unit layers never stack
+/// translucent plates on each other. Returns the painter's style and the
+/// index of the visible unit's run among its runs, for centring a pop.
+fn animator_style(title: &Title, moment: AnimMoment) -> (TitleStyle, Option<usize>) {
+    let Some(animator) = &title.animator else {
+        return (title_style(title), None);
+    };
+    let ranges = unit_ranges(&title.content, &animator.unit);
+    let active = (!moment.backdrop && moment.unit < ranges.len()).then_some(moment.unit);
+    let mut runs: Vec<TextRun> = Vec::with_capacity(ranges.len());
+    for (index, &(start, end)) in ranges.iter().enumerate() {
+        let own = title
+            .runs
+            .iter()
+            .find(|run| run.start < end && run.end > start)
+            .cloned()
+            .unwrap_or_default();
+        let _ = index;
+        runs.push(TextRun {
+            start,
+            end,
+            ..own
+        });
+    }
+    let mut style = title_style(&Title {
+        runs: runs.clone(),
+        words: Vec::new(),
+        word_looks: None,
+        ..title.clone()
+    });
+    for (index, painted) in style.runs.iter_mut().enumerate() {
+        painted.opacity = (Some(index) != active).then_some(0.0);
+        painted.plate = None;
+    }
+    if moment.backdrop {
+        // The plate's own layer keeps the plate and hides every unit.
+    } else {
+        // Unit layers hold their room but paint no plate of their own.
+        style.background = String::new();
+    }
+    let visible_run = active.filter(|index| *index < style.runs.len());
+    (style, visible_run)
+}
+
 /// One run of a title painted at a moment, and what the painter alone
 /// draws of it: its box and how much of it shows.
 struct Piece {
@@ -1864,6 +2088,161 @@ struct Piece {
     opacity: Option<f64>,
     /// Whether it is the spoken word's.
     spoken: bool,
+}
+
+/// The keys that bring one animator unit in (and, for a wave, keep it
+/// bobbing) over `share`, the title's whole length. Units outside the
+/// animator's range stay still. The focus box centres a pop about the
+/// unit rather than the frame.
+fn animator_keys(
+    animator: &TextAnimator,
+    part: &AnimPart,
+    share: &ExportClip,
+    focus: Option<WordRect>,
+    canvas: (u32, u32),
+    frame: (u32, u32),
+) -> Vec<concat_export::ExportKey> {
+    if share.duration <= 0.0 || part.backdrop || part.total == 0 {
+        return Vec::new();
+    }
+    let position = if part.total > 1 {
+        part.index as f64 / (part.total - 1) as f64
+    } else {
+        0.0
+    };
+    let (lo, hi) = (
+        animator.range_start.clamp(0.0, 1.0),
+        animator.range_end.clamp(0.0, 1.0),
+    );
+    if position < lo - 1e-9 || position > hi + 1e-9 {
+        return Vec::new();
+    }
+    let duration = share.duration;
+    let keyed = |property: &str| share.animation.iter().any(|key| key.property == property);
+    const LINEAR: [f64; 4] = [0.0, 0.0, 1.0, 1.0];
+    const EASE_OUT: [f64; 4] = [0.0, 0.0, 0.58, 1.0];
+    const EASE: [f64; 4] = [0.42, 0.0, 0.58, 1.0];
+    let key = |property: &str, at: f64, value: f64, ease: [f64; 4]| concat_export::ExportKey {
+        property: property.to_owned(),
+        at: at.clamp(0.0, 1.0),
+        value,
+        ease,
+    };
+    let strength = animator.strength.clamp(0.0, 3.0);
+    let begin = (animator.delay + part.index as f64 * animator.stagger).clamp(0.0, duration);
+    let end = (begin + animator.duration.max(0.02)).min(duration);
+    if end <= begin + 1e-6 {
+        return Vec::new();
+    }
+    let (frame_w, frame_h) = (f64::from(frame.0.max(1)), f64::from(frame.1.max(1)));
+    let (dx, dy, tall) = focus.map_or((0.0, 0.0, frame_h * 0.1), |rect| {
+        (
+            (f64::from(rect.x) + f64::from(rect.width) / 2.0 - f64::from(canvas.0) / 2.0)
+                * share.scale,
+            (f64::from(rect.y) + f64::from(rect.height) / 2.0 - f64::from(canvas.1) / 2.0)
+                * share.scale,
+            f64::from(rect.height) * share.scale,
+        )
+    });
+    let mut keys = Vec::new();
+    match animator.kind {
+        TextAnimKind::Typewriter => {
+            if !keyed("opacity") {
+                if begin > 0.0 {
+                    keys.push(key("opacity", 0.0, 0.0, LINEAR));
+                    keys.push(key("opacity", begin / duration, 0.0, LINEAR));
+                }
+                keys.push(key("opacity", end / duration, 1.0, EASE_OUT));
+            }
+        }
+        TextAnimKind::Pop => {
+            let start_scale = (1.0 - 0.45 * strength).clamp(0.2, 1.0);
+            let over = 1.0 + 0.12 * strength;
+            if !keyed("opacity") {
+                if begin > 0.0 {
+                    keys.push(key("opacity", 0.0, 0.0, LINEAR));
+                }
+                keys.push(key("opacity", begin / duration, 0.0, LINEAR));
+                let fade = begin + 0.4 * (end - begin);
+                keys.push(key("opacity", fade / duration, 1.0, EASE_OUT));
+            }
+            if focus.is_some()
+                && !keyed("scale")
+                && !keyed("offsetX")
+                && !keyed("offsetY")
+            {
+                let mid = begin + 0.6 * (end - begin);
+                for (at, grown, ease) in [
+                    (begin, start_scale, LINEAR),
+                    (mid, over, EASE_OUT),
+                    (end, 1.0, EASE),
+                ] {
+                    keys.push(key("scale", at / duration, grown, ease));
+                    keys.push(key(
+                        "offsetX",
+                        at / duration,
+                        dx * (1.0 - grown) / frame_w,
+                        ease,
+                    ));
+                    keys.push(key(
+                        "offsetY",
+                        at / duration,
+                        dy * (1.0 - grown) / frame_h,
+                        ease,
+                    ));
+                }
+                if begin > 0.0 {
+                    let at = 0.0;
+                    keys.push(key("scale", at, start_scale, LINEAR));
+                    keys.push(key("offsetX", at, dx * (1.0 - start_scale) / frame_w, LINEAR));
+                    keys.push(key("offsetY", at, dy * (1.0 - start_scale) / frame_h, LINEAR));
+                }
+            } else if focus.is_none() && !keyed("scale") {
+                if begin > 0.0 {
+                    keys.push(key("scale", 0.0, start_scale, LINEAR));
+                }
+                keys.push(key("scale", begin / duration, start_scale, LINEAR));
+                keys.push(key("scale", (begin + 0.6 * (end - begin)) / duration, over, EASE_OUT));
+                keys.push(key("scale", end / duration, 1.0, EASE));
+            }
+        }
+        TextAnimKind::Wave => {
+            let rise_height = 0.45 * strength * tall / frame_h;
+            let amplitude = 0.1 * strength * tall / frame_h;
+            let entrance = (end - begin).max(1e-6);
+            let steps = ((duration * 12.0).ceil() as usize).clamp(4, 60);
+            let mut samples: Vec<f64> = (0..=steps)
+                .map(|step| duration * step as f64 / steps as f64)
+                .collect();
+            samples.push(begin);
+            samples.push(end);
+            samples.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+            samples.dedup_by(|a, b| (*a - *b).abs() < 1e-9);
+            for at in samples {
+                let progress = ((at - begin) / entrance).clamp(0.0, 1.0);
+                let reveal = if at < begin {
+                    0.0
+                } else {
+                    (progress / 0.6).clamp(0.0, 1.0)
+                };
+                if !keyed("opacity") {
+                    keys.push(key("opacity", at / duration, reveal, LINEAR));
+                }
+                if !keyed("offsetY") {
+                    let fall = 1.0 - (1.0 - progress).powi(3);
+                    let rise = (1.0 - fall) * rise_height;
+                    let bob = if at >= end {
+                        amplitude * (std::f64::consts::TAU * 1.2 * (at - end)).sin()
+                    } else {
+                        0.0
+                    };
+                    keys.push(key("offsetY", at / duration, rise + bob, LINEAR));
+                }
+            }
+        }
+        TextAnimKind::Unknown(_) => {}
+    }
+    keys
 }
 
 /// The keys that bring a spoken word in by `motion`, over `share` - one

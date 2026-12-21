@@ -1099,6 +1099,9 @@ pub struct Studio {
     document: Document<Doc>,
     /// Unsaved changes, and the timer that writes them.
     dirty: bool,
+    /// The last note from the expression editor: applied, or why it was
+    /// refused.
+    pub(crate) expression_note: String,
     autosave: slint::Timer,
     /// The user's saved template bundles, loaded at startup and after saves.
     saved_templates: Vec<concat_host::templates::TemplateInfo>,
@@ -2121,6 +2124,12 @@ fn command_kind(command: &Command) -> &'static str {
         Command::UpdateClip { .. } => "Change clip",
         Command::StyleTextRange { .. } => "Style text",
         Command::ClearTextStyles { .. } => "Clear text styles",
+        Command::SetTextBevel { bevel: Some(_), .. } => "Text bevel",
+        Command::SetTextBevel { .. } => "Text bevel off",
+        Command::SetTextAnimator { animator: Some(_), .. } => "Text animation",
+        Command::SetTextAnimator { .. } => "Text animation off",
+        Command::SetClipExpression { source: Some(_), .. } => "Expression",
+        Command::SetClipExpression { .. } => "Clear expression",
         Command::SetClipSpeed { .. } => "Speed",
         Command::SetClipTransform { .. } => "Transform",
         Command::FrameClip {
@@ -3101,6 +3110,7 @@ impl Studio {
             single_caption: None,
             document: Document::default(),
             dirty: false,
+            expression_note: String::new(),
             autosave: slint::Timer::default(),
             saved_templates,
             media: crate::panes::media_bin::MediaBin::default(),

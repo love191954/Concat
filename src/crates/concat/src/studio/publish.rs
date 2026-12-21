@@ -561,6 +561,37 @@ impl Studio {
 
         editor.set_selected_clip(self.selected());
         editor.set_selected_transition(self.selected_transition_data());
+        // The expression editor: the selected clip's formulas, one per
+        // picture property, and the last note from applying one.
+        {
+            let expressions = app.global::<Expressions>();
+            let mut fields: [String; 7] = Default::default();
+            if let Some(id) = self.selection.first()
+                && let Some(clip) = self.clip(id)
+            {
+                for held in &clip.picture.expressions {
+                    let slot = match held.property {
+                        model::ExprProperty::Scale => 0,
+                        model::ExprProperty::OffsetX => 1,
+                        model::ExprProperty::OffsetY => 2,
+                        model::ExprProperty::Rotation => 3,
+                        model::ExprProperty::StretchX => 4,
+                        model::ExprProperty::StretchY => 5,
+                        model::ExprProperty::Opacity => 6,
+                        model::ExprProperty::Unknown(_) => continue,
+                    };
+                    fields[slot] = held.source.clone();
+                }
+            }
+            expressions.set_scale(fields[0].clone().into());
+            expressions.set_offset_x(fields[1].clone().into());
+            expressions.set_offset_y(fields[2].clone().into());
+            expressions.set_rotation(fields[3].clone().into());
+            expressions.set_stretch_x(fields[4].clone().into());
+            expressions.set_stretch_y(fields[5].clone().into());
+            expressions.set_opacity(fields[6].clone().into());
+            expressions.set_message(self.expression_note.clone().into());
+        }
         let (knobs, choices) = self.transition_knobs();
         sync(&models.transition_knobs, knobs);
         sync_with(&models.transition_choices, choices, same_transition_choice);

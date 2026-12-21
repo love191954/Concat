@@ -1408,6 +1408,8 @@ impl Studio {
         let shadow = shape.shadow.clone();
         let shade=text.shadow_style.clone().unwrap_or_else(inspector::default_shadow);
         let glow=text.glow.clone().unwrap_or_else(inspector::default_glow);
+        let bevel=text.bevel.clone().unwrap_or_default();
+        let anim=text.animator.clone();
         let enhanced = cut.and_then(|cut| cut.enhanced.as_ref());
         SelectedClipData {
             present: true,
@@ -1545,6 +1547,26 @@ impl Studio {
             glow_color:doc_view::to_slint(glow.color),
             glow_opacity:f32::from(glow.color.a)/255.,
             glow_blur:glow.blur as f32,
+            bevel_on:text.bevel.is_some(),
+            bevel_highlight:doc_view::to_slint(bevel.highlight),
+            bevel_highlight_hex:hex_of(doc_view::to_slint(bevel.highlight)).into(),
+            bevel_shadow:doc_view::to_slint(bevel.shadow),
+            bevel_shadow_hex:hex_of(doc_view::to_slint(bevel.shadow)).into(),
+            bevel_depth:bevel.depth as f32,
+            bevel_angle:bevel.angle as f32,
+            text_anim_kind:match anim.as_ref().map(|a| &a.kind) {
+                Some(model::TextAnimKind::Typewriter) => 1,
+                Some(model::TextAnimKind::Pop) => 2,
+                Some(model::TextAnimKind::Wave) => 3,
+                _ => 0,
+            },
+            text_anim_unit:match anim.as_ref().map(|a| &a.unit) {
+                Some(model::TextUnit::Word) => 1,
+                _ => 0,
+            },
+            text_anim_duration:anim.as_ref().map_or(0.35, |a| a.duration) as f32,
+            text_anim_stagger:anim.as_ref().map_or(0.04, |a| a.stagger) as f32,
+            text_anim_strength:anim.as_ref().map_or(1.0, |a| a.strength) as f32,
             plate,
             plate_hex: hex_of(plate).into(),
             plated: plate.alpha() > 0,

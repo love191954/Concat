@@ -54,8 +54,8 @@ use std::sync::{Arc, Mutex};
 
 use colour_glyphs::{FaceKey, Mark, Pictures, Rendition};
 use tiny_skia::{
-    Color, FillRule, GradientStop, LineCap, LineJoin, LinearGradient, Paint, Path, PathBuilder,
-    Pixmap, PixmapPaint, Point, Rect, SpreadMode, Stroke, Transform,
+    BlendMode, Color, FillRule, GradientStop, LineCap, LineJoin, LinearGradient, Paint, Path,
+    PathBuilder, Pixmap, PixmapPaint, Point, Rect, SpreadMode, Stroke, Transform,
 };
 use unicode_bidi::ParagraphBidiInfo;
 use unicode_linebreak::BreakOpportunity;
@@ -118,6 +118,8 @@ pub struct TitleStyle {
     pub shadow_style: Option<Shadow>,
     /// Text effect in em units.
     pub glow: Option<Shadow>,
+    /// A chiselled highlight and shadow on the letters, or none.
+    pub bevel: Option<Bevel>,
     /// A plate behind the block, `#rrggbb[aa]`; empty for none.
     pub background: String,
     /// The plate's corner radius as a fraction of frame height; zero is
@@ -167,6 +169,20 @@ pub struct Extrude {
     /// How far the body reaches, in em; zero is none.
     pub depth: f64,
     /// Which way it is cast, in degrees: 90 straight down, 45 down-right.
+    pub angle: f64,
+}
+
+/// A chiselled edge on the letters: a highlight on the side facing away
+/// from `angle` and a shadow on the opposite side, depth in em.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Bevel {
+    /// The lit edge's colour, `#rrggbb[aa]`.
+    pub highlight: String,
+    /// The shaded edge's colour, `#rrggbb[aa]`.
+    pub shadow: String,
+    /// How far the edges reach inside the letters, in em; zero is none.
+    pub depth: f64,
+    /// Which way the light falls, in degrees: 45 lights from top-left.
     pub angle: f64,
 }
 
@@ -1984,6 +2000,18 @@ fn paint(fonts: &Fonts, style: &TitleStyle, width: u32, height: u32) -> Result<P
         let (sin, cos) = (body.angle as f32).to_radians().sin_cos();
         Some(((cos, sin), depth, side))
     });
+    // The bevel: how far its edges reach inside the letters and in which
+    // colours. None when there is nothing to draw.
+    let bevel = style.bevel.as_ref().and_then(|edge| {
+        let depth = edge.depth.max(0.0) as f32 * em;
+        let highlight = colour(&edge.highlight)?;
+        let shadow = colour(&edge.shadow)?;
+        if depth < 0.5 || (highlight.alpha() <= 0.0 && shadow.alpha() <= 0.0) {
+            return None;
+        }
+        let (sin, cos) = (edge.angle as f32).to_radians().sin_cos();
+        Some(((cos, sin), depth, highlight, shadow))
+    });
     // Geometry and painting use the same offsets and radii. Keep the legacy
     // shadow pixel-identical until its settings are edited.
     let effect = |fx: &Shadow, glow: bool| {
@@ -2286,6 +2314,61 @@ fn paint(fonts: &Fonts, style: &TitleStyle, width: u32, height: u32) -> Result<P
         }
     }
 
+    // The bevel: the letter's own silhouette, copied toward the light in
+    // the highlight colour and away from it in the shadow colour, each
+    // clipped to the glyph's inside, so the lit and shaded bands hug the
+    // edges of the fill without spilling past the letter.
+    if let Some(((cos, sin), depth, highlight, shadow)) = bevel
+        && !words.is_empty()
+        && let Some(mut mask) = Pixmap::new(canvas.width(), canvas.height())
+    {
+        let mut solid = Paint {
+            anti_alias: true,
+            ..Paint::default()
+        };
+        solid.set_color(Color::WHITE);
+        for (_, path) in &words {
+            mask.fill_path(path, &solid, FillRule::Winding, shift, None);
+        }
+        let (dx, dy) = (cos * depth, sin * depth);
+        for (toward, tint) in [((-dx, -dy), highlight), ((dx, dy), shadow)] {
+            if tint.alpha() <= 0.0 {
+                continue;
+            }
+            let Some(mut layer) = Pixmap::new(canvas.width(), canvas.height()) else {
+                continue;
+            };
+            let mut edge_paint = Paint {
+                anti_alias: true,
+                ..Paint::default()
+            };
+            edge_paint.set_color(tint);
+            let offset = Transform::from_translate(shift_x + toward.0, shift_y + toward.1);
+            for (_, path) in &words {
+                layer.fill_path(path, &edge_paint, FillRule::Winding, offset, None);
+            }
+            layer.draw_pixmap(
+                0,
+                0,
+                mask.as_ref(),
+                &PixmapPaint {
+                    blend_mode: BlendMode::SourceIn,
+                    ..PixmapPaint::default()
+                },
+                Transform::identity(),
+                None,
+            );
+            canvas.draw_pixmap(
+                0,
+                0,
+                layer.as_ref(),
+                &PixmapPaint::default(),
+                Transform::identity(),
+                None,
+            );
+        }
+    }
+
     // Last, over everything - plate, shadow, outlines, fills and rules -
     // the glyphs in their own colours, line by line: nothing of the
     // title's look is painted over them.
@@ -2573,6 +2656,7 @@ mod tests {
             shadow: true,
             shadow_style: None,
             glow: None,
+            bevel: None,
             background: String::new(),
             background_radius: 0.0135,
             background_padding_x: 0.0315,

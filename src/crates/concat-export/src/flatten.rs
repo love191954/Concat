@@ -24,8 +24,9 @@ use concat_core::animate::{Ease as AnimEase, Key as AnimKey, MaskTracks, RidingM
 use concat_core::mask::{MaskMode as EngineMode, MaskShape as EngineShape, ShapeMask, StackedMask};
 use concat_core::motion::{Cycle, Looping, Motion as EngineMotion, Move as EngineMove, Moving};
 use concat_doc::model::{
-    Animated, Background, Blend, Content, Ease, Effect, Entry, Item, ItemId, LaneId, Mask,
-    MaskMode, MaskShape, MaskSource, Media, MediaKind, Model, Motion, SequenceId, Take, TimeMap,
+    Animated, Background, Blend, Content, Ease, Effect, Entry, ExprProperty, Item, ItemId, LaneId, Mask,
+    MaskMode, MaskShape, MaskSource, Media, MediaKind, Model, Motion, Picture, PropertyExpression,
+    SequenceId, Take, TimeMap,
 };
 use concat_doc::time::{Tick, TickDur, TickLen};
 use concat_effects::{AppliedFilter, ParamKey};
@@ -601,6 +602,70 @@ fn timing_of(map: &TimeMap, item: &Item) -> Timing {
     }
 }
 
+/// Which picture number `number` is, when it is one of the seven an
+/// expression can drive.
+fn expr_property_of(p: &Picture, number: &Animated<f64>) -> Option<ExprProperty> {
+    let pairs: [(&Animated<f64>, ExprProperty); 7] = [
+        (&p.scale, ExprProperty::Scale),
+        (&p.offset_x, ExprProperty::OffsetX),
+        (&p.offset_y, ExprProperty::OffsetY),
+        (&p.rotation, ExprProperty::Rotation),
+        (&p.stretch_x, ExprProperty::StretchX),
+        (&p.stretch_y, ExprProperty::StretchY),
+        (&p.opacity, ExprProperty::Opacity),
+    ];
+    pairs
+        .into_iter()
+        .find(|(held, _)| std::ptr::eq(*held, number))
+        .map(|(_, property)| property)
+}
+
+/// The expression driving `number`, if any.
+fn expression_for<'a>(item: &'a Item, number: &Animated<f64>) -> Option<&'a PropertyExpression> {
+    let property = expr_property_of(&item.picture, number)?;
+    item.picture
+        .expressions
+        .iter()
+        .find(|held| held.property == property)
+}
+
+/// Whether an expression drives this picture number; a title's or a
+/// shape's own picture then starts from the neutral value, as a keyed
+/// number does.
+pub fn is_expressed(item: &Item, number: &Animated<f64>) -> bool {
+    expression_for(item, number).is_some()
+}
+
+/// A stable seed for an expression's property, so `random()` and
+/// `wiggle()` differ between numbers but repeat every run.
+fn expression_seed(property: &ExprProperty) -> f64 {
+    match property {
+        ExprProperty::Scale => 1.0,
+        ExprProperty::OffsetX => 2.0,
+        ExprProperty::OffsetY => 3.0,
+        ExprProperty::Rotation => 4.0,
+        ExprProperty::StretchX => 5.0,
+        ExprProperty::StretchY => 6.0,
+        ExprProperty::Opacity => 7.0,
+        ExprProperty::Unknown(_) => 8.0,
+    }
+}
+
+/// Holds an expression's result to what the property allows.
+fn hold_expression(property: &ExprProperty, value: f64, fallback: f64) -> f64 {
+    if !value.is_finite() {
+        return fallback;
+    }
+    match property {
+        ExprProperty::Scale => value.clamp(0.05, 8.0),
+        ExprProperty::StretchX | ExprProperty::StretchY => value.clamp(0.1, 10.0),
+        ExprProperty::Opacity => value.clamp(0.0, 1.0),
+        ExprProperty::OffsetX | ExprProperty::OffsetY => value.clamp(-3.0, 3.0),
+        ExprProperty::Rotation => value,
+        ExprProperty::Unknown(_) => value,
+    }
+}
+
 /// The share of an item a content tick is at.
 fn share_of(item: &Item, at: Tick) -> f64 {
     (at - item.offset).get() as f64 / item.len.get() as f64
@@ -621,7 +686,7 @@ fn ease_of(ease: &Ease) -> [f64; 4] {
 /// engine multiplies a scale or an opacity by its keys, so an item at zero
 /// opacity could never be keyed back up otherwise.
 fn base(item: &Item, number: &Animated<f64>) -> f64 {
-    if !number.is_keyed() {
+    if !number.is_keyed() && !is_expressed(item, number) {
         return number.value;
     }
     let neutral_one = [
@@ -653,12 +718,52 @@ pub fn keys(item: &Item) -> Vec<ExportKey> {
     ];
     let mut out = Vec::new();
     for (name, number) in numbers {
+        if let Some(expression) = expression_for(item, number) {
+            out.extend(expression_keys(item, name, number, expression));
+            continue;
+        }
         out.extend(number.keys.iter().map(|key| ExportKey {
             property: name.to_owned(),
             at: share_of(item, key.at),
             value: key.value,
             ease: ease_of(&key.ease),
         }));
+    }
+    out
+}
+
+/// Bakes an expression into sampled linear keys: dense enough for waves
+/// and wiggles to read smoothly, capped so a long clip stays a finite size.
+fn expression_keys(
+    item: &Item,
+    name: &str,
+    number: &Animated<f64>,
+    expression: &PropertyExpression,
+) -> Vec<ExportKey> {
+    let Ok(compiled) = concat_core::expr::compile(&expression.source) else {
+        return Vec::new();
+    };
+    let duration = item.len.get() as f64 / concat_doc::time::TICKS_PER_SECOND as f64;
+    let steps = ((duration * 24.0).ceil() as usize).clamp(2, 600);
+    let base = base(item, number);
+    let seed = expression_seed(&expression.property);
+    let mut out = Vec::with_capacity(steps + 1);
+    for step in 0..=steps {
+        let share = step as f64 / steps as f64;
+        let env = concat_core::expr::Env {
+            t: share * duration,
+            duration,
+            fps: 30.0,
+            value: base,
+            seed,
+        };
+        let value = hold_expression(&expression.property, compiled.evaluate(&env), base);
+        out.push(ExportKey {
+            property: name.to_owned(),
+            at: share,
+            value,
+            ease: [0.0, 0.0, 1.0, 1.0],
+        });
     }
     out
 }
@@ -676,6 +781,26 @@ pub fn volume_curve(item: &Item) -> Vec<(f64, f64)> {
 
 /// An item's number at a share of it: the key's value there, or its own.
 pub fn value_at(item: &Item, number: &Animated<f64>, share: f64) -> f64 {
+    if let Some(expression) = expression_for(item, number) {
+        let fallback = base(item, number);
+        let Ok(compiled) = concat_core::expr::compile(&expression.source) else {
+            return fallback;
+        };
+        let duration = item.len.get() as f64 / concat_doc::time::TICKS_PER_SECOND as f64;
+        let env = concat_core::expr::Env {
+            t: share.clamp(0.0, 1.0) * duration,
+            duration,
+            fps: 30.0,
+            value: fallback,
+            seed: expression_seed(&expression.property),
+        };
+        let value = hold_expression(
+            &expression.property,
+            compiled.evaluate(&env),
+            fallback,
+        );
+        return value;
+    }
     if !number.is_keyed() {
         return number.value;
     }

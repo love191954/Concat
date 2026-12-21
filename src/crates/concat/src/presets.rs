@@ -372,6 +372,8 @@ impl PresetStyle {
                 distance: self.glow_distance.unwrap_or(0.0).clamp(0.0, 1.0),
                 blur: self.glow_blur.unwrap_or(0.12).clamp(0.0, 0.5),
             }),
+            bevel: None,
+            animator: None,
             plate: self.background.as_deref().and_then(doc_view::parse_hex),
             plate_radius: self.background_radius.unwrap_or(base.plate_radius).max(0.0),
             plate_padding_x: self

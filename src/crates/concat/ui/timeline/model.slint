@@ -187,6 +187,13 @@ export enum ClipField {
     flip-h, flip-v, blend, crop-left, crop-top, crop-right, crop-bottom,
     font-size, font-weight, italic, underline, strikethrough, text-case, text-opacity, align,
     stroke-width, shadow, glow-on, shadow-opacity, shadow-blur, shadow-distance, shadow-angle, glow-opacity, glow-blur, line-height, tracking, text-width, text-height,
+    /// text bevel (highlight/shadow chisel): on, depth in em, light angle
+    bevel-on, bevel-depth, bevel-angle,
+    /// text animator preset: 0 none, 1 typewriter, 2 pop, 3 wave
+    text-anim-kind,
+    /// animator unit: 0 per character, 1 per word
+    text-anim-unit,
+    text-anim-duration, text-anim-stagger, text-anim-strength,
     stroke-opacity,
     /// the background's opacity is its colour's alpha, as the stroke's is;
     /// its corner radius is a fraction of frame height
@@ -371,6 +378,7 @@ export global Backdrop {
 /// The same again for the properties that are text rather than numbers.
 export enum ClipTextField {
     content, font-family, color, stroke-color, shadow-color, glow-color, background,
+    bevel-highlight, bevel-shadow,
 }
 
 /// The selected clip, flattened for the inspector.
@@ -665,6 +673,20 @@ export struct SelectedClipData {
     shadow-angle: float,
     glow-opacity: float,
     glow-blur: float,
+    /// chiselled text bevel: on, its two tints, depth in em and light angle
+    bevel-on: bool,
+    bevel-highlight: color,
+    bevel-highlight-hex: string,
+    bevel-shadow: color,
+    bevel-shadow-hex: string,
+    bevel-depth: float,
+    bevel-angle: float,
+    /// text animator preset: 0 none, 1 typewriter, 2 pop, 3 wave
+    text-anim-kind: int,
+    text-anim-unit: int,
+    text-anim-duration: float,
+    text-anim-stagger: float,
+    text-anim-strength: float,
 
     /// the background behind the words - the plate, to the painter; fully
     /// transparent means none

@@ -341,6 +341,36 @@ pub struct Nest {
     pub time: TimeMap,
 }
 
+/// Which of a picture's numbers an expression drives.
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+pub enum ExprProperty {
+    /// `picture.scale`.
+    Scale,
+    /// `picture.offset_x`.
+    OffsetX,
+    /// `picture.offset_y`.
+    OffsetY,
+    /// `picture.rotation`.
+    Rotation,
+    /// `picture.stretch_x`.
+    StretchX,
+    /// `picture.stretch_y`.
+    StretchY,
+    /// `picture.opacity`.
+    Opacity,
+    /// A property this build does not know.
+    Unknown(Raw),
+}
+
+/// A formula driving one picture property over the clip's content time.
+#[derive(Clone, PartialEq, Debug)]
+pub struct PropertyExpression {
+    /// Which number the formula drives.
+    pub property: ExprProperty,
+    /// The source text, as typed; evaluated safely by `concat_core::expr`.
+    pub source: String,
+}
+
 /// How an item's picture is placed and treated.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Picture {
@@ -375,6 +405,9 @@ pub struct Picture {
     pub background: Option<Background>,
     /// How it comes on, goes off and moves in between.
     pub motion: Motion,
+    /// Expressions driving picture numbers; each replaces the animated
+    /// value of its property while the clip plays.
+    pub expressions: Vec<PropertyExpression>,
 }
 
 impl Default for Picture {
@@ -395,6 +428,7 @@ impl Default for Picture {
             stabilize: None,
             background: None,
             motion: Motion::default(),
+            expressions: Vec::new(),
         }
     }
 }

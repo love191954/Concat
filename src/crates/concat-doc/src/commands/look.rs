@@ -6,8 +6,9 @@
 
 use crate::model::ids::known;
 use crate::model::{
-    Animated, Background, Content, Cutout, CutoutMode, Ease, EffectId, Entry, Item, ItemId, Key,
-    MaskId, MaskSource, MediaKind, Stabilize, Stroke, Subject, Take, TextRun, VoiceMix,
+    Animated, Background, Bevel, Content, Cutout, CutoutMode, Ease, EffectId, Entry, ExprProperty,
+    Item, ItemId, Key, MaskId, MaskSource, MediaKind, PropertyExpression, Stabilize, Stroke,
+    Subject, Take, TextAnimKind, TextAnimator, TextRun, TextUnit, VoiceMix,
 };
 use crate::time::{Tick, TickDur};
 
@@ -752,4 +753,100 @@ impl Ed<'_> {
             }
         })
     }
+
+    /// `setTextBevel`.
+    pub(crate) fn set_text_bevel(
+        &mut self,
+        id: ItemId,
+        bevel: Option<&Bevel>,
+    ) -> Result<(), CommandError> {
+        let bevel = bevel.cloned().map(tidy_bevel);
+        self.touch(id, |item| {
+            if let Content::Title(title) = &mut item.content {
+                title.bevel = bevel;
+            }
+        })
+    }
+
+    /// `setTextAnimator`.
+    pub(crate) fn set_text_animator(
+        &mut self,
+        id: ItemId,
+        animator: Option<&TextAnimator>,
+    ) -> Result<(), CommandError> {
+        let animator = match animator {
+            Some(animator) => {
+                if matches!(animator.kind, TextAnimKind::Unknown(_)) {
+                    return refuse("That text animation is not one this build knows.");
+                }
+                if matches!(animator.unit, TextUnit::Unknown(_)) {
+                    return refuse("That text animation unit is not one this build knows.");
+                }
+                Some(tidy_animator(animator.clone()))
+            }
+            None => None,
+        };
+        self.touch(id, |item| {
+            if let Content::Title(title) = &mut item.content {
+                title.animator = animator;
+            }
+        })
+    }
+
+    /// `setClipExpression`.
+    pub(crate) fn set_clip_expression(
+        &mut self,
+        id: ItemId,
+        property: &ExprProperty,
+        source: Option<&str>,
+    ) -> Result<(), CommandError> {
+        if matches!(property, ExprProperty::Unknown(_)) {
+            return refuse("That picture property cannot carry an expression.");
+        }
+        let source = source
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+            .map(str::to_owned);
+        if let Some(text) = &source
+            && let Err(why) = concat_core::expr::compile(text)
+        {
+            return refuse(&format!("Expression: {why}"));
+        }
+        self.touch(id, |item| {
+            let list = &mut item.picture.expressions;
+            list.retain(|held| &held.property != property);
+            if let Some(source) = source {
+                list.push(PropertyExpression {
+                    property: property.clone(),
+                    source,
+                });
+            }
+        })
+    }
+}
+
+/// Holds a bevel to the range the model allows.
+fn tidy_bevel(mut bevel: Bevel) -> Bevel {
+    if !bevel.depth.is_finite() {
+        bevel.depth = Bevel::default().depth;
+    }
+    bevel.depth = bevel.depth.clamp(0.0, 0.5);
+    if !bevel.angle.is_finite() {
+        bevel.angle = Bevel::default().angle;
+    }
+    bevel.angle = bevel.angle.rem_euclid(360.0);
+    bevel
+}
+
+/// Holds an animator's numbers to the range the model allows.
+fn tidy_animator(mut animator: TextAnimator) -> TextAnimator {
+    let finite = |value: f64, fallback: f64| if value.is_finite() { value } else { fallback };
+    let base = TextAnimator::default();
+    animator.delay = finite(animator.delay, base.delay).clamp(0.0, 60.0);
+    animator.duration = finite(animator.duration, base.duration).clamp(0.02, 10.0);
+    animator.stagger = finite(animator.stagger, base.stagger).clamp(0.0, 5.0);
+    animator.strength = finite(animator.strength, base.strength).clamp(0.0, 3.0);
+    animator.range_start = finite(animator.range_start, 0.0).clamp(0.0, 1.0);
+    animator.range_end = finite(animator.range_end, 1.0).clamp(animator.range_start, 1.0);
+    animator
 }

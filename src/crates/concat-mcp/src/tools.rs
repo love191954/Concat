@@ -435,6 +435,24 @@ pub fn catalogue() -> Vec<Tool> {
             "Gives a title's words back to its own look: every look of their own between the characters `start` and `end`, or on all of its words when they are left out.",
             "clearTextStyles",
         ),
+        command(
+            "title_bevel",
+            "Give a title a chiselled bevel",
+            "Adds a chiselled highlight and shadow to a title's letters, or removes it with `bevel: null`. `bevel` holds `highlight` and `shadow` colours (\"#rrggbb\"), `depth` in em (0-0.5, 0.06 normal) and `angle` in degrees (45 lights from the top-left and shades the bottom-right).",
+            "setTextBevel",
+        ),
+        command(
+            "title_animate",
+            "Animate a title's characters or words",
+            "Gives a title a preset entrance animation, or removes it with `animator: null`. `kind` is \"typewriter\", \"pop\" or \"wave\"; `unit` is \"character\" or \"word\"; optional `delay` (s, 0), `duration` (s per unit, 0.35), `stagger` (s between units, 0.04), `strength` (0-3, 1) and `rangeStart`/`rangeEnd` (shares of units, 0-1).",
+            "setTextAnimator",
+        ),
+        command(
+            "clip_expression",
+            "Drive a clip number with a formula",
+            "Sets a safe formula evaluating over the clip's content time for one picture property (`scale`, `offsetX`, `offsetY`, `rotation`, `stretchX`, `stretchY` or `opacity`); `source: null` clears it. Variables: `t`/`time` seconds, `duration`, `frame`, `fps`, `value`, `seed`, `pi`. Functions: sin/cos/tan, abs, min, max, clamp, lerp, floor, ceil, round, sqrt, pow, exp, ln, random(x?), noise(x), wiggle(freq, amp?), loop(period, lo?, hi?), linear(t,t0,y0,t1,y1), smoothstep. Example: `1 + 0.1 * sin(t * 6.28)`.",
+            "setClipExpression",
+        ),
         Tool {
             name: "captions_add",
             title: "Add captions",
@@ -1295,6 +1313,18 @@ mod tests {
             (
                 "title_clear_word_styles",
                 json!({ "path": "/tmp/Cut", "clipId": "c1" }),
+            ),
+            (
+                "title_bevel",
+                json!({ "path": "/tmp/Cut", "clipId": "c1", "bevel": { "highlight": "#fff2b0", "shadow": "#3a1c00", "depth": 0.06, "angle": 45.0 } }),
+            ),
+            (
+                "title_animate",
+                json!({ "path": "/tmp/Cut", "clipId": "c1", "animator": { "kind": "pop", "unit": "word", "delay": 0.0, "duration": 0.35, "stagger": 0.06, "strength": 1.0, "rangeStart": 0.0, "rangeEnd": 1.0 } }),
+            ),
+            (
+                "clip_expression",
+                json!({ "path": "/tmp/Cut", "clipId": "c1", "property": "scale", "source": "1 + 0.05 * sin(t * 6.28)" }),
             ),
             (
                 "roughcut_propose",

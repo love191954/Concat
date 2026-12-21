@@ -29,14 +29,15 @@ use std::num::NonZeroU32;
 
 use crate::id::TypedId;
 use crate::model::{
-    Animated, Background, BeatMarks, Blend, BrushTool, CaptionLook, ChannelMix, ChannelSource,
+    Animated, Background, BeatMarks, Bevel, Blend, BrushTool, CaptionLook, ChannelMix, ChannelSource,
     Color, ColorRange, ColorSpace, Content, Cover, Crop, CutIn, Cutout, CutoutMode, Derived, Ease,
-    Effect, EffectId, Enhanced, Entry, Extrude, Font, Frame, Gradient, GraphFault, Heard, HeldId,
+    Effect, EffectId, Enhanced, Entry, ExprProperty, Extrude, Font, Frame, Gradient, GraphFault, Heard, HeldId,
     Item, ItemId, Key, Lane, LaneId, LineHead, Link, LinkKind, Loop, Marker, MarkerId, Mask,
     MaskId, MaskMode, MaskShape, MaskSource, Media, MediaCut, MediaId, MediaKind, MediaOrigin,
-    Motion, Move, Nest, OrderKey, Param, Picture, Raw, Residual, Matte, MatteMode, Sequence, SequenceId, ShapeKind,
+    Motion, Move, Nest, OrderKey, Param, Picture, PropertyExpression, Raw, Residual, Matte, MatteMode, Sequence, SequenceId, ShapeKind,
     ShapeShadow, ShapeStyle, Size, Sound, SoundStream, Speed, SpeedGraph, SpeedPoint, Stabilize,
-    Stroke, StrokeAlign, StrokeDash, Subject, Take, TextAlign, TextCase, TextGradient, TextRun,
+    Stroke, StrokeAlign, StrokeDash, Subject, Take, TextAlign, TextAnimKind, TextAnimator, TextCase,
+    TextGradient, TextRun, TextUnit,
     TimeCurve, TimeMap, TimePoint, TimedWord, Title, VarietyOrder, VoiceKind, VoiceMix, WordLook,
     WordLooks, WordMotion, WordMotionKind, WordVariety,
 };
@@ -505,6 +506,17 @@ names!(MaskShape {
     Rectangle = "rectangle",
     Heart = "heart",
     Star = "star",
+});
+names!(TextAnimKind { Typewriter = "typewriter", Pop = "pop", Wave = "wave" });
+names!(TextUnit { Character = "character", Word = "word" });
+names!(ExprProperty {
+    Scale = "scale",
+    OffsetX = "offset_x",
+    OffsetY = "offset_y",
+    Rotation = "rotation",
+    StretchX = "stretch_x",
+    StretchY = "stretch_y",
+    Opacity = "opacity",
 });
 names!(WordMotionKind { Pop = "pop", Bounce = "bounce", Rise = "rise", Fade = "fade" });
 names!(VarietyOrder { Sequence = "sequence", Shuffle = "shuffle" });
@@ -1121,6 +1133,26 @@ part!(Extrude {
     depth,
     angle
 });
+part!(Bevel {
+    highlight,
+    shadow,
+    depth,
+    angle
+});
+part!(TextAnimator {
+    kind,
+    unit,
+    delay,
+    duration,
+    stagger,
+    strength,
+    range_start,
+    range_end
+});
+part!(PropertyExpression {
+    property,
+    source
+});
 part!(ShapeShadow {
     color,
     angle,
@@ -1189,12 +1221,12 @@ over!(Sound = Sound::default(); volume, fade_in, fade_out, muted, keep_pitch, vo
 over!(ChannelMix = ChannelMix::default(); source, swap, mono_to_stereo);
 over!(Picture = Picture::default();
     offset_x, offset_y, scale, rotation, stretch_x, stretch_y, opacity, flip_h, flip_v, blend,
-    crop, cutout, stabilize, background, motion);
+    crop, cutout, stabilize, background, motion, expressions);
 over!(Title = Title::default();
     content, font_family, font_size, font_weight, italic, underline, strikethrough, color,
     opacity, align, case, line_height, tracking, max_width, max_height, stroke_color,
     stroke_width, stroke2_color, stroke2_width, gradient, extrude, shadow, shadow_style, glow,
-    plate, plate_padding_x, plate_padding_y, plate_radius, runs, words, word_looks);
+    bevel, animator, plate, plate_padding_x, plate_padding_y, plate_radius, runs, words, word_looks);
 over!(ShapeStyle = ShapeStyle::default();
     kind, width, height, corner_radius, sides, points, inner_radius, fill, gradient, stroke,
     stroke_width, stroke_align, dash, trim_start, trim_end, start_head, end_head, shadow);

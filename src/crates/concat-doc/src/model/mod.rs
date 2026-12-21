@@ -240,12 +240,14 @@ pub use ids::{
 pub use index::{Derive, Indexed, ItemIndex, Items, LaneIndex, Lanes, SequenceIndex, Sequences};
 pub use item::{
     Blend, BrushTool, ChannelMix, ChannelSource, Content, Crop, CutIn, Cutout, CutoutMode,
-    Enhanced, Heard, Item, Link, LinkKind, Loop, Matte, MatteMode, MediaCut, Motion, Move, Nest,
-    Picture, Sound, Stabilize, Stroke, Subject, Take, VoiceKind, VoiceMix,
+    Enhanced, ExprProperty, Heard, Item, Link, LinkKind, Loop, Matte, MatteMode, MediaCut, Motion,
+    Move, Nest, Picture, PropertyExpression, Sound, Stabilize, Stroke, Subject, Take, VoiceKind,
+    VoiceMix,
 };
 pub use look::{
-    CaptionLook, Extrude, Gradient, LineHead, ShapeKind, ShapeShadow, ShapeStyle, StrokeAlign,
-    StrokeDash, TextAlign, TextCase, TextGradient, TextRun, TimedWord, Title, VarietyOrder,
+    Bevel, CaptionLook, Extrude, Gradient, LineHead, ShapeKind, ShapeShadow, ShapeStyle, StrokeAlign,
+    StrokeDash, TextAlign, TextAnimKind, TextAnimator, TextCase, TextGradient, TextRun, TextUnit,
+    TimedWord, Title, VarietyOrder,
     WordLook, WordLooks, WordMotion, WordMotionKind, WordTime, WordVariety, realign_words,
     tidy_words, word_spans,
 };

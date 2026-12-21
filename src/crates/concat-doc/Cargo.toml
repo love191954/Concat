@@ -12,6 +12,9 @@ description = "The document's core: whole ticks for time, typed ids that are nev
 # types here say so themselves, so no file format can spell them another
 # way.
 serde = { version = "1", features = ["derive"] }
+# The safe expression language a picture's numbers can be driven by: pure,
+# dependency-free vocabulary shared with the renderer and the window.
+concat-core = { path = "../concat-core" }
 
 # A save is flushed through the drive's own cache on macOS (F_FULLFSYNC),
 # which a plain fsync stops short of; rustix says it without unsafe code

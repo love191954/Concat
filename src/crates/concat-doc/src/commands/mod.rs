@@ -60,9 +60,9 @@ use std::sync::Arc;
 use crate::document::{ChangeSet, Commit, Document, Draft, Origin, Rejected};
 use crate::id::{AnyId, MintError, RawId, TypedId, Writer};
 use crate::model::{
-    Background, BeatMarks, CaptionLook, Color, ColorRange, Cover, Crop, CutIn, Cutout, Ease,
-    Effect, Frame, Item, ItemId, LaneId, Mask, MaskId, Matte, Media, MediaId, Model, Motion, SequenceId,
-    ShapeStyle, Speed, SpeedPoint, Stabilize, Stroke, TimedWord, Title, Violation, VoiceMix,
+    Background, BeatMarks, Bevel, CaptionLook, Color, ColorRange, Cover, Crop, CutIn, Cutout, Ease,
+    Effect, ExprProperty, Frame, Item, ItemId, LaneId, Mask, MaskId, Matte, Media, MediaId, Model, Motion, SequenceId,
+    ShapeStyle, Speed, SpeedPoint, Stabilize, Stroke, TextAnimator, TimedWord, Title, Violation, VoiceMix,
 };
 use crate::table::TableError;
 use crate::time::{Tick, TickDur, TickLen};
@@ -887,6 +887,32 @@ pub enum Command {
         /// One past the last; none for the end.
         end: Option<u32>,
     },
+    /// `setTextBevel`: a chiselled highlight and shadow on a title's
+    /// letters, or none to take it off.
+    SetTextBevel {
+        /// The title.
+        item: ItemId,
+        /// The bevel, or none.
+        bevel: Option<Bevel>,
+    },
+    /// `setTextAnimator`: a preset entrance animation on a title's
+    /// characters or words, or none to make it still.
+    SetTextAnimator {
+        /// The title.
+        item: ItemId,
+        /// The animator, or none.
+        animator: Option<TextAnimator>,
+    },
+    /// `setClipExpression`: a formula driving one of a clip picture's
+    /// numbers, or none to clear that property's formula.
+    SetClipExpression {
+        /// The clip.
+        item: ItemId,
+        /// Which picture number the formula drives.
+        property: ExprProperty,
+        /// The formula's source; none or blank clears it.
+        source: Option<String>,
+    },
     /// `setClipSpeed`: a new pace over the same source, so the clip's
     /// length follows. A speed curve ends. Keys keep their share of the
     /// clip.
@@ -1125,6 +1151,9 @@ impl Command {
             Command::RemoveClips { .. } => "Delete",
             Command::UpdateClip { .. } => "Edit clip",
             Command::StyleTextRange { .. } | Command::ClearTextStyles { .. } => "Style words",
+            Command::SetTextBevel { .. } => "Text bevel",
+            Command::SetTextAnimator { .. } => "Text animation",
+            Command::SetClipExpression { .. } => "Set expression",
             Command::SetClipSpeed { .. } => "Change speed",
             Command::SetClipSpeedCurve { curve: Some(_), .. } => "Speed ramp",
             Command::SetClipSpeedCurve { curve: None, .. } => "Remove speed ramp",
@@ -1529,6 +1558,15 @@ impl Ed<'_> {
                 style,
             } => self.style_text(*item, *start, *end, style),
             C::ClearTextStyles { item, start, end } => self.clear_text_styles(*item, *start, *end),
+            C::SetTextBevel { item, bevel } => self.set_text_bevel(*item, bevel.as_ref()),
+            C::SetTextAnimator { item, animator } => {
+                self.set_text_animator(*item, animator.as_ref())
+            }
+            C::SetClipExpression {
+                item,
+                property,
+                source,
+            } => self.set_clip_expression(*item, property, source.as_deref()),
             C::SetClipSpeed {
                 item,
                 speed,

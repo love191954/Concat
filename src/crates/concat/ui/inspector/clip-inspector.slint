@@ -50,6 +50,59 @@ import {
     SelectedTransitionData,
 } from "../timeline/model.slint";
 
+// The expression editor's fields: a formula per picture property, evaluated
+// over the clip's content time on export. Rust writes the clip's own
+// expressions into these and receives each applied formula back.
+export global Expressions {
+    in-out property <string> scale: "";
+    in-out property <string> offset-x: "";
+    in-out property <string> offset-y: "";
+    in-out property <string> rotation: "";
+    in-out property <string> stretch-x: "";
+    in-out property <string> stretch-y: "";
+    in-out property <string> opacity: "";
+    in-out property <string> message: "";
+    callback apply(property: string, source: string);
+}
+
+component ExprRow inherits HorizontalLayout {
+    in-out property <string> text;
+    in property <string> label;
+    callback apply(source: string);
+
+    spacing: 6px;
+    Text {
+        text: root.label;
+        width: 64px;
+        color: Theme.fg-muted;
+        font-size: Theme.fs;
+        vertical-alignment: center;
+    }
+    Rectangle {
+        height: 26px;
+        horizontal-stretch: 1;
+        border-radius: Theme.r-xs;
+        background: Theme.field;
+        border-width: 1px;
+        border-color: input.has-focus ? Theme.accent : Theme.line;
+        input := TextInput {
+            x: 6px;
+            y: (parent.height - self.height) / 2;
+            width: parent.width - 12px;
+            height: self.preferred-height;
+            color: Theme.fg;
+            font-size: Theme.fs-sm;
+            single-line: true;
+            text <=> root.text;
+            accepted => { root.apply(self.text); }
+        }
+    }
+    Button {
+        label: "应用";
+        clicked => { root.apply(root.text); }
+    }
+}
+
 // The editor's clip inspector: one panel, three tabs. Adjust is direct
 // controls; Effects and Audio are each a PresetStack over their chain. A
 // filter is a layer on the lanes and gets FilterPanel, not a chain.
@@ -1815,6 +1868,37 @@ export component VideoPanel inherits VerticalLayout {
                 selected: root.selected;
                 set(field, value) => { root.set(field, value); }
                 commit => { root.commit(); }
+            }
+        }
+    }
+
+    // 表达式：用一段公式随片段内容时间驱动画面属性（导出时逐帧烘焙）。
+    Section {
+        expr := SectionHeader {
+            title: "表达式";
+            collapsible: true;
+            summary: "用公式驱动缩放、位置、旋转与透明度";
+        }
+
+        if expr.open: SectionBody {
+            Text {
+                text: "变量：t（秒）、duration、frame、fps、value；函数：sin/cos、abs、min/max、clamp、lerp、smoothstep、wiggle、loop 等。回车或点“应用”生效，清空后应用即取消。";
+                color: Theme.fg-muted;
+                font-size: Theme.fs-sm;
+                wrap: word-wrap;
+            }
+            ExprRow { label: "缩放"; text <=> Expressions.scale; apply(s) => { Expressions.apply("scale", s); } }
+            ExprRow { label: "水平位置"; text <=> Expressions.offset-x; apply(s) => { Expressions.apply("offsetX", s); } }
+            ExprRow { label: "垂直位置"; text <=> Expressions.offset-y; apply(s) => { Expressions.apply("offsetY", s); } }
+            ExprRow { label: "旋转"; text <=> Expressions.rotation; apply(s) => { Expressions.apply("rotation", s); } }
+            ExprRow { label: "水平拉伸"; text <=> Expressions.stretch-x; apply(s) => { Expressions.apply("stretchX", s); } }
+            ExprRow { label: "垂直拉伸"; text <=> Expressions.stretch-y; apply(s) => { Expressions.apply("stretchY", s); } }
+            ExprRow { label: "透明度"; text <=> Expressions.opacity; apply(s) => { Expressions.apply("opacity", s); } }
+            if Expressions.message != "": Text {
+                text: Expressions.message;
+                color: Theme.fg-muted;
+                font-size: Theme.fs-sm;
+                wrap: word-wrap;
             }
         }
     }

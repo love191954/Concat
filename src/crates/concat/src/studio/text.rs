@@ -177,6 +177,8 @@ impl Studio {
                     ClipTextField::StrokeColor => text.stroke_color = colour,
                     ClipTextField::ShadowColor => text.shadow_style.get_or_insert_with(inspector::default_shadow).color=colour,
                     ClipTextField::GlowColor => text.glow.get_or_insert_with(inspector::default_glow).color=colour,
+                    ClipTextField::BevelHighlight => text.bevel.get_or_insert_with(model::Bevel::default).highlight = colour,
+                    ClipTextField::BevelShadow => text.bevel.get_or_insert_with(model::Bevel::default).shadow = colour,
                     // A plate seen through entirely is no plate.
                     ClipTextField::Background => text.plate = (colour.a > 0).then_some(colour),
                     _ => {}

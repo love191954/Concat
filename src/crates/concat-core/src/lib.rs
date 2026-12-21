@@ -20,6 +20,7 @@
 
 pub mod animate;
 pub mod arena;
+pub mod expr;
 pub mod frame;
 pub mod halt;
 pub mod mask;
