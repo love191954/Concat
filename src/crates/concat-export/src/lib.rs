@@ -32,7 +32,8 @@ mod speed_curve_tests;
 mod test_doc;
 
 use resolve::{
-    BuiltTimeline, TransitionSpan, Treatment, animation_of, build_timeline, quantise, quantise_at,
+    BuiltTimeline, MatteJob, TransitionSpan, Treatment, animation_of, build_timeline, quantise,
+    quantise_at,
 };
 
 use std::collections::{BTreeMap, HashMap};
@@ -166,10 +167,40 @@ pub fn voice_stems_dir(
     ))
 }
 
+/// How a track matte reads its source clip.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum ExportMatteMode {
+    /// Bright reveals the target.
+    #[default]
+    Luma,
+    /// Dark reveals the target.
+    LumaInverted,
+    /// Opaque reveals the target.
+    Alpha,
+    /// Transparent reveals the target.
+    AlphaInverted,
+}
+
+/// A clip's track matte, as the flattener passes it.
+#[derive(Clone, PartialEq, Debug)]
+pub struct ExportMatte {
+    /// The id of the source clip in the same flattened request.
+    pub source: String,
+    /// How the source picture is read.
+    pub mode: ExportMatteMode,
+}
+
 /// One clip, as the frontend's flattener describes it.
 #[derive(Deserialize, Clone, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct ExportClip {
+    /// The document item id, when the flattener knows it: lets matte
+    /// sources and targets find each other across flattening.
+    #[serde(skip)]
+    pub item_id: Option<String>,
+    /// The track matte reading another clip's picture, if any.
+    #[serde(skip)]
+    pub matte: Option<ExportMatte>,
     /// The media file this clip shows or plays.
     pub path: String,
     /// Which of the file's audio streams the clip plays, by stream index;
@@ -430,6 +461,8 @@ impl ExportClip {
     /// field added to this type is added in one place.
     pub fn blank(kind: ClipKind, start: f64, duration: f64, track: usize) -> ExportClip {
         ExportClip {
+            item_id: None,
+            matte: None,
             path: String::new(),
             audio_stream: None,
             color_range: None,
@@ -1825,6 +1858,138 @@ fn ground_layer(ground: Frame) -> PlannedLayer {
     PlannedLayer::picture(concat_render::detached_clip(), std::sync::Arc::new(ground))
 }
 
+/// Turn a rendered matte source into a coverage mask for a target layer.
+fn matte_mask(frame: &Frame, mode: ExportMatteMode) -> Frame {
+    let (w, h) = (frame.width(), frame.height());
+    if w == 0 || h == 0 {
+        return Frame::transparent(1, 1);
+    }
+    let raw = frame.pixels();
+    let eight = raw.len() == w as usize * h as usize * 4;
+    let mut out = vec![0u8; w as usize * h as usize * 4];
+    for y in 0..h {
+        for x in 0..w {
+            let [r, g, b, a] = if eight {
+                let at = ((y * w + x) * 4) as usize;
+                [raw[at], raw[at + 1], raw[at + 2], raw[at + 3]]
+            } else {
+                frame.pixel(x, y).unwrap_or([0, 0, 0, 0])
+            };
+            let af = f32::from(a) / 255.0;
+            let coverage = match mode {
+                ExportMatteMode::Luma => {
+                    (0.2126 * f32::from(r) + 0.7152 * f32::from(g) + 0.0722 * f32::from(b)) * af
+                }
+                ExportMatteMode::LumaInverted => {
+                    (255.0
+                        - (0.2126 * f32::from(r) + 0.7152 * f32::from(g) + 0.0722 * f32::from(b)))
+                        * af
+                }
+                ExportMatteMode::Alpha => f32::from(a),
+                ExportMatteMode::AlphaInverted => 255.0 * (1.0 - af),
+            }
+            .clamp(0.0, 255.0) as u8;
+            let at = ((y * w + x) * 4) as usize;
+            out[at] = 255;
+            out[at + 1] = 255;
+            out[at + 2] = 255;
+            out[at + 3] = coverage;
+        }
+    }
+    Frame::from_rgba(w, h, out).unwrap_or_else(|| Frame::transparent(w, h))
+}
+
+/// Multiply an existing coverage mask into a new one, sampling by share of
+/// the picture so masks of different sizes combine.
+fn multiply_masks(existing: &Frame, mask: &mut Frame) {
+    let (ew, eh) = (existing.width().max(1), existing.height().max(1));
+    let (mw, mh) = (mask.width(), mask.height());
+    for y in 0..mh {
+        let ey = (y * eh / mh.max(1)).min(eh - 1);
+        for x in 0..mw {
+            let ex = (x * ew / mw.max(1)).min(ew - 1);
+            let Some(old) = existing.pixel(ex, ey) else {
+                continue;
+            };
+            let Some(cur) = mask.pixel(x, y) else {
+                continue;
+            };
+            let alpha = (u16::from(old[3]) * u16::from(cur[3]) / 255) as u8;
+            mask.set_pixel(x, y, [255, 255, 255, alpha]);
+        }
+    }
+}
+
+thread_local! {
+    static MATTE_RENDERER: std::cell::RefCell<Option<WgpuCompositor>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Composite each track matte's source picture and mask its target layer's
+/// coverage. Source clips are removed afterwards so they never show as
+/// pictures of their own.
+fn apply_mattes(
+    layers: Vec<PlannedLayer>,
+    matte_sources: &std::collections::HashSet<ClipId>,
+    mattes: &[MatteJob],
+    time: Rational,
+    width: u32,
+    height: u32,
+    output: Signal,
+) -> Vec<PlannedLayer> {
+    if mattes.is_empty() {
+        return layers;
+    }
+    let mut layers = layers;
+    for job in mattes {
+        let source_layers: Vec<PlannedLayer> = layers
+            .iter()
+            .filter(|layer| job.sources.contains(&layer.clip))
+            .cloned()
+            .map(|mut layer| {
+                layer.track = 0;
+                layer
+            })
+            .collect();
+        let mask = if source_layers.is_empty() {
+            Arc::new(Frame::transparent(width.max(1), height.max(1)))
+        } else {
+            let mini = FramePlan {
+                time,
+                width,
+                height,
+                canvas: [0, 0, 0, 0],
+                layers: source_layers,
+                treatments: Vec::new(),
+                output,
+            };
+            let drawn = MATTE_RENDERER
+                .with(|cell| {
+                    let mut held = cell.borrow_mut();
+                    if held.is_none() {
+                        *held = headless_sibling();
+                    }
+                    held.as_mut().map(|gpu| gpu.render(&mini))
+                })
+                .unwrap_or_else(|| CpuCompositor.render(&mini));
+            let mask = matte_mask(&drawn, job.mode);
+            Arc::new(mask)
+        };
+        for layer in &mut layers {
+            if layer.clip != job.target {
+                continue;
+            }
+            let mut next = (*mask).clone();
+            if let Some(existing) = &layer.mask {
+                multiply_masks(existing, &mut next);
+            }
+            layer.mask = Some(Arc::new(next));
+        }
+    }
+    layers.retain(|layer| !matte_sources.contains(&layer.clip));
+    layers
+}
+
 /// The compositor an export draws with when its caller lends none: a
 /// device of its own on the machine's GPU, or on its software adapter where
 /// it has none (see [`WgpuCompositor::new`]). The one error is a machine
@@ -2107,6 +2272,8 @@ fn render_picture(
         stabilized,
         highlight: _,
         backdrops,
+        matte_sources,
+        mattes,
     } = build_timeline(request, rate, visible, transitions);
 
     let mut options = EncodeOptions {
@@ -2363,6 +2530,16 @@ fn render_picture(
                     ));
                 }
             }
+
+            let layers = apply_mattes(
+                layers,
+                &matte_sources,
+                &mattes,
+                time,
+                request.width,
+                request.height,
+                output_of(request.color_space),
+            );
 
             let seeking = std::time::Instant::now();
             let frame_plan = FramePlan {
@@ -3607,6 +3784,8 @@ pub fn preview_sources_of(
         stabilized,
         highlight,
         backdrops,
+        matte_sources,
+        mattes,
     } = &plan.built;
     let highlight = *highlight;
     let time = quantise(seconds, rate);
@@ -3674,6 +3853,16 @@ pub fn preview_sources_of(
             failures.join(" / ")
         ));
     }
+
+    let layers = apply_mattes(
+        layers,
+        matte_sources,
+        mattes,
+        time,
+        plan.width,
+        plan.height,
+        plan.output,
+    );
 
     let mut frame_plan = FramePlan {
         time,
@@ -3869,6 +4058,51 @@ pub fn preview_moments(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn matte_mask_reads_luma_and_alpha_with_inversion() {
+        let frame = concat_core::Frame::from_rgba(
+            2,
+            1,
+            vec![
+                255, 255, 255, 255, // opaque white
+                0, 0, 0, 0, // transparent black
+            ],
+        )
+        .unwrap();
+        let luma = super::matte_mask(&frame, super::ExportMatteMode::Luma);
+        assert_eq!(luma.pixel(0, 0).unwrap()[3], 255);
+        assert_eq!(luma.pixel(1, 0).unwrap()[3], 0);
+        let inverted = super::matte_mask(&frame, super::ExportMatteMode::LumaInverted);
+        assert_eq!(inverted.pixel(0, 0).unwrap()[3], 0);
+        // Transparent black inverted stays dark through its alpha.
+        assert_eq!(inverted.pixel(1, 0).unwrap()[3], 0);
+        let alpha = super::matte_mask(&frame, super::ExportMatteMode::Alpha);
+        assert_eq!(alpha.pixel(0, 0).unwrap()[3], 255);
+        assert_eq!(alpha.pixel(1, 0).unwrap()[3], 0);
+        let alpha_inverted = super::matte_mask(&frame, super::ExportMatteMode::AlphaInverted);
+        assert_eq!(alpha_inverted.pixel(0, 0).unwrap()[3], 0);
+        assert_eq!(alpha_inverted.pixel(1, 0).unwrap()[3], 255);
+    }
+
+    #[test]
+    fn multiply_masks_combines_coverage() {
+        let existing = concat_core::Frame::from_rgba(
+            2,
+            1,
+            vec![255, 255, 255, 255, 255, 255, 255, 0],
+        )
+        .unwrap();
+        let mut mask = concat_core::Frame::from_rgba(
+            2,
+            1,
+            vec![255, 255, 255, 255, 255, 255, 255, 255],
+        )
+        .unwrap();
+        super::multiply_masks(&existing, &mut mask);
+        assert_eq!(mask.pixel(0, 0).unwrap()[3], 255);
+        assert_eq!(mask.pixel(1, 0).unwrap()[3], 0);
+    }
+
     /// An Animate pick reaches the frame: a clip from the document with a
     /// Slide Left in and a Fade out is off to the side at its start, at
     /// rest in the middle and faded at its end, on the path the monitor

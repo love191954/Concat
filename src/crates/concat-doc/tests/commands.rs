@@ -11,7 +11,7 @@ use concat_doc::commands::{
 };
 use concat_doc::model::{
     Background, BeatMarks, CaptionLook, Color, ColorRange, Content, Cover, Crop, Cutout,
-    CutoutMode, Ease, Effect, EffectId, Frame, Item, ItemId, LaneId, LinkKind, Mask, MaskId, Media,
+    CutoutMode, Ease, Effect, EffectId, Frame, Item, ItemId, LaneId, LinkKind, Mask, MaskId, Matte, MatteMode, Media,
     MediaId, MediaKind, Model, Motion, Move, SequenceId, ShapeStyle, Size, SpeedGraph, SpeedPoint,
     Stabilize, Stroke, Subject, Take, TimeCurve, TimeMap, Title, VoiceKind, VoiceMix,
 };
@@ -2668,4 +2668,54 @@ fn expand_track_spreads_clips_onto_lanes_above() {
     let ib = order.iter().position(|l| *l == lb).unwrap();
     assert!(ib > ia, "new lane sits above the original");
     assert_eq!((item(&h, a).start, item(&h, b).start), (Tick::ZERO, secs(2.0)));
+}
+
+#[test]
+fn track_matte_sets_takes_back_and_refuses_bad_sources() {
+    let mut h = project();
+    let media = add_media(&mut h, video("a", 2.0));
+    let target = clip_at(&mut h, media, 0.0);
+    let mask = clip_at(&mut h, media, 2.0);
+    exec(
+        &mut h,
+        Command::SetClipMatte {
+            item: target,
+            matte: Some(Matte {
+                source: mask,
+                mode: MatteMode::Luma,
+            }),
+        },
+    );
+    let set = item(&h, target).matte.expect("matte is stored");
+    assert_eq!((set.source, set.mode), (mask, MatteMode::Luma));
+    assert!(try_exec(
+        &mut h,
+        Command::SetClipMatte {
+            item: mask,
+            matte: Some(Matte {
+                source: mask,
+                mode: MatteMode::Alpha,
+            }),
+        }
+    )
+    .is_err(), "a clip cannot be its own matte");
+    assert!(try_exec(
+        &mut h,
+        Command::SetClipMatte {
+            item: mask,
+            matte: Some(Matte {
+                source: target,
+                mode: MatteMode::Alpha,
+            }),
+        }
+    )
+    .is_err(), "a matte source cannot carry a matte itself");
+    exec(
+        &mut h,
+        Command::SetClipMatte {
+            item: target,
+            matte: None,
+        },
+    );
+    assert!(item(&h, target).matte.is_none());
 }

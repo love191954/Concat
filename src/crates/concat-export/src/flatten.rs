@@ -31,7 +31,7 @@ use concat_doc::time::{Tick, TickDur, TickLen};
 use concat_effects::{AppliedFilter, ParamKey};
 
 use crate::chains::{audio_filter_chain, sound_chain};
-use crate::{ClipKind, ExportBackdrop, ExportClip, ExportKey, TransitionSpec};
+use crate::{ClipKind, ExportBackdrop, ExportClip, ExportKey, ExportMatte, ExportMatteMode, TransitionSpec};
 
 /// How many straight pieces a smooth stretch of a speed curve is drawn
 /// with: the speed on one is a parabola, and eight chords of it are within
@@ -226,6 +226,17 @@ fn flatten_sequence(
                 None
             };
             if let Some(mut clip) = clip_of(model, &adjusted, lane_track, project_dir) {
+                clip.item_id = Some(id.to_string());
+                clip.matte = adjusted.matte.as_ref().map(|matte| ExportMatte {
+                    source: matte.source.to_string(),
+                    mode: match matte.mode.clone() {
+                        concat_doc::model::MatteMode::Luma => ExportMatteMode::Luma,
+                        concat_doc::model::MatteMode::LumaInverted => ExportMatteMode::LumaInverted,
+                        concat_doc::model::MatteMode::Alpha => ExportMatteMode::Alpha,
+                        concat_doc::model::MatteMode::AlphaInverted => ExportMatteMode::AlphaInverted,
+                        concat_doc::model::MatteMode::Unknown(_) => ExportMatteMode::Luma,
+                    },
+                });
                 clip.start = view.outer_start(a);
                 clip.duration = view.outer_dur(b - a);
                 if (view.speed - 1.0).abs() > 1e-9 {

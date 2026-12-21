@@ -676,6 +676,23 @@ impl Titles {
                 }
             };
             let whole = ExportClip {
+                item_id: Some(id.to_string()),
+                matte: clip.matte.as_ref().map(|matte| concat_export::ExportMatte {
+                    source: matte.source.to_string(),
+                    mode: match matte.mode.clone() {
+                        concat_doc::model::MatteMode::Luma => concat_export::ExportMatteMode::Luma,
+                        concat_doc::model::MatteMode::LumaInverted => {
+                            concat_export::ExportMatteMode::LumaInverted
+                        }
+                        concat_doc::model::MatteMode::Alpha => concat_export::ExportMatteMode::Alpha,
+                        concat_doc::model::MatteMode::AlphaInverted => {
+                            concat_export::ExportMatteMode::AlphaInverted
+                        }
+                        concat_doc::model::MatteMode::Unknown(_) => {
+                            concat_export::ExportMatteMode::Luma
+                        }
+                    },
+                }),
                 path: path.to_string_lossy().into_owned(),
                 hidden: !visible,
                 muted: true,
@@ -2587,7 +2604,7 @@ mod tests {
             }
             paths.insert(card.still);
         }
-        assert_eq!(paths.len(), 7, "each its own");
+        assert_eq!(paths.len(), crate::caption_styles::builtins().len(), "each its own");
         let _ = std::fs::remove_dir_all(dirs.data.parent().expect("a scratch root"));
     }
 

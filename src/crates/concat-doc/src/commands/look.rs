@@ -13,7 +13,7 @@ use crate::time::{Tick, TickDur};
 
 use super::{
     CommandError, Ed, Framing, HAIR, ItemPatch, KeyProperty, MaskNumber, RunStyle, first_line,
-    keep_ids,
+    keep_ids, refuse,
 };
 
 /// A background as a sequence or an item holds it: a blur held to 0 to 1.
@@ -581,6 +581,53 @@ impl Ed<'_> {
             c
         });
         self.touch(id, |item| item.picture.cutout = cutout)
+    }
+
+    /// `setClipMatte`: one clip's picture as another's track matte.
+    pub(crate) fn set_matte(
+        &mut self,
+        id: ItemId,
+        matte: Option<&crate::model::Matte>,
+    ) -> Result<(), CommandError> {
+        let Some(matte) = matte else {
+            return self.touch(id, |item| item.matte = None);
+        };
+        let Some(item) = self.d.items.get(id).cloned() else {
+            return Ok(());
+        };
+        let visual = |it: &Item| {
+            matches!(
+                &it.content,
+                Content::Title(_) | Content::Shape(_) | Content::Nest(_)
+            ) || matches!(&it.content, Content::Media(cut) if cut.take != Take::Sound)
+        };
+        if !visual(&item) {
+            return refuse("Only a picture clip can carry a track matte.");
+        }
+        if matte.source == id {
+            return refuse("A clip cannot be its own track matte.");
+        }
+        let Some(source) = self.d.items.get(matte.source).cloned() else {
+            return refuse("The track matte source clip is not on the timeline.");
+        };
+        if !visual(&source) {
+            return refuse("The track matte source must be a picture clip.");
+        }
+        if source.matte.is_some() {
+            return refuse("A track matte source cannot use a track matte itself.");
+        }
+        let lane_of = |which: ItemId| -> Option<crate::model::LaneId> {
+            self.d.items.get(which).map(|it| it.lane)
+        };
+        let (Some(a), Some(b)) = (lane_of(id), lane_of(matte.source)) else {
+            return Ok(());
+        };
+        let seq = |lane: crate::model::LaneId| self.d.lanes.get(lane).map(|l| l.sequence);
+        if seq(a).is_none() || seq(a) != seq(b) {
+            return refuse("A track matte and its target must be on the same timeline.");
+        }
+        let matte = matte.clone();
+        self.touch(id, |item| item.matte = Some(matte))
     }
 
     /// `setClipStabilize`.

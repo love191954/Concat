@@ -392,6 +392,21 @@ impl Studio {
             }
             // A clip that is part of the selection takes the selection with
             // it: Delete on one of five selected clips means the five.
+            "duck-audio" => self.duck_audio(Some(item_id)),
+            "auto-reframe-vertical" => {
+                self.auto_reframe(super::auto_edit::ReframeAspect::Vertical, Some(item_id))
+            }
+            "auto-reframe-square" => {
+                self.auto_reframe(super::auto_edit::ReframeAspect::Square, Some(item_id))
+            }
+            "polish-captions" => self.polish_captions(Some(item_id)),
+            "matte-use-selected" => {
+                self.set_matte_from_selection(item_id, model::MatteMode::Luma)
+            }
+            "matte-use-inverted" => {
+                self.set_matte_from_selection(item_id, model::MatteMode::LumaInverted)
+            }
+            "matte-clear" => self.clear_matte(item_id),
             "delete" | "ripple-delete" => {
                 let whole =
                     self.selection.len() > 1 && self.selection.iter().any(|held| held == id);

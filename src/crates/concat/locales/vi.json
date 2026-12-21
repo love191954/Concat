@@ -1326,5 +1326,15 @@
   "voices.styles": "Phong cách",
   "voices.stylesHint": "Phong cách là một giọng có hiệu ứng. Chọn một phong cách để viết bằng nó: hiệu ứng được đặt lên clip giọng nói, nơi bạn có thể thay đổi.",
   "voices.voices": "Giọng nói",
-  "voices.yours": "Giọng của bạn"
+  "voices.yours": "Giọng của bạn",
+  "studio.autoReframeVertical": "Auto reframe 9:16",
+  "studio.polishCaptions": "Proofread captions",
+  "studio.matteUseSelected": "Track matte: use selected clip",
+  "studio.matteUseInverted": "Track matte: inverted luma",
+  "studio.duckAudio": "Duck audio under dialogue",
+  "studio.autoReframeSquare": "Auto reframe 1:1",
+  "studio.matteClear": "Clear track matte",
+  "captionStyle.neonpop": "Neon Pop",
+  "captionStyle.punchbox": "Punch Box",
+  "captionStyle.goldrush": "Gold Card",
 }

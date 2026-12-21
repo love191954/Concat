@@ -34,7 +34,7 @@ use crate::model::{
     Effect, EffectId, Enhanced, Entry, Extrude, Font, Frame, Gradient, GraphFault, Heard, HeldId,
     Item, ItemId, Key, Lane, LaneId, LineHead, Link, LinkKind, Loop, Marker, MarkerId, Mask,
     MaskId, MaskMode, MaskShape, MaskSource, Media, MediaCut, MediaId, MediaKind, MediaOrigin,
-    Motion, Move, Nest, OrderKey, Param, Picture, Raw, Residual, Sequence, SequenceId, ShapeKind,
+    Motion, Move, Nest, OrderKey, Param, Picture, Raw, Residual, Matte, MatteMode, Sequence, SequenceId, ShapeKind,
     ShapeShadow, ShapeStyle, Size, Sound, SoundStream, Speed, SpeedGraph, SpeedPoint, Stabilize,
     Stroke, StrokeAlign, StrokeDash, Subject, Take, TextAlign, TextCase, TextGradient, TextRun,
     TimeCurve, TimeMap, TimePoint, TimedWord, Title, VarietyOrder, VoiceKind, VoiceMix, WordLook,
@@ -489,6 +489,12 @@ names!(BrushTool {
     Eraser = "eraser",
 });
 names!(VoiceKind { Vocals = "vocals", Speech = "speech" });
+names!(MatteMode {
+    Luma = "luma",
+    LumaInverted = "luma_inverted",
+    Alpha = "alpha",
+    AlphaInverted = "alpha_inverted",
+});
 names!(ChannelSource { Stereo = "stereo", Left = "left", Right = "right" });
 names!(LinkKind { SoundOf = "sound_of" });
 names!(MaskMode { Add = "add", Subtract = "subtract", Intersect = "intersect", None = "none" });
@@ -1092,6 +1098,7 @@ part!(VoiceMix {
     voice,
     background
 });
+part!(Matte { source, mode = MatteMode::Luma });
 part!(CutIn { effect, len });
 part!(Link { to, kind });
 part!(Heard { clip, from, to });
@@ -1630,6 +1637,7 @@ impl Form for Item {
         field(out, obj, "cut_in", &self.cut_in, &None);
         field(out, obj, "link", &self.link, &None);
         field(out, obj, "group", &self.group, &None);
+        field(out, obj, "matte", &self.matte, &None);
         field(out, obj, "heard", &self.heard, &None);
         field(out, obj, "unheard", &self.unheard, &Vec::new());
         out.end(rec);
@@ -1644,6 +1652,7 @@ impl Form for Item {
             (Vec::new(), Vec::new(), Vec::new(), Vec::new());
         let (mut cut_in, mut link, mut heard) = (None, None, None);
         let mut group = None;
+        let mut matte: Option<Matte> = None;
         let mut unheard = Vec::new();
         let (own, derived) = record(node, cx, |key, node, cx| {
             match key {
@@ -1662,6 +1671,7 @@ impl Form for Item {
                 "cut_in" => cut_in = Option::get(node, cx)?,
                 "link" => link = Option::get(node, cx)?,
                 "group" => group = Option::get(node, cx)?,
+                "matte" => matte = Option::get(node, cx)?,
                 "heard" => heard = Option::get(node, cx)?,
                 "unheard" => unheard = Vec::get(node, cx)?,
                 _ => return Ok(false),
@@ -1684,6 +1694,7 @@ impl Form for Item {
             cut_in,
             link,
             group,
+            matte,
             heard,
             unheard,
             residual: Residual {

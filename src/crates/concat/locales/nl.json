@@ -1326,5 +1326,15 @@
   "voices.styles": "Stijlen",
   "voices.stylesHint": "Een stijl is een stem met effecten. Kies er een om erin te schrijven: de effecten komen op de spraakclip, waar je ze kunt aanpassen.",
   "voices.voices": "Stemmen",
-  "voices.yours": "Jouw stemmen"
+  "voices.yours": "Jouw stemmen",
+  "studio.autoReframeVertical": "Auto reframe 9:16",
+  "studio.polishCaptions": "Proofread captions",
+  "studio.matteUseSelected": "Track matte: use selected clip",
+  "studio.matteUseInverted": "Track matte: inverted luma",
+  "studio.duckAudio": "Duck audio under dialogue",
+  "studio.autoReframeSquare": "Auto reframe 1:1",
+  "studio.matteClear": "Clear track matte",
+  "captionStyle.neonpop": "Neon Pop",
+  "captionStyle.punchbox": "Punch Box",
+  "captionStyle.goldrush": "Gold Card",
 }

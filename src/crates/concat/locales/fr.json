@@ -1326,5 +1326,15 @@
   "voices.styles": "Styles",
   "voices.stylesHint": "Un style est une voix avec des effets. Choisissez-en un pour écrire avec : les effets vont sur le clip de parole, où vous pouvez les modifier.",
   "voices.voices": "Voix",
-  "voices.yours": "Vos voix"
+  "voices.yours": "Vos voix",
+  "studio.autoReframeVertical": "Auto reframe 9:16",
+  "studio.polishCaptions": "Proofread captions",
+  "studio.matteUseSelected": "Track matte: use selected clip",
+  "studio.matteUseInverted": "Track matte: inverted luma",
+  "studio.duckAudio": "Duck audio under dialogue",
+  "studio.autoReframeSquare": "Auto reframe 1:1",
+  "studio.matteClear": "Clear track matte",
+  "captionStyle.neonpop": "Neon Pop",
+  "captionStyle.punchbox": "Punch Box",
+  "captionStyle.goldrush": "Gold Card",
 }

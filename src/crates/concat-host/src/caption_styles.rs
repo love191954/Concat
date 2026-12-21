@@ -74,6 +74,9 @@ const BUILTIN_SOURCES: &[&str] = &[
     include_str!("../caption-styles/concat.flash/caption.toml"),
     include_str!("../caption-styles/concat.box/caption.toml"),
     include_str!("../caption-styles/concat.subtle/caption.toml"),
+    include_str!("../caption-styles/concat.neonpop/caption.toml"),
+    include_str!("../caption-styles/concat.goldrush/caption.toml"),
+    include_str!("../caption-styles/concat.punchbox/caption.toml"),
 ];
 
 /// One caption style, ready to place captions in.
@@ -634,7 +637,7 @@ mod tests {
     #[test]
     fn every_built_in_loads_and_classic_is_first_and_plain() {
         let builtins = builtins();
-        assert_eq!(builtins.len(), 7);
+        assert_eq!(builtins.len(), 10);
         assert_eq!(builtins[0].id, CLASSIC);
         assert!(builtins[0].look.word_looks.is_none(), "classic is plain");
         for package in builtins {
@@ -782,9 +785,9 @@ order = "shuffle"
         );
         assert_eq!(errors.len(), 1, "{errors:?}");
         let every = all(&dirs);
-        assert_eq!(every.len(), 8);
+        assert_eq!(every.len(), 11);
         assert_eq!(every[0].id, CLASSIC);
-        assert_eq!(every[7].id, "someone.bold");
+        assert_eq!(every[10].id, "someone.bold");
         assert!(find(&dirs, "someone.bold").is_some());
         assert!(find(&dirs, "concat.pop").is_some());
         assert!(find(&dirs, "nobody.none").is_none());

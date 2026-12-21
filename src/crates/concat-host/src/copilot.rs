@@ -95,7 +95,12 @@ pub fn system_prompt() -> String {
 apply_edit 应用一条 Concat 编辑命令；undo / redo 撤销或重做一步；\
 auto_cut_silence 按响度一键剪除片段里的静音段（无需字幕）；\
 scene_detect 用 ffmpeg 检测视频片段的镜头切换点（只读）；\
-split_by_scenes 按镜头把视频片段一次切成多段（整批一步撤销）。\n\
+split_by_scenes 按镜头把视频片段一次切成多段（整批一步撤销）；\
+duck_audio 压低选中背景音乐，在其他人声/声音出现时自动生成音量闪避关键帧；\
+polish_captions 用内置规则和个人词典 caption-dictionary.txt 智能纠错字幕；\
+auto_reframe 把画面自动重构为 9:16 竖屏或 1:1 方形（有主体遮罩时自动跟随）；\
+set_clip_matte 把另一个画面片段设为某片段的轨道遮罩（luma/lumaInverted/alpha/alphaInverted）；\
+cut_on_beats 按选中音乐片段的节拍点，把其他轨道上的片段自动切分卡点（需先在音频面板开启该音乐文件的节拍检测）。\n\
 每次会改动工程的工具在真正执行前都会弹窗请用户逐条确认，被拒绝时不要重试同一操作，改为询问用户。\n\
 apply_edit 的 command 是 Concat wire 命令对象，用 op 字段标明操作，字段名为 camelCase，例如：\n\
 {\"op\":\"splitClips\",\"clipIds\":[\"c1\"],\"time\":2.0}（在时间线 2.0 秒处切开片段）\n\
@@ -189,6 +194,75 @@ pub fn tools() -> Vec<Value> {
                         "clipId": { "type": "string", "description": "要切分的视频片段 id，可省略（取最早的视频片段）" },
                         "threshold": { "type": "number", "description": "场景分数阈值 0.05-0.95，默认 0.30" },
                         "minScene": { "type": "number", "description": "最短镜头秒数，默认 0.50" }
+                    }
+                }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
+                "name": "duck_audio",
+                "description": "音频闪避：压低背景音乐，在其他人声、声音或字幕出现时自动写入音量包络关键帧，整批一步撤销。不传 clipId 时处理当前选中的音频/视频片段。",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "clipId": { "type": "string", "description": "要压低音量的背景音频或视频片段 id，可省略" }
+                    }
+                }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
+                "name": "polish_captions",
+                "description": "字幕智能纠错：用内置常见错别字规则和个人词典（配置目录 caption-dictionary.txt，每行 错词=正词）修正字幕轨文字。",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "clipId": { "type": "string", "description": "字幕轨上的任一字幕片段 id；省略则处理当前时间线所有字幕轨" }
+                    }
+                }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
+                "name": "auto_reframe",
+                "description": "自动重构画面为 9:16 竖屏或 1:1 方形，自动放大填满画面，并在有主体遮罩缓存时生成主体跟随关键帧。执行前会请用户确认。",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "aspect": { "type": "string", "enum": ["vertical", "square"], "description": "目标比例：vertical = 9:16 竖屏，square = 1:1" },
+                        "clipId": { "type": "string", "description": "要重构的视频/图片片段 id，可省略（处理当前选中的片段）" }
+                    }
+                }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
+                "name": "set_clip_matte",
+                "description": "轨道遮罩：把 matteClipId 对应的画面片段作为 clipId 对应目标片段的遮罩。mode 默认 luma（亮处显示目标），可选 lumaInverted、alpha、alphaInverted。",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "clipId": { "type": "string", "description": "被遮罩的目标片段 id" },
+                        "matteClipId": { "type": "string", "description": "作为遮罩源的画面片段 id" },
+                        "mode": { "type": "string", "enum": ["luma", "lumaInverted", "alpha", "alphaInverted"], "description": "遮罩读取方式，默认 luma" }
+                    },
+                    "required": ["clipId", "matteClipId"]
+                }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
+                "name": "cut_on_beats",
+                "description": "自动卡点：根据选中音乐片段的节拍标记，把它覆盖范围内其他轨道上的片段在每个节拍点切分，整批一步撤销。需要该音乐文件已开启节拍检测。",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "clipId": { "type": "string", "description": "音乐/带声音的片段 id，省略则使用当前唯一选中的片段" }
                     }
                 }
             }

@@ -1326,5 +1326,15 @@
   "voices.styles": "スタイル",
   "voices.stylesHint": "スタイルはエフェクト付きのボイスです。選ぶとその声で書けます。エフェクトは音声クリップに付き、あとから変更できます。",
   "voices.voices": "ボイス",
-  "voices.yours": "あなたのボイス"
+  "voices.yours": "あなたのボイス",
+  "studio.autoReframeVertical": "Auto reframe 9:16",
+  "studio.polishCaptions": "Proofread captions",
+  "studio.matteUseSelected": "Track matte: use selected clip",
+  "studio.matteUseInverted": "Track matte: inverted luma",
+  "studio.duckAudio": "Duck audio under dialogue",
+  "studio.autoReframeSquare": "Auto reframe 1:1",
+  "studio.matteClear": "Clear track matte",
+  "captionStyle.neonpop": "Neon Pop",
+  "captionStyle.punchbox": "Punch Box",
+  "captionStyle.goldrush": "Gold Card",
 }

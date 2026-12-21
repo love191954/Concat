@@ -24,6 +24,32 @@ use super::look::{ShapeStyle, Title};
 use super::sequence::{Background, Marker};
 use super::timing::TimeMap;
 
+/// How a track matte reads its source clip's picture.
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub enum MatteMode {
+    /// Bright parts reveal the target, dark parts hide it.
+    #[default]
+    Luma,
+    /// Dark parts reveal the target.
+    LumaInverted,
+    /// The source's transparency reveals the target.
+    Alpha,
+    /// Transparent parts reveal the target.
+    AlphaInverted,
+    /// A matte mode this build does not know.
+    Unknown(Raw),
+}
+
+/// One clip's picture used as a track matte for another clip on the same
+/// sequence: where the matte is bright (or opaque) the target shows.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Matte {
+    /// The clip supplying the matte picture.
+    pub source: ItemId,
+    /// How the picture is read.
+    pub mode: MatteMode,
+}
+
 /// One thing placed on a lane.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Item {
@@ -61,6 +87,8 @@ pub struct Item {
     /// A grouping key shared by clips combined as one, as in a video
     /// editor's Group command: clicking one selects the whole group.
     pub group: Option<String>,
+    /// A track matte supplying this clip's transparency, if any.
+    pub matte: Option<Matte>,
     /// For a caption placed from what a clip said: the clip, and the
     /// moments of its source the caption covers, so it stays with them
     /// as the clip is moved, trimmed, split or played at another speed.
@@ -94,6 +122,7 @@ impl Item {
             cut_in: None,
             link: None,
             group: None,
+            matte: None,
             heard: None,
             unheard: Vec::new(),
             residual: Residual::default(),

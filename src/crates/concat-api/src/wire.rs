@@ -1869,6 +1869,48 @@ impl Default for VoiceMix {
     }
 }
 
+/// How a track matte reads its source picture.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum MatteMode {
+    /// Bright reveals the target.
+    #[default]
+    Luma,
+    /// Dark reveals the target.
+    LumaInverted,
+    /// Opaque reveals the target.
+    Alpha,
+    /// Transparent reveals the target.
+    AlphaInverted,
+}
+
+/// A track matte: another clip's picture masking this clip.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Matte {
+    /// The clip supplying the matte picture.
+    pub source: String,
+    /// How the picture is read.
+    #[serde(default)]
+    pub mode: MatteMode,
+}
+
+impl Matte {
+    fn doc(&self) -> Result<m::Matte, String> {
+        Ok(m::Matte {
+            source: id(&self.source)?,
+            mode: match self.mode.clone() {
+                MatteMode::Luma => m::MatteMode::Luma,
+                MatteMode::LumaInverted => m::MatteMode::LumaInverted,
+                MatteMode::Alpha => m::MatteMode::Alpha,
+                MatteMode::AlphaInverted => m::MatteMode::AlphaInverted,
+            },
+        })
+    }
+}
+
 /// `Some(None)` for a field sent as `null`, `Some(value)` for one sent,
 /// and (by `#[serde(default)]`) `None` for one left out.
 fn double<'de, T: Deserialize<'de>, D: Deserializer<'de>>(
@@ -2142,6 +2184,11 @@ pub enum Command {
         clip_id: String,
         #[serde(default)]
         stabilize: Option<Stabilize>,
+    },
+    SetClipMatte {
+        clip_id: String,
+        #[serde(default)]
+        matte: Option<Matte>,
     },
     SetClipVoice {
         clip_id: String,
@@ -3061,6 +3108,10 @@ pub fn to_doc(model: &Model, command: &Command) -> Result<doc::Command, String> 
                 keep_rotation: s.keep_rotation,
                 tripod: s.tripod,
             }),
+        },
+        W::SetClipMatte { clip_id, matte } => D::SetClipMatte {
+            item: id(clip_id)?,
+            matte: matte.as_ref().map(Matte::doc).transpose()?,
         },
         W::SetClipVoice { clip_id, voice } => D::SetClipVoice {
             item: id(clip_id)?,

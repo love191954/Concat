@@ -62,6 +62,7 @@ fn colour_of_showing(doc: &Doc) -> model::ColorSpace {
     })
 }
 
+pub(crate) mod auto_edit;
 mod backdrop;
 mod beats;
 mod caption_style;
@@ -2086,6 +2087,7 @@ fn command_kind(command: &Command) -> &'static str {
             cutout: Some(_), ..
         } => "Remove background",
         Command::SetClipCutout { .. } => "Remove background off",
+        Command::SetClipMatte { .. } => "Track matte",
         Command::SetClipStabilize {
             stabilize: Some(_), ..
         } => "Stabilize",

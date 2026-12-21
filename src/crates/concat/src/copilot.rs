@@ -195,7 +195,16 @@ fn short(text: &str, max: usize) -> String {
 fn is_mutating(name: &str) -> bool {
     matches!(
         name,
-        "apply_edit" | "undo" | "redo" | "auto_cut_silence" | "split_by_scenes"
+        "apply_edit"
+            | "undo"
+            | "redo"
+            | "auto_cut_silence"
+            | "split_by_scenes"
+            | "duck_audio"
+            | "polish_captions"
+            | "auto_reframe"
+            | "set_clip_matte"
+            | "cut_on_beats"
     )
 }
 
@@ -206,6 +215,11 @@ fn tool_label(name: &str) -> &'static str {
         "redo" => "重做",
         "auto_cut_silence" => "按响度自动剪静音",
         "split_by_scenes" => "按镜头切分片段",
+        "duck_audio" => "音频闪避（压低背景音乐）",
+        "polish_captions" => "字幕智能纠错",
+        "auto_reframe" => "自动重构竖屏/方形画面",
+        "set_clip_matte" => "设置轨道遮罩",
+        "cut_on_beats" => "按音乐节拍自动卡点切分",
         _ => "修改工程",
     }
 }
@@ -254,11 +268,7 @@ fn run_tool(name: &str, arguments: &serde_json::Value) -> Result<serde_json::Val
         host::Shell::with(|shell, app| {
             let mut studio = shell.studio.borrow_mut();
             let result = execute_tool(&mut studio, &name, &arguments);
-            if result.is_ok()
-                && matches!(
-                    name.as_str(),
-                    "apply_edit" | "undo" | "redo" | "auto_cut_silence" | "split_by_scenes"
-                )
+            if result.is_ok() && is_mutating(&name)
             {
                 studio.publish(&app, &shell.models);
                 STATE.with_borrow_mut(|state| state.can_undo = true);
@@ -297,8 +307,93 @@ fn execute_tool(
         "auto_cut_silence" => auto_cut_silence(studio, arguments),
         "scene_detect" => scene_detect(studio, arguments),
         "split_by_scenes" => split_by_scenes(studio, arguments),
+        "duck_audio" => duck_audio(studio, arguments),
+        "polish_captions" => polish_captions(studio, arguments),
+        "auto_reframe" => auto_reframe(studio, arguments),
+        "set_clip_matte" => set_clip_matte(studio, arguments),
+        "cut_on_beats" => cut_on_beats(studio, arguments),
         other => Err(format!("未知工具：{other}")),
     }
+}
+
+fn duck_audio(studio: &mut Studio, arguments: &serde_json::Value) -> Result<serde_json::Value, String> {
+    let clip = parse_clip_id(arguments)?;
+    studio.flush_commit();
+    let before = studio.session.as_ref().ok_or("当前没有打开的工程")?.document().clone();
+    studio.duck_audio(clip);
+    let changed = !Doc::ptr_eq(&before, &studio.session.as_ref().ok_or("当前没有打开的工程")?.document());
+    Ok(serde_json::json!({ "ok": true, "changed": changed }))
+}
+
+fn polish_captions(
+    studio: &mut Studio,
+    arguments: &serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    let clip = parse_clip_id(arguments)?;
+    studio.flush_commit();
+    let before = studio.session.as_ref().ok_or("当前没有打开的工程")?.document().clone();
+    studio.polish_captions(clip);
+    let changed = !Doc::ptr_eq(&before, &studio.session.as_ref().ok_or("当前没有打开的工程")?.document());
+    Ok(serde_json::json!({ "ok": true, "changed": changed }))
+}
+
+fn auto_reframe(
+    studio: &mut Studio,
+    arguments: &serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    use crate::studio::auto_edit::ReframeAspect;
+    let aspect = match arguments
+        .get("aspect")
+        .and_then(|value| value.as_str())
+        .unwrap_or("vertical")
+    {
+        "vertical" | "9:16" | "portrait" => ReframeAspect::Vertical,
+        "square" | "1:1" => ReframeAspect::Square,
+        other => return Err(format!("不支持的画面比例：{other}，请用 vertical 或 square")),
+    };
+    let clip = parse_clip_id(arguments)?;
+    studio.flush_commit();
+    let before = studio.session.as_ref().ok_or("当前没有打开的工程")?.document().clone();
+    studio.auto_reframe(aspect, clip);
+    let changed = !Doc::ptr_eq(&before, &studio.session.as_ref().ok_or("当前没有打开的工程")?.document());
+    Ok(serde_json::json!({ "ok": true, "changed": changed }))
+}
+
+fn set_clip_matte(
+    studio: &mut Studio,
+    arguments: &serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    use concat_doc::model::MatteMode;
+    let target = parse_clip_id(arguments)?.ok_or("set_clip_matte 需要 clipId（被遮罩的目标片段）")?;
+    let source_id = arguments
+        .get("matteClipId")
+        .and_then(|value| value.as_str())
+        .filter(|id| !id.trim().is_empty())
+        .ok_or("set_clip_matte 需要 matteClipId（作为遮罩的画面片段）")?;
+    let source = source_id
+        .parse::<ItemId>()
+        .map_err(|_| format!("没有这个片段：{source_id}"))?;
+    let mode = match arguments
+        .get("mode")
+        .and_then(|value| value.as_str())
+        .unwrap_or("luma")
+    {
+        "luma" => MatteMode::Luma,
+        "lumaInverted" | "luma_inverted" | "inverted" => MatteMode::LumaInverted,
+        "alpha" => MatteMode::Alpha,
+        "alphaInverted" | "alpha_inverted" => MatteMode::AlphaInverted,
+        other => return Err(format!("不支持的遮罩模式：{other}")),
+    };
+    studio.flush_commit();
+    let before = studio.session.as_ref().ok_or("当前没有打开的工程")?.document().clone();
+    let previous = std::mem::replace(
+        &mut studio.selection,
+        vec![target.to_string(), source.to_string()],
+    );
+    studio.set_matte_from_selection(target, mode);
+    studio.selection = previous;
+    let changed = !Doc::ptr_eq(&before, &studio.session.as_ref().ok_or("当前没有打开的工程")?.document());
+    Ok(serde_json::json!({ "ok": true, "changed": changed }))
 }
 
 fn parse_clip_id(arguments: &serde_json::Value) -> Result<Option<ItemId>, String> {
@@ -404,6 +499,23 @@ pub(crate) fn apply_scene_splits(
     let batch = serde_json::json!({ "op": "batch", "commands": commands });
     apply_edit(studio, &serde_json::json!({ "command": batch }))?;
     Ok(times.len())
+}
+
+fn cut_on_beats(
+    studio: &mut Studio,
+    arguments: &serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    let clip = parse_clip_id(arguments)?;
+    studio.flush_commit();
+    let before = studio.session.as_ref().ok_or("当前没有打开的工程")?.document().clone();
+    let previous = studio.selection.clone();
+    if let Some(id) = clip {
+        studio.selection = vec![id.to_string()];
+    }
+    studio.cut_on_beats();
+    studio.selection = previous;
+    let changed = !Doc::ptr_eq(&before, &studio.session.as_ref().ok_or("当前没有打开的工程")?.document());
+    Ok(serde_json::json!({ "ok": true, "changed": changed }))
 }
 
 fn project_summary(studio: &mut Studio) -> Result<serde_json::Value, String> {

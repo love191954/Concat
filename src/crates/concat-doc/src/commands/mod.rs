@@ -61,7 +61,7 @@ use crate::document::{ChangeSet, Commit, Document, Draft, Origin, Rejected};
 use crate::id::{AnyId, MintError, RawId, TypedId, Writer};
 use crate::model::{
     Background, BeatMarks, CaptionLook, Color, ColorRange, Cover, Crop, CutIn, Cutout, Ease,
-    Effect, Frame, Item, ItemId, LaneId, Mask, MaskId, Media, MediaId, Model, Motion, SequenceId,
+    Effect, Frame, Item, ItemId, LaneId, Mask, MaskId, Matte, Media, MediaId, Model, Motion, SequenceId,
     ShapeStyle, Speed, SpeedPoint, Stabilize, Stroke, TimedWord, Title, Violation, VoiceMix,
 };
 use crate::table::TableError;
@@ -660,6 +660,14 @@ pub enum Command {
         /// The settings.
         stabilize: Option<Stabilize>,
     },
+    /// `setClipMatte`: another clip's picture used as this clip's track
+    /// matte; `None` takes the matte off.
+    SetClipMatte {
+        /// The clip whose picture is masked.
+        item: ItemId,
+        /// The matte source and how it is read.
+        matte: Option<Matte>,
+    },
     /// `setClipVoice`: the voice and the rest at levels of their own, or
     /// not. Nothing for an item with no sound.
     SetClipVoice {
@@ -1056,6 +1064,7 @@ impl Command {
             | Command::ClearMaskKeys { .. } => "Remove keys",
             Command::SetClipCutout { .. } => "Remove background",
             Command::SetClipStabilize { .. } => "Stabilize",
+            Command::SetClipMatte { .. } => "Track matte",
             Command::SetClipVoice { .. } => "Isolate voice",
             Command::AddCutoutStroke { .. } => "Brush cutout",
             Command::MoveClips { .. } | Command::MoveClipsToNewTrack { .. } => "Move clips",
@@ -1426,6 +1435,7 @@ impl Ed<'_> {
             C::SetClipStabilize { item, stabilize } => {
                 self.set_stabilize(*item, stabilize.as_ref())
             }
+            C::SetClipMatte { item, matte } => self.set_matte(*item, matte.as_ref()),
             C::SetClipVoice { item, voice } => self.set_voice(*item, voice.as_ref()),
             C::AddCutoutStroke { item, stroke } => self.add_stroke(*item, stroke),
             C::MoveClips { moves } => self.move_clips(moves),

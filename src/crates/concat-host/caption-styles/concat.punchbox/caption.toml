@@ -1,0 +1,50 @@
+# Vertical short-video caption: punchy white-on-red banner with a yellow
+# keyword highlight, made for fast hooks and comment-style callouts.
+format = 1
+
+[caption]
+id = "concat.punchbox"
+name_key = "captionStyle.punchbox"
+[caption.names]
+en = "Punch Box"
+"zh-Hans" = "冲击大字报"
+
+[caption.samples]
+en = "Stop scrolling\nright now"
+fr = "Arrête de scroller\nmaintenant"
+ja = "スクロール\nストップ"
+ur = "رکیں ذرا\nیہ دیکھیں"
+"zh-Hans" = "停一下\n看这里"
+
+[layout]
+chars_per_line = 10
+lines = 1
+words_per_line = 2
+max_seconds = 2.0
+
+[look]
+font_family = "Hanken Grotesk"
+font_weight = 900
+size = 1.3
+case = "upper"
+color = "#ffffff"
+outline = "#000000"
+outline_width = 0.014
+shadow = true
+plate = "#ff2d55"
+plate_radius = 0.25
+
+[words.spoken]
+color = "#ffffff"
+scale = 1.08
+[words.keyword]
+color = "#fff23a"
+plate = "#111111"
+
+[motion]
+kind = "bounce"
+seconds = 0.2
+
+[variety]
+spoken_colors = ["#ffffff", "#fff23a", "#ffffff", "#8bff5a"]
+order = "sequence"

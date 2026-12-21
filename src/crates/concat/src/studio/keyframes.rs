@@ -2553,6 +2553,87 @@ impl Studio {
                 "",
                 frameable,
             ));
+            // Auto reframe: the sequence takes the target aspect and the
+            // selected clip is scaled to cover it, following cached subject
+            // masks when there are any.
+            if matches!(kind, Kind::Video | Kind::Image) {
+                rows.push(action(
+                    "auto-reframe-vertical",
+                    t("studio.autoReframeVertical"),
+                    Glyph::Maximize,
+                    "",
+                    !locked && doc_view::media_of(self.doc(), clip).is_some_and(|m| m.size.is_some()),
+                ));
+                rows.push(action(
+                    "auto-reframe-square",
+                    t("studio.autoReframeSquare"),
+                    Glyph::Maximize,
+                    "",
+                    !locked && doc_view::media_of(self.doc(), clip).is_some_and(|m| m.size.is_some()),
+                ));
+            }
+            rows.push(rule());
+        }
+        // Track matte: with two visual clips selected (this one is the
+        // target, the other the matte source), use the other's brightness or
+        // alpha to reveal this clip.
+        let has_matte = clip.matte.is_some();
+        let other_visual = self
+            .selection
+            .iter()
+            .filter(|held| held.as_str() != id)
+            .filter(|held| {
+                doc_view::item_by(self.doc(), held).is_some_and(|other| {
+                    doc_view::kind(self.doc(), other).is_visual()
+                })
+            })
+            .count();
+        if !locked && (other_visual > 0 || has_matte) {
+            rows.push(action(
+                "matte-use-selected",
+                t("studio.matteUseSelected"),
+                Glyph::None,
+                "",
+                other_visual > 0,
+            ));
+            rows.push(action(
+                "matte-use-inverted",
+                t("studio.matteUseInverted"),
+                Glyph::None,
+                "",
+                other_visual > 0,
+            ));
+            if has_matte {
+                rows.push(action(
+                    "matte-clear",
+                    t("studio.matteClear"),
+                    Glyph::None,
+                    "",
+                    true,
+                ));
+            }
+            rows.push(rule());
+        }
+        // Duck the selected music under dialogue, or proofread a caption lane.
+        if kind.is_audible() && !locked {
+            rows.push(action(
+                "duck-audio",
+                t("studio.duckAudio"),
+                Glyph::Waveform,
+                "",
+                true,
+            ));
+            rows.push(rule());
+        }
+        if doc_view::lane(self.doc(), clip.lane).is_some_and(|lane| lane.captions.is_some()) && !locked
+        {
+            rows.push(action(
+                "polish-captions",
+                t("studio.polishCaptions"),
+                Glyph::None,
+                "",
+                true,
+            ));
             rows.push(rule());
         }
         // One slot, two verbs: the sound is either on its picture or off it.

@@ -168,6 +168,19 @@ pub(crate) struct BuiltTimeline {
     pub(crate) backdrops: HashMap<ClipId, crate::ExportBackdrop>,
     /// The clips whose camera shake is taken out.
     pub(crate) stabilized: HashMap<ClipId, StabilizeJob>,
+    /// Matte source clips: they supply another clip's transparency and are
+    /// not drawn as pictures of their own.
+    pub(crate) matte_sources: std::collections::HashSet<ClipId>,
+    /// Each clip carrying a track matte, with the source clips rendering it.
+    pub(crate) mattes: Vec<MatteJob>,
+}
+
+/// A target clip and the source clips whose rendered picture masks it.
+#[derive(Clone, Debug)]
+pub(crate) struct MatteJob {
+    pub(crate) target: ClipId,
+    pub(crate) sources: Vec<ClipId>,
+    pub(crate) mode: ExportMatteMode,
 }
 
 /// A transition, as the compositor draws it: over `[start, end)`, the
@@ -275,6 +288,7 @@ pub(crate) fn build_timeline(
     let mut backdrops: HashMap<ClipId, crate::ExportBackdrop> = HashMap::new();
     let mut stabilized: HashMap<ClipId, StabilizeJob> = HashMap::new();
     let mut highlight: Option<ClipId> = None;
+    let mut item_clips: HashMap<String, Vec<ClipId>> = HashMap::new();
 
     let lanes = visible.iter().map(|clip| clip.track).max().unwrap_or(0) + 1;
     let tracks: Vec<_> = (0..lanes)
@@ -348,6 +362,9 @@ pub(crate) fn build_timeline(
         engine_clip.video_fade_in = quantise(clip.video_fade_in, rate);
 
         if let Some(id) = timeline.add_clip(tracks[clip.track], engine_clip) {
+            if let Some(item_id) = &clip.item_id {
+                item_clips.entry(item_id.clone()).or_default().push(id);
+            }
             // A stand-in is stacked where the clip it extends is.
             tracks_of.insert(id, clip.stack_at.unwrap_or(clip.track));
             for &(span, incoming) in &clip.roles {
@@ -417,6 +434,37 @@ pub(crate) fn build_timeline(
         }
     }
 
+    let mut matte_sources: std::collections::HashSet<ClipId> = std::collections::HashSet::new();
+    let mut mattes: Vec<MatteJob> = Vec::new();
+    for clip in visible {
+        let Some(matte) = &clip.matte else {
+            continue;
+        };
+        let Some(targets) = clip.item_id.as_ref().and_then(|id| item_clips.get(id)) else {
+            continue;
+        };
+        let sources = item_clips
+            .get(&matte.source)
+            .cloned()
+            .unwrap_or_default();
+        if sources.is_empty() {
+            continue;
+        }
+        for target in targets {
+            if sources.contains(target) {
+                continue;
+            }
+            for source in &sources {
+                matte_sources.insert(*source);
+            }
+            mattes.push(MatteJob {
+                target: *target,
+                sources: sources.clone(),
+                mode: matte.mode,
+            });
+        }
+    }
+
     BuiltTimeline {
         timeline,
         stills,
@@ -433,6 +481,8 @@ pub(crate) fn build_timeline(
         stabilized,
         highlight,
         backdrops,
+        matte_sources,
+        mattes,
     }
 }
 

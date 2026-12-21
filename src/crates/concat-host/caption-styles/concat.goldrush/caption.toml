@@ -1,0 +1,49 @@
+# Vertical short-video caption: warm gold lettering on a translucent dark
+# pill, rising word by word like a luxury product film.
+format = 1
+
+[caption]
+id = "concat.goldrush"
+name_key = "captionStyle.goldrush"
+[caption.names]
+en = "Gold Card"
+"zh-Hans" = "鎏金卡片"
+
+[caption.samples]
+en = "Premium feel\nin motion"
+fr = "Éclat doré\nsur mesure"
+ja = "金色の輝き\n上品な一瞬"
+ur = "سنہری چمک\nشاندار لمحہ"
+"zh-Hans" = "高级感\n一句话拉满"
+
+[layout]
+chars_per_line = 12
+lines = 1
+words_per_line = 2
+max_seconds = 2.4
+
+[look]
+font_family = "Hanken Grotesk"
+font_weight = 900
+size = 1.22
+case = "original"
+color = "#ffd56b"
+outline = "#4a2400"
+outline_width = 0.011
+shadow = true
+plate = "#2a160099"
+plate_radius = 0.35
+
+[words.spoken]
+color = "#ffe28a"
+[words.keyword]
+color = "#fff6d5"
+plate = "#b9770e"
+
+[motion]
+kind = "rise"
+seconds = 0.25
+
+[variety]
+spoken_colors = ["#ffe28a", "#ffb347", "#ffe9b0", "#ffd56b"]
+order = "sequence"
