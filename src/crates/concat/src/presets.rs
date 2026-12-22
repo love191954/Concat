@@ -766,15 +766,24 @@ mod tests {
     }
 
     /// R8 ships twelve original Chinese templates, three on each shelf, and
-    /// every one of them wraps long lines, carries a fallback face, and
-    /// keeps its styled runs inside its own words.
+    /// the 花字 shelf adds fourteen styled display templates. Every one of
+    /// them wraps long lines, carries a fallback face, and keeps its styled
+    /// runs inside its own words.
     #[test]
     fn r8_chinese_templates_are_complete_and_well_formed() {
         let templates: Vec<TextPreset> = builtin()
             .into_iter()
             .filter(|preset| preset.category.is_some())
             .collect();
-        assert_eq!(templates.len(), 12);
+        assert_eq!(templates.len(), 26);
+        assert_eq!(
+            templates
+                .iter()
+                .filter(|preset| preset.category == Some(TemplateCategory::ArtText))
+                .count(),
+            14,
+            "art text templates"
+        );
         for category in [
             TemplateCategory::Title,
             TemplateCategory::Nameplate,
@@ -792,7 +801,11 @@ mod tests {
             );
         }
         for preset in &templates {
-            assert!(preset.id.starts_with("concat.zh."), "{}", preset.id);
+            assert!(
+                preset.id.starts_with("concat.zh.") || preset.id.starts_with("concat.hz."),
+                "{}",
+                preset.id
+            );
             assert!(preset.language.eq_ignore_ascii_case("Chinese"), "{}", preset.id);
             assert!(
                 preset.style.max_width > 0.0 || preset.style.plate.is_some(),

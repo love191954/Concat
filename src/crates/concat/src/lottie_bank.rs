@@ -306,13 +306,17 @@ mod tests {
             seconds: None,
         };
         assert!(wrong.validate().unwrap_err().contains("只支持"));
+        let json = temp_file("anim.json", "{}");
         let mut bad_fps = wrong.clone();
+        bad_fps.file = json.to_string_lossy().into_owned();
         bad_fps.fps = "30/0".to_owned();
         assert!(bad_fps.validate().unwrap_err().contains("帧率"));
         let mut bad_size = wrong.clone();
+        bad_size.file = bad_fps.file.clone();
         bad_size.fps = "30".to_owned();
         bad_size.width = 4;
         assert!(bad_size.validate().unwrap_err().contains("画幅"));
+        let _ = std::fs::remove_file(json);
         let _ = std::fs::remove_file(path);
     }
 }

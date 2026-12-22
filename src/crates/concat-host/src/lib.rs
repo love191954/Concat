@@ -27,6 +27,7 @@ pub mod capcut;
 pub mod caption_styles;
 pub mod captions;
 pub mod cards;
+pub mod cinetic;
 pub mod consolidate;
 pub mod copilot;
 pub mod crash;

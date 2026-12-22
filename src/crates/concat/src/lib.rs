@@ -42,6 +42,7 @@ mod dock;
 mod fonts;
 mod format;
 mod ae_templates;
+mod cinetic_bank;
 mod gpu;
 mod grading;
 mod host;
@@ -2044,6 +2045,7 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
         motion_bank::bind(&app);
         lottie_bank::bind(&app);
         ae_templates::bind(&app);
+        cinetic_bank::bind(&app);
         studio::personal::bind(&app);
         director::bind(&app);
         multicam::bind(&app);

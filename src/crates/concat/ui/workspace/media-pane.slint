@@ -8,6 +8,7 @@ import { TemplateShelf } from "template-shelf.slint";
 import { MotionPanel } from "motion.slint";
 import { LottiePanel } from "lottie.slint";
 import { AePanel, AeTemplates } from "ae_templates.slint";
+import { CineticPanel } from "cinetic.slint";
 import { MulticamPanel } from "multicam.slint";
 import { I18n } from "../i18n.slint";
 import { Theme, Fmt, Glyph, Icon, Payload, Tip } from "../primitives/primitives.slint";
@@ -2246,6 +2247,14 @@ export component MediaPane inherits Rectangle {
                             current: root.text-category == 6;
                             clicked => { root.text-category = 6; AeTemplates.refresh(); }
                         }
+                        // Code-driven Cinetic motion: edit the Python scene
+                        // or its arguments, preview a frame, then render.
+                        if root.text-open: CategoryRow {
+                            height: 24px;
+                            label: "Cinetic 动效";
+                            current: root.text-category == 7;
+                            clicked => { root.text-category = 7; }
+                        }
                         // Beside Styles: the looks for other writing.
                         if root.text-open: CategoryRow {
                             height: 24px;
@@ -2744,6 +2753,11 @@ export component MediaPane inherits Rectangle {
                     padding: 10px;
                     spacing: 7px;
                     AePanel {}
+                }
+                if root.tab == 1 && root.text-category == 7: VerticalLayout {
+                    padding: 10px;
+                    spacing: 7px;
+                    CineticPanel {}
                 }
                 if root.tab == 1 && root.text-category == 4: VerticalLayout {
                     padding: 8px;

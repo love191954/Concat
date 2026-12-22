@@ -1,0 +1,97 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Code-driven motion scenes: a Cinetic Python/Skia script is rendered to a
+// still preview or a full MP4 and placed above the playhead.
+import { Theme } from "../theme/theme.slint";
+import { Field, Button } from "../primitives/modal.slint";
+
+export global CineticBank {
+    in-out property <string> file;
+    in-out property <string> args;
+    in-out property <string> frame: "270";
+    in property <bool> busy;
+    in property <string> status;
+    in property <image> preview;
+    in property <bool> has-preview;
+    callback pick();
+    callback still();
+    callback render();
+}
+
+component Hint inherits Text {
+    color: Theme.fg-muted;
+    font-size: Theme.fs-prose;
+    wrap: word-wrap;
+}
+
+export component CineticPanel inherits VerticalLayout {
+    padding: 10px;
+    spacing: 7px;
+
+    Rectangle { height: 1px; background: Theme.field; }
+    Hint { text: "Cinetic 代码动效  /  Python 脚本逐帧渲染"; }
+
+    HorizontalLayout {
+        spacing: 5px;
+        Field {
+            horizontal-stretch: 1;
+            value: CineticBank.file;
+            placeholder: "场景脚本路径（.py）";
+            edited(s) => { CineticBank.file = s; }
+        }
+        Button { label: "选择…"; enabled: !CineticBank.busy; clicked => { CineticBank.pick(); } }
+    }
+
+    Field {
+        horizontal-stretch: 1;
+        value: CineticBank.args;
+        placeholder: "参数（可留空），例如 --ink Cobalt";
+        edited(s) => { CineticBank.args = s; }
+    }
+
+    HorizontalLayout {
+        spacing: 6px;
+        Text {
+            text: "预览帧";
+            color: Theme.fg-muted;
+            font-size: Theme.fs-prose;
+            vertical-alignment: center;
+        }
+        Field {
+            horizontal-stretch: 1;
+            value: CineticBank.frame;
+            placeholder: "帧号，例如 270";
+            edited(s) => { CineticBank.frame = s; }
+        }
+    }
+
+    if CineticBank.has-preview: Rectangle {
+        height: 170px;
+        border-radius: 6px;
+        background: Theme.field;
+        clip: true;
+
+        Image {
+            width: 100%;
+            height: 100%;
+            source: CineticBank.preview;
+            image-fit: contain;
+        }
+    }
+
+    Button {
+        label: CineticBank.busy ? "Cinetic 正在渲染…" : "渲染单帧预览";
+        block: true;
+        enabled: !CineticBank.busy && CineticBank.file != "";
+        clicked => { CineticBank.still(); }
+    }
+    Button {
+        label: "渲染整片并叠加到播放头";
+        block: true;
+        primary: true;
+        enabled: !CineticBank.busy && CineticBank.file != "";
+        clicked => { CineticBank.render(); }
+    }
+
+    if CineticBank.status != "": Hint { text: CineticBank.status; }
+    Hint { text: "脚本需接受 --frame N（单帧）和 --output PATH。渲染结果缓存在工程的 cinetic 目录，改脚本、参数或帧号会生成新版本；改一行颜色后先渲染单帧确认，再重渲染整片即可。需要本机安装 Cinetic 的 Python 虚拟环境与带 libx264 的 FFmpeg。"; }
+}

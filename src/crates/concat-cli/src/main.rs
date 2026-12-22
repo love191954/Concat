@@ -140,6 +140,42 @@ enum Command {
         #[arg(long)]
         library: bool,
     },
+
+    /// Run Cinetic code-driven motion scenes: inspect the runtime, render
+    /// one PNG preview frame, or render a whole MP4 clip.
+    Cinetic {
+        #[command(subcommand)]
+        command: CineticCommand,
+    },
+}
+
+#[derive(Subcommand)]
+enum CineticCommand {
+    /// Print the detected Cinetic runtime and the scenes it finds.
+    Info,
+    /// Render one frame of a Cinetic scene to a PNG file.
+    Frame {
+        /// Path to the scene's Python script (e.g. examples/jump/ink.py).
+        script: PathBuf,
+        /// Where to write the PNG.
+        output: PathBuf,
+        /// Zero-based frame number passed to the script as --frame.
+        #[arg(long, default_value_t = 270)]
+        frame: u32,
+        /// Extra arguments for the script, after `--`.
+        #[arg(last = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
+    /// Render a complete Cinetic scene to an MP4 file.
+    Render {
+        /// Path to the scene's Python script.
+        script: PathBuf,
+        /// Where to write the MP4.
+        output: PathBuf,
+        /// Extra arguments for the script, after `--`.
+        #[arg(last = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
@@ -234,6 +270,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             )
         }
         Command::Check { path, library } => check(&path, library),
+        Command::Cinetic { command } => cinetic(command),
     };
     log::logger().flush();
     ran
@@ -386,6 +423,94 @@ fn preview(
     painter.draw_to(&card, output)?;
     println!("{} -> {}", package.id(), output.display());
     Ok(())
+}
+
+/// `cinetic`: inspect the external Cinetic runtime or render one of its
+/// Python/Skia scenes to a preview PNG or a complete MP4.
+fn cinetic(command: CineticCommand) -> Result<(), Box<dyn Error>> {
+    use concat_host::cinetic::{self, OutputKind};
+    let runtime = cinetic::Runtime::detect().map_err(|error| -> Box<dyn Error> {
+        error.into()
+    })?;
+    match command {
+        CineticCommand::Info => {
+            println!("root       {}", runtime.root.display());
+            println!("python     {}", runtime.python.display());
+            match &runtime.ffmpeg_dir {
+                Some(dir) => println!("ffmpeg     {}", dir.display()),
+                None => println!("ffmpeg     (PATH)"),
+            }
+            let scenes = cinetic::scenes(&runtime);
+            if scenes.is_empty() {
+                println!("scenes     none");
+            } else {
+                println!("scenes     {}", scenes.len());
+                for scene in scenes {
+                    let args = if scene.args.is_empty() {
+                        String::new()
+                    } else {
+                        format!("  args: {}", concat_host::cinetic::parse_args(&scene.args.join(" ")).join(" "))
+                    };
+                    println!(
+                        "  {:<12} {}  [{}]  frame {}{}",
+                        scene.id,
+                        scene.script.display(),
+                        scene.name,
+                        scene.preview_frame,
+                        args
+                    );
+                }
+            }
+            Ok(())
+        }
+        CineticCommand::Frame {
+            script,
+            output,
+            frame,
+            args,
+        } => {
+            let output = absolute_output(&output);
+            let run = concat_host::cinetic::run_script(
+                &runtime,
+                &script,
+                &args,
+                OutputKind::Still,
+                Some(frame),
+                &output,
+            )
+            .map_err(|error| -> Box<dyn Error> { error.into() })?;
+            println!("{} -> {}", script.display(), output.display());
+            Ok(run)
+        }
+        CineticCommand::Render {
+            script,
+            output,
+            args,
+        } => {
+            let output = absolute_output(&output);
+            concat_host::cinetic::run_script(
+                &runtime,
+                &script,
+                &args,
+                OutputKind::Video,
+                None,
+                &output,
+            )
+            .map_err(|error| -> Box<dyn Error> { error.into() })?;
+            println!("{} -> {}", script.display(), output.display());
+            Ok(())
+        }
+    }
+}
+
+fn absolute_output(path: &Path) -> PathBuf {
+    if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir()
+            .unwrap_or_default()
+            .join(path)
+    }
 }
 
 /// A `--set` argument, `key=value`.
