@@ -654,6 +654,21 @@ pub fn catalogue() -> Vec<Tool> {
             Raw,
         )
         .idempotent(),
+        method(
+            "cinetic_scenes",
+            "List Cinetic motion scenes",
+            "Lists the local Cinetic runtime (root, Python, FFmpeg) and every code-driven motion scene it can render: `id`, `name`, `script`, default `args`, `previewFrame` and `description`. Read only; render one with `cinetic_render`.",
+            "cinetic.scenes",
+            Raw,
+        )
+        .reading(),
+        method(
+            "cinetic_render",
+            "Render and overlay a Cinetic scene",
+            "Renders a Cinetic Python/Skia motion scene to MP4 in the project's cache and places it on a new top lane at `at` seconds. Give `sceneId` from `cinetic_scenes` or a `script` path accepting `--output` and `--frame`. Optional `args` overrides scene arguments, `name` names the clip; `blend` is normal, multiply, screen (default, removes the dark background of luminous overlays), add, lighten or darken. Rendering can take minutes.",
+            "cinetic.render",
+            Raw,
+        ),
     ]
 }
 
@@ -1325,6 +1340,14 @@ mod tests {
             (
                 "clip_expression",
                 json!({ "path": "/tmp/Cut", "clipId": "c1", "property": "scale", "source": "1 + 0.05 * sin(t * 6.28)" }),
+            ),
+            (
+                "cinetic_scenes",
+                json!({}),
+            ),
+            (
+                "cinetic_render",
+                json!({ "path": "/tmp/Cut", "sceneId": "jump.ink", "at": 0.0, "blend": "screen" }),
             ),
             (
                 "roughcut_propose",

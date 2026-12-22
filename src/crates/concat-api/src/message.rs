@@ -750,6 +750,42 @@ pub enum Request {
         #[serde(default)]
         target_lufs: Option<f64>,
     },
+
+    /// Lists the local Cinetic runtime and the motion scenes it can render.
+    /// Read only. Cinetic scenes are Python/Skia scripts driven frame by
+    /// frame; use `cinetic.render` to render one into the project.
+    #[serde(rename = "cinetic.scenes")]
+    CineticScenes,
+
+    /// Renders a Cinetic scene to MP4 (cached under the project's cinetic
+    /// folder) and places it on a new top lane at `at` seconds. Give
+    /// `sceneId` from `cinetic.scenes` or a Python `script` path accepting
+    /// `--output` and `--frame`. Rendering can take minutes. `blend` is the clip's blend mode: screen (the default,
+    /// removes the dark background of luminous effects), normal, add,
+    /// lighten, multiply or darken.
+    #[serde(rename = "cinetic.render")]
+    CineticRender {
+        /// The project folder.
+        path: String,
+        /// A scene id from `cinetic.scenes`; either this or `script`.
+        #[serde(default)]
+        scene_id: Option<String>,
+        /// A Cinetic Python script path; either this or `sceneId`.
+        #[serde(default)]
+        script: Option<String>,
+        /// Extra arguments passed to the script; the scene's defaults when absent.
+        #[serde(default)]
+        args: Option<String>,
+        /// Where the clip starts on the timeline, in seconds; 0 when absent.
+        #[serde(default)]
+        at: Option<f64>,
+        /// Clip name; the script's file name when absent.
+        #[serde(default)]
+        name: Option<String>,
+        /// Blend mode; screen when absent.
+        #[serde(default)]
+        blend: Option<String>,
+    },
 }
 
 /// Where a bin file's proxy stands, as [`Reply::Proxy`] reports it.
@@ -1231,6 +1267,65 @@ pub enum Reply {
     Loudness(Box<QaAudio>),
     /// [`Request::McpConfig`].
     McpConfig(Box<McpConfigInfo>),
+    /// [`Request::CineticScenes`].
+    Cinetic(Box<CineticInfo>),
+    /// [`Request::CineticRender`].
+    CineticRendered(Box<CineticRendered>),
+}
+
+/// One scene the local Cinetic runtime can render.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CineticSceneInfo {
+    /// Stable scene id, for `cinetic.render`'s `sceneId`.
+    pub id: String,
+    /// Display name.
+    pub name: String,
+    /// Absolute path to the Python script.
+    pub script: String,
+    /// Default arguments as one command-line string.
+    pub args: String,
+    /// Frame number used for a still preview.
+    pub preview_frame: u32,
+    /// Short description.
+    pub description: String,
+}
+
+/// The Cinetic runtime and its scene library, as [`Reply::Cinetic`] reports.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CineticInfo {
+    /// Cinetic repository root.
+    pub root: String,
+    /// Python interpreter in Cinetic's virtual environment.
+    pub python: String,
+    /// Folder holding an FFmpeg build with libx264, when found.
+    pub ffmpeg: Option<String>,
+    /// Scenes found under `examples/` and `scenes/`, plus the built-in fallback.
+    pub scenes: Vec<CineticSceneInfo>,
+}
+
+/// What [`Request::CineticRender`] changed, as [`Reply::CineticRendered`]
+/// reports: the project after the edit plus the rendered clip.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Serialize, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct CineticRendered {
+    /// The project after the clip was placed.
+    #[serde(flatten)]
+    pub view: EditorView,
+    /// The cached MP4 written by the render.
+    pub output: String,
+    /// The clip's name on the timeline.
+    pub name: String,
+    /// Where the clip starts, in seconds.
+    pub at: f64,
+    /// The blend mode applied to the clip.
+    pub blend: String,
+    /// The id of the new clip on the timeline.
+    pub clip_id: String,
 }
 
 /// One source-time span to remove: into the clip's file, in seconds.

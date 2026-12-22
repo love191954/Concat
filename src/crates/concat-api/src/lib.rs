@@ -61,13 +61,13 @@ pub use wire::{Command, VideoSettings};
 pub use message::{
     API_VERSION, ApiError, AutocutReport, AutocutSuggestion, CaptionEditOp, CaptionInfo,
     CaptionLayoutChange, CaptionLayoutInfo,
-    CaptionSegment, CaptionStyleInfo, CaptionWord, CaptionWordInfo, CaptionsEdited, ClipBounds,
-    Dirs, Done, EditPreviewInfo, EditorView, ErrorCode, Event, ExportSpec, Fill, JobState,
-    JobStatus, McpConfigInfo, ModelInfo, ModelsInfo, PackageInfo, ParamInfo, PeaksInfo, Picture,
-    ProxyInfo, ProxyState, QaAudio, QaIssue, QaReport, QaSpan, Reply, Request, Response,
-    RoughcutReport, RoughcutSpan, RoughcutSuggestion, RoughcutWord, SceneCut, SceneReport,
-    SettingsView, ScopesReport, ScopesWaveBand, ShapeCard,
-    Started, VersionInfo, VoiceItem, Written,
+    CaptionSegment, CaptionStyleInfo, CaptionWord, CaptionWordInfo, CaptionsEdited, CineticInfo,
+    CineticRendered, CineticSceneInfo, ClipBounds, Dirs, Done, EditPreviewInfo, EditorView, ErrorCode,
+    Event, ExportSpec, Fill, JobState, JobStatus, McpConfigInfo, ModelInfo, ModelsInfo, PackageInfo,
+    ParamInfo, PeaksInfo, Picture, ProxyInfo, ProxyState, QaAudio, QaIssue, QaReport, QaSpan, Reply,
+    Request, Response, RoughcutReport, RoughcutSpan, RoughcutSuggestion, RoughcutWord, SceneCut,
+    SceneReport, SettingsView, ScopesReport, ScopesWaveBand, ShapeCard, Started, VersionInfo,
+    VoiceItem, Written,
 };
 
 /// The export sheet's middle quality, and what an export gets when the
@@ -89,6 +89,7 @@ const CAPABILITIES: &[&str] = &[
     "qa",
     "draft-preview",
     "mcp-config",
+    "cinetic",
 ];
 
 /// The JSON Schema of [`Request`]: one alternative per method, each the
@@ -540,6 +541,24 @@ impl Api {
                 duration,
                 target_lufs.unwrap_or(-14.0),
             )?))),
+            Request::CineticScenes => Ok(Reply::Cinetic(Box::new(self.cinetic_scenes()?))),
+            Request::CineticRender {
+                path,
+                scene_id,
+                script,
+                args,
+                at,
+                name,
+                blend,
+            } => Ok(Reply::CineticRendered(Box::new(self.cinetic_render(
+                &path,
+                scene_id.as_deref(),
+                script.as_deref(),
+                args.as_deref(),
+                at,
+                name.as_deref(),
+                blend.as_deref(),
+            )?))),
             Request::ProjectCreate {
                 location,
                 name,
@@ -976,6 +995,170 @@ impl Api {
         let session = self.session_mut(path)?;
         let change = session.apply(&command).map_err(refused)?;
         Ok(view_of(session, change.applied.created))
+    }
+
+    /// [`Request::CineticScenes`]: the local Cinetic runtime and scene library.
+    pub fn cinetic_scenes(&mut self) -> Result<CineticInfo, ApiError> {
+        use concat_host::cinetic;
+        let runtime = cinetic::Runtime::detect().map_err(ApiError::failed)?;
+        let scenes = cinetic::scenes(&runtime)
+            .into_iter()
+            .map(|scene| CineticSceneInfo {
+                id: scene.id,
+                name: scene.name,
+                script: scene.script.display().to_string(),
+                args: cinetic::format_args(&scene.args),
+                preview_frame: scene.preview_frame,
+                description: scene.description,
+            })
+            .collect();
+        Ok(CineticInfo {
+            root: runtime.root.display().to_string(),
+            python: runtime.python.display().to_string(),
+            ffmpeg: runtime.ffmpeg_dir.as_ref().map(|dir| dir.display().to_string()),
+            scenes,
+        })
+    }
+
+    /// [`Request::CineticRender`]: render a Cinetic scene into the project's
+    /// cache, add it to the bin and place it on a new top lane as one edit.
+    #[allow(clippy::too_many_arguments)]
+    pub fn cinetic_render(
+        &mut self,
+        path: &str,
+        scene_id: Option<&str>,
+        script: Option<&str>,
+        args: Option<&str>,
+        at: Option<f64>,
+        name: Option<&str>,
+        blend: Option<&str>,
+    ) -> Result<CineticRendered, ApiError> {
+        use concat_host::cinetic;
+        let runtime = cinetic::Runtime::detect().map_err(ApiError::failed)?;
+        let scenes = cinetic::scenes(&runtime);
+        let scene = match scene_id.map(str::trim).filter(|id| !id.is_empty()) {
+            Some(id) => Some(
+                scenes
+                    .iter()
+                    .find(|scene| scene.id == id)
+                    .cloned()
+                    .ok_or_else(|| ApiError::invalid(format!("No Cinetic scene: {id}")))?,
+            ),
+            None => None,
+        };
+        let script = match (
+            script.map(str::trim).filter(|text| !text.is_empty()),
+            &scene,
+        ) {
+            (Some(script), _) => PathBuf::from(script),
+            (None, Some(scene)) => scene.script.clone(),
+            (None, None) => {
+                return Err(ApiError::invalid(
+                    "cinetic.render needs sceneId or script",
+                ));
+            }
+        };
+        let args = match args {
+            Some(text) => cinetic::parse_args(text),
+            None => scene
+                .as_ref()
+                .map(|scene| scene.args.clone())
+                .unwrap_or_default(),
+        };
+        let name = name
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+            .map(str::to_owned)
+            .unwrap_or_else(|| {
+                script
+                    .file_stem()
+                    .and_then(|stem| stem.to_str())
+                    .filter(|stem| !stem.trim().is_empty())
+                    .unwrap_or("Cinetic")
+                    .to_owned()
+            });
+        let at = at.filter(|value| value.is_finite() && *value >= 0.0).unwrap_or(0.0);
+        let blend = blend
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+            .unwrap_or("screen")
+            .to_ascii_lowercase();
+        let blend_mode = match blend.as_str() {
+            "normal" => dm::Blend::Normal,
+            "multiply" => dm::Blend::Multiply,
+            "screen" => dm::Blend::Screen,
+            "add" => dm::Blend::Add,
+            "lighten" => dm::Blend::Lighten,
+            "darken" => dm::Blend::Darken,
+            _ => {
+                return Err(ApiError::invalid(format!(
+                    "Unknown blend mode: {blend} (normal, multiply, screen, add, lighten, darken)"
+                )));
+            }
+        };
+        let project = PathBuf::from(self.session(path)?.path());
+        let output = cinetic::render_cached(
+            &runtime,
+            &project,
+            &script,
+            &args,
+            cinetic::OutputKind::Video,
+            None,
+        )
+        .map_err(ApiError::failed)?;
+        let summary = media::probe(&output.to_string_lossy()).map_err(ApiError::failed)?;
+        let mut media_item = summary.to_new_media();
+        media_item.name = format!("Cinetic · {name}.mp4");
+
+        let session = self.session_mut(path)?;
+        let applied = (|| -> Result<(EditorView, String), String> {
+            let add_media = session.apply(&DocCommand::AddMedia {
+                media: media_item,
+            })?;
+            let media_id = add_media
+                .applied
+                .created
+                .and_then(|id| id.typed::<dm::MediaId>())
+                .ok_or_else(|| "AddMedia did not return a media id".to_owned())?;
+            let add_track = session.apply(&DocCommand::AddTrack { bottom: false })?;
+            let lane_id = add_track
+                .applied
+                .created
+                .and_then(|id| id.typed::<dm::LaneId>())
+                .ok_or_else(|| "AddTrack did not return a lane id".to_owned())?;
+            let start = concat_doc::Tick::from_display_seconds(at)
+                .unwrap_or(concat_doc::Tick::ZERO);
+            let add_clip = session.apply(&DocCommand::AddClip {
+                media: media_id,
+                lane: lane_id,
+                start,
+                ripple: false,
+            })?;
+            let clip_id = add_clip
+                .applied
+                .created
+                .and_then(|id| id.typed::<dm::ItemId>())
+                .ok_or_else(|| "AddClip did not return a clip id".to_owned())?;
+            session.apply(&DocCommand::UpdateClip {
+                item: clip_id,
+                patch: concat_doc::commands::ItemPatch {
+                    blend: Some(blend_mode),
+                    ..concat_doc::commands::ItemPatch::default()
+                },
+            })?;
+            let mut view = view_of(session, None);
+            view.created_id = Some(clip_id.to_string());
+            Ok((view, clip_id.to_string()))
+        })();
+        let (view, clip_id) = applied.map_err(ApiError::failed)?;
+        Ok(CineticRendered {
+            view,
+            output: output.display().to_string(),
+            name,
+            at,
+            blend,
+            clip_id,
+        })
     }
 
     /// [`Request::EditPreview`]: runs a batch on a copy of the document.
@@ -3683,7 +3866,8 @@ mod tests {
                 "proxy",
                 "qa",
                 "draft-preview",
-                "mcp-config"
+                "mcp-config",
+                "cinetic"
             ]
             .map(str::to_owned)
         );
@@ -3704,6 +3888,7 @@ mod tests {
                 "qa",
                 "draft-preview",
                 "mcp-config",
+                "cinetic",
                 "json-rpc",
                 "unix-socket"
             ]),

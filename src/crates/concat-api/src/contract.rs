@@ -13,10 +13,10 @@ use schemars::{JsonSchema, SchemaGenerator, generate::SchemaSettings};
 use serde_json::{Map, Value, json};
 
 use crate::message::{
-    API_VERSION, ApiError, AutocutReport, CaptionInfo, CaptionStyleInfo, CaptionsEdited, ClipBounds, Done,
-    EditPreviewInfo, ErrorCode, Event, JobStatus, McpConfigInfo, ModelsInfo, PackageInfo,
-    PeaksInfo, Picture, ProxyInfo, QaAudio, QaReport, Request, RoughcutReport, SceneReport, ScopesReport,
-    ShapeCard, Started, VersionInfo, Written,
+    API_VERSION, ApiError, AutocutReport, CaptionInfo, CaptionStyleInfo, CaptionsEdited, CineticInfo,
+    CineticRendered, ClipBounds, Done, EditPreviewInfo, ErrorCode, Event, JobStatus, McpConfigInfo,
+    ModelsInfo, PackageInfo, PeaksInfo, Picture, ProxyInfo, QaAudio, QaReport, Request, RoughcutReport,
+    SceneReport, ScopesReport, ShapeCard, Started, VersionInfo, Written,
 };
 
 /// Where the published document lives: the website (ConcatApp/website)
@@ -112,6 +112,8 @@ fn reply_schema(method: &str, generator: &mut SchemaGenerator) -> Option<Value> 
         "qa.check" => of::<QaReport>(generator),
         "color.scopes" => of::<ScopesReport>(generator),
         "audio.loudness" => of::<QaAudio>(generator),
+        "cinetic.scenes" => of::<CineticInfo>(generator),
+        "cinetic.render" => of::<CineticRendered>(generator),
         "mcp.config" => of::<McpConfigInfo>(generator),
         "proxy.ensure" => of::<ProxyInfo>(generator),
         "clips.bounds" => of::<Vec<ClipBounds>>(generator),
