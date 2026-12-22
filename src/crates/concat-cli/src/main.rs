@@ -157,11 +157,14 @@ enum CineticCommand {
     Frame {
         /// Path to the scene's Python script (e.g. examples/jump/ink.py).
         script: PathBuf,
-        /// Where to write the PNG.
-        output: PathBuf,
+        /// Where to write the PNG; omit when using --project.
+        output: Option<PathBuf>,
         /// Zero-based frame number passed to the script as --frame.
         #[arg(long, default_value_t = 270)]
         frame: u32,
+        /// Open project folder to cache the render under (cinetic/<key>/).
+        #[arg(long, value_name = "DIR")]
+        project: Option<PathBuf>,
         /// Extra arguments for the script, after `--`.
         #[arg(last = true, allow_hyphen_values = true)]
         args: Vec<String>,
@@ -170,8 +173,11 @@ enum CineticCommand {
     Render {
         /// Path to the scene's Python script.
         script: PathBuf,
-        /// Where to write the MP4.
-        output: PathBuf,
+        /// Where to write the MP4; omit when using --project.
+        output: Option<PathBuf>,
+        /// Open project folder to cache the render under (cinetic/<key>/).
+        #[arg(long, value_name = "DIR")]
+        project: Option<PathBuf>,
         /// Extra arguments for the script, after `--`.
         #[arg(last = true, allow_hyphen_values = true)]
         args: Vec<String>,
@@ -449,7 +455,7 @@ fn cinetic(command: CineticCommand) -> Result<(), Box<dyn Error>> {
                     let args = if scene.args.is_empty() {
                         String::new()
                     } else {
-                        format!("  args: {}", concat_host::cinetic::parse_args(&scene.args.join(" ")).join(" "))
+                        format!("  args: {}", cinetic::format_args(&scene.args))
                     };
                     println!(
                         "  {:<12} {}  [{}]  frame {}{}",
@@ -467,34 +473,80 @@ fn cinetic(command: CineticCommand) -> Result<(), Box<dyn Error>> {
             script,
             output,
             frame,
+            project,
             args,
         } => {
+            if let Some(project) = project {
+                let root = absolute_output(&project);
+                if !root.is_dir() {
+                    return Err(format!("工程目录不存在：{}", root.display()).into());
+                }
+                let path = cinetic::render_cached_with(
+                    &runtime,
+                    &root,
+                    &script,
+                    &args,
+                    OutputKind::Still,
+                    Some(frame),
+                    |line| eprintln!("  {line}"),
+                )
+                .map_err(|error| -> Box<dyn Error> { error.into() })?;
+                println!("{} -> {}", script.display(), path.display());
+                return Ok(());
+            }
+            let Some(output) = output else {
+                return Err("请给出输出 PNG 路径，或使用 --project <工程目录> 走工程缓存".into());
+            };
             let output = absolute_output(&output);
-            let run = concat_host::cinetic::run_script(
+            concat_host::cinetic::run_script_with(
                 &runtime,
                 &script,
                 &args,
                 OutputKind::Still,
                 Some(frame),
                 &output,
+                |line| eprintln!("  {line}"),
             )
             .map_err(|error| -> Box<dyn Error> { error.into() })?;
             println!("{} -> {}", script.display(), output.display());
-            Ok(run)
+            Ok(())
         }
         CineticCommand::Render {
             script,
             output,
+            project,
             args,
         } => {
+            if let Some(project) = project {
+                let root = absolute_output(&project);
+                if !root.is_dir() {
+                    return Err(format!("工程目录不存在：{}", root.display()).into());
+                }
+                let path = cinetic::render_cached_with(
+                    &runtime,
+                    &root,
+                    &script,
+                    &args,
+                    OutputKind::Video,
+                    None,
+                    |line| eprintln!("  {line}"),
+                )
+                .map_err(|error| -> Box<dyn Error> { error.into() })?;
+                println!("{} -> {}", script.display(), path.display());
+                return Ok(());
+            }
+            let Some(output) = output else {
+                return Err("请给出输出 MP4 路径，或使用 --project <工程目录> 走工程缓存".into());
+            };
             let output = absolute_output(&output);
-            concat_host::cinetic::run_script(
+            concat_host::cinetic::run_script_with(
                 &runtime,
                 &script,
                 &args,
                 OutputKind::Video,
                 None,
                 &output,
+                |line| eprintln!("  {line}"),
             )
             .map_err(|error| -> Box<dyn Error> { error.into() })?;
             println!("{} -> {}", script.display(), output.display());

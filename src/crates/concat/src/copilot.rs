@@ -209,6 +209,7 @@ fn is_mutating(name: &str) -> bool {
             | "clip_slip"
             | "clip_slide"
             | "clip_rate_stretch"
+            | "cinetic_render"
     )
 }
 
@@ -228,6 +229,8 @@ fn tool_label(name: &str) -> &'static str {
         "clip_slip" => "滑移片段内容",
         "clip_slide" => "滑移片段位置",
         "clip_rate_stretch" => "变速拉伸片段时长",
+        "cinetic_render" => "渲染并叠加 Cinetic 动效",
+        "cinetic_scenes" => "查看 Cinetic 场景库",
         _ => "修改工程",
     }
 }
@@ -268,6 +271,9 @@ fn set_live_reply(text: String) {
 /// Sends the request to the event loop and runs one tool on the Studio's
 /// own session there; edits refresh the window and arm 「撤销上一步」.
 fn run_tool(name: &str, arguments: &serde_json::Value) -> Result<serde_json::Value, String> {
+    if name == "cinetic_render" {
+        return cinetic_render(arguments);
+    }
     let name = name.to_owned();
     let arguments = arguments.clone();
     let (tx, rx) = mpsc::channel();
@@ -326,8 +332,150 @@ fn execute_tool(
         "clip_rate_stretch" => clip_trim_tool(studio, arguments, "stretch"),
         "color_scope_read" => color_scope_read(studio, arguments),
         "audio_loudness" => audio_loudness(studio, arguments),
+        "cinetic_scenes" => cinetic_scenes(),
+        "cinetic_render" => cinetic_render(arguments),
         other => Err(format!("未知工具：{other}")),
     }
+}
+
+fn cinetic_scenes() -> Result<serde_json::Value, String> {
+    use concat_host::cinetic;
+    let runtime = cinetic::Runtime::detect()?;
+    let scenes = cinetic::scenes(&runtime);
+    let list: Vec<serde_json::Value> = scenes
+        .into_iter()
+        .map(|scene| {
+            serde_json::json!({
+                "id": scene.id,
+                "name": scene.name,
+                "script": scene.script.display().to_string(),
+                "args": cinetic::format_args(&scene.args),
+                "previewFrame": scene.preview_frame,
+                "description": scene.description,
+            })
+        })
+        .collect();
+    Ok(serde_json::json!({
+        "root": runtime.root.display().to_string(),
+        "python": runtime.python.display().to_string(),
+        "ffmpeg": runtime.ffmpeg_dir.as_ref().map(|dir| dir.display().to_string()),
+        "scenes": list,
+    }))
+}
+
+fn cinetic_arg_list(arguments: &serde_json::Value) -> Vec<String> {
+    match arguments.get("args") {
+        Some(serde_json::Value::String(text)) => concat_host::cinetic::parse_args(text),
+        Some(serde_json::Value::Array(items)) => items
+            .iter()
+            .filter_map(|item| item.as_str().map(str::to_owned))
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// Renders a Cinetic scene on this worker thread (never the event loop) and
+/// then places the finished clip through the Studio's own command path.
+fn cinetic_render(arguments: &serde_json::Value) -> Result<serde_json::Value, String> {
+    use concat_host::cinetic::{self, OutputKind, Runtime};
+    let runtime = Runtime::detect()?;
+    let scenes = cinetic::scenes(&runtime);
+    let scene = arguments
+        .get("sceneId")
+        .and_then(|value| value.as_str())
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+        .map(|id| {
+            scenes
+                .iter()
+                .find(|scene| scene.id == id)
+                .cloned()
+                .ok_or_else(|| format!("没有这个 Cinetic 场景：{id}（先用 cinetic_scenes 查看）"))
+        })
+        .transpose()?;
+    let script_text = arguments
+        .get("script")
+        .and_then(|value| value.as_str())
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+        .map(str::to_owned);
+    let script = match (script_text, &scene) {
+        (Some(script), _) => PathBuf::from(script),
+        (None, Some(scene)) => scene.script.clone(),
+        (None, None) => return Err("cinetic_render 需要 sceneId 或 script".to_owned()),
+    };
+    let explicit_args = arguments.get("args").is_some_and(|value| !value.is_null());
+    let args = if explicit_args {
+        cinetic_arg_list(arguments)
+    } else {
+        scene
+            .as_ref()
+            .map(|scene| scene.args.clone())
+            .unwrap_or_default()
+    };
+    let name = arguments
+        .get("name")
+        .and_then(|value| value.as_str())
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+        .map(str::to_owned)
+        .unwrap_or_else(|| crate::cinetic_bank::stem(&script.to_string_lossy()));
+
+    let (tx, rx) = mpsc::channel();
+    slint::invoke_from_event_loop(move || {
+        host::Shell::with(|shell, _| {
+            let studio = shell.studio.borrow();
+            let root = studio.session.as_ref().map(|s| PathBuf::from(s.path()));
+            let playhead = studio.playhead;
+            let _ = tx.send((root, playhead));
+        });
+    })
+    .map_err(|_| "窗口已关闭".to_owned())?;
+    let (root, playhead) = rx
+        .recv_timeout(Duration::from_secs(10))
+        .map_err(|_| "窗口没有响应".to_owned())?;
+    let root = root.ok_or("当前没有打开的工程")?;
+    let at = arguments
+        .get("at")
+        .and_then(|value| value.as_f64())
+        .filter(|value| value.is_finite() && *value >= 0.0)
+        .unwrap_or(f64::from(playhead.max(0.0)));
+
+    note_message(&format!("🎬 Cinetic 开始渲染：{}", script.display()));
+    let path = cinetic::render_cached(&runtime, &root, &script, &args, OutputKind::Video, None)?;
+    let info = concat_host::media::probe(&path.to_string_lossy())
+        .map_err(|error| format!("Cinetic 成片已生成，但媒体探测失败：{error}"))?;
+
+    let (tx, rx) = mpsc::channel();
+    let clip_name = name.clone();
+    slint::invoke_from_event_loop(move || {
+        let mut outcome: Option<bool> = None;
+        host::Shell::with(|shell, app| {
+            let mut studio = shell.studio.borrow_mut();
+            let placed = crate::cinetic_bank::place(&mut studio, info, &clip_name, at);
+            if placed {
+                studio.publish(&app, &shell.models);
+                STATE.with_borrow_mut(|state| state.can_undo = true);
+                app.global::<Copilot>().set_can_undo(true);
+            }
+            outcome = Some(placed);
+        });
+        let _ = tx.send(outcome);
+    })
+    .map_err(|_| "窗口已关闭".to_owned())?;
+    let placed = rx
+        .recv_timeout(Duration::from_secs(30))
+        .map_err(|_| "窗口没有响应".to_owned())?
+        .unwrap_or(false);
+    if !placed {
+        return Err("Cinetic 成片已生成，但添加到时间线失败".to_owned());
+    }
+    Ok(serde_json::json!({
+        "ok": true,
+        "path": path.display().to_string(),
+        "name": name,
+        "at": at,
+    }))
 }
 
 fn duck_audio(studio: &mut Studio, arguments: &serde_json::Value) -> Result<serde_json::Value, String> {

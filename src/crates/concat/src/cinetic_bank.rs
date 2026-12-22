@@ -15,10 +15,17 @@ use concat_host::{
     cinetic::{self, OutputKind, Runtime},
     media::{self, MediaSummary},
 };
-use slint::ComponentHandle;
-use std::path::{Path, PathBuf};
+use slint::{ComponentHandle, ModelRc, VecModel};
+use std::{
+    path::{Path, PathBuf},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::{Duration, Instant},
+};
 
-fn stem(file: &str) -> String {
+pub(crate) fn stem(file: &str) -> String {
     Path::new(file)
         .file_stem()
         .and_then(|s| s.to_str())
@@ -27,7 +34,8 @@ fn stem(file: &str) -> String {
         .to_owned()
 }
 
-fn place(studio: &mut Studio, info: MediaSummary, name: &str, at: f64) {
+/// Import a rendered Cinetic clip and place it on a new top track at `at`.
+pub(crate) fn place(studio: &mut Studio, info: MediaSummary, name: &str, at: f64) -> bool {
     let found = doc_view::media_at_path(studio.committed(), &info.path).map(|(id, _)| id);
     let Some(media) = found.or_else(|| {
         let mut media = info.to_new_media();
@@ -37,7 +45,7 @@ fn place(studio: &mut Studio, info: MediaSummary, name: &str, at: f64) {
             .typed::<MediaId>()
     }) else {
         studio.notify("Cinetic 素材导入失败", true);
-        return;
+        return false;
     };
     studio.close_source();
     if let Some(lane) = studio
@@ -52,33 +60,128 @@ fn place(studio: &mut Studio, info: MediaSummary, name: &str, at: f64) {
     {
         studio.selection = vec![id];
         studio.notify("已添加 Cinetic 动效图层", false);
+        true
     } else {
         studio.notify("Cinetic 成片已在素材库，请手动拖入时间线", true);
+        false
     }
 }
 
-fn initial_prefill(app: &App) {
+fn scene_label(scene: &cinetic::Scene) -> String {
+    format!("{} · {}", scene.name, scene.id)
+}
+
+fn scene_details(scene: &cinetic::Scene) -> String {
+    if scene.description.trim().is_empty() {
+        scene.name.clone()
+    } else {
+        scene.description.clone()
+    }
+}
+
+fn load_scene(app: &App, runtime: &Runtime, scenes: &[cinetic::Scene], index: usize) {
+    let Some(scene) = scenes.get(index) else {
+        return;
+    };
+    let ui = app.global::<CineticBank>();
+    ui.set_selected(index as i32);
+    ui.set_file(scene.script.to_string_lossy().to_string().into());
+    ui.set_args(cinetic::format_args(&scene.args).into());
+    ui.set_frame(scene.preview_frame.to_string().into());
+    ui.set_details(scene_details(scene).into());
+    ui.set_has_preview(false);
+    ui.set_status(
+        format!("已选择场景：{}（{}）", scene.name, runtime.root.display()).into(),
+    );
+}
+
+fn refresh_scenes(app: &App, select_first: bool) {
     let ui = app.global::<CineticBank>();
     match Runtime::detect() {
         Ok(runtime) => {
-            if ui.get_file().trim().is_empty() {
-                let jump = runtime.root.join("examples").join("jump").join("ink.py");
-                if jump.is_file() {
-                    ui.set_file(jump.to_string_lossy().to_string().into());
-                    ui.set_args("--ink Cobalt".into());
-                    ui.set_frame("270".into());
-                }
+            let scenes = cinetic::scenes(&runtime);
+            let labels: Vec<slint::SharedString> =
+                scenes.iter().map(|scene| scene_label(scene).into()).collect();
+            ui.set_scenes(ModelRc::new(VecModel::from(labels)));
+            if scenes.is_empty() {
+                ui.set_selected(-1);
+                ui.set_details("".into());
+                ui.set_status(
+                    format!(
+                        "已找到 Cinetic：{}（未发现场景清单，可直接选择 .py 脚本）",
+                        runtime.root.display()
+                    )
+                    .into(),
+                );
+                return;
             }
-            ui.set_status(format!("已找到 Cinetic：{}", runtime.root.display()).into());
+            let current = ui.get_selected();
+            let file_empty = ui.get_file().trim().is_empty();
+            if select_first || (file_empty && current < 0) {
+                load_scene(app, &runtime, &scenes, 0);
+            } else if current >= 0 && (current as usize) < scenes.len() {
+                let scene = &scenes[current as usize];
+                ui.set_details(scene_details(scene).into());
+                ui.set_status(
+                    format!(
+                        "已找到 Cinetic：{} · {} 个场景",
+                        runtime.root.display(),
+                        scenes.len()
+                    )
+                    .into(),
+                );
+            } else {
+                ui.set_selected(-1);
+                ui.set_details("".into());
+                ui.set_status(
+                    format!(
+                        "已找到 Cinetic：{} · {} 个场景（当前为手动脚本）",
+                        runtime.root.display(),
+                        scenes.len()
+                    )
+                    .into(),
+                );
+            }
         }
         Err(error) => {
+            ui.set_scenes(ModelRc::new(VecModel::from(
+                Vec::<slint::SharedString>::new(),
+            )));
+            ui.set_selected(-1);
+            ui.set_details("".into());
             ui.set_status(format!("未检测到 Cinetic：{error}").into());
         }
     }
 }
 
 pub(super) fn bind(app: &App) {
-    initial_prefill(app);
+    refresh_scenes(app, true);
+
+    let weak = app.as_weak();
+    app.global::<CineticBank>().on_refresh(move || {
+        if let Some(app) = weak.upgrade() {
+            refresh_scenes(&app, false);
+        }
+    });
+
+    let weak = app.as_weak();
+    app.global::<CineticBank>().on_choose(move |index| {
+        let Some(app) = weak.upgrade() else {
+            return;
+        };
+        match Runtime::detect() {
+            Ok(runtime) => {
+                let scenes = cinetic::scenes(&runtime);
+                if index >= 0 && (index as usize) < scenes.len() {
+                    load_scene(&app, &runtime, &scenes, index as usize);
+                }
+            }
+            Err(error) => {
+                app.global::<CineticBank>()
+                    .set_status(format!("未检测到 Cinetic：{error}").into());
+            }
+        }
+    });
 
     app.global::<CineticBank>().on_pick(|| {
         host::pick_files_then(
@@ -88,6 +191,8 @@ pub(super) fn bind(app: &App) {
                 if let Some(path) = paths.first() {
                     let ui = app.global::<CineticBank>();
                     ui.set_file(path.to_string_lossy().to_string().into());
+                    ui.set_selected(-1);
+                    ui.set_details("".into());
                     ui.set_has_preview(false);
                     ui.set_status("".into());
                 }
@@ -194,20 +299,55 @@ pub(super) fn bind(app: &App) {
             let name = stem(&file);
             ui.set_busy(true);
             ui.set_status("正在渲染 Cinetic 整片（首次可能需数分钟）…".into());
+            let done = Arc::new(AtomicBool::new(false));
+            let done_for_worker = done.clone();
             host::spawn_long(
                 move || -> Result<(PathBuf, MediaSummary), String> {
-                    let runtime = Runtime::detect()?;
-                    let path = cinetic::render_cached(
-                        &runtime,
-                        &root,
-                        &script,
-                        &args,
-                        OutputKind::Video,
-                        None,
-                    )?;
-                    let info = media::probe(&path.to_string_lossy())
-                        .map_err(|error| format!("Cinetic 成片已生成，但媒体探测失败：{error}"))?;
-                    Ok((path, info))
+                    let outcome = (|| -> Result<(PathBuf, MediaSummary), String> {
+                        let runtime = Runtime::detect()?;
+                        let ticker = done_for_worker.clone();
+                        let mut first = true;
+                        let mut last = Instant::now();
+                        let path = cinetic::render_cached_with(
+                            &runtime,
+                            &root,
+                            &script,
+                            &args,
+                            OutputKind::Video,
+                            None,
+                            move |line| {
+                                if ticker.load(Ordering::Relaxed) {
+                                    return;
+                                }
+                                if !first && last.elapsed() < Duration::from_millis(400) {
+                                    return;
+                                }
+                                first = false;
+                                last = Instant::now();
+                                let text: String = format!(
+                                    "渲染中：{}",
+                                    line.chars().take(90).collect::<String>()
+                                );
+                                let ticker = ticker.clone();
+                                let _ = slint::invoke_from_event_loop(move || {
+                                    if ticker.load(Ordering::Relaxed)
+                                        || epoch != host::project_epoch()
+                                    {
+                                        return;
+                                    }
+                                    host::Shell::with(|_, app| {
+                                        app.global::<CineticBank>().set_status(text.into());
+                                    });
+                                });
+                            },
+                        )?;
+                        let info = media::probe(&path.to_string_lossy()).map_err(|error| {
+                            format!("Cinetic 成片已生成，但媒体探测失败：{error}")
+                        })?;
+                        Ok((path, info))
+                    })();
+                    done_for_worker.store(true, Ordering::Relaxed);
+                    outcome
                 },
                 move |studio, app, models, result| {
                     let ui = app.global::<CineticBank>();

@@ -10,9 +10,12 @@
 
 use serde::{Deserialize, Serialize};
 use std::{
+    collections::VecDeque,
     env, fs,
+    io::{BufRead, BufReader, Read},
     path::{Path, PathBuf},
     process::{Command, Stdio},
+    thread,
     time::{SystemTime, UNIX_EPOCH},
 };
 #[cfg(windows)]
@@ -307,7 +310,25 @@ pub fn parse_args(input: &str) -> Vec<String> {
     args
 }
 
-/// Render a Cinetic script to `output`.
+/// Format arguments back into one field string, quoting tokens with spaces.
+pub fn format_args(args: &[String]) -> String {
+    args.iter()
+        .map(|arg| {
+            let needs_quotes = arg.is_empty()
+                || arg.chars().any(char::is_whitespace)
+                || arg.contains('"')
+                || arg.contains('\'');
+            if needs_quotes {
+                format!("\"{}\"", arg.replace('"', "\\\""))
+            } else {
+                arg.clone()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Render a Cinetic script to `output`, reporting stdout lines as they come.
 ///
 /// The script contract is deliberately tiny: it receives any extra `args`,
 /// then `--frame N` for a still (none for video), then `--output PATH`.
@@ -318,6 +339,19 @@ pub fn run_script(
     kind: OutputKind,
     frame: Option<u32>,
     output: &Path,
+) -> Result<(), String> {
+    run_script_with(runtime, script, args, kind, frame, output, |_| {})
+}
+
+/// [`run_script`] while forwarding each non-empty stdout line to `on_progress`.
+pub fn run_script_with(
+    runtime: &Runtime,
+    script: &Path,
+    args: &[String],
+    kind: OutputKind,
+    frame: Option<u32>,
+    output: &Path,
+    mut on_progress: impl FnMut(&str),
 ) -> Result<(), String> {
     let script = script.canonicalize().map_err(|e| {
         format!(
@@ -348,6 +382,8 @@ pub fn run_script(
     let temp = scratch_temp_dir();
     let _ = fs::create_dir_all(&temp);
     cmd.stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
         .env("PATH", runtime.path_env())
         .env("TEMP", &temp)
         .env("TMP", &temp)
@@ -357,15 +393,41 @@ pub fn run_script(
         .env("PYTHONUNBUFFERED", "1");
     #[cfg(windows)]
     cmd.creation_flags(0x0800_0000);
-    let out = cmd.output().map_err(|e| {
+    let mut child = cmd.spawn().map_err(|e| {
         format!(
             "启动 Cinetic 渲染失败（{}）：{e}",
             runtime.python.display()
         )
     })?;
-    if !out.status.success() {
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        let stdout = String::from_utf8_lossy(&out.stdout);
+    let stdout = child.stdout.take();
+    let stderr = child.stderr.take();
+    let stderr_reader = thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(mut stream) = stderr {
+            let _ = stream.read_to_end(&mut buf);
+        }
+        String::from_utf8_lossy(&buf).into_owned()
+    });
+    let mut recent: VecDeque<String> = VecDeque::new();
+    if let Some(stream) = stdout {
+        for line in BufReader::new(stream).lines().map_while(Result::ok) {
+            let line = line.trim_end().to_owned();
+            if line.trim().is_empty() {
+                continue;
+            }
+            on_progress(&line);
+            if recent.len() >= 40 {
+                recent.pop_front();
+            }
+            recent.push_back(line);
+        }
+    }
+    let status = child
+        .wait()
+        .map_err(|e| format!("等待 Cinetic 渲染结束失败：{e}"))?;
+    let stderr = stderr_reader.join().unwrap_or_default();
+    if !status.success() {
+        let stdout = recent.into_iter().collect::<Vec<_>>().join("\n");
         log::warn!(
             "cinetic: {} 退出失败：{}",
             script.display(),
@@ -376,7 +438,7 @@ pub fn run_script(
             Some(detail) => format!("Cinetic 渲染失败：{detail}"),
             None => format!(
                 "Cinetic 渲染失败（退出码 {}）",
-                out.status.code().unwrap_or(-1)
+                status.code().unwrap_or(-1)
             ),
         });
     }
@@ -445,6 +507,19 @@ pub fn render_cached(
     kind: OutputKind,
     frame: Option<u32>,
 ) -> Result<PathBuf, String> {
+    render_cached_with(runtime, project_root, script, args, kind, frame, |_| {})
+}
+
+/// [`render_cached`] while forwarding render progress lines.
+pub fn render_cached_with(
+    runtime: &Runtime,
+    project_root: &Path,
+    script: &Path,
+    args: &[String],
+    kind: OutputKind,
+    frame: Option<u32>,
+    on_progress: impl FnMut(&str),
+) -> Result<PathBuf, String> {
     let key = cache_key(script, args, kind, frame)?;
     let folder = project_root.join("cinetic").join(key);
     let file = folder.join(match kind {
@@ -465,7 +540,15 @@ pub fn render_cached(
         OutputKind::Video => "mp4",
     };
     let part = folder.join(format!("part-{}-{nonce}.{extension}", std::process::id()));
-    if let Err(error) = run_script(runtime, script, args, kind, frame, &part) {
+    if let Err(error) = run_script_with(
+        runtime,
+        script,
+        args,
+        kind,
+        frame,
+        &part,
+        on_progress,
+    ) {
         let _ = fs::remove_file(&part);
         return Err(error);
     }
@@ -498,6 +581,21 @@ mod tests {
         assert_eq!(parse_args("  --ink   Cobalt "), ["--ink", "Cobalt"]);
         assert_eq!(parse_args("--title \"hello world\" --x 'a b'"), ["--title", "hello world", "--x", "a b"]);
         assert!(parse_args("   ").is_empty());
+    }
+
+    #[test]
+    fn format_args_round_trips_spaces_and_quotes() {
+        let args = vec![
+            "--ink".to_owned(),
+            "Coral".to_owned(),
+            "--output".to_owned(),
+            r"D:\My Folder\clip.mp4".to_owned(),
+            "--title".to_owned(),
+            "say \"hi\"".to_owned(),
+        ];
+        let line = format_args(&args);
+        assert!(line.contains("\"D:\\My Folder\\clip.mp4\""));
+        assert_eq!(parse_args(&line), args);
     }
 
     #[test]

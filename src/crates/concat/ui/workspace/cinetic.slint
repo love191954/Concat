@@ -3,6 +3,7 @@
 // still preview or a full MP4 and placed above the playhead.
 import { Theme } from "../theme/theme.slint";
 import { Field, Button } from "../primitives/modal.slint";
+import { Select } from "../primitives/select.slint";
 
 export global CineticBank {
     in-out property <string> file;
@@ -12,7 +13,15 @@ export global CineticBank {
     in property <string> status;
     in property <image> preview;
     in property <bool> has-preview;
+    /// Names of scenes discovered under examples/ and scenes/.
+    in property <[string]> scenes;
+    /// Index into `scenes`, -1 when nothing is chosen.
+    in-out property <int> selected: -1;
+    /// Description of the chosen scene (or empty).
+    in property <string> details;
     callback pick();
+    callback refresh();
+    callback choose(int);
     callback still();
     callback render();
 }
@@ -28,7 +37,18 @@ export component CineticPanel inherits VerticalLayout {
     spacing: 7px;
 
     Rectangle { height: 1px; background: Theme.field; }
-    Hint { text: "Cinetic 代码动效  /  Python 脚本逐帧渲染"; }
+    HorizontalLayout {
+        spacing: 6px;
+        Hint { text: "Cinetic 代码动效  /  Python 脚本逐帧渲染"; horizontal-stretch: 1; }
+        Button { label: "刷新场景"; enabled: !CineticBank.busy; clicked => { CineticBank.refresh(); } }
+    }
+
+    if CineticBank.scenes.length > 0: Select {
+        options: CineticBank.scenes;
+        current <=> CineticBank.selected;
+        changed(i) => { CineticBank.choose(i); }
+    }
+    if CineticBank.details != "": Hint { text: CineticBank.details; }
 
     HorizontalLayout {
         spacing: 5px;
