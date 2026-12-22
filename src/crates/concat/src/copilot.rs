@@ -333,7 +333,6 @@ fn execute_tool(
         "color_scope_read" => color_scope_read(studio, arguments),
         "audio_loudness" => audio_loudness(studio, arguments),
         "cinetic_scenes" => cinetic_scenes(),
-        "cinetic_render" => cinetic_render(arguments),
         other => Err(format!("未知工具：{other}")),
     }
 }
@@ -440,6 +439,12 @@ fn cinetic_render(arguments: &serde_json::Value) -> Result<serde_json::Value, St
         .and_then(|value| value.as_f64())
         .filter(|value| value.is_finite() && *value >= 0.0)
         .unwrap_or(f64::from(playhead.max(0.0)));
+    let blend_name = arguments
+        .get("blend")
+        .and_then(|value| value.as_str())
+        .map(str::trim)
+        .unwrap_or("screen");
+    let blend = cinetic_blend_index(blend_name);
 
     note_message(&format!("🎬 Cinetic 开始渲染：{}", script.display()));
     let path = cinetic::render_cached(&runtime, &root, &script, &args, OutputKind::Video, None)?;
@@ -452,7 +457,7 @@ fn cinetic_render(arguments: &serde_json::Value) -> Result<serde_json::Value, St
         let mut outcome: Option<bool> = None;
         host::Shell::with(|shell, app| {
             let mut studio = shell.studio.borrow_mut();
-            let placed = crate::cinetic_bank::place(&mut studio, info, &clip_name, at);
+            let placed = crate::cinetic_bank::place(&mut studio, info, &clip_name, at, blend);
             if placed {
                 studio.publish(&app, &shell.models);
                 STATE.with_borrow_mut(|state| state.can_undo = true);
@@ -475,7 +480,21 @@ fn cinetic_render(arguments: &serde_json::Value) -> Result<serde_json::Value, St
         "path": path.display().to_string(),
         "name": name,
         "at": at,
+        "blend": blend_name,
     }))
+}
+
+/// Maps a blend name to the index used by the clip blend list.
+fn cinetic_blend_index(name: &str) -> i32 {
+    match name.trim().to_ascii_lowercase().as_str() {
+        "normal" | "正常" => 0,
+        "multiply" | "正片叠底" => 1,
+        "screen" | "滤色" => 2,
+        "add" | "相加" => 3,
+        "lighten" | "变亮" => 4,
+        "darken" | "变暗" => 5,
+        _ => 2,
+    }
 }
 
 fn duck_audio(studio: &mut Studio, arguments: &serde_json::Value) -> Result<serde_json::Value, String> {

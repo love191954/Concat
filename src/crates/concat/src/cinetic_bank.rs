@@ -8,8 +8,8 @@ use crate::{
     ui::{App, CineticBank},
 };
 use concat_doc::{
-    commands::Command,
-    model::{LaneId, MediaId},
+    commands::{Command, ItemPatch},
+    model::{ItemId, LaneId, MediaId},
 };
 use concat_host::{
     cinetic::{self, OutputKind, Runtime},
@@ -34,8 +34,16 @@ pub(crate) fn stem(file: &str) -> String {
         .to_owned()
 }
 
-/// Import a rendered Cinetic clip and place it on a new top track at `at`.
-pub(crate) fn place(studio: &mut Studio, info: MediaSummary, name: &str, at: f64) -> bool {
+/// Import a rendered Cinetic clip and place it on a new top track at `at`,
+/// with the chosen blend mode so dark-background motion graphics can screen
+/// over the footage beneath instead of replacing it.
+pub(crate) fn place(
+    studio: &mut Studio,
+    info: MediaSummary,
+    name: &str,
+    at: f64,
+    blend_index: i32,
+) -> bool {
     let found = doc_view::media_at_path(studio.committed(), &info.path).map(|(id, _)| id);
     let Some(media) = found.or_else(|| {
         let mut media = info.to_new_media();
@@ -58,6 +66,19 @@ pub(crate) fn place(studio: &mut Studio, info: MediaSummary, name: &str, at: f64
             ripple: false,
         })
     {
+        let mode = concat_core::Blend::ALL
+            .get(blend_index.max(0) as usize)
+            .copied()
+            .unwrap_or_default();
+        if let Some(item) = doc_view::parse::<ItemId>(&id) {
+            let _ = studio.apply(Command::UpdateClip {
+                item,
+                patch: ItemPatch {
+                    blend: Some(doc_view::doc_blend(mode)),
+                    ..ItemPatch::default()
+                },
+            });
+        }
         studio.selection = vec![id];
         studio.notify("已添加 Cinetic 动效图层", false);
         true
@@ -295,6 +316,7 @@ pub(super) fn bind(app: &App) {
             }
             let args = cinetic::parse_args(&ui.get_args());
             let at = f64::from(studio.playhead.max(0.0));
+            let blend = ui.get_blend();
             let epoch = host::project_epoch();
             let name = stem(&file);
             ui.set_busy(true);
@@ -357,7 +379,7 @@ pub(super) fn bind(app: &App) {
                     }
                     match result {
                         Ok((path, info)) => {
-                            place(studio, info, &name, at);
+                            place(studio, info, &name, at, blend);
                             ui.set_status(format!("成片已就绪：{}", path.display()).into());
                         }
                         Err(error) => {
