@@ -685,6 +685,7 @@
   "project.hdrMonitorNote": "在支持 HDR 预览之前，监视器会把 HDR 时间线色调映射为 SDR 显示。",
   "project.output": "输出 · {0}",
   "project.project": "项目",
+  "relink.ambiguous": "已关联 {0} 个缺失文件；{1} 个同名文件存在歧义，未自动替换，请手动定位：{2}",
   "relink.cantFind": "Concat 找不到这些文件。在你找到它们之前，它们的片段会以离线状态留在时间线上。",
   "relink.clips": "{0} 个片段",
   "relink.found": "已找到 {1} 个缺失文件中的 {0} 个",

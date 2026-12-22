@@ -685,6 +685,7 @@
   "project.hdrMonitorNote": "Monitor prikazuje HDR vremensku crtu mapiranu u SDR, dok ne stigne HDR pregled.",
   "project.output": "Izlaz · {0}",
   "project.project": "Projekt",
+  "relink.ambiguous": "Relinked {0} of the missing files. {1} ambiguous name(s) were left unchanged and need locating by hand: {2}",
   "relink.cantFind": "Concat ne može pronaći ove datoteke. Njihovi isječci ostaju na vremenskoj crti izvan mreže dok ih ne pronađeš.",
   "relink.clips": "Isječaka: {0}",
   "relink.found": "Pronađeno {0} od {1} datoteka koje nedostaju",

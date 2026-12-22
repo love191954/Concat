@@ -685,6 +685,7 @@
   "project.hdrMonitorNote": "HDR প্রিভিউ না আসা পর্যন্ত মনিটর HDR টাইমলাইনকে SDR-এ টোন-ম্যাপ করে দেখায়।",
   "project.output": "আউটপুট · {0}",
   "project.project": "প্রজেক্ট",
+  "relink.ambiguous": "Relinked {0} of the missing files. {1} ambiguous name(s) were left unchanged and need locating by hand: {2}",
   "relink.cantFind": "Concat এই ফাইলগুলো খুঁজে পাচ্ছে না। আপনি খুঁজে না দেওয়া পর্যন্ত এদের ক্লিপগুলো টাইমলাইনে অফলাইন থাকবে।",
   "relink.clips": "{0}টি ক্লিপ",
   "relink.found": "{1}টি হারানো ফাইলের মধ্যে {0}টি পাওয়া গেছে",

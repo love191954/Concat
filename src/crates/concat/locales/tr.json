@@ -685,6 +685,7 @@
   "project.hdrMonitorNote": "HDR önizleme gelene kadar monitör, HDR zaman çizelgesini SDR'ye ton eşlemeli gösterir.",
   "project.output": "Çıkış · {0}",
   "project.project": "Proje",
+  "relink.ambiguous": "Relinked {0} of the missing files. {1} ambiguous name(s) were left unchanged and need locating by hand: {2}",
   "relink.cantFind": "Concat bu dosyaları bulamıyor. Siz yerlerini gösterene kadar klipleri zaman çizelgesinde çevrimdışı kalır.",
   "relink.clips": "{0} klip",
   "relink.found": "{1} eksik dosyadan {0} tanesi bulundu",

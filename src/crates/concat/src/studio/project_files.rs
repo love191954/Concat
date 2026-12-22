@@ -254,7 +254,10 @@ impl Studio {
 
                 // Log missing media to file for debugging
                 if self.session.is_some() {
-                    let missing = crate::panes::relink::missing_media(self.committed());
+                    let missing = crate::panes::relink::missing_media(
+                        self.committed(),
+                        Some(std::path::Path::new(&info.path)),
+                    );
                     if !missing.is_empty() {
                         let log_path = std::path::Path::new(&info.path)
                             .join("cache")
@@ -310,7 +313,14 @@ impl Studio {
         if self.on_start || self.session.is_none() {
             return false;
         }
-        let missing = crate::panes::relink::missing_media(self.committed());
+        let project_root = self
+            .session
+            .as_ref()
+            .map(|session| std::path::PathBuf::from(session.path()));
+        let missing = crate::panes::relink::missing_media(
+            self.committed(),
+            project_root.as_deref(),
+        );
         let before: Vec<String> = self
             .relink
             .items

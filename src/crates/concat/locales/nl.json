@@ -685,6 +685,7 @@
   "project.hdrMonitorNote": "De monitor toont een HDR-tijdlijn omgezet naar SDR, totdat HDR-voorvertoning beschikbaar is.",
   "project.output": "Uitvoer · {0}",
   "project.project": "Project",
+  "relink.ambiguous": "Relinked {0} of the missing files. {1} ambiguous name(s) were left unchanged and need locating by hand: {2}",
   "relink.cantFind": "Concat kan deze bestanden niet vinden. Hun clips blijven offline op de tijdlijn tot je ze terugvindt.",
   "relink.clips": "{0} clips",
   "relink.found": "{0} van {1} ontbrekende bestanden gevonden",

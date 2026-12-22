@@ -685,6 +685,7 @@
   "project.hdrMonitorNote": "A monitor az HDR idővonalat SDR-re tónusleképezve mutatja, amíg meg nem érkezik az HDR előnézet.",
   "project.output": "Kimenet · {0}",
   "project.project": "Projekt",
+  "relink.ambiguous": "Relinked {0} of the missing files. {1} ambiguous name(s) were left unchanged and need locating by hand: {2}",
   "relink.cantFind": "A Concat nem találja ezeket a fájlokat. A klipjeik offline maradnak az idővonalon, amíg meg nem keresed őket.",
   "relink.clips": "{0} klip",
   "relink.found": "{1} hiányzó fájlból {0} megtalálva",

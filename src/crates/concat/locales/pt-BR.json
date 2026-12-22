@@ -685,6 +685,7 @@
   "project.hdrMonitorNote": "O monitor mostra uma linha do tempo HDR convertida para SDR até chegar a prévia em HDR.",
   "project.output": "Saída · {0}",
   "project.project": "Projeto",
+  "relink.ambiguous": "Relinked {0} of the missing files. {1} ambiguous name(s) were left unchanged and need locating by hand: {2}",
   "relink.cantFind": "O Concat não encontra estes arquivos. Os clipes deles ficam offline na linha do tempo até você localizá-los.",
   "relink.clips": "{0} clipes",
   "relink.found": "{0} de {1} arquivos ausentes encontrados",

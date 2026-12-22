@@ -685,6 +685,7 @@
   "project.hdrMonitorNote": "مانیتور تا رسیدن پیش‌نمایش HDR، تایم‌لاین HDR را با Tone Mapping به SDR نشان می‌دهد.",
   "project.output": "خروجی · {0}",
   "project.project": "پروژه",
+  "relink.ambiguous": "Relinked {0} of the missing files. {1} ambiguous name(s) were left unchanged and need locating by hand: {2}",
   "relink.cantFind": "Concat این فایل‌ها را پیدا نمی‌کند. کلیپ‌هایشان تا وقتی آن‌ها را پیدا کنید، آفلاین روی تایم‌لاین می‌مانند.",
   "relink.clips": "{0} کلیپ",
   "relink.found": "{0} از {1} فایل گم‌شده پیدا شد",

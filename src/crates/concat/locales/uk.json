@@ -685,6 +685,7 @@
   "project.hdrMonitorNote": "Монітор показує HDR-часову шкалу з тоновим відображенням у SDR, доки не з’явиться перегляд HDR.",
   "project.output": "Вихід · {0}",
   "project.project": "Проєкт",
+  "relink.ambiguous": "Relinked {0} of the missing files. {1} ambiguous name(s) were left unchanged and need locating by hand: {2}",
   "relink.cantFind": "Concat не може знайти ці файли. Їхні кліпи лишаються на таймлайні офлайн, доки ви їх не вкажете.",
   "relink.clips": "Кліпів: {0}",
   "relink.found": "Знайдено відсутніх файлів: {0} з {1}",

@@ -685,6 +685,7 @@
   "project.hdrMonitorNote": "Der Monitor zeigt eine HDR-Timeline auf SDR tonegemappt, bis die HDR-Vorschau kommt.",
   "project.output": "Ausgabe · {0}",
   "project.project": "Projekt",
+  "relink.ambiguous": "Relinked {0} of the missing files. {1} ambiguous name(s) were left unchanged and need locating by hand: {2}",
   "relink.cantFind": "Concat findet diese Dateien nicht. Ihre Clips bleiben offline in der Zeitleiste, bis du sie findest.",
   "relink.clips": "{0} Clips",
   "relink.found": "{0} von {1} fehlenden Dateien gefunden",

@@ -685,6 +685,7 @@
   "project.hdrMonitorNote": "تعرض شاشة العرض مخططًا زمنيًا بتقنية HDR مع تعيين درجاته إلى SDR، إلى أن تتوفر معاينة HDR.",
   "project.output": "الإخراج · {0}",
   "project.project": "المشروع",
+  "relink.ambiguous": "Relinked {0} of the missing files. {1} ambiguous name(s) were left unchanged and need locating by hand: {2}",
   "relink.cantFind": "لا يجد Concat هذه الملفات. تبقى مقاطعها على المخطط الزمني دون اتصال حتى تحدد موقعها.",
   "relink.clips": "{0} مقاطع",
   "relink.found": "عُثر على {0} من {1} من الملفات المفقودة",
