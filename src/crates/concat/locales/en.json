@@ -685,6 +685,7 @@
   "project.hdrMonitorNote": "The monitor shows an HDR timeline tone-mapped to SDR, until HDR preview arrives.",
   "project.output": "Output · {0}",
   "project.project": "Project",
+  "relink.ambiguous": "Relinked {0} of the missing files. {1} ambiguous name(s) were left unchanged and need locating by hand: {2}",
   "relink.cantFind": "Concat can't find these files. Their clips stay on the timeline, offline, until you locate them.",
   "relink.clips": "{0} clips",
   "relink.found": "Found {0} of {1} missing files",

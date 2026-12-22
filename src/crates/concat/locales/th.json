@@ -685,6 +685,7 @@
   "project.hdrMonitorNote": "จอมอนิเตอร์แสดงไทม์ไลน์ HDR แบบแมปโทนเป็น SDR จนกว่าการแสดงตัวอย่าง HDR จะพร้อมใช้",
   "project.output": "เอาต์พุต · {0}",
   "project.project": "โปรเจกต์",
+  "relink.ambiguous": "Relinked {0} of the missing files. {1} ambiguous name(s) were left unchanged and need locating by hand: {2}",
   "relink.cantFind": "Concat หาไฟล์เหล่านี้ไม่พบ คลิปของไฟล์จะอยู่บนไทม์ไลน์แบบออฟไลน์จนกว่าคุณจะระบุตำแหน่ง",
   "relink.clips": "{0} คลิป",
   "relink.found": "พบ {0} จาก {1} ไฟล์ที่หายไป",

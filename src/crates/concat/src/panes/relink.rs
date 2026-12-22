@@ -27,10 +27,14 @@ pub struct MissingMedia {
 
 /// Every file of the bin whose path names nothing on disk, in the bin's
 /// order. A template's slot, which has no path of its own, is not missing.
-pub fn missing_media(doc: &Model) -> Vec<MissingMedia> {
+/// Relative paths are resolved against the project folder first, as the
+/// rest of the editor reads them.
+pub fn missing_media(doc: &Model, project_root: Option<&Path>) -> Vec<MissingMedia> {
     crate::doc_view::bin(doc)
         .filter(|(_, media)| {
-            !media.placeholder && !media.path.is_empty() && !Path::new(&media.path).is_file()
+            !media.placeholder
+                && !media.path.is_empty()
+                && !resolve_media_path(&media.path, project_root).is_file()
         })
         .map(|(id, media)| MissingMedia {
             id: id.to_string(),
@@ -38,6 +42,17 @@ pub fn missing_media(doc: &Model) -> Vec<MissingMedia> {
             path: media.path.clone(),
         })
         .collect()
+}
+
+fn resolve_media_path(path: &str, project_root: Option<&Path>) -> PathBuf {
+    let path = Path::new(path);
+    if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        project_root
+            .map(|root| root.join(path))
+            .unwrap_or_else(|| path.to_path_buf())
+    }
 }
 
 /// Everything that can happen to the relink dialog.
@@ -172,20 +187,37 @@ impl RelinkPane {
     }
 
     /// Relinks missing media by searching `folder` (recursively) for files
-    /// whose basename matches: each missing item looks for its own filename
-    /// inside it. Successful relinks go through the editor as
-    /// `UpdateMediaPath`, so undo covers the whole batch.
+    /// whose basename matches: each missing item first tries its original
+    /// path relative to the project, then a unique basename. A basename
+    /// that names more than one file is never guessed at: those items stay
+    /// missing and the dialog says which ones need locating by hand.
+    /// Successful relinks go through the editor as `UpdateMediaPath`, so
+    /// undo covers the whole batch.
     fn relink_in(&mut self, studio: &mut Studio, folder: PathBuf) {
         let total = self.items.len();
         if total == 0 {
             self.open = false;
             return;
         }
+        let project_root = studio
+            .session
+            .as_ref()
+            .map(|session| PathBuf::from(session.path()));
         let index = index_folder(&folder, true);
-        let commands = self.matches(&index, None);
-        let found = commands.len();
-        self.apply(studio, commands);
-        if found == 0 {
+        let outcome = self.matches(&index, None, project_root.as_deref(), &folder);
+        let found = outcome.commands.len();
+        let ambiguous = outcome.ambiguous;
+        self.apply(studio, outcome.commands);
+        if !ambiguous.is_empty() {
+            let listed = shorten_list(&ambiguous);
+            studio.notify(
+                &tf(
+                    "relink.ambiguous",
+                    &[&found, &ambiguous.len(), &listed],
+                ),
+                true,
+            );
+        } else if found == 0 {
             let shown = shorten(&folder.to_string_lossy());
             studio.notify(&tf("relink.notInFolder", &[&shown]), false);
         } else {
@@ -196,7 +228,8 @@ impl RelinkPane {
     /// One file picked by hand for `id`, whatever it is called now. Missing
     /// files are usually missing together - a folder moved, a drive
     /// renamed - so the folder it was found in is looked in, at its own
-    /// level, for the rest, as the folder search would.
+    /// level, for the rest, as the folder search would. The same
+    /// ambiguity rule applies to those remaining items.
     fn located(&mut self, studio: &mut Studio, id: &str, path: PathBuf) {
         if !self.items.iter().any(|item| item.id == id) {
             return;
@@ -205,35 +238,71 @@ impl RelinkPane {
         let Some(media) = crate::doc_view::parse::<MediaId>(id) else {
             return;
         };
+        let project_root = studio
+            .session
+            .as_ref()
+            .map(|session| PathBuf::from(session.path()));
         let mut commands = vec![Command::UpdateMediaPath {
             media,
             path: path.to_string_lossy().to_string(),
         }];
+        let mut ambiguous = Vec::new();
         if let Some(folder) = path.parent() {
-            commands.extend(self.matches(&index_folder(folder, false), Some(id)));
+            let outcome = self.matches(
+                &index_folder(folder, false),
+                Some(id),
+                project_root.as_deref(),
+                folder,
+            );
+            commands.extend(outcome.commands);
+            ambiguous = outcome.ambiguous;
         }
         let found = commands.len();
         self.apply(studio, commands);
-        if found > 1 {
+        if !ambiguous.is_empty() {
+            let listed = shorten_list(&ambiguous);
+            studio.notify(
+                &tf(
+                    "relink.ambiguous",
+                    &[&found, &ambiguous.len(), &listed],
+                ),
+                true,
+            );
+        } else if found > 1 {
             studio.notify(&tf("relink.found", &[&found, &total]), false);
         }
     }
 
-    /// An `UpdateMediaPath` for every missing file but `skip` whose name
-    /// is in `index`.
-    fn matches(&self, index: &HashMap<String, PathBuf>, skip: Option<&str>) -> Vec<Command> {
-        self.items
+    /// An `UpdateMediaPath` for every missing file but `skip` that resolves
+    /// unambiguously inside `folder`, plus the names of those that could
+    /// not be resolved because their basename appears more than once.
+    fn matches(
+        &self,
+        index: &HashMap<String, Vec<PathBuf>>,
+        skip: Option<&str>,
+        project_root: Option<&Path>,
+        folder: &Path,
+    ) -> MatchOutcome {
+        let mut outcome = MatchOutcome::default();
+        for item in self
+            .items
             .iter()
             .filter(|item| Some(item.id.as_str()) != skip)
-            .filter_map(|item| {
-                let name = Path::new(&item.path).file_name()?.to_str()?;
-                let found = index.get(name)?;
-                Some(Command::UpdateMediaPath {
-                    media: crate::doc_view::parse(&item.id)?,
-                    path: found.to_string_lossy().to_string(),
-                })
-            })
-            .collect()
+        {
+            match resolve_candidate(item, index, project_root, folder) {
+                Resolution::Found(found) => {
+                    if let Some(media) = crate::doc_view::parse(&item.id) {
+                        outcome.commands.push(Command::UpdateMediaPath {
+                            media,
+                            path: found.to_string_lossy().to_string(),
+                        });
+                    }
+                }
+                Resolution::Ambiguous => outcome.ambiguous.push(item.path.clone()),
+                Resolution::NotFound => {}
+            }
+        }
+        outcome
     }
 
     /// Applies relinks as one undo, then shows what is still missing: often
@@ -247,7 +316,11 @@ impl RelinkPane {
         if !commands.is_empty() {
             studio.apply(Command::Batch { commands });
         }
-        let remaining = missing_media(studio.committed());
+        let project_root = studio
+            .session
+            .as_ref()
+            .map(|session| PathBuf::from(session.path()));
+        let remaining = missing_media(studio.committed(), project_root.as_deref());
         let still: HashSet<&str> = remaining.iter().map(|item| item.id.as_str()).collect();
         self.dismissed.retain(|id| still.contains(id.as_str()));
         self.open = !remaining.is_empty();
@@ -297,12 +370,12 @@ impl RelinkPane {
     }
 }
 
-/// Every file under `folder` by name, the one nearest the top first when
-/// a name is there twice: the likeliest right copy. `deep` goes into the
-/// folders inside it; a folder found from one picked file is only looked
-/// at itself, since it may be the home folder.
-fn index_folder(folder: &Path, deep: bool) -> HashMap<String, PathBuf> {
-    let mut index: HashMap<String, PathBuf> = HashMap::new();
+/// Every file under `folder` grouped by name, the one nearest the top
+/// first when a name occurs more than once. `deep` goes into the folders
+/// inside it; a folder found from one picked file is only looked at
+/// itself, since it may be the home folder.
+fn index_folder(folder: &Path, deep: bool) -> HashMap<String, Vec<PathBuf>> {
+    let mut index: HashMap<String, Vec<PathBuf>> = HashMap::new();
     let mut queue = std::collections::VecDeque::from([folder.to_path_buf()]);
     while let Some(dir) = queue.pop_front() {
         let Ok(entries) = std::fs::read_dir(&dir) else {
@@ -315,11 +388,151 @@ fn index_folder(folder: &Path, deep: bool) -> HashMap<String, PathBuf> {
                     queue.push_back(path);
                 }
             } else if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
-                index.entry(name.to_owned()).or_insert(path);
+                index.entry(name.to_owned()).or_default().push(path);
             }
         }
     }
     index
+}
+
+#[derive(Default)]
+struct MatchOutcome {
+    commands: Vec<Command>,
+    ambiguous: Vec<String>,
+}
+
+enum Resolution {
+    Found(PathBuf),
+    Ambiguous,
+    NotFound,
+}
+
+/// How one missing file is found under `folder`.
+///
+/// 1. The original path relative to the project, joined onto `folder`.
+/// 2. The same relative path as a suffix of a basename match - so a
+///    project folder picked one level too high still finds the right
+///    `cinetic/<key>/...` file.
+/// 3. A single basename match, when no relative suffix narrows it.
+///
+/// Two basename matches with no unique relative suffix are ambiguous and
+/// are left for the person to locate by hand; they are never guessed.
+fn resolve_candidate(
+    item: &MissingMedia,
+    index: &HashMap<String, Vec<PathBuf>>,
+    project_root: Option<&Path>,
+    folder: &Path,
+) -> Resolution {
+    let original = Path::new(&item.path);
+    let relative = project_relative(original, project_root);
+    if original.is_relative() && folder.join(original).is_file() {
+        return Resolution::Found(folder.join(original));
+    }
+    if let Some(relative) = &relative {
+        let direct = folder.join(relative);
+        if direct.is_file() {
+            return Resolution::Found(direct);
+        }
+    }
+    let Some(name) = original.file_name().and_then(|name| name.to_str()) else {
+        return Resolution::NotFound;
+    };
+    let Some(candidates) = index.get(name) else {
+        return Resolution::NotFound;
+    };
+    if candidates.is_empty() {
+        return Resolution::NotFound;
+    }
+    if let Some(relative) = &relative {
+        let matching: Vec<PathBuf> = candidates
+            .iter()
+            .filter(|candidate| path_ends_with(candidate, relative))
+            .cloned()
+            .collect();
+        if matching.len() == 1 {
+            return Resolution::Found(matching[0].clone());
+        }
+        if matching.len() > 1 {
+            return Resolution::Ambiguous;
+        }
+    }
+    if candidates.len() == 1 {
+        Resolution::Found(candidates[0].clone())
+    } else {
+        Resolution::Ambiguous
+    }
+}
+
+/// The part of a saved media path below the project folder. A path is
+/// either already relative, already inside the open project, or from the
+/// same project before it moved: in the last case the current project
+/// folder's name is found inside the old absolute path. None of these
+/// guesses are trusted alone - the result only ranks real files found in
+/// the chosen folder, and duplicates still stop for a person to choose.
+fn project_relative(path: &Path, project_root: Option<&Path>) -> Option<PathBuf> {
+    if path.is_relative() {
+        return Some(path.to_path_buf());
+    }
+    let root = project_root?;
+    if let Ok(rest) = path.strip_prefix(root)
+        && !rest.as_os_str().is_empty()
+    {
+        return Some(rest.to_path_buf());
+    }
+    let root_name = root.file_name()?;
+    let components: Vec<_> = path.components().collect();
+    let at = components
+        .iter()
+        .rposition(|component| component.as_os_str() == root_name)?;
+    if at + 1 >= components.len() {
+        return None;
+    }
+    let mut relative = PathBuf::new();
+    for component in &components[at + 1..] {
+        relative.push(component.as_os_str());
+    }
+    Some(relative)
+}
+
+/// Whether `path` ends with every component of `suffix`, ignoring case on
+/// Windows. Both sides are compared component-wise so `a/b.mp4` does not
+/// match `xab/b.mp4`.
+fn path_ends_with(path: &Path, suffix: &Path) -> bool {
+    let path: Vec<String> = path
+        .components()
+        .map(|part| part.as_os_str().to_string_lossy().into_owned())
+        .collect();
+    let suffix: Vec<String> = suffix
+        .components()
+        .map(|part| part.as_os_str().to_string_lossy().into_owned())
+        .collect();
+    if suffix.is_empty() || suffix.len() > path.len() {
+        return false;
+    }
+    path[path.len() - suffix.len()..]
+        .iter()
+        .zip(&suffix)
+        .all(|(a, b)| {
+            if cfg!(windows) {
+                a.eq_ignore_ascii_case(b)
+            } else {
+                a == b
+            }
+        })
+}
+
+fn shorten_list(names: &[String]) -> String {
+    const SHOWN: usize = 4;
+    let mut text = names
+        .iter()
+        .take(SHOWN)
+        .map(|name| shorten(name))
+        .collect::<Vec<_>>()
+        .join("、");
+    if names.len() > SHOWN {
+        text.push_str(&format!(" 等 {}", names.len()));
+    }
+    text
 }
 
 /// A path as a row shows it: the home folder as ~.
@@ -364,7 +577,7 @@ mod tests {
             media: here,
             path: on_disk.to_string_lossy().into_owned(),
         });
-        let missing = missing_media(bench.doc());
+        let missing = missing_media(bench.doc(), None);
         assert_eq!(missing.len(), 1);
         assert_eq!(missing[0].id, gone.to_string());
         assert_eq!(missing[0].name, "gone.mp4");
@@ -372,8 +585,99 @@ mod tests {
             media: gone,
             placeholder: true,
         });
-        assert!(missing_media(bench.doc()).is_empty());
+        assert!(missing_media(bench.doc(), None).is_empty());
         let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    fn test_scratch(name: &str) -> PathBuf {
+        let folder =
+            std::env::temp_dir().join(format!("concat-relink-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        folder
+    }
+
+    fn write_file(path: &Path) {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, b"x").unwrap();
+    }
+
+    /// A relative media path is resolved against the project folder, not
+    /// the process working directory.
+    #[test]
+    fn relative_media_paths_resolve_inside_the_project() {
+        let root = test_scratch("relative");
+        let project = root.join("Project");
+        let media = project.join("cinetic").join("v1-blue").join("cinetic-v1-blue.mp4");
+        write_file(&media);
+        let mut bench = crate::doc_view::bench::Bench::new();
+        let id = bench.add_media("cinetic-v1-blue.mp4", MediaKind::Video, 2.0);
+        bench.apply(&Command::UpdateMediaPath {
+            media: id,
+            path: "cinetic/v1-blue/cinetic-v1-blue.mp4".to_owned(),
+        });
+        assert!(missing_media(bench.doc(), Some(&project)).is_empty());
+        assert_eq!(missing_media(bench.doc(), None).len(), 1);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Two animations that used to be called render.mp4 recover their own
+    /// files by project-relative path even when the project folder moved
+    /// to a new drive.
+    #[test]
+    fn moved_cinetic_renders_recover_by_relative_path_not_first_basename() {
+        let root = test_scratch("cinetic");
+        let old_project = root.join("Old").join("Project");
+        let new_project = root.join("New").join("Project");
+        let blue_rel = Path::new("cinetic")
+            .join("v1-blue")
+            .join("render.mp4");
+        let coral_rel = Path::new("cinetic")
+            .join("v1-coral")
+            .join("render.mp4");
+        let blue = new_project.join(&blue_rel);
+        let coral = new_project.join(&coral_rel);
+        write_file(&blue);
+        write_file(&coral);
+        let index = index_folder(&root.join("New"), true);
+        let blue_item = missing("m1", &old_project.join(&blue_rel).to_string_lossy());
+        let coral_item = missing("m2", &old_project.join(&coral_rel).to_string_lossy());
+        let folder = root.join("New");
+        let Resolution::Found(found_blue) =
+            resolve_candidate(&blue_item, &index, Some(&new_project), &folder)
+        else {
+            panic!("blue did not resolve");
+        };
+        let Resolution::Found(found_coral) =
+            resolve_candidate(&coral_item, &index, Some(&new_project), &folder)
+        else {
+            panic!("coral did not resolve");
+        };
+        assert_eq!(found_blue, blue);
+        assert_eq!(found_coral, coral);
+        assert_ne!(found_blue, found_coral);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A basename that exists twice with no unique project-relative suffix
+    /// is ambiguous: no command is chosen, so nothing is silently swapped.
+    #[test]
+    fn duplicate_basenames_without_unique_suffix_are_ambiguous() {
+        let root = test_scratch("ambiguous");
+        let old_project = root.join("Old").join("Project");
+        let new_folder = root.join("New");
+        write_file(&new_folder.join("angle-a").join("clip.mp4"));
+        write_file(&new_folder.join("angle-b").join("clip.mp4"));
+        let index = index_folder(&new_folder, true);
+        let item = missing(
+            "m1",
+            &old_project.join("camera").join("clip.mp4").to_string_lossy(),
+        );
+        assert!(matches!(
+            resolve_candidate(&item, &index, None, &new_folder),
+            Resolution::Ambiguous
+        ));
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

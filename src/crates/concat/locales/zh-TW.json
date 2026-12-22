@@ -685,6 +685,7 @@
   "project.hdrMonitorNote": "在支援 HDR 預覽之前，監看器會把 HDR 時間軸色調映射為 SDR 顯示。",
   "project.output": "輸出 · {0}",
   "project.project": "專案",
+  "relink.ambiguous": "Relinked {0} of the missing files. {1} ambiguous name(s) were left unchanged and need locating by hand: {2}",
   "relink.cantFind": "Concat 找不到這些檔案。在你找到它們之前，它們的片段會以離線狀態留在時間軸上。",
   "relink.clips": "{0} 個片段",
   "relink.found": "已找到 {1} 個遺失檔案中的 {0} 個",

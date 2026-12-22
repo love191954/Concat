@@ -510,6 +510,14 @@ pub fn render_cached(
     render_cached_with(runtime, project_root, script, args, kind, frame, |_| {})
 }
 
+/// File name of a cached full render. Every script/args combination has
+/// its own cache key, so the file name is unique as well as its folder:
+/// relinking a moved project matches by basename and must not see two
+/// different animations both called `render.mp4`.
+pub fn video_filename(key: &str) -> String {
+    format!("cinetic-{key}.mp4")
+}
+
 /// [`render_cached`] while forwarding render progress lines.
 pub fn render_cached_with(
     runtime: &Runtime,
@@ -521,13 +529,22 @@ pub fn render_cached_with(
     on_progress: impl FnMut(&str),
 ) -> Result<PathBuf, String> {
     let key = cache_key(script, args, kind, frame)?;
-    let folder = project_root.join("cinetic").join(key);
+    let folder = project_root.join("cinetic").join(&key);
     let file = folder.join(match kind {
         OutputKind::Still => format!("frame-{}.png", frame.unwrap_or(0)),
-        OutputKind::Video => "render.mp4".to_owned(),
+        OutputKind::Video => video_filename(&key),
     });
     if file.is_file() && fs::metadata(&file).map(|m| m.len() > 0).unwrap_or(false) {
         return Ok(file);
+    }
+    // Projects rendered before 0.18.1 have their video at `<key>/render.mp4`.
+    // Reading it by its old name keeps their saved paths valid; a fresh
+    // render always writes the unique name above.
+    if kind == OutputKind::Video {
+        let legacy = folder.join("render.mp4");
+        if legacy.is_file() && fs::metadata(&legacy).map(|m| m.len() > 0).unwrap_or(false) {
+            return Ok(legacy);
+        }
     }
     fs::create_dir_all(&folder)
         .map_err(|e| format!("创建 Cinetic 缓存目录 {} 失败：{e}", folder.display()))?;
@@ -645,6 +662,11 @@ mod tests {
         assert_ne!(video_a, video_b);
         assert_ne!(video_a, still_a);
         assert_ne!(still_a, still_b);
+        let file_a = video_filename(&video_a);
+        let file_b = video_filename(&video_b);
+        assert_ne!(file_a, file_b, "two animations must not share a basename");
+        assert_ne!(file_a, "render.mp4");
+        assert!(file_a.ends_with(".mp4"));
         assert_eq!(
             still_a,
             cache_key(&script, &["--ink".to_owned(), "Cobalt".to_owned()], OutputKind::Still, Some(270)).unwrap()

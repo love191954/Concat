@@ -685,6 +685,7 @@
   "project.hdrMonitorNote": "Monitor pokazuje oś czasu HDR zmapowaną do SDR, dopóki nie pojawi się podgląd HDR.",
   "project.output": "Wyjście · {0}",
   "project.project": "Projekt",
+  "relink.ambiguous": "Relinked {0} of the missing files. {1} ambiguous name(s) were left unchanged and need locating by hand: {2}",
   "relink.cantFind": "Concat nie może znaleźć tych plików. Ich klipy zostają na osi czasu jako offline, dopóki ich nie wskażesz.",
   "relink.clips": "Klipy: {0}",
   "relink.found": "Znaleziono brakujące pliki: {0} z {1}",

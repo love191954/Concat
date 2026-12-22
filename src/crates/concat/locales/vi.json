@@ -685,6 +685,7 @@
   "project.hdrMonitorNote": "Màn hình xem hiển thị timeline HDR đã ánh xạ tông màu sang SDR, cho đến khi có xem trước HDR.",
   "project.output": "Đầu ra · {0}",
   "project.project": "Dự án",
+  "relink.ambiguous": "Relinked {0} of the missing files. {1} ambiguous name(s) were left unchanged and need locating by hand: {2}",
   "relink.cantFind": "Concat không tìm thấy các tệp này. Clip của chúng vẫn ở trên dòng thời gian ở trạng thái ngoại tuyến cho đến khi bạn định vị chúng.",
   "relink.clips": "{0} clip",
   "relink.found": "Đã tìm thấy {0}/{1} tệp bị thiếu",

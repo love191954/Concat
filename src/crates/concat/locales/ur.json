@@ -685,6 +685,7 @@
   "project.hdrMonitorNote": "جب تک HDR پیش منظر نہیں آتا، مانیٹر HDR ٹائم لائن کو SDR میں ٹون میپ کر کے دکھاتا ہے۔",
   "project.output": "آؤٹ پٹ · {0}",
   "project.project": "پروجیکٹ",
+  "relink.ambiguous": "Relinked {0} of the missing files. {1} ambiguous name(s) were left unchanged and need locating by hand: {2}",
   "relink.cantFind": "Concat یہ فائلیں نہیں ڈھونڈ پا رہا۔ جب تک آپ انہیں تلاش نہ کریں، ان کے کلپس ٹائم لائن پر آف لائن رہیں گے۔",
   "relink.clips": "{0} کلپس",
   "relink.found": "{1} گمشدہ فائلوں میں سے {0} مل گئیں",
