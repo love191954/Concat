@@ -6,8 +6,10 @@ import { I18n } from "../i18n.slint";
 import { Theme } from "../theme/theme.slint";
 import { Glyph, Icon } from "../icons.slint";
 import { Button, CopyChip, DialogRow, DialogSection, Field, Modal, Progress } from "../primitives/modal.slint";
+import { NumberField } from "../primitives/number-field.slint";
 import { SegmentedControl } from "../primitives/segmented-control.slint";
 import { Select } from "../primitives/select.slint";
+import { Fmt, Focus } from "../util.slint";
 
 /// One word said on a caption style's card, painted by the engine.
 export struct CaptionCardFrame {
@@ -180,6 +182,9 @@ export struct CaptionRowData {
     id: string,
     /// Where it starts, as the timeline's clock reads it.
     time: string,
+    /// Where it starts and ends, in seconds.
+    start: float,
+    end: float,
     text: string,
     selected: bool,
 }
@@ -204,6 +209,12 @@ export global CaptionList {
     /// them; -1 when none does.
     in-out property <int> caret-row: -1;
     in-out property <int> caret: 0;
+    /// The row last clicked: its start/end fields are open for editing.
+    in-out property <int> active-row: -1;
+    /// How many rows are selected, for the batch-edit summary.
+    in property <int> selected-count: 0;
+    /// Longest line, in characters, that "break long lines" aims for.
+    in-out property <float> limit-chars: 16;
     /// A row clicked: with Shift, the rows from the last click to it; with
     /// Ctrl or Cmd, it added to the selection or taken out.
     callback row-clicked(index: int, range: bool, toggle: bool);
@@ -220,11 +231,120 @@ export global CaptionList {
     callback delete();
     /// The selection moved by this many seconds.
     callback nudge(seconds: float);
+    /// Every row selected, or nothing selected.
+    callback select-all();
+    callback clear-selection();
+    /// A caption's start and end set in seconds.
+    callback retime(id: string, start: float, end: float);
+    /// Long captions broken into lines of at most `max-chars` characters.
+    callback reflow(max-chars: int);
+    /// The selected captions' look put back to the default.
+    callback reset-style();
     /// The word at the caret marked as a keyword, or not.
     callback keyword(row: int, caret: int);
 }
 
-/// One row: where the caption starts, and its words to edit.
+/// A quiet numeric time field that commits once, when Enter or blur lands,
+/// so typing or dragging does not spam the undo stack.
+component CaptionTimeField inherits Rectangle {
+    in property <float> seconds: 0;
+    in property <string> label;
+    callback committed(seconds: float);
+
+    property <string> draft: "";
+    property <bool> dirty: false;
+    height: 28px;
+    horizontal-stretch: 1;
+    min-width: 74px;
+    border-radius: Theme.r;
+    background: input.has-focus ? Theme.field-hover : Theme.field;
+    border-width: 1px;
+    border-color: input.has-focus ? Theme.accent : Colors.transparent;
+
+    pure callback format(v: float) -> string;
+    format(v) => { return "\{Fmt.round-to(v, 2)}"; }
+
+    init => { self.draft = self.format(self.seconds); }
+    changed seconds => {
+        if (!input.has-focus) {
+            self.draft = self.format(self.seconds);
+            self.dirty = false;
+        }
+    }
+
+    function commit() {
+        if (self.draft.is-float()) {
+            let v = self.draft.to-float();
+            if (Math.abs(v - self.seconds) >= 0.005) {
+                self.committed(v);
+            }
+        }
+        self.draft = self.format(self.seconds);
+        self.dirty = false;
+    }
+
+    HorizontalLayout {
+        padding-left: 6px;
+        padding-right: 5px;
+        spacing: 3px;
+
+        Text {
+            text: root.label;
+            color: Theme.fg-muted;
+            font-size: Theme.fs-sm;
+            vertical-alignment: center;
+        }
+
+        input := TextInput {
+            horizontal-stretch: 1;
+            min-width: 36px;
+            text <=> root.draft;
+            color: Theme.fg;
+            font-family: Theme.font-technical;
+            font-size: Theme.fs;
+            single-line: true;
+            vertical-alignment: center;
+            selection-background-color: Theme.accent;
+            selection-foreground-color: Theme.on-accent;
+            accepted => {
+                root.commit();
+                Focus.release();
+            }
+            changed has-focus => {
+                if (self.has-focus) {
+                    self.select-all();
+                } else if (root.dirty) {
+                    root.commit();
+                }
+            }
+            key-pressed(event) => {
+                if (event.text == Key.Escape) {
+                    root.draft = root.format(root.seconds);
+                    root.dirty = false;
+                    Focus.release();
+                    return EventResult.accept;
+                }
+                return EventResult.reject;
+            }
+        }
+
+        Text {
+            text: "s";
+            color: Theme.fg-dim;
+            font-size: Theme.fs-sm;
+            vertical-alignment: center;
+        }
+    }
+
+    changed draft => {
+        if (input.has-focus) {
+            root.dirty = true;
+        }
+    }
+}
+
+/// One row: where the caption starts, and its words to edit. The row last
+    /// clicked opens two quiet time fields for its start and end.
 component CaptionListRow inherits Rectangle {
     in property <CaptionRowData> caption;
     in property <int> index;
@@ -234,63 +354,84 @@ component CaptionListRow inherits Rectangle {
         : root.lit ? Theme.field-hover
         : transparent;
     border-radius: Theme.r;
-    min-height: words.preferred-height + 12px;
 
     touch := TouchArea {
         pointer-event(event) => {
             if (event.kind == PointerEventKind.down && event.button == PointerEventButton.left) {
+                CaptionList.active-row = root.index;
                 CaptionList.row-clicked(root.index, event.modifiers.shift,
                     event.modifiers.control || event.modifiers.meta);
             }
         }
     }
 
-    HorizontalLayout {
-        padding-left: 8px;
-        padding-right: 8px;
-        padding-top: 6px;
-        padding-bottom: 6px;
-        spacing: 10px;
+    VerticalLayout {
+        HorizontalLayout {
+            padding-left: 8px;
+            padding-right: 8px;
+            padding-top: 6px;
+            padding-bottom: 6px;
+            spacing: 10px;
 
-        Text {
-            text: root.caption.time;
-            color: Theme.fg-muted;
-            font-family: Theme.font-technical;
-            font-size: Theme.fs;
-            vertical-alignment: top;
-            min-width: 64px;
+            Text {
+                text: root.caption.time;
+                color: Theme.fg-muted;
+                font-family: Theme.font-technical;
+                font-size: Theme.fs;
+                vertical-alignment: top;
+                min-width: 64px;
+            }
+
+            words := TextInput {
+                horizontal-stretch: 1;
+                color: Theme.fg;
+                font-size: Theme.fs;
+                single-line: false;
+                wrap: word-wrap;
+                selection-background-color: Theme.accent;
+                selection-foreground-color: Theme.on-accent;
+                // Seeded from the caption, and never while it is typed in: an
+                // edit elsewhere must not yank the caret.
+                property <string> said: root.caption.text;
+                init => { self.text = self.said; }
+                changed said => {
+                    if (!self.has-focus) {
+                        self.text = self.said;
+                    }
+                }
+                changed has-focus => {
+                    if (self.has-focus) {
+                        CaptionList.active-row = root.index;
+                        CaptionList.caret-row = root.index;
+                        CaptionList.caret = self.cursor-position-byte-offset;
+                        CaptionList.row-focused(root.index);
+                    } else if (self.text != root.caption.text) {
+                        CaptionList.text-committed(root.caption.id, self.text);
+                    }
+                }
+                changed cursor-position-byte-offset => {
+                    if (self.has-focus) {
+                        CaptionList.caret = self.cursor-position-byte-offset;
+                    }
+                }
+            }
         }
 
-        words := TextInput {
-            horizontal-stretch: 1;
-            color: Theme.fg;
-            font-size: Theme.fs;
-            single-line: false;
-            wrap: word-wrap;
-            selection-background-color: Theme.accent;
-            selection-foreground-color: Theme.on-accent;
-            // Seeded from the caption, and never while it is typed in: an
-            // edit elsewhere must not yank the caret.
-            property <string> said: root.caption.text;
-            init => { self.text = self.said; }
-            changed said => {
-                if (!self.has-focus) {
-                    self.text = self.said;
-                }
+        if CaptionList.active-row == root.index && root.caption.selected: HorizontalLayout {
+            padding-left: 8px;
+            padding-right: 8px;
+            padding-bottom: 6px;
+            spacing: 6px;
+
+            CaptionTimeField {
+                label: I18n.t("captions.start");
+                seconds: root.caption.start;
+                committed(v) => { CaptionList.retime(root.caption.id, v, root.caption.end); }
             }
-            changed has-focus => {
-                if (self.has-focus) {
-                    CaptionList.caret-row = root.index;
-                    CaptionList.caret = self.cursor-position-byte-offset;
-                    CaptionList.row-focused(root.index);
-                } else if (self.text != root.caption.text) {
-                    CaptionList.text-committed(root.caption.id, self.text);
-                }
-            }
-            changed cursor-position-byte-offset => {
-                if (self.has-focus) {
-                    CaptionList.caret = self.cursor-position-byte-offset;
-                }
+            CaptionTimeField {
+                label: I18n.t("captions.end");
+                seconds: root.caption.end;
+                committed(v) => { CaptionList.retime(root.caption.id, root.caption.start, v); }
             }
         }
     }
@@ -300,6 +441,7 @@ component CaptionListRow inherits Rectangle {
 /// rows selected, or on the one holding the caret.
 export component CaptionListSection inherits DialogSection {
     title: I18n.t("captions.captionList");
+    property <int> limit: Math.round(CaptionList.limit-chars);
 
     HorizontalLayout {
         spacing: 6px;
@@ -334,6 +476,69 @@ export component CaptionListSection inherits DialogSection {
             glyph: Glyph.search;
             enabled: CaptionList.find != "";
             clicked => { CaptionList.replace-all(CaptionList.find, CaptionList.with, CaptionList.match-case, CaptionList.whole-word); }
+        }
+    }
+
+    // Batch selection, the way Jianying's subtitle list works: pick several
+    // rows, then every text-panel edit (font, colour, stroke, animation)
+    // applies to all of them at once.
+    HorizontalLayout {
+        spacing: 6px;
+        alignment: start;
+        Button {
+            label: I18n.t("captions.selectAll");
+            ghost: true;
+            enabled: CaptionList.rows.length > 0;
+            clicked => { CaptionList.select-all(); }
+        }
+        Button {
+            label: I18n.t("captions.clearSelection");
+            ghost: true;
+            enabled: CaptionList.selected-count > 0;
+            clicked => { CaptionList.clear-selection(); }
+        }
+        if CaptionList.selected-count > 0: Text {
+            text: I18n.t("captions.selected") + " " + CaptionList.selected-count;
+            color: Theme.fg-muted;
+            font-size: Theme.fs-sm;
+            vertical-alignment: center;
+        }
+        Rectangle { horizontal-stretch: 1; }
+        Button {
+            label: I18n.t("captions.resetStyle");
+            glyph: Glyph.reset;
+            ghost: true;
+            enabled: CaptionList.rows.length > 0;
+            clicked => { CaptionList.reset-style(); }
+        }
+    }
+
+    // Reflow: long captions split at natural punctuation into balanced
+    // one-line cues, like Jianying's smart sentence break.
+    HorizontalLayout {
+        spacing: 6px;
+        alignment: start;
+        Text {
+            text: I18n.t("captions.maxChars");
+            color: Theme.fg-muted;
+            font-size: Theme.fs-sm;
+            vertical-alignment: center;
+        }
+        NumberField {
+            value <=> CaptionList.limit-chars;
+            minimum: 4;
+            maximum: 60;
+            step: 1;
+            precision: 0;
+            min-width: 64px;
+            max-width: 84px;
+        }
+        Button {
+            label: I18n.t("captions.breakLongLines");
+            glyph: Glyph.split;
+            ghost: true;
+            enabled: CaptionList.rows.length > 0;
+            clicked => { CaptionList.reflow(root.limit); }
         }
     }
 

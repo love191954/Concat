@@ -1899,6 +1899,13 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
             }
         }
     ));
+    editor.on_curve_reset(on_lanes!(|state, entry: i32, key: SharedString| {
+        if entry < 0 {
+            state.adjust_curve_reset(key.as_str());
+        } else {
+            state.chain_curve_reset(entry, key.as_str());
+        }
+    }));
 
     // ── the monitor ──
     editor.on_seek(on_lanes!(|state, seconds: f32| {
@@ -1997,6 +2004,29 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
             if let (Ok(index), Ok(caret)) = (usize::try_from(row), usize::try_from(caret)) {
                 state.handle(Msg::Captions(M::ListKeyword { index, caret }));
             }
+        }));
+        list.on_select_all(on_window!(|state| {
+            state.handle(Msg::Captions(M::ListSelectAll));
+        }));
+        list.on_clear_selection(on_window!(|state| {
+            state.handle(Msg::Captions(M::ListClearSelection));
+        }));
+        list.on_retime(on_window!(|state, id: SharedString, start: f32, end: f32| {
+            if let Ok(item) = id.parse() {
+                state.handle(Msg::Captions(M::ListRetime {
+                    item,
+                    start: f64::from(start),
+                    end: f64::from(end),
+                }));
+            }
+        }));
+        list.on_reflow(on_window!(|state, max_chars: i32| {
+            if let Ok(max_chars) = usize::try_from(max_chars) {
+                state.handle(Msg::Captions(M::ListReflow { max_chars }));
+            }
+        }));
+        list.on_reset_style(on_window!(|state| {
+            state.handle(Msg::Captions(M::ListResetStyle));
         }));
     }
     app.global::<crate::ui::CaptionStyles>()
@@ -2445,7 +2475,7 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
                 // apart — the same door on_shortcut keeps open.
                 "save" | "undo" | "redo" | "import" | "export" | "settings" | "zoom-in"
                 | "zoom-out" | "start" | "end" | "prev-edit" | "next-edit" | "snap" | "pan"
-                | "preview-axis" | "preview-full" | "delete" => {
+                | "preview-axis" | "preview-full" | "magnetic" | "linkage" | "delete" => {
                     let _asked = studio::Asked::by("shortcut");
                     app.invoke_app_menu_selected(SharedString::from(action));
                 }

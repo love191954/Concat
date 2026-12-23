@@ -366,6 +366,7 @@ export component PresetStack inherits VerticalLayout {
     /// A curve's point moved, or put down when `point` is -1, or taken off.
     callback curve-point(index: int, key: string, point: int, x: float, y: float);
     callback curve-remove(index: int, key: string, point: int);
+    callback curve-reset(index: int, key: string);
     callback commit();
 
     // The grid. Three columns at the inspector's width, which puts a tile at
@@ -649,6 +650,10 @@ export component PresetStack inherits VerticalLayout {
                                 }
                                 remove(key, point) => {
                                     root.curve-remove(index, key, point);
+                                    root.commit();
+                                }
+                                reset-curve(key) => {
+                                    root.curve-reset(index, key);
                                     root.commit();
                                 }
                             }
@@ -3363,6 +3368,7 @@ export component AdjustPanel inherits VerticalLayout {
     /// A curve's point moved, or put down when `point` is -1, or taken off.
     callback curve-point(key: string, point: int, x: float, y: float);
     callback curve-remove(key: string, point: int);
+    callback curve-reset(key: string);
     callback commit();
 
     Section {
@@ -3461,6 +3467,10 @@ export component AdjustPanel inherits VerticalLayout {
                     }
                     remove(key, point) => {
                         root.curve-remove(key, point);
+                        root.commit();
+                    }
+                    reset-curve(key) => {
+                        root.curve-reset(key);
                         root.commit();
                     }
                 }

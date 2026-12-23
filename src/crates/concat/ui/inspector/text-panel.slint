@@ -13,7 +13,7 @@ import { FontPicker } from "font-picker.slint";
 import { NumberField } from "../primitives/number-field.slint";
 import { Button } from "../primitives/modal.slint";
 import {
-    ColourField, HelpButton, InspectorFmt, Param, ParamFormat, SwitchRow,
+    ColourField, HelpButton, InspectorFmt, Param, ParamFormat, ResetButton, SwitchRow,
 } from "controls.slint";
 import {
     ClipField, ClipTextField, SelectedClipData, TextAlignment,
@@ -869,6 +869,15 @@ export component TextPanel inherits VerticalLayout {
                     }
                 }
             }
+            VerticalLayout {
+                alignment: center;
+                ResetButton {
+                    dirty: Math.abs(root.plate-pad-x - 0.0315 * root.frame-h) > 0.5
+                        || Math.abs(root.plate-pad-y - 0.018 * root.frame-h) > 0.5;
+                    tip: I18n.t("phoneCommon.reset");
+                    reset => { root.set-padding(0.0315 * root.frame-h, 0.018 * root.frame-h); }
+                }
+            }
         }
         }
     }
@@ -985,6 +994,14 @@ export component TextPanel inherits VerticalLayout {
                     changed(index) => { root.size-mode(true, index == 1); }
                 }
             }
+            VerticalLayout {
+                alignment: center;
+                ResetButton {
+                    dirty: root.w-mode != 1 || root.box-w != 0;
+                    tip: I18n.t("phoneCommon.reset");
+                    reset => { root.size-mode(true, true); }
+                }
+            }
         }
         Row {
             label: I18n.t("common.height");
@@ -1009,6 +1026,14 @@ export component TextPanel inherits VerticalLayout {
                     options: ["px", I18n.t("common.auto")];
                     current <=> root.h-mode;
                     changed(index) => { root.size-mode(false, index == 1); }
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                ResetButton {
+                    dirty: root.h-mode != 1 || root.box-h != 0;
+                    tip: I18n.t("phoneCommon.reset");
+                    reset => { root.size-mode(false, true); }
                 }
             }
         }

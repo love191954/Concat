@@ -136,6 +136,28 @@ pub enum CaptionsMsg {
     ListDelete,
     /// The selected captions moved by this many seconds.
     ListNudge(f64),
+    /// Every row of the list chosen.
+    ListSelectAll,
+    /// Nothing in the list chosen.
+    ListClearSelection,
+    /// A caption's start and end set outright, in seconds.
+    ListRetime {
+        /// The caption.
+        item: ItemId,
+        /// Where it starts.
+        start: f64,
+        /// Where it ends.
+        end: f64,
+    },
+    /// Long captions (the selected ones, or all when none are selected)
+    /// broken into balanced lines no longer than this many characters.
+    ListReflow {
+        /// Most characters to a line.
+        max_chars: usize,
+    },
+    /// The selected captions' look put back to the default, or every
+    /// caption when none are selected.
+    ListResetStyle,
     /// The word at the caret marked as a keyword, or not.
     ListKeyword {
         /// The row.
@@ -520,6 +542,87 @@ impl CaptionsPane {
                     edit_captions(studio, vec![CaptionEdit::Shift { items, by }]);
                 }
             }
+            CaptionsMsg::ListSelectAll => {
+                let rows = list_rows(studio);
+                self.list_selected = rows.iter().map(|row| row.id).collect();
+                self.list_anchor = Some(0);
+                self.sync_selection(studio);
+            }
+            CaptionsMsg::ListClearSelection => {
+                self.list_selected.clear();
+                self.list_anchor = None;
+                self.sync_selection(studio);
+            }
+            CaptionsMsg::ListRetime { item, start, end } => {
+                let start = start.max(0.0);
+                let Some(at) = concat_doc::Tick::from_display_seconds(start) else {
+                    studio.notify(&t("captions.invalidTime"), false);
+                    return;
+                };
+                let len = concat_doc::TickDur::from_display_seconds(end - start)
+                    .and_then(|dur| dur.to_len());
+                let Some(len) = len else {
+                    studio.notify(&t("captions.invalidTime"), false);
+                    return;
+                };
+                edit_captions(
+                    studio,
+                    vec![CaptionEdit::Retime {
+                        item,
+                        start: at,
+                        len,
+                    }],
+                );
+            }
+            CaptionsMsg::ListReflow { max_chars } => {
+                let rows = list_rows(studio);
+                let chosen = self.chosen(studio);
+                let ids = if chosen.is_empty() {
+                    rows.iter().map(|row| row.id).collect::<Vec<_>>()
+                } else {
+                    chosen
+                };
+                let limit = max_chars.clamp(4, 60);
+                let long: Vec<ItemId> = rows
+                    .iter()
+                    .filter(|row| ids.contains(&row.id) && row.text.chars().count() > limit)
+                    .map(|row| row.id)
+                    .collect();
+                if long.is_empty() {
+                    studio.notify(&t("captions.nothingReflow"), false);
+                    return;
+                }
+                let edits = long
+                    .iter()
+                    .map(|item| CaptionEdit::SplitLong {
+                        item: *item,
+                        max_chars: limit,
+                    })
+                    .collect();
+                edit_captions(studio, edits);
+                studio.notify(
+                    &tf(
+                        "captions.reflowed",
+                        &[&long.len().to_string(), &limit.to_string()],
+                    ),
+                    false,
+                );
+            }
+            CaptionsMsg::ListResetStyle => {
+                let rows = list_rows(studio);
+                let chosen = self.chosen(studio);
+                let ids = if chosen.is_empty() {
+                    rows.iter().map(|row| row.id).collect::<Vec<_>>()
+                } else {
+                    chosen
+                };
+                if ids.is_empty() {
+                    return;
+                }
+                self.list_selected = ids;
+                self.sync_selection(studio);
+                let _ = studio.apply_saved_style(concat_doc::model::Title::default(), false);
+            }
             CaptionsMsg::ListKeyword { index, caret } => {
                 if let Some(row) = list_rows(studio).into_iter().nth(index)
                     && let Some(word) = word_at(&row.text, caret)
@@ -570,6 +673,18 @@ impl CaptionsPane {
             self.list_anchor = Some(index);
         }
         studio.seek(row.start as f32);
+        self.sync_selection(studio);
+    }
+
+    /// The timeline's selection follows the caption list's, so the text
+    /// inspector edits every selected caption as one batch, the way the
+    /// caption list of Jianying does.
+    fn sync_selection(&self, studio: &mut Studio) {
+        studio.selection = self
+            .list_selected
+            .iter()
+            .map(|id| id.to_string())
+            .collect();
     }
 
     /// The caption list's rows as the window draws them.
@@ -579,10 +694,20 @@ impl CaptionsPane {
             .map(|row| CaptionRowData {
                 id: row.id.to_string().into(),
                 time: caption_time(row.start).into(),
+                start: row.start as f32,
+                end: row.end as f32,
                 text: row.text.as_str().into(),
                 selected: self.list_selected.contains(&row.id),
             })
             .collect()
+    }
+
+    /// How many rows of the caption list are selected and still there.
+    pub fn selected_count(&self, studio: &Studio) -> usize {
+        self.list_data(studio)
+            .iter()
+            .filter(|row| row.selected)
+            .count()
     }
 
     /// A SubRip file's cues as captions where the file times them, with

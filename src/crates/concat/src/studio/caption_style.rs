@@ -95,7 +95,7 @@ pub(super) fn plan(
 }
 
 impl Studio {
-    pub(super) fn apply_saved_style(
+    pub(crate) fn apply_saved_style(
         &mut self,
         style: Title,
         whole: bool,

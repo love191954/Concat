@@ -35,9 +35,29 @@ On the start screen only `Ctrl` + `O`, `Ctrl` + `Q` (Windows/Linux) and `Ctrl` +
 | `Ctrl` + `C` / `Ctrl` + `V` | Copy / paste |
 | `Ctrl` + `D` | Duplicate the selected clip |
 | `H` | Toggle the pan (hand) tool |
+| `A` | Switch back to the select tool |
+| `T` | Add a text title at the playhead |
 | `N` | Toggle snapping |
 | `M` | Mute / unmute the selected clip |
 | `S` | Toggle preview axis overlay |
+| `Alt` + `R` | Reverse the selected clip |
+| `Ctrl` + `R` | Rotate the selected clip |
+| `Alt` + `M` | Mirror the selected clip |
+| `Shift` + `F` | Fit the selected clip to frame |
+| `Alt` + `Shift` + `F` | Fill the frame with the selected clip |
+| `Ctrl` + `Alt` + `E` | Enhance the selected clip |
+| `Ctrl` + `Shift` + `S` | Detach audio from the selected clip |
+| `Ctrl` + `Alt` + `K` / `Ctrl` + `Alt` + `J` | Keep only / remove the voice of the selected clip |
+| `Ctrl` + `G` / `Ctrl` + `Shift` + `G` | Group / ungroup selected clips |
+| `Ctrl` + `Alt` + `G` / `Ctrl` + `Alt` + `O` | Make / open a compound clip |
+| `Ctrl` + `L` | Lock or unlock the selected track |
+| `Ctrl` + `Alt` + `D` | Duck audio under the selected clip |
+| `Ctrl` + `Alt` + `R` / `Alt` + `Shift` + `R` | Auto reframe to vertical / square |
+| `Ctrl` + `Shift` + `P` | Polish captions |
+| `Ctrl` + `Shift` + `C` | Open the captions page |
+| `Ctrl` + `Shift` + `A` | Deselect all |
+| `Ctrl` + `Shift` + `E` | Save the frame under the playhead |
+| `Ctrl` + `Alt` + `M` / `Ctrl` + `Alt` + `L` | Toggle magnetic timeline / linkage |
 
 `Q` and `W` cut the selected clips the playhead is over, as one undo step; with nothing selected they cut the one clip under the playhead, and ask you to select one when there are several. On a magnetic timeline the gap closes up, and after `Q` the playhead lands on the frame it was showing. Both are also in a clip's right-click menu, which is the **More** menu on a phone.
 

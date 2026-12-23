@@ -27,7 +27,7 @@ import { NumberField } from "../primitives/number-field.slint";
 import { Wave } from "../primitives/wave.slint";
 import { Tip } from "../primitives/tooltip.slint";
 import { ClipField } from "../timeline/model.slint";
-import { KeyCluster, Rail } from "controls.slint";
+import { KeyCluster, Rail, ResetButton } from "controls.slint";
 
 /// A square mark that is pressed: the mute beside a level.
 component MuteButton inherits Rectangle {
@@ -123,6 +123,15 @@ export component GainFader inherits VerticalLayout {
         }
 
         Rectangle { horizontal-stretch: 1; }
+
+        VerticalLayout {
+            alignment: center;
+            ResetButton {
+                dirty: Math.abs(root.value) > 0.01;
+                tip: I18n.t("phoneCommon.reset");
+                reset => { root.settle(0); }
+            }
+        }
 
         NumberField {
             width: 84px;
@@ -322,6 +331,18 @@ export component StemRow inherits HorizontalLayout {
         changed(v) => { root.changed(v); }
     }
 
+    VerticalLayout {
+        alignment: center;
+        ResetButton {
+            dirty: Math.abs(root.value - 100) > 0.01;
+            tip: I18n.t("phoneCommon.reset");
+            reset => {
+                root.value = 100;
+                root.changed(100);
+            }
+        }
+    }
+
     Text {
         width: 40px;
         text: "\{Math.round(root.value)}%";
@@ -467,6 +488,18 @@ component FadeFigure inherits HorizontalLayout {
         precision: 2;
         unit: "s";
         changed(v) => { root.changed(v); }
+    }
+
+    VerticalLayout {
+        alignment: center;
+        ResetButton {
+            dirty: root.seconds > 0.001;
+            tip: I18n.t("phoneCommon.reset");
+            reset => {
+                root.seconds = 0;
+                root.changed(0);
+            }
+        }
     }
 }
 

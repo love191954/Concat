@@ -2249,15 +2249,26 @@ impl Studio {
             if list.get_inspecting() != self.captions.shown {
                 list.set_inspecting(self.captions.shown);
             }
+            let chosen = self.captions.selected_count(self) as i32;
+            if list.get_selected_count() != chosen {
+                list.set_selected_count(chosen);
+            }
             let doc = self.doc();
-            let on_caption = self
-                .sole_selection()
-                .and_then(|id| {
-                    doc.items
-                        .get(crate::doc_view::parse::<concat_doc::model::ItemId>(&id)?)
-                })
-                .and_then(|item| doc.lanes.get(item.lane))
-                .is_some_and(|lane| lane.captions.is_some());
+            // One or many captions selected counts as the captions' own
+            // inspector, so batch styling works from the caption list.
+            let selected: Vec<_> = self
+                .selected_ids()
+                .iter()
+                .filter_map(|id| doc_view::item(doc, *id))
+                .collect();
+            let on_caption = !selected.is_empty()
+                && selected.iter().all(|item| {
+                    doc_view::title(item).is_some()
+                        && doc
+                            .lanes
+                            .get(item.lane)
+                            .is_some_and(|lane| lane.captions.is_some())
+                });
             if list.get_on_caption() != on_caption {
                 list.set_on_caption(on_caption);
             }
@@ -2512,28 +2523,28 @@ impl Studio {
                 "group",
                 t("studio.groupClips"),
                 Glyph::None,
-                "",
+                &keymap::label(&self.prefs, "group"),
                 self.selection.len() >= 2,
             ),
             action(
                 "ungroup",
                 t("studio.ungroupClips"),
                 Glyph::None,
-                "",
+                &keymap::label(&self.prefs, "ungroup"),
                 clip.group.is_some(),
             ),
             action(
                 "make-compound",
                 t("studio.makeCompound"),
                 Glyph::None,
-                "",
+                &keymap::label(&self.prefs, "make-compound"),
                 !locked,
             ),
             action(
                 "open-compound",
                 t("studio.openCompound"),
                 Glyph::None,
-                "",
+                &keymap::label(&self.prefs, "open-compound"),
                 matches!(clip.content, Content::Nest(_)),
             ),
             rule(),
@@ -2550,7 +2561,7 @@ impl Studio {
                 "enhance",
                 t("common.enhance"),
                 Glyph::Sparkle,
-                "",
+                &keymap::label(&self.prefs, "enhance"),
                 !locked && matches!(kind, Kind::Video | Kind::Image),
             ),
             rule(),
@@ -2579,14 +2590,14 @@ impl Studio {
                 "fit",
                 t("studio.fitToFrame"),
                 Glyph::Fit,
-                "",
+                &keymap::label(&self.prefs, "fit"),
                 frameable,
             ));
             rows.push(action(
                 "fill",
                 t("studio.fillFrame"),
                 Glyph::Maximize,
-                "",
+                &keymap::label(&self.prefs, "fill"),
                 frameable,
             ));
             // Auto reframe: the sequence takes the target aspect and the
@@ -2597,14 +2608,14 @@ impl Studio {
                     "auto-reframe-vertical",
                     t("studio.autoReframeVertical"),
                     Glyph::Maximize,
-                    "",
+                    &keymap::label(&self.prefs, "auto-reframe-vertical"),
                     !locked && doc_view::media_of(self.doc(), clip).is_some_and(|m| m.size.is_some()),
                 ));
                 rows.push(action(
                     "auto-reframe-square",
                     t("studio.autoReframeSquare"),
                     Glyph::Maximize,
-                    "",
+                    &keymap::label(&self.prefs, "auto-reframe-square"),
                     !locked && doc_view::media_of(self.doc(), clip).is_some_and(|m| m.size.is_some()),
                 ));
             }
@@ -2697,7 +2708,7 @@ impl Studio {
                 "duck-audio",
                 t("studio.duckAudio"),
                 Glyph::Waveform,
-                "",
+                &keymap::label(&self.prefs, "duck-audio"),
                 true,
             ));
             rows.push(rule());
@@ -2708,7 +2719,7 @@ impl Studio {
                 "polish-captions",
                 t("studio.polishCaptions"),
                 Glyph::None,
-                "",
+                &keymap::label(&self.prefs, "polish-captions"),
                 true,
             ));
             rows.push(rule());
@@ -2731,7 +2742,7 @@ impl Studio {
                 "detach",
                 t("studio.detachAudio"),
                 Glyph::Waveform,
-                "",
+                &keymap::label(&self.prefs, "detach-audio"),
                 !locked && can_detach && self.clip_has_sound(clip),
             ));
             rows.push(rule());
@@ -2757,7 +2768,7 @@ impl Studio {
                 "captions",
                 t("captions.generateCaptions"),
                 Glyph::TextMark,
-                "",
+                &keymap::label(&self.prefs, "captions"),
                 self.clip_has_sound(clip),
             ));
             rows.push(rule());
@@ -2769,14 +2780,14 @@ impl Studio {
             rows.push(check(
                 "voice-keep",
                 &t("voice.keepOnly"),
-                "",
+                &keymap::label(&self.prefs, "voice-keep"),
                 mix.is_some_and(|mix| mix.voice > 0.0 && mix.background == 0.0),
                 voiced,
             ));
             rows.push(check(
                 "voice-remove",
                 &t("voice.remove"),
-                "",
+                &keymap::label(&self.prefs, "voice-remove"),
                 mix.is_some_and(|mix| mix.voice == 0.0),
                 voiced,
             ));
@@ -2790,7 +2801,13 @@ impl Studio {
             clip.sound.volume.value <= 0.0,
             !locked && audible,
         ));
-        rows.push(check("lock", &t("studio.lockTrack"), "", locked, true));
+        rows.push(check(
+            "lock",
+            &t("studio.lockTrack"),
+            &keymap::label(&self.prefs, "lock"),
+            locked,
+            true,
+        ));
         rows.push(rule());
         rows.push(MenuItemData {
             id: "delete".into(),

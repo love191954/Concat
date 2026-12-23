@@ -223,6 +223,7 @@ export component ConfigPane inherits Rectangle {
     /// `entry` -1 is the colour panel's, else a link of the picture's chain.
     callback curve-point(entry: int, key: string, point: int, x: float, y: float);
     callback curve-remove(entry: int, key: string, point: int);
+    callback curve-reset(entry: int, key: string);
 
     /// See Editor.inspector-jump-token: the library applied something and
     /// this pane should show it.
@@ -945,6 +946,7 @@ export component ConfigPane inherits Rectangle {
                         set(key, value) => { root.adjust-set(key, value); }
                         curve-point(key, point, x, y) => { root.curve-point(-1, key, point, x, y); }
                         curve-remove(key, point) => { root.curve-remove(-1, key, point); }
+                        curve-reset(key) => { root.curve-reset(-1, key); }
                         commit => { root.clip-commit(); }
                     }
                     ScopePanel {}
@@ -1088,6 +1090,9 @@ export component ConfigPane inherits Rectangle {
                     }
                     curve-remove(index, key, point) => {
                         root.curve-remove(index, key, point);
+                    }
+                    curve-reset(index, key) => {
+                        root.curve-reset(index, key);
                     }
                     commit => { root.clip-commit(); }
                 }

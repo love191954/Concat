@@ -6,7 +6,7 @@ import { Theme } from "../theme/theme.slint";
 import { Fmt } from "../util.slint";
 import { NumberField } from "../primitives/number-field.slint";
 import { ClipField } from "../timeline/model.slint";
-import { KeyCluster } from "controls.slint";
+import { KeyCluster, ResetButton } from "controls.slint";
 
 // The colour wheels and the curves: lift, gamma and gain as three wheels in
 // a row, and one graph for the curves with a tab a channel. Both draw what
@@ -445,14 +445,35 @@ export component ColorWheel inherits VerticalLayout {
         }
     }
 
-    master := NumberField {
-        value: root.data.master;
-        minimum: root.data.min;
-        maximum: root.data.max;
-        step: 0.01;
-        precision: 2;
-        enabled: root.enabled;
-        changed(v) => { root.master-changed(v); }
+    HorizontalLayout {
+        spacing: 4px;
+
+        master := NumberField {
+            horizontal-stretch: 1;
+            value: root.data.master;
+            minimum: root.data.min;
+            maximum: root.data.max;
+            step: 0.01;
+            precision: 2;
+            enabled: root.enabled;
+            changed(v) => { root.master-changed(v); }
+        }
+
+        VerticalLayout {
+            alignment: center;
+            ResetButton {
+                dirty: root.enabled && (Math.abs(root.data.x) > 0.001
+                    || Math.abs(root.data.y) > 0.001
+                    || Math.abs(root.data.master - root.data.default-value) > 0.001);
+                tip: I18n.t("phoneCommon.reset");
+                reset => {
+                    root.puck-x = 0;
+                    root.puck-y = 0;
+                    root.moved(0, 0);
+                    root.master-changed(root.data.default-value);
+                }
+            }
+        }
     }
 }
 
@@ -529,6 +550,8 @@ export component CurveEditor inherits VerticalLayout {
     /// A point moved, or put down when `index` is -1, in the unit square.
     callback point(key: string, index: int, x: float, y: float);
     callback remove(key: string, index: int);
+    /// Every point taken off the active curve: the straight line again.
+    callback reset-curve(key: string);
 
     property <CurveData> active: root.curves[Math.min(root.current, root.curves.length - 1)];
     property <color> tint: CurveTint.of(root.current);
@@ -555,6 +578,15 @@ export component CurveEditor inherits VerticalLayout {
             tab := TouchArea {
                 enabled: root.enabled;
                 clicked => { root.current = i; }
+            }
+        }
+
+        VerticalLayout {
+            alignment: center;
+            ResetButton {
+                dirty: root.enabled && root.active.points.length > 0;
+                tip: I18n.t("phoneCommon.reset");
+                reset => { root.reset-curve(root.active.key); }
             }
         }
     }

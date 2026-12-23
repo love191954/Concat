@@ -254,6 +254,7 @@ export global Editor {
     in-out property <[ChainChoiceData]> visual-choices;
     callback curve-point(entry: int, key: string, point: int, x: float, y: float);
     callback curve-remove(entry: int, key: string, point: int);
+    callback curve-reset(entry: int, key: string);
 
     /// Something was just applied from the library: the inspector should
     /// show it. The token changes with every application; the tab and

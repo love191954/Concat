@@ -9,11 +9,11 @@
 
 use crate::id::TypedId;
 use crate::model::{Content, Item, ItemId, LaneId, TimedWord, Title, realign_words, word_spans};
-use crate::time::{TICKS_PER_SECOND, Tick, TickDur};
+use crate::time::{TICKS_PER_SECOND, Tick, TickDur, TickLen};
 
 use super::heard::heard_at;
 use super::place::is_free;
-use super::{CommandError, Ed, first_line, refuse};
+use super::{CommandError, Ed, MIN_LEN, first_line, refuse};
 
 /// One edit of a caption list, as `editCaptions` takes them.
 #[derive(Clone, PartialEq, Debug)]
@@ -50,6 +50,25 @@ pub enum CaptionEdit {
         items: Vec<ItemId>,
         /// How far; later above zero.
         by: TickDur,
+    },
+    /// A caption's timing set outright, the way the caption list's start
+    /// and end fields do it. It may not run into a neighbour on its lane.
+    Retime {
+        /// The caption.
+        item: ItemId,
+        /// Where it now starts.
+        start: Tick,
+        /// How long it now is.
+        len: TickLen,
+    },
+    /// A long caption broken into balanced shorter cues at most `max_chars`
+    /// characters each, their times shared in proportion to their words.
+    /// Punctuation is preferred as a break point.
+    SplitLong {
+        /// The caption.
+        item: ItemId,
+        /// Most characters a resulting cue may hold.
+        max_chars: usize,
     },
     /// One of a caption's words marked as a keyword, or not. A word with
     /// no time is given one as far into the caption as it is into its
@@ -134,6 +153,16 @@ fn word_time(item: &Item, title: &Title, span: (u32, u32)) -> f64 {
     seconds(item.offset - Tick::ZERO) + seconds(item.len.dur()) * f64::from(span.0) / chars
 }
 
+/// A character after which a subtitle reads naturally as broken.
+fn is_natural_break(c: char) -> bool {
+    c.is_whitespace()
+        || matches!(
+            c,
+            '，' | '。' | '！' | '？' | '；' | '：' | '、' | '…' | '—'
+                | ',' | '.' | '!' | '?' | ';' | ':'
+        )
+}
+
 /// Every place `find` is in `text`, as ranges of characters, as a
 /// [`CaptionEdit::Replace`] finds them: none for an empty `find`.
 pub fn caption_matches(
@@ -182,6 +211,12 @@ impl Ed<'_> {
                 CaptionEdit::Split { item, at_word } => self.split_caption(*item, *at_word)?,
                 CaptionEdit::Merge { item } => self.merge_caption(*item)?,
                 CaptionEdit::Shift { items, by } => self.shift_captions(items, *by)?,
+                CaptionEdit::Retime { item, start, len } => {
+                    self.retime_caption(*item, *start, *len)?;
+                }
+                CaptionEdit::SplitLong { item, max_chars } => {
+                    count += self.split_long_caption(*item, *max_chars)?;
+                }
                 CaptionEdit::SetKeyword { item, word, on } => {
                     self.set_keyword(*item, *word, *on)?;
                 }
@@ -373,6 +408,100 @@ impl Ed<'_> {
             self.update(id, |item| item.start = start)?;
         }
         Ok(())
+    }
+
+    fn retime_caption(&mut self, id: ItemId, start: Tick, len: TickLen) -> Result<(), CommandError> {
+        let (item, _) = caption(self, id)?;
+        if start < Tick::ZERO {
+            return refuse("A caption cannot start before zero.");
+        }
+        if len.get() <= 0 {
+            return refuse("A caption must last some time.");
+        }
+        if !is_free(self.d, item.lane, start, len, &[id]) {
+            return refuse("That would run a caption into another.");
+        }
+        self.update(id, |item| {
+            item.start = start;
+            item.len = len;
+        })?;
+        Ok(())
+    }
+
+    /// Break one caption into balanced lines no longer than `max_chars`.
+    /// Returns how many new cues were made.
+    fn split_long_caption(&mut self, id: ItemId, max_chars: usize) -> Result<usize, CommandError> {
+        let max = max_chars.clamp(2, 96);
+        let mut rest = id;
+        let mut made = 0;
+        loop {
+            let (item, title) = caption(self, rest)?;
+            let chars: Vec<char> = title.content.chars().collect();
+            if chars.len() <= max || item.len.get() < MIN_LEN.get() * 2 {
+                break;
+            }
+            let chunks = chars.len().div_ceil(max);
+            let target = chars.len().div_ceil(chunks);
+            let hi = target.min(max).min(chars.len() - 1).max(1);
+            let floor = (target / 2).max(1).min(hi);
+            let cut = (floor..=hi)
+                .rev()
+                .find(|&i| is_natural_break(chars[i - 1]))
+                .unwrap_or(hi);
+            let raw_head: String = chars[..cut].iter().collect();
+            let raw_tail: String = chars[cut..].iter().collect();
+            let head_text = raw_head.trim_end().to_owned();
+            let tail_text = raw_tail.trim_start().to_owned();
+            if head_text.is_empty() || tail_text.is_empty() {
+                break;
+            }
+            let head_chars = head_text.chars().count();
+            let tail_lead = raw_tail.chars().take_while(|c| c.is_whitespace()).count();
+            let tail_start = (cut + tail_lead) as u32;
+            let head_words: Vec<TimedWord> = title
+                .words
+                .iter()
+                .filter(|w| w.to <= head_chars as u32)
+                .copied()
+                .collect();
+            let tail_words: Vec<TimedWord> = title
+                .words
+                .iter()
+                .filter(|w| w.from >= tail_start)
+                .map(|w| TimedWord {
+                    from: w.from - tail_start,
+                    to: w.to - tail_start,
+                    ..*w
+                })
+                .collect();
+            let fraction = cut as f64 / chars.len() as f64;
+            let mut ticks = (item.len.get() as f64 * fraction).round() as i64;
+            ticks = ticks.clamp(MIN_LEN.get(), item.len.get() - MIN_LEN.get());
+            let Some(at) = item.start.checked_add(TickDur::new(ticks)) else {
+                break;
+            };
+            let Some(tail) = self.split_one(rest, at, MIN_LEN.dur())? else {
+                break;
+            };
+            let clip = item.heard.map(|heard| heard.clip);
+            for (piece, text, words) in [
+                (rest, head_text, head_words),
+                (tail, tail_text, tail_words),
+            ] {
+                self.update(piece, |item| {
+                    item.name = first_line(&text);
+                    if let Content::Title(title) = &mut item.content {
+                        title.content = text;
+                        title.runs.clear();
+                        title.words = words;
+                    }
+                })?;
+                self.hear_again(piece, clip)?;
+            }
+            made += 1;
+            rest = tail;
+        }
+        Ok(made)
     }
 
     fn set_keyword(&mut self, id: ItemId, word: usize, on: bool) -> Result<(), CommandError> {

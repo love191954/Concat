@@ -8,6 +8,7 @@ import { Glyph, Icon } from "../icons.slint";
 import { NumberField } from "../primitives/number-field.slint";
 import { ColorPicker } from "../primitives/color-picker.slint";
 import { IconButton } from "../primitives/panel.slint";
+import { Tip } from "../primitives/tooltip.slint";
 import { ClipField, ClipKeyData, Keyframes } from "../timeline/model.slint";
 
 // The clip inspector's controls: a horizontal fader, the Param row that
@@ -386,6 +387,46 @@ export component HelpButton inherits Rectangle {
     }
 }
 
+// One-click reset for a single knob: the round arrow beside the value.
+// Dimmed when there is nothing to undo, lit once the knob has moved.
+export component ResetButton inherits Rectangle {
+    /// Something in the section is off its default. False greys it.
+    in property <bool> dirty: true;
+    /// Hover hint saying what the button puts back.
+    in property <string> tip;
+
+    callback reset();
+
+    width: 16px;
+    height: 16px;
+    border-radius: 8px;
+    background: touch.has-hover && root.dirty ? Theme.field-hover : Theme.field;
+    opacity: root.dirty ? 1.0 : 0.4;
+
+    animate background { duration: 100ms; easing: cubic-bezier(0.4, 0, 0.2, 1); }
+
+    Icon {
+        glyph: Glyph.reset;
+        size: 10px;
+        tint: touch.has-hover && root.dirty ? Theme.fg : Theme.fg-muted;
+    }
+
+    touch := TouchArea {
+        enabled: root.dirty;
+        mouse-cursor: pointer;
+        clicked => { root.reset(); }
+    }
+
+    Tip {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: parent.height;
+        text: root.tip;
+        active: touch.has-hover && root.tip != "";
+    }
+}
+
 // The inspector's repeating unit, on one line: label, a formatted readout
 // (the value in a unit you reason about — "none", "auto", "1.00x"), keys
 // and a raw number field, which scrubs on a drag. Keeping readout and field
@@ -468,7 +509,21 @@ export component Param inherits VerticalLayout {
             vertical-alignment: center;
         }
 
-        if !root.rail: Rectangle { width: 8px; }
+        // One click puts the knob back where it started; dimmed at rest so
+        // the row stays quiet, lit only when it has something to undo.
+        VerticalLayout {
+            alignment: center;
+            ResetButton {
+                dirty: root.enabled && Math.abs(root.value - root.default-value) > 0.0001;
+                tip: I18n.t("phoneCommon.reset");
+                reset => {
+                    root.value = root.default-value;
+                    root.changed(root.default-value);
+                }
+            }
+        }
+
+        if !root.rail: Rectangle { width: 4px; }
         if !root.rail: NumberField {
             width: root.unit == "" ? 64px : 84px;
             value <=> root.value;
@@ -681,37 +736,7 @@ export component SwitchRow inherits HorizontalLayout {
     }
 }
 
-// Put a section back the way it was found.
-//
-// Sits in a SectionHeader's action slot beside the help disclosure, and is
-// dimmed rather than hidden when there is nothing to undo: a control that
-// appears only once you have made a mess is one you cannot learn is there.
-export component ResetButton inherits Rectangle {
-    /// Something in the section is off its default. False greys it.
-    in property <bool> dirty: true;
-
-    callback reset();
-
-    width: 16px;
-    height: 16px;
-    border-radius: 8px;
-    background: touch.has-hover && root.dirty ? Theme.field-hover : Theme.field;
-    opacity: root.dirty ? 1.0 : 0.4;
-
-    animate background { duration: 100ms; easing: cubic-bezier(0.4, 0, 0.2, 1); }
-
-    Icon {
-        glyph: Glyph.reset;
-        size: 10px;
-        tint: touch.has-hover && root.dirty ? Theme.fg : Theme.fg-muted;
-    }
-
-    touch := TouchArea {
-        enabled: root.dirty;
-        mouse-cursor: pointer;
-        clicked => { root.reset(); }
-    }
-}
+// Put a section back the way it was found: the section-header reset above.
 
 export component Note inherits HorizontalLayout {
     in property <string> text;

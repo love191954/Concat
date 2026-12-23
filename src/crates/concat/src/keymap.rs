@@ -78,6 +78,20 @@ pub const ACTIONS: &[Action] = &[
         defaults: &["ctrl+a"],
     },
     Action {
+        id: "deselect",
+        defaults: &["ctrl+shift+a"],
+    },
+    // A: back to the plain selection tool from the razor or the hand.
+    Action {
+        id: "select-tool",
+        defaults: &["a"],
+    },
+    // T: a new title at the playhead.
+    Action {
+        id: "add-text",
+        defaults: &["t"],
+    },
+    Action {
         id: "copy",
         defaults: &["ctrl+c"],
     },
@@ -180,10 +194,101 @@ pub const ACTIONS: &[Action] = &[
         id: "crop",
         defaults: &["c"],
     },
+    // Clip verbs, on the selection.
+    Action {
+        id: "reverse",
+        defaults: &["alt+r"],
+    },
+    Action {
+        id: "rotate",
+        defaults: &["ctrl+r"],
+    },
+    Action {
+        id: "mirror",
+        defaults: &["alt+m"],
+    },
+    Action {
+        id: "fit",
+        defaults: &["shift+f"],
+    },
+    Action {
+        id: "fill",
+        defaults: &["alt+shift+f"],
+    },
+    Action {
+        id: "enhance",
+        defaults: &["ctrl+alt+e"],
+    },
+    Action {
+        id: "detach-audio",
+        defaults: &["ctrl+shift+s"],
+    },
+    Action {
+        id: "voice-keep",
+        defaults: &["ctrl+alt+k"],
+    },
+    Action {
+        id: "voice-remove",
+        defaults: &["ctrl+alt+j"],
+    },
+    Action {
+        id: "group",
+        defaults: &["ctrl+g"],
+    },
+    Action {
+        id: "ungroup",
+        defaults: &["ctrl+shift+g"],
+    },
+    Action {
+        id: "make-compound",
+        defaults: &["ctrl+alt+g"],
+    },
+    Action {
+        id: "open-compound",
+        defaults: &["ctrl+alt+o"],
+    },
+    Action {
+        id: "lock",
+        defaults: &["ctrl+l"],
+    },
+    // Sound and picture helpers.
+    Action {
+        id: "duck-audio",
+        defaults: &["ctrl+alt+d"],
+    },
+    Action {
+        id: "auto-reframe-vertical",
+        defaults: &["ctrl+alt+r"],
+    },
+    Action {
+        id: "auto-reframe-square",
+        defaults: &["alt+shift+r"],
+    },
+    Action {
+        id: "polish-captions",
+        defaults: &["ctrl+shift+p"],
+    },
+    // Open the captions page, and save the frame under the playhead.
+    Action {
+        id: "captions",
+        defaults: &["ctrl+shift+c"],
+    },
+    Action {
+        id: "save-frame",
+        defaults: &["ctrl+shift+e"],
+    },
     // The view.
     Action {
         id: "snap",
         defaults: &["n"],
+    },
+    Action {
+        id: "magnetic",
+        defaults: &["ctrl+alt+m"],
+    },
+    Action {
+        id: "linkage",
+        defaults: &["ctrl+alt+l"],
     },
     Action {
         id: "preview-axis",
@@ -273,6 +378,31 @@ pub fn name(id: &str) -> String {
         "undo" => i18n::t("studio.undo"),
         "redo" => i18n::t("studio.redo"),
         "select-all" => i18n::t("shortcuts.selectAll"),
+        "deselect" => i18n::t("shortcuts.deselect"),
+        "select-tool" => i18n::t("shortcuts.selectTool"),
+        "add-text" => i18n::t("phonePanels.addText"),
+        "reverse" => i18n::t("common.reverse"),
+        "rotate" => i18n::t("timelinePane.rotate"),
+        "mirror" => i18n::t("timelinePane.mirror"),
+        "fit" => i18n::t("studio.fitToFrame"),
+        "fill" => i18n::t("studio.fillFrame"),
+        "enhance" => i18n::t("common.enhance"),
+        "detach-audio" => i18n::t("studio.detachAudio"),
+        "voice-keep" => i18n::t("voice.keepOnly"),
+        "voice-remove" => i18n::t("voice.remove"),
+        "group" => i18n::t("studio.groupClips"),
+        "ungroup" => i18n::t("studio.ungroupClips"),
+        "make-compound" => i18n::t("studio.makeCompound"),
+        "open-compound" => i18n::t("studio.openCompound"),
+        "lock" => i18n::t("studio.lockTrack"),
+        "duck-audio" => i18n::t("studio.duckAudio"),
+        "auto-reframe-vertical" => i18n::t("studio.autoReframeVertical"),
+        "auto-reframe-square" => i18n::t("studio.autoReframeSquare"),
+        "polish-captions" => i18n::t("studio.polishCaptions"),
+        "captions" => i18n::t("tray.generateCaptions"),
+        "save-frame" => i18n::t("lib.saveFrame"),
+        "magnetic" => i18n::t("common.magneticTimeline"),
+        "linkage" => i18n::t("common.linkage"),
         "copy" => i18n::t("common.copy"),
         "paste" => i18n::t("studio.paste"),
         "duplicate" => i18n::t("studio.duplicate"),

@@ -26,7 +26,7 @@ impl Studio {
                 let at = self.playhead;
                 self.split_at(at, true);
             }
-            // B: the razor, on and off.
+            // B: the razor, on and off. A returns to the plain arrow.
             "split-tool" => {
                 self.lanes.tool = if self.lanes.tool == TimelineTool::Split {
                     TimelineTool::Select
@@ -34,6 +34,9 @@ impl Studio {
                     TimelineTool::Split
                 };
             }
+            "select-tool" => self.lanes.tool = TimelineTool::Select,
+            // T: a plain title at the playhead.
+            "add-text" => self.place_at_playhead("text:default:Title"),
             // Q / W: the clip loses what is left, or right,
             // of the playhead.
             "delete-left" => self.delete_to_playhead(PlayheadSide::Left),
@@ -92,6 +95,32 @@ impl Studio {
                     }
                 }
             }
+            // Picture framing on the selected clip.
+            "fit" | "fill" => self.frame_selected(action == "fill"),
+            // Verbs that live on the clip menu: one clip, unless grouping
+            // takes everything selected.
+            "enhance" | "lock" | "duck-audio" | "auto-reframe-vertical" | "auto-reframe-square"
+            | "polish-captions" | "voice-keep" | "voice-remove" | "open-compound" => {
+                if let Some(id) = self.sole_selection() {
+                    self.clip_action(&id, action);
+                }
+            }
+            "detach-audio" => {
+                if let Some(id) = self.sole_selection() {
+                    self.clip_action(&id, "detach");
+                }
+            }
+            "group" | "ungroup" | "make-compound" => {
+                if let Some(id) = self.selected_ids().first().copied() {
+                    self.clip_action(&id.to_string(), action);
+                }
+            }
+            "captions" => {
+                self.handle(crate::panes::Msg::Captions(
+                    crate::panes::captions::CaptionsMsg::Open,
+                ));
+            }
+            "save-frame" => self.save_frame_as(),
             _ => {}
         }
     }

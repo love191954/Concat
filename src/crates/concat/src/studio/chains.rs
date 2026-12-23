@@ -614,6 +614,15 @@ impl Studio {
         });
     }
 
+    /// Every point of one of the colour panel's curves taken off: straight again.
+    pub fn adjust_curve_reset(&mut self, key: &str) {
+        self.edit_adjust_link(|link, _| {
+            let mut params = doc_view::plain_params(link);
+            grading::clear_curve(&mut params, key);
+            doc_view::set_plain_params(link, &params);
+        });
+    }
+
     /// The selected clips' colour links on the echo, each put at the head of
     /// its picture's chain if it is not there yet, handed to `edit` with
     /// whether it is the shown clip's. Nothing for a clip that is not a
@@ -665,6 +674,15 @@ impl Studio {
         self.edit_chain_link(index, |link| {
             let mut params = doc_view::plain_params(link);
             grading::remove_curve_point(&mut params, key, point);
+            doc_view::set_plain_params(link, &params);
+        });
+    }
+
+    /// Every point of a curve of the picture chain's link `index` taken off.
+    pub fn chain_curve_reset(&mut self, index: i32, key: &str) {
+        self.edit_chain_link(index, |link| {
+            let mut params = doc_view::plain_params(link);
+            grading::clear_curve(&mut params, key);
             doc_view::set_plain_params(link, &params);
         });
     }
