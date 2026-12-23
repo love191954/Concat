@@ -41,6 +41,9 @@ pub enum MonitorMsg {
     Refine,
     /// The quality picker: 0 full, 1 half, 2 quarter.
     QualityChanged(i32),
+    /// The proxy switch: whether every quality and every paused frame
+    /// prefers the proxy copy; see `Preferences::proxy_preview`.
+    ProxyPreferred(bool),
     /// A project opened: the monitor starts clean and may complain again.
     Opened,
     /// The project closed: nothing to show.
@@ -62,6 +65,7 @@ impl std::fmt::Debug for MonitorMsg {
                 }
             ),
             Self::QualityChanged(index) => write!(f, "QualityChanged({index})"),
+            Self::ProxyPreferred(on) => write!(f, "ProxyPreferred({on})"),
             Self::Opened => write!(f, "Opened"),
             Self::Closed => write!(f, "Closed"),
         }
@@ -247,6 +251,13 @@ impl MonitorPane {
                 }
                 self.request(studio, Lane::Main);
             }
+            MonitorMsg::ProxyPreferred(on) => {
+                log::info!("monitor: proxy preferred {}", if on { "on" } else { "off" });
+                studio.prefs.proxy_preview = Some(on);
+                studio.prefs.save(&studio.host.dirs);
+                self.inexact = false;
+                self.request(studio, Lane::Main);
+            }
             MonitorMsg::Opened => self.failed = false,
             MonitorMsg::Closed => self.image = slint::Image::default(),
         }
@@ -288,7 +299,8 @@ impl MonitorPane {
                 // followed by the file's own once it rests, as a nearest
                 // picture is. Playback's proxy frames are left as they
                 // are; the paused frame after them reads the file.
-                self.inexact = !exact || (spec.proxy && !spec.moving);
+                self.inexact =
+                    !exact || (spec.proxy && !spec.moving && !studio.prefs.prefer_proxies());
             }
             Err(error) => {
                 log::warn!(
@@ -352,6 +364,9 @@ impl MonitorPane {
         if studio.on_start || studio.session.is_none() {
             return;
         }
+        // A frame is being asked for: the background render stands aside
+        // while playback or a scrub is using the machine.
+        concat_host::render_cache::note_activity();
         let refine = lane == Lane::Refine;
         // A refine out does not hold up a scrub - the frame it walks to may
         // be most of a second away - but an exact request waits for it, as
@@ -374,6 +389,12 @@ impl MonitorPane {
         let Some((clips, settings)) = studio.preview_clips() else {
             return;
         };
+        // A finished background render chunk already carries the finished
+        // picture for this instant: show it instead of decoding proxies
+        // and drawing the whole effect stack again.
+        let rendered = studio.render_cache_hit(f64::from(time), width, height);
+        let from_cache = rendered.is_some();
+        let clips = rendered.map_or(clips, |hit| hit.clips);
         let frame = doc_view::sequence(studio.doc())
             .map_or_else(Frame::hd, |sequence| sequence.frame.clone());
         let spec = FrameSpec {
@@ -389,7 +410,14 @@ impl MonitorPane {
             // Quarter; Full plays the files themselves, or Full would be the
             // proxy blurred up. With scrub copies off in Settings it reads the
             // files at every quality, a proxy left from before included.
-            proxy: studio.prefs.scrub_copies() && (nearest || (moving && quality > 0)),
+            // Proxy Preferred reads the copy wherever there is one: playback at
+            // Full too, and a paused frame while the switch is on. Off, only
+            // a scrub and Half/Quarter playback read it, as before.
+            proxy: !from_cache
+                && studio.prefs.scrub_copies()
+                && (nearest
+                    || studio.prefs.prefer_proxies()
+                    || (moving && quality > 0)),
             color_space: concat_export::ColorSpace::of(&frame.color),
             canvas: [
                 frame.canvas.r,

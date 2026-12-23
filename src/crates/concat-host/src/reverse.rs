@@ -365,6 +365,7 @@ fn segment_options() -> EncodeOptions {
         color_range: concat_media::ColorRange::Limited,
         hardware: false,
         threads: 2,
+        intra: false,
         software_only: false,
     }
 }
@@ -384,6 +385,7 @@ fn copy_options() -> EncodeOptions {
         color_range: concat_media::ColorRange::Limited,
         hardware: true,
         threads: 2,
+        intra: false,
         software_only: false,
     }
 }

@@ -868,6 +868,13 @@ export component PreviewPane inherits Rectangle {
     in property <float> frame-rate: 30;
     in property <int> ratio-index;
     in property <int> quality-index;
+    /// Proxy Preferred: every quality and every paused frame reads the
+    /// proxy copy where there is one.
+    in property <bool> proxy-preferred;
+    /// Background pre-render state: empty when nothing needs rendering,
+    /// otherwise ready/total or a building percentage.
+    in property <string> render-status;
+    in property <bool> render-active;
 
     /// A library look is shown over the picture without being laid down.
     in property <bool> previewing;
@@ -914,6 +921,7 @@ export component PreviewPane inherits Rectangle {
     callback step(frames: float);
     callback ratio-changed(index: int);
     callback quality-changed(index: int);
+    callback proxy-toggled(on: bool);
 
     // The stage's own gestures; see the Editor global for what each means.
     callback stage-pressed(x: float, y: float, additive: bool);
@@ -1519,6 +1527,35 @@ export component PreviewPane inherits Rectangle {
                             options: [I18n.t("common.full"), I18n.t("previewPane.half"), I18n.t("previewPane.quarter")];
                             details: ["1:1", "1:2", "1:4"];
                             changed(index) => { root.quality-changed(index); }
+                        }
+                    }
+
+                    // Final Cut's Proxy Preferred, on the monitor bar where
+                    // the quality it swaps under is chosen. On, Full and a
+                    // held frame read the 1080p proxy too; off, the original.
+                    if root.width >= 612px: VerticalLayout {
+                        alignment: center;
+                        IconButton {
+                            text: "代理";
+                            wide: true;
+                            label: root.proxy-preferred
+                                ? I18n.t("previewPane.proxyOn")
+                                : I18n.t("previewPane.proxyOff");
+                            checked: root.proxy-preferred;
+                            clicked => { root.proxy-toggled(!root.proxy-preferred); }
+                        }
+                    }
+
+                    // Background pre-render: FCP's render dot, with how
+                    // many chunks are ready on a hover.
+                    if root.width >= 612px && root.render-status != "": VerticalLayout {
+                        alignment: center;
+                        Text {
+                            text: root.render-status;
+                            color: root.render-active ? Theme.accent : Theme.fg-dim;
+                            font-family: Theme.font-technical;
+                            font-size: Theme.fs;
+                            vertical-alignment: center;
                         }
                     }
 

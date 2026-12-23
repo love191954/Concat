@@ -449,6 +449,8 @@ impl Studio {
             self.host.open_projects.release(session.path());
         }
         self.session = None;
+        self.render_cache.stop();
+        self.render_cache_key = None;
         self.refresh_document();
         // Whatever a worker still brings back for this project is dropped
         // at delivery; the sheets that were waiting on one stop waiting.

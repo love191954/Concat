@@ -6,14 +6,16 @@
 //! filmstrips read instead of the original.
 //!
 //! Two costs, one copy. A 4K file decodes at a few frames a second on a
-//! laptop without hardware decode; its quarter-size copy at dozens. And a
-//! camera's or a phone's file has a keyframe every second or two, so the
-//! frame under a scrub is decoded from the keyframe before it through
-//! every frame between: on a 1080x1920 phone clip, 440 ms a jump on an
-//! i5-6400, which is a scrub that lags the hand. The copy has every frame
-//! a keyframe (see `VideoCodec::Mpeg4`), so any frame is one decode - 1.6
-//! ms at 540x960 - and every video gets one, whatever its size: the seek
-//! is as slow on an HD file as on a 4K one.
+//! laptop without hardware decode; its half-size, 1080p copy at dozens,
+//! and at the half-size monitor it is now shown at its own resolution
+//! instead of being enlarged from a 540p blur. And a camera's or a phone's
+//! file has a keyframe every second or two, so the frame under a scrub is
+//! decoded from the keyframe before it through every frame between: on a
+//! 1080x1920 phone clip, 440 ms a jump on an i5-6400, which is a scrub
+//! that lags the hand. The copy has every frame a keyframe (see
+//! [`EncodeOptions::intra`]), so any frame is one decode and every video
+//! gets one, whatever its size: the seek is as slow on an HD file as on a
+//! 4K one.
 //!
 //! Written on the scheduler's proxy lane - one at a time, on two threads,
 //! so the machine stays usable meanwhile - and adopted into the reader
@@ -37,10 +39,13 @@ use concat_core::frame::Signal;
 use concat_media::decode::{DecodeOptions, Decoder, FrameSource};
 use concat_media::{ColorRange, EncodeOptions, Encoder, FrameSink, Priority, RateMode, VideoCodec};
 
-/// The proxy's long side is the original's divided by this, and never
-/// shorter than [`SHORTEST_LONG_SIDE`].
-const DIVISOR: u32 = 4;
+/// A source's long side is halved for its proxy, the way Final Cut's
+/// default 50% proxy halves 4K to a 1080p copy that the half-size monitor
+/// shows pixel for pixel, never shorter than [`SHORTEST_LONG_SIDE`] and
+/// never longer than [`LONGEST_LONG_SIDE`] (so 6K and 8K stay 1080p).
+const DIVISOR: u32 = 2;
 const SHORTEST_LONG_SIDE: u32 = 960;
+const LONGEST_LONG_SIDE: u32 = 1920;
 /// A source whose long side is at least this tall is 4K: its proxy is
 /// queued on [`Priority::ProxyHigh`] and may use the platform decoder.
 const UHD_LONG_SIDE: u32 = 3840;
@@ -91,7 +96,7 @@ pub struct Report {
 /// recipe is another copy. Bumped when the recipe changes, so the copies
 /// an earlier build wrote - a keyframe every two seconds, before this -
 /// are written again and the old ones swept.
-const RECIPE: &str = "intra-1";
+const RECIPE: &str = "intra-h264-1080-1";
 
 /// Whether a `width` by `height` file is worth a proxy: every video with
 /// a picture. The seek a proxy saves costs as much on an HD file as on a
@@ -100,13 +105,17 @@ pub fn wanted(width: u32, height: u32) -> bool {
     width > 0 && height > 0
 }
 
-/// The proxy's size for a `width` by `height` original: the long side a
-/// quarter of the original's, not under [`SHORTEST_LONG_SIDE`] and never
-/// over the original, the aspect kept, both sides even.
+/// The proxy's size for a `width` by `height` original: half the long
+/// side, not under [`SHORTEST_LONG_SIDE`] and not over
+/// [`LONGEST_LONG_SIDE`] or the original, the aspect kept, both sides
+/// even.
 pub fn size_for(width: u32, height: u32) -> (u32, u32) {
     let (width, height) = (width.max(2), height.max(2));
     let long = width.max(height);
-    let target = (long / DIVISOR).max(SHORTEST_LONG_SIDE).min(long);
+    let target = (long / DIVISOR)
+        .max(SHORTEST_LONG_SIDE)
+        .min(LONGEST_LONG_SIDE)
+        .min(long);
     let scale = f64::from(target) / f64::from(long);
     let side = |px: u32| (((f64::from(px) * scale).round() as u32) & !1).max(2);
     (side(width), side(height))
@@ -350,14 +359,13 @@ pub fn sweep(project: &Path, keep: &HashSet<PathBuf>) -> usize {
 }
 
 /// Writes the proxy of `source`, read as `range`, at `size` to `target`:
-/// the working codec (see [`VideoCodec::WORKING`]), two threads, in
-/// software, into a temporary name
-/// that is moved into place only when whole, so a copy that is there is a
-/// copy that is complete. The copy is tagged video range and converted to
-/// match, so it is read as it is and needs no correction of its own. An
-/// HDR source's copy keeps its signal - HEVC in ten bits, HLG or PQ as the
-/// source is, on the hardware encoder where there is one - so an HDR
-/// timeline plays it as the original draws when paused.
+/// H.264 in High profile, every frame a keyframe, two threads, into a
+/// temporary name that is moved into place only when whole, so a copy that
+/// is there is a copy that is complete. The copy is tagged video range and
+/// converted to match, so it is read as it is and needs no correction of
+/// its own. An HDR source's copy keeps its signal - HEVC in ten bits, HLG
+/// or PQ as the source is, on the hardware encoder where there is one - so
+/// an HDR timeline plays it as the original draws when paused.
 pub fn write(
     source: &str,
     target: &Path,
@@ -404,20 +412,25 @@ pub fn write(
         codec: if hdr {
             VideoCodec::Hevc
         } else {
-            VideoCodec::WORKING
+            VideoCodec::H264
         },
         preset: "veryfast".to_owned(),
-        crf: 23,
+        // 18 keeps a 1080p proxy visually clean at 100% and still decodes
+        // far faster than the 4K camera file it stands in for.
+        crf: if hdr { 23 } else { 18 },
         // A proxy is a working copy: the CRF says how good, and no
         // bitrate target ever applies to it.
         rate_mode: RateMode::Vbr,
         bitrate_kbps: 0,
         ten_bit: false,
         color_range: ColorRange::Limited,
+        // A hardware H.264 encoder writes the copy several times faster and
+        // leaves the CPU for the editor; H.264 in software is the fallback.
         // HEVC in ten bits costs the CPU far more than H.264 does; the
         // media engine does it for nothing where there is one.
-        hardware: hdr,
+        hardware: true,
         threads: 2,
+        intra: !hdr,
         software_only: false,
     };
     let mut encoder = if hdr {
@@ -610,13 +623,14 @@ mod tests {
     }
 
     #[test]
-    fn a_proxy_is_a_quarter_of_the_long_side_but_never_tiny_or_larger() {
-        assert_eq!(size_for(3840, 2160), (960, 540));
+    fn a_proxy_is_half_the_long_side_capped_at_1080p() {
+        // Half of 4K is 1080p; bigger files are capped there and smaller
+        // ones never fall below 960 with no upscaling.
+        assert_eq!(size_for(3840, 2160), (1920, 1080));
         assert_eq!(size_for(7680, 4320), (1920, 1080));
         // A tall file keeps its way up.
-        assert_eq!(size_for(2160, 3840), (540, 960));
-        // A file too small for a quarter gets the floor, never upscaled.
-        assert_eq!(size_for(2560, 1440), (960, 540));
+        assert_eq!(size_for(2160, 3840), (1080, 1920));
+        assert_eq!(size_for(2560, 1440), (1280, 720));
         assert_eq!(size_for(640, 480), (640, 480));
         // Odd sizes come out even, and nothing is ever under two.
         let (w, h) = size_for(3841, 2161);
@@ -696,7 +710,7 @@ mod tests {
         let proxy = existing(&project, &source, None).expect("the proxy was written");
         let info = concat_media::probe(&proxy).expect("probes");
         let video = info.video.expect("has pictures");
-        assert_eq!((video.width, video.height), (960, 540));
+        assert_eq!((video.width, video.height), (1280, 720));
         let pool = crate::scheduler().pool();
         assert_eq!(
             pool.proxy_of(Path::new(&source)).as_deref(),

@@ -53,6 +53,7 @@ pub mod preview;
 mod project_save_tests;
 pub mod projects;
 pub mod proxy;
+pub mod render_cache;
 pub mod qa;
 pub mod record;
 pub mod reverse;

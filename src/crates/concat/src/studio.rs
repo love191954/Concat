@@ -1161,6 +1161,13 @@ pub struct Studio {
     /// Paste Settings gives other clips. Apart from the clipboard, so
     /// copying settings never drops the clips copied.
     pub settings_held: Option<Item>,
+    /// The preview's background render cache: heavy stretches of the
+    /// timeline composited ahead of time into 1080p chunks, read by the
+    /// monitor when ready. Never used by export.
+    pub render_cache: concat_host::render_cache::RenderCache,
+    /// The fingerprint the cache was last asked for, so a frame of an
+    /// unchanged document does not submit the same job again.
+    render_cache_key: Option<u64>,
     /// The monitor: its frame, and the requests for the next.
     pub monitor: crate::panes::monitor::MonitorPane,
 
@@ -3142,6 +3149,8 @@ impl Studio {
             hover_hush: slint::Timer::default(),
             clipboard: Vec::new(),
             settings_held: None,
+            render_cache: concat_host::render_cache::RenderCache::new(),
+            render_cache_key: None,
             monitor: crate::panes::monitor::MonitorPane::default(),
             export: Default::default(),
             settings: crate::panes::settings::SettingsPane::default(),

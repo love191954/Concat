@@ -433,6 +433,7 @@ fn footage(
             color_range: concat_media::ColorRange::Limited,
             hardware: true,
             threads: 2,
+            intra: false,
             software_only: false,
         },
     )

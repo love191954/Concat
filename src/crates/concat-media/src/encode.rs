@@ -435,6 +435,11 @@ pub struct EncodeOptions {
     /// Zero for an export; a few for a proxy written while the editor is
     /// in use.
     pub threads: u16,
+    /// Every frame a keyframe, with no frame depending on another: what a
+    /// proxy or a preview render cache needs so any frame is one decode
+    /// away. Off for ordinary exports, whose frames predict from their
+    /// predecessors.
+    pub intra: bool,
     /// The CPU and nothing else: no hardware encoder is opened, and on a
     /// phone its chip is passed over for Android's own software component.
     /// For an export going again after the hardware encoder stopped taking
@@ -454,6 +459,7 @@ impl Default for EncodeOptions {
             color_range: ColorRange::Limited,
             hardware: true,
             threads: 0,
+            intra: false,
             software_only: false,
         }
     }
@@ -1391,6 +1397,13 @@ fn open_video(
         },
         _ => ffmpeg::dict! {},
     };
+    // One picture per packet, independent of every other: set last, over
+    // the keyframe spacing a bitrate-steered encoder was given above. The
+    // codec context is what every encoder family reads for its GOP size.
+    if options.intra {
+        video.set_gop(1);
+        video.set_max_b_frames(0);
+    }
     // HDR's own words to the software encoders, besides the tags they
     // read off the context: headers with every keyframe, and a PQ
     // file's mastering display.
@@ -3487,6 +3500,7 @@ mod tests {
             color_range: ColorRange::Limited,
             hardware: true,
             threads: 0,
+            intra: false,
             software_only: false,
         };
         let refused = std::env::temp_dir().join("concat-encode-hdr-h264.mp4");

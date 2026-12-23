@@ -2354,6 +2354,7 @@ fn render_picture(
         color_range: request.color_range,
         hardware: true,
         threads: 0,
+        intra: false,
         software_only: false,
     };
     // An HDR file comes out of the compositor as its signal, sixteen bits a

@@ -49,6 +49,7 @@ impl Studio {
                 .as_ref()
                 .is_some_and(|(at, w, h, _)| *at == self.revision && *w == width && *h == height);
         let mut painted_all = true;
+        let fresh = !cached;
         let clips = if cached {
             std::sync::Arc::clone(&self.flat.as_ref().expect("checked").3)
         } else {
@@ -138,10 +139,133 @@ impl Studio {
         }
         let clips = own.map(std::sync::Arc::new).unwrap_or(clips);
         let settings = session.frame();
+        // Only a settled document is pre-rendered: a gesture in flight,
+        // an audition or a painting brush is a picture for this frame
+        // alone and must never reach the disk cache.
+        if fresh
+            && painted_all
+            && self.echo.is_none()
+            && self.speech_preview.is_none()
+            && self.audition.is_none()
+            && !self.painting
+            && self.source.is_none()
+        {
+            self.sync_render_cache(&project_dir, &clips, &settings);
+        }
         if !painted_all {
             self.paint_titles(width, height);
         }
         Some((clips, settings))
+    }
+
+    /// Tells the background renderer what the settled document needs. A
+    /// document with heavy stretches submits a job; one that needs no
+    /// pre-render, or is not SDR, stops any earlier one.
+    fn sync_render_cache(
+        &mut self,
+        project: &std::path::Path,
+        clips: &std::sync::Arc<Vec<concat_export::ExportClip>>,
+        settings: &model::Frame,
+    ) {
+        if !self.prefs.scrub_copies()
+            || concat_export::ColorSpace::of(&settings.color) != concat_export::ColorSpace::Sdr
+        {
+            self.render_cache.stop();
+            self.render_cache_key = None;
+            return;
+        }
+        let Some(rate) = concat_core::FrameRate::checked(
+            i64::from(settings.rate.num()),
+            i64::from(settings.rate.den()),
+        ) else {
+            return;
+        };
+        let fps = f64::from(settings.rate.num()) / f64::from(settings.rate.den().max(1));
+        if fps <= 0.0 {
+            return;
+        }
+        let duration = f64::from(self.duration());
+        let (width, height) = self.output_size();
+        let seg_frames = ((fps * concat_host::render_cache::SEGMENT_SECONDS).round() as u32).max(1);
+        let segments = concat_host::render_cache::segments_for(clips, duration, fps, seg_frames);
+        let total_frames = (duration * fps + 1e-6).floor() as u32;
+        if segments.is_empty() || total_frames == 0 {
+            self.render_cache.stop();
+            self.render_cache_key = None;
+            return;
+        }
+        let fingerprint = concat_host::render_cache::fingerprint(
+            &concat_doc::file::write(&self.document),
+            clips.as_slice(),
+            width,
+            height,
+        );
+        if self.render_cache_key == Some(fingerprint) {
+            return;
+        }
+        let (cache_width, cache_height) = concat_host::render_cache::cache_size_for(width, height);
+        self.render_cache_key = Some(fingerprint);
+        self.render_cache.submit(concat_host::render_cache::Job {
+            project: project.to_path_buf(),
+            fingerprint,
+            clips: std::sync::Arc::clone(clips),
+            settings: settings.clone(),
+            rate,
+            fps,
+            total_frames,
+            segments,
+            cache_width,
+            cache_height,
+            color_space: concat_export::ColorSpace::Sdr,
+            canvas: [
+                settings.canvas.r,
+                settings.canvas.g,
+                settings.canvas.b,
+                settings.canvas.a,
+            ],
+        });
+    }
+
+    /// Writes the background render's progress to the preview bar. Called on
+    /// a timer, and after a document settles, so the readout advances while
+    /// chunks are built and goes when none are needed.
+    pub fn publish_render_status(&self, app: &App) {
+        let report = self.render_cache.report();
+        let editor = app.global::<crate::Editor>();
+        editor.set_render_active(report.building);
+        let text = if report.is_empty() {
+            String::new()
+        } else if report.building {
+            let percent = (report.progress * 100.0).round() as u32;
+            crate::i18n::tf("previewPane.renderBuilding", &[&percent])
+        } else {
+            crate::i18n::tf(
+                "previewPane.renderReady",
+                &[&report.ready, &report.total],
+            )
+        };
+        editor.set_render_status(text.into());
+    }
+
+    /// The finished render chunk at `time`, when one is ready for this
+    /// preview size and the document did not change under it.
+    pub fn render_cache_hit(
+        &self,
+        time: f64,
+        preview_width: u32,
+        preview_height: u32,
+    ) -> Option<concat_host::render_cache::Hit> {
+        if self.source.is_some()
+            || self.echo.is_some()
+            || self.speech_preview.is_some()
+            || self.audition.is_some()
+            || self.painting
+            || !self.prefs.scrub_copies()
+        {
+            return None;
+        }
+        self.render_cache
+            .hit(time, preview_width, preview_height)
     }
 
     /// Paints the titles the monitor does not have yet, at `width` by

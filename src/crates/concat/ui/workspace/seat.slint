@@ -220,6 +220,10 @@ export component Seat inherits Rectangle {
             frame-rate: Editor.frame-rate;
             ratio-index: Editor.ratio-index;
             quality-index: Editor.quality-index;
+            proxy-preferred: Editor.proxy-preferred;
+            proxy-toggled(on) => { Editor.proxy-toggled(on); }
+            render-status: Editor.render-status;
+            render-active: Editor.render-active;
             // A library file on the monitor has its transport: the readout,
             // the play button and the timecode run through the source.
             playhead: SourcePreview.open ? SourcePreview.time : Editor.playhead;

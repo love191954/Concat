@@ -481,6 +481,14 @@ pub struct Preferences {
     /// playback only; the `false` saved under that name was that default,
     /// not anyone's choice, so it is left behind with the old name.
     pub scrub_copies: Option<bool>,
+    /// Whether the monitor prefers each video's proxy in every way it is
+    /// played: at Full as well as Half and Quarter, and held still as well
+    /// as under a scrub. What Final Cut's Proxy Preferred does: the proxy
+    /// is a 50%-size, 1080p H.264 copy (see concat_host::proxy), so Full
+    /// plays it enlarged rather than walking the camera file. Off, the
+    /// resting monitor and Full playback read the original. `None` is on;
+    /// a file without a proxy yet still reads its original.
+    pub proxy_preview: Option<bool>,
     /// Whether the library's packs are brought level at start: the
     /// effects, filters and transitions beyond the built-ins, fetched from
     /// the Hub; see concat_host::packs. `None` is on. Off, no request is
@@ -691,6 +699,12 @@ impl Preferences {
     /// Whether videos get scrub copies; see `scrub_copies`.
     pub fn scrub_copies(&self) -> bool {
         self.scrub_copies.unwrap_or(true)
+    }
+
+    /// Whether the monitor prefers proxies whenever it plays a picture;
+    /// see `proxy_preview`.
+    pub fn prefer_proxies(&self) -> bool {
+        self.scrub_copies() && self.proxy_preview.unwrap_or(true)
     }
 
     /// Whether the library's packs are fetched; see `library_sync`.
