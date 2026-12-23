@@ -250,6 +250,10 @@ pub(crate) fn close_window(
 ) -> Result<(), String> {
     let result = close();
     if result.is_ok() {
+        // The window is going away: a proxy half written now is one the
+        // next start writes again, and its worker would keep an encoder
+        // busy for nobody.
+        concat_host::proxy::cancel_all();
         leave();
     } else {
         // Not closing after all: the next way out says itself.

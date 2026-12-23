@@ -186,34 +186,24 @@ impl Studio {
         }
         let duration = f64::from(self.duration());
         let (width, height) = self.output_size();
-        let seg_frames = ((fps * concat_host::render_cache::SEGMENT_SECONDS).round() as u32).max(1);
-        let segments = concat_host::render_cache::segments_for(clips, duration, fps, seg_frames);
-        let total_frames = (duration * fps + 1e-6).floor() as u32;
-        if segments.is_empty() || total_frames == 0 {
-            self.render_cache.stop();
-            self.render_cache_key = None;
-            return;
-        }
-        let fingerprint = concat_host::render_cache::fingerprint(
-            &concat_doc::file::write(&self.document),
-            clips.as_slice(),
-            width,
-            height,
-        );
-        if self.render_cache_key == Some(fingerprint) {
+        // A frame of an unchanged document submits nothing: the flattened
+        // clips are kept between frames, so this is called only when the
+        // revision or the size moved. What is worth rendering, and the key
+        // each chunk is named by, is worked out on the worker - the
+        // window's thread hands over the clips and is done.
+        let key = (self.revision, width, height);
+        if self.render_cache_key == Some(key) {
             return;
         }
         let (cache_width, cache_height) = concat_host::render_cache::cache_size_for(width, height);
-        self.render_cache_key = Some(fingerprint);
+        self.render_cache_key = Some(key);
         self.render_cache.submit(concat_host::render_cache::Job {
             project: project.to_path_buf(),
-            fingerprint,
             clips: std::sync::Arc::clone(clips),
             settings: settings.clone(),
             rate,
             fps,
-            total_frames,
-            segments,
+            duration,
             cache_width,
             cache_height,
             color_space: concat_export::ColorSpace::Sdr,
@@ -223,6 +213,10 @@ impl Studio {
                 settings.canvas.b,
                 settings.canvas.a,
             ],
+            // The chunk under the playhead is built first, and the rest
+            // outward from it: the stretch being looked at is the one that
+            // has to be ready soonest.
+            playhead: f64::from(self.preview_time()),
         });
     }
 
@@ -266,6 +260,29 @@ impl Studio {
         }
         self.render_cache
             .hit(time, preview_width, preview_height)
+    }
+
+    /// The finished chunk after the one covering `time`, when it is ready:
+    /// what playback decodes ahead into while the chunk under the playhead
+    /// is on screen. A chunk's own clip list ends where the chunk ends, so
+    /// nothing else asks for what lies past it.
+    pub fn render_cache_next_hit(
+        &self,
+        time: f64,
+        preview_width: u32,
+        preview_height: u32,
+    ) -> Option<concat_host::render_cache::Hit> {
+        if self.source.is_some()
+            || self.echo.is_some()
+            || self.speech_preview.is_some()
+            || self.audition.is_some()
+            || self.painting
+            || !self.prefs.scrub_copies()
+        {
+            return None;
+        }
+        self.render_cache
+            .next_hit(time, preview_width, preview_height)
     }
 
     /// Paints the titles the monitor does not have yet, at `width` by

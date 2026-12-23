@@ -434,6 +434,7 @@ fn footage(
             hardware: true,
             threads: 2,
             intra: false,
+            keyint: 0,
             software_only: false,
         },
     )

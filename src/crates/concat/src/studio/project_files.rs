@@ -448,6 +448,12 @@ impl Studio {
         if let Some(session) = self.session.as_ref() {
             self.host.open_projects.release(session.path());
         }
+        // The proxies of this project are no longer wanted by anyone: a
+        // copy still being written is asked to stop rather than finished
+        // for a project that is gone.
+        if let Some(session) = self.session.as_ref() {
+            concat_host::proxy::cancel_under(std::path::Path::new(session.path()));
+        }
         self.session = None;
         self.render_cache.stop();
         self.render_cache_key = None;

@@ -28,6 +28,9 @@ use concat_export::ExportClip;
 /// see [`Monitor::prefetch`].
 const NEXT_CUT: f64 = 1.0;
 
+/// How many clip lists' plans a monitor keeps; see [`Monitor::plan_for`].
+const PLAN_SLOTS: usize = 4;
+
 /// A frame request: the instant and the size, with the clips coming from
 /// the session that owns them.
 #[derive(Clone, Copy, Debug)]
@@ -63,10 +66,14 @@ pub struct FrameSpec {
 #[derive(Clone)]
 pub struct Monitor {
     pool: Arc<concat_media::ReaderPool>,
-    /// The last clip list's plan, kept until the list changes: playback
-    /// and scrubbing ask for many instants of one document, and the plan
-    /// is the half of a frame that does not depend on the instant.
-    plan: Arc<Mutex<Option<PlanEntry>>>,
+    /// The last few clip lists' plans, kept until they are pushed out:
+    /// playback and scrubbing ask for many instants of one document, and
+    /// the plan is the half of a frame that does not depend on the
+    /// instant. A few, and not one: a finished chunk of the render cache
+    /// and the document it was cut from are asked for by turns - the
+    /// frame, then what lies ahead of it - and with a single slot each ask
+    /// rebuilt the plan the one before had just replaced.
+    plan: Arc<Mutex<Vec<PlanEntry>>>,
     /// The files a coming cut leads into that playback has already sent
     /// to be opened early, so each is opened once and not once a frame.
     early: Arc<Mutex<Vec<PathBuf>>>,
@@ -100,7 +107,7 @@ impl Monitor {
     pub fn new() -> Self {
         Self {
             pool: Arc::clone(crate::scheduler().pool()),
-            plan: Arc::new(Mutex::new(None)),
+            plan: Arc::new(Mutex::new(Vec::new())),
             early: Arc::new(Mutex::new(Vec::new())),
             #[cfg(feature = "gpu")]
             gpu: None,
@@ -123,7 +130,7 @@ impl Monitor {
     ) -> Self {
         Self {
             pool: Arc::clone(crate::scheduler().pool()),
-            plan: Arc::new(Mutex::new(None)),
+            plan: Arc::new(Mutex::new(Vec::new())),
             early: Arc::new(Mutex::new(Vec::new())),
             gpu: Some(Arc::new(Mutex::new(
                 concat_render::WgpuCompositor::with_device(device, queue)
@@ -286,9 +293,9 @@ impl Monitor {
             .ok_or_else(|| "the GPU device was lost".to_owned())
     }
 
-    /// The plan for this clip list at this size and rate: the kept one
-    /// when it was built for the same list - the same allocation, or an
-    /// equal one - and a fresh one otherwise, kept in its place.
+    /// The plan for this clip list at this size and rate: a kept one when
+    /// it was built for the same list - the same allocation, or an equal
+    /// one - and a fresh one otherwise, kept beside the ones already held.
     fn plan_for(
         &self,
         clips: Arc<Vec<ExportClip>>,
@@ -299,18 +306,18 @@ impl Monitor {
             i64::from(settings.rate.num()),
             i64::from(settings.rate.den()),
         );
-        let mut slot = self
+        let mut slots = self
             .plan
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if let Some(entry) = slot.as_ref()
-            && entry.width == spec.width
-            && entry.height == spec.height
-            && entry.rate == rate
-            && entry.color_space == spec.color_space
-            && entry.canvas == spec.canvas
-            && (Arc::ptr_eq(&entry.clips, &clips) || *entry.clips == *clips)
-        {
+        if let Some(entry) = slots.iter().find(|entry| {
+            entry.width == spec.width
+                && entry.height == spec.height
+                && entry.rate == rate
+                && entry.color_space == spec.color_space
+                && entry.canvas == spec.canvas
+                && (Arc::ptr_eq(&entry.clips, &clips) || *entry.clips == *clips)
+        }) {
             return Arc::clone(&entry.plan);
         }
         let plan = Arc::new(concat_export::preview_plan(
@@ -322,7 +329,13 @@ impl Monitor {
             spec.color_space,
             spec.canvas,
         ));
-        *slot = Some(PlanEntry {
+        // The oldest goes when the slots are full: what is asked for now
+        // is asked for again soon, and what was asked for longest ago is
+        // the likeliest to be gone.
+        if slots.len() >= PLAN_SLOTS {
+            slots.remove(0);
+        }
+        slots.push(PlanEntry {
             clips,
             width: spec.width,
             height: spec.height,
@@ -550,20 +563,20 @@ impl Monitor {
     /// clip's measured movement - has changed under a clip list that has
     /// not.
     pub fn forget_plan(&self) {
-        *self
-            .plan
+        self.plan
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clear();
     }
 
     /// Forgets every cached frame, reader and plan, for when the project
     /// closes.
     pub fn clear(&self) {
         self.pool.clear();
-        *self
-            .plan
+        self.plan
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clear();
         self.early
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())

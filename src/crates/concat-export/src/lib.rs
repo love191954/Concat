@@ -92,7 +92,7 @@ impl ColorSpace {
 
 /// What a flattened clip is. Typed, so a kind check the compiler has not
 /// seen cannot exist - the document says "video"/"audio"/"image".
-#[derive(Deserialize, Clone, Copy, PartialEq, Eq)]
+#[derive(Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
 #[serde(rename_all = "lowercase")]
 pub enum ClipKind {
     /// Footage: pictures over time, possibly with its own sound.
@@ -192,7 +192,11 @@ pub struct ExportMatte {
 }
 
 /// One clip, as the frontend's flattener describes it.
-#[derive(Deserialize, Clone, PartialEq)]
+///
+/// `Debug` is part of what the pre-render cache's keys are made of: a
+/// chunk's fingerprint is the debug text of every clip that touches it,
+/// so a new field here is a new key without anything else to remember.
+#[derive(Deserialize, Clone, PartialEq, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct ExportClip {
     /// The document item id, when the flattener knows it: lets matte
@@ -582,7 +586,7 @@ fn linear_ease() -> [f64; 4] {
 }
 
 /// A transition on the cut into a clip.
-#[derive(Deserialize, Clone, PartialEq)]
+#[derive(Deserialize, Clone, PartialEq, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct TransitionSpec {
     /// "cross-fade", "fade-black", "fade-white", "push", "zoom", "wipe-left"
@@ -1121,6 +1125,20 @@ fn tail_handle(clip: &ExportClip, frame: f64) -> f64 {
     })
 }
 
+/// The folder frame interpolation works in, removed when the export ends
+/// whichever way it ends. An early return - an empty timeline, a folder
+/// that cannot be made - used to leave a folder of extracted frames
+/// behind (audit 2026-12-23, finding 4).
+struct InterpFolder(Option<PathBuf>);
+
+impl Drop for InterpFolder {
+    fn drop(&mut self) {
+        if let Some(folder) = &self.0 {
+            let _ = std::fs::remove_dir_all(folder);
+        }
+    }
+}
+
 /// Renders `request` and returns the path written, drawing on a device of
 /// its own; [`render_on`] draws on one the caller lends.
 pub fn render(request: &ExportRequest, reporter: Reporter<'_>) -> Result<String, Halt> {
@@ -1241,10 +1259,14 @@ pub fn render_on(
         reporter.emit(0, hinted.max(1), "interpolating frames");
     }
     let cancel_for_interp = reporter.cancel;
-    let interp_folder = interp::prepare(&mut resolved, rate, &interp_work, &|| {
-        cancel_for_interp.load(Ordering::Relaxed)
-    })
-    .map_err(Halt::Failed)?;
+    // Named with a leading underscore and never read: it is kept for its
+    // drop, which removes the folder when this function returns.
+    let _interp_folder = InterpFolder(
+        interp::prepare(&mut resolved, rate, &interp_work, &|| {
+            cancel_for_interp.load(Ordering::Relaxed)
+        })
+        .map_err(Halt::Failed)?,
+    );
 
     // Stills composite exactly like footage; they only differ in how they are
     // decoded, which is handled where the decoder is opened.
@@ -1445,9 +1467,8 @@ pub fn render_on(
     let _ = std::fs::remove_file(&silent);
     let _ = std::fs::remove_file(&mixed);
     let _ = std::fs::remove_file(&muxed);
-    if let Some(folder) = &interp_folder {
-        let _ = std::fs::remove_dir_all(folder);
-    }
+    // The interpolation work folder goes with `_interp_folder`'s drop, here
+    // and on every early return above.
     // The parts are kept only for an export that failed, which the next
     // export of the same edit takes up; one that finished or was stopped
     // on purpose leaves nothing behind.
@@ -2355,6 +2376,9 @@ fn render_picture(
         hardware: true,
         threads: 0,
         intra: false,
+        // An export keeps the encoder's own keyframe spacing; proxies and
+        // the preview cache are the ones that ask for a short GOP.
+        keyint: 0,
         software_only: false,
     };
     // An HDR file comes out of the compositor as its signal, sixteen bits a
@@ -4532,6 +4556,39 @@ mod tests {
             before.source_start
         );
         assert!(before.muted);
+    }
+
+    /// A transition's stand-ins are held copies of the sides, and a held
+    /// copy never asks for frame interpolation: `interp::prepare` runs once
+    /// for each clip that wants it and never a second time for the handle
+    /// (audit 2026-12-23, finding 4).
+    #[test]
+    fn a_transitions_stand_ins_never_ask_for_interpolation() {
+        let mut clips = vec![
+            clip("video", 0, 0.0, 2.0, 0.0),
+            clip("video", 0, 2.0, 2.0, 5.0),
+            transition_clip("concat.push", 1.5, 1.0, 1),
+        ];
+        for footage in &mut clips[..2] {
+            footage.media_duration = Some(10.0);
+            footage.speed = 0.5;
+            footage.frame_interp = true;
+        }
+        resolve_transitions(&mut clips, FrameRate::THIRTY);
+        let stand_ins: Vec<&ExportClip> = clips
+            .iter()
+            .filter(|clip| clip.stack_at.is_some())
+            .collect();
+        assert_eq!(stand_ins.len(), 2, "both sides are carried into the span");
+        assert!(
+            stand_ins.iter().all(|clip| !clip.frame_interp),
+            "a stand-in is held, never interpolated"
+        );
+        assert_eq!(
+            clips.iter().filter(|clip| clip.frame_interp).count(),
+            2,
+            "only the two real clips ask for a stand-in of their own"
+        );
     }
 
     /// A transition's stand-ins hold the clips they extend at the cut: the

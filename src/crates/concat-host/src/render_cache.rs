@@ -15,10 +15,16 @@
 //! Like a background render in Final Cut, it yields to the person: a
 //! frame request from the monitor marks activity, the worker pauses while
 //! the playhead is moving or a scrub is in flight, and it waits for the
-//! project's proxies before rendering from them. The cache is named by a
-//! fingerprint of the document, output size and recipe, so an edit makes
-//! fresh chunks and never shows a stale picture; old chunks are swept
-//! when the cache outgrows its budget.
+//! project's proxies before rendering from them.
+//!
+//! Each chunk is named by a key of its own - the recipe, the cache size,
+//! the frame's settings and every clip that touches that two seconds - so
+//! an edit makes fresh the chunks it touches and leaves the rest of the
+//! timeline standing. What a chunk needs, and the key it is named by, is
+//! worked out on the worker: the window's thread hands over the flattened
+//! clips and is done. The chunk under the playhead is built first and the
+//! rest in order of distance from it; old chunks are swept as the folder
+//! outgrows its budget, not only once the whole job is over.
 
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
@@ -37,8 +43,10 @@ use crate::preview::{FrameSpec, Monitor};
 use crate::proxy;
 
 /// The recipe, in every chunk's key: another encoder or size setting is
-/// another cache.
-pub const RECIPE: &str = "prerender-h264-1080-intra-1";
+/// another cache. Bumped when the chunks are named differently - the keys
+/// are per chunk since the second recipe, so the chunks an earlier build
+/// wrote are not found and are swept with the rest.
+pub const RECIPE: &str = "prerender-h264-1080-intra-2";
 /// How much timeline one chunk covers. Two seconds is short enough to
 /// become usable quickly and long enough that the encoder's per-file cost
 /// disappears.
@@ -49,6 +57,11 @@ pub const CACHE_BUDGET_BYTES: u64 = 4 * 1024 * 1024 * 1024;
 /// A frame request this recent means a hand is on the timeline: the
 /// background render stands aside rather than stealing its GPU or CPU.
 const QUIET: Duration = Duration::from_millis(600);
+/// How many chunks are built between two sweeps. The folder is swept as
+/// the job goes, so a timeline edited again and again - each edit a few
+/// fresh chunks - cannot outgrow its budget before the job that would
+/// have swept it is over.
+const SWEEP_EVERY: usize = 6;
 
 fn since_epoch() -> Duration {
     static START: OnceLock<Instant> = OnceLock::new();
@@ -99,27 +112,44 @@ impl Report {
 
 /// What a cache hit gives the monitor: a one-clip timeline that shows the
 /// finished chunk, with the clip list cached beside the file so the
-/// monitor's plan can stay put.
+/// monitor's plan can stay put, and where the chunk sits on the timeline.
 #[derive(Clone)]
 pub struct Hit {
+    /// The one-clip timeline that shows the finished chunk.
     pub clips: Arc<Vec<ExportClip>>,
+    /// Which chunk this is, by index.
+    pub segment: u32,
+    /// Where the chunk starts and ends on the timeline, in seconds.
+    pub start: f64,
+    pub end: f64,
 }
 
-/// One document's background render request.
+/// One document's background render request: the flattened clips and the
+/// frame they are drawn to. What is worth rendering, and the key each
+/// chunk is named by, is worked out on the worker from these.
 pub struct Job {
+    /// The project folder the chunks are written under.
     pub project: PathBuf,
-    pub fingerprint: u64,
+    /// Every clip of the document, flattened.
     pub clips: Arc<Vec<ExportClip>>,
+    /// The document's settings, as the compositor reads them.
     pub settings: DocumentSettings,
+    /// The timeline's frame rate.
     pub rate: FrameRate,
+    /// Frames per second the chunks are rendered at.
     pub fps: f64,
-    pub total_frames: u32,
-    /// Segment indices that contain something worth pre-rendering.
-    pub segments: Vec<u32>,
+    /// How long the timeline is, in seconds.
+    pub duration: f64,
+    /// The frame the chunks are drawn to.
     pub cache_width: u32,
     pub cache_height: u32,
+    /// The colour space the chunks are written in.
     pub color_space: ColorSpace,
+    /// The canvas colour behind the clips.
     pub canvas: [u8; 4],
+    /// Where the playhead is, in seconds: the chunk under it is built
+    /// first, and the rest in order of distance from it.
+    pub playhead: f64,
 }
 
 struct Want {
@@ -129,13 +159,13 @@ struct Want {
 
 struct Current {
     id: u64,
-    project: PathBuf,
-    key: u64,
     fps: f64,
     seg_frames: u32,
     total_frames: u32,
     cache_width: u32,
     cache_height: u32,
+    /// Chunks this document needs; zero until the worker has worked out
+    /// what they are.
     segments: u32,
     done: HashSet<u32>,
     failed: HashSet<u32>,
@@ -148,8 +178,6 @@ impl Current {
     fn idle() -> Self {
         Self {
             id: 0,
-            project: PathBuf::new(),
-            key: 0,
             fps: 0.0,
             seg_frames: 0,
             total_frames: 0,
@@ -170,17 +198,22 @@ impl Current {
             return Report::default();
         }
         let ready = self.ready.len() as u32;
+        // Only chunks that were built count towards the progress: a failed
+        // one leaves the bar where it is, and the readout falls back to
+        // "ready of total" once the worker has nothing left to try.
+        let built = self.done.len() as f32;
         let partial = self.building_progress.clamp(0.0, 1.0);
         let progress = if self.building.is_some() {
-            (self.done.len() as f32 + partial) / total as f32
+            (built + partial) / total as f32
         } else {
-            self.done.len() as f32 / total as f32
+            built / total as f32
         };
+        let attempted = self.done.len() + self.failed.len();
         Report {
             ready,
             total,
             progress: progress.clamp(0.0, 1.0),
-            building: self.building.is_some() && (self.done.len() + self.failed.len()) < total as usize,
+            building: self.building.is_some() && attempted < total as usize,
             complete: ready == total,
         }
     }
@@ -232,32 +265,23 @@ impl RenderCache {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    /// Submits a render for the open document. An empty segment list cancels
-    /// the previous job: this timeline has nothing worth pre-rendering.
+    /// Submits a render for the open document. What is worth rendering is
+    /// worked out on the worker; a timeline with nothing heavy in it comes
+    /// back as no job at all, and the previous one is dropped.
     pub fn submit(&self, job: Job) {
         let id = self.shared.next_id.fetch_add(1, Ordering::Relaxed);
-        if job.segments.is_empty() {
-            if let Some(want) = self.shared.want.lock().ok().as_mut() {
-                **want = None;
-            }
-            if let Ok(mut current) = self.shared.current.lock() {
-                *current = Current::idle();
-            }
-            return;
-        }
         let seg_frames = ((job.fps * SEGMENT_SECONDS).round() as u32).max(1);
-        let segments = job.segments.len() as u32;
+        let total_frames = (job.duration * job.fps + 1e-6).floor() as u32;
         if let Ok(mut current) = self.shared.current.lock() {
+            // A new document's chunks are not the last one's: nothing is
+            // ready until the worker says so.
             *current = Current {
                 id,
-                project: job.project.clone(),
-                key: job.fingerprint,
                 fps: job.fps,
                 seg_frames,
-                total_frames: job.total_frames,
+                total_frames,
                 cache_width: job.cache_width,
                 cache_height: job.cache_height,
-                segments,
                 ..Current::idle()
             };
         }
@@ -282,24 +306,21 @@ impl RenderCache {
     /// is not ready or is still being rendered.
     pub fn hit(&self, time: f64, preview_width: u32, preview_height: u32) -> Option<Hit> {
         let current = self.shared.current.lock().ok()?;
-        if current.id == 0
-            || current.fps <= 0.0
-            || preview_width > current.cache_width
-            || preview_height > current.cache_height
-        {
-            return None;
-        }
-        let frame = (time * current.fps + 1e-6).floor();
-        if frame < 0.0 {
-            return None;
-        }
-        let frame = frame as u32;
-        if frame >= current.total_frames {
-            return None;
-        }
-        let segment = frame / current.seg_frames.max(1);
+        let segment = segment_at(&current, time, preview_width, preview_height)?;
         let clips = current.ready.get(&segment)?.clone();
-        Some(Hit { clips })
+        Some(hit_of(&current, segment, clips))
+    }
+
+    /// The chunk after the one covering `time`, when that one is ready:
+    /// what playback decodes ahead into while the chunk under the
+    /// playhead is on screen, so a cut from one chunk into the next does
+    /// not wait on the next file being opened. A one-clip timeline of a
+    /// chunk ends where the chunk ends, so nothing else asks for it.
+    pub fn next_hit(&self, time: f64, preview_width: u32, preview_height: u32) -> Option<Hit> {
+        let current = self.shared.current.lock().ok()?;
+        let segment = segment_at(&current, time, preview_width, preview_height)?;
+        let clips = current.ready.get(&(segment + 1))?.clone();
+        Some(hit_of(&current, segment + 1, clips))
     }
 
     /// Starts the worker the first time something is asked of it.
@@ -317,12 +338,44 @@ impl RenderCache {
     }
 }
 
-/// The chunk file for `segment` of `fingerprint` under `project`.
-pub fn chunk_path(project: &Path, fingerprint: u64, segment: u32) -> PathBuf {
+/// Which chunk covers `time`, when this document's chunks are the right
+/// size for the preview.
+fn segment_at(current: &Current, time: f64, preview_width: u32, preview_height: u32) -> Option<u32> {
+    if current.id == 0
+        || current.fps <= 0.0
+        || preview_width > current.cache_width
+        || preview_height > current.cache_height
+    {
+        return None;
+    }
+    let frame = (time * current.fps + 1e-6).floor();
+    if frame < 0.0 {
+        return None;
+    }
+    let frame = frame as u32;
+    if frame >= current.total_frames {
+        return None;
+    }
+    Some(frame / current.seg_frames.max(1))
+}
+
+fn hit_of(current: &Current, segment: u32, clips: Arc<Vec<ExportClip>>) -> Hit {
+    let start_frame = segment * current.seg_frames.max(1);
+    let end_frame = (start_frame + current.seg_frames.max(1)).min(current.total_frames);
+    Hit {
+        clips,
+        segment,
+        start: f64::from(start_frame) / current.fps.max(1e-6),
+        end: f64::from(end_frame) / current.fps.max(1e-6),
+    }
+}
+
+/// The chunk file for `segment`, named by its own key, under `project`.
+pub fn chunk_path(project: &Path, key: u64, segment: u32) -> PathBuf {
     project
         .join("cache")
         .join("render")
-        .join(format!("{fingerprint:016x}-{segment:05}.mp4"))
+        .join(format!("{key:016x}-{segment:05}.mp4"))
 }
 
 fn worker(shared: Arc<Shared>) {
@@ -369,18 +422,44 @@ fn still_current(shared: &Shared, id: u64) -> bool {
 fn render_job(shared: &Shared, want: &Want) {
     let id = want.id;
     let job = &want.job;
-    let monitor = Monitor::new();
     let seg_frames = ((job.fps * SEGMENT_SECONDS).round() as u32).max(1);
-    let mut done = HashSet::new();
-    for &segment in &job.segments {
+    let total_frames = (job.duration * job.fps + 1e-6).floor() as u32;
+    // What this document needs, and what each chunk is named by: here, on
+    // the worker, and not on the window's thread - a long timeline's clips
+    // read from disk and hashed there held the window for as long as it
+    // took (audit 2026-12-23, finding 6).
+    let segments = segments_for(&job.clips, job.duration, job.fps, seg_frames);
+    if segments.is_empty() || total_frames == 0 {
+        if let Ok(mut current) = shared.current.lock()
+            && current.id == id
+        {
+            *current = Current::idle();
+        }
+        return;
+    }
+    let order = chunk_keys(job, &segments, seg_frames, total_frames);
+    if let Ok(mut current) = shared.current.lock()
+        && current.id == id
+    {
+        current.segments = order.len() as u32;
+    }
+    let keep: HashSet<PathBuf> = order
+        .iter()
+        .map(|(segment, key)| chunk_path(&job.project, *key, *segment))
+        .collect();
+    let monitor = Monitor::new();
+    let mut ready = 0usize;
+    let mut failed = 0usize;
+    let mut built = 0usize;
+    for (segment, key) in &order {
         if !still_current(shared, id) {
             return;
         }
-        let target = chunk_path(&job.project, job.fingerprint, segment);
+        let target = chunk_path(&job.project, *key, *segment);
         if target.is_file() {
-            let clips = cached_clips(job, segment, seg_frames);
-            mark_ready(shared, id, segment, clips);
-            done.insert(segment);
+            let clips = cached_clips(job, *key, *segment, seg_frames, total_frames);
+            mark_ready(shared, id, *segment, clips);
+            ready += 1;
             continue;
         }
         // Wait until the editor is quiet and the proxies this render reads
@@ -395,11 +474,11 @@ fn render_job(shared: &Shared, want: &Want) {
         if !still_current(shared, id) {
             return;
         }
-        match build_chunk(shared, id, job, segment, seg_frames, &monitor) {
+        match build_chunk(shared, id, job, *segment, *key, seg_frames, total_frames, &monitor) {
             Ok(()) => {
-                let clips = cached_clips(job, segment, seg_frames);
-                mark_ready(shared, id, segment, clips);
-                done.insert(segment);
+                let clips = cached_clips(job, *key, *segment, seg_frames, total_frames);
+                mark_ready(shared, id, *segment, clips);
+                ready += 1;
             }
             Err(error) => {
                 if still_current(shared, id) {
@@ -408,25 +487,23 @@ fn render_job(shared: &Shared, want: &Want) {
                         job.project.display()
                     );
                 }
-                mark_failed(shared, id, segment);
-                done.insert(segment);
+                mark_failed(shared, id, *segment);
+                failed += 1;
             }
+        }
+        built += 1;
+        if built.is_multiple_of(SWEEP_EVERY) {
+            sweep(&job.project, &keep);
         }
     }
     // Sweep leftovers and keep the folder within its budget. The keep set
     // is this job's chunks so a newly rendered timeline is never the one
     // swept out from under the playhead.
-    let keep: HashSet<PathBuf> = job
-        .segments
-        .iter()
-        .map(|segment| chunk_path(&job.project, job.fingerprint, *segment))
-        .collect();
     sweep(&job.project, &keep);
     log::info!(
-        "pre-render: {} finished, {} of {} chunks ready",
+        "pre-render: {} finished, {ready} of {} chunks ready, {failed} failed",
         job.project.display(),
-        done.len(),
-        job.segments.len()
+        order.len()
     );
     if let Ok(mut current) = shared.current.lock()
         && current.id == id
@@ -440,15 +517,17 @@ fn build_chunk(
     id: u64,
     job: &Job,
     segment: u32,
+    key: u64,
     seg_frames: u32,
+    total_frames: u32,
     monitor: &Monitor,
 ) -> Result<(), String> {
     let start_frame = segment * seg_frames;
-    let end_frame = (start_frame + seg_frames).min(job.total_frames);
+    let end_frame = (start_frame + seg_frames).min(total_frames);
     if end_frame <= start_frame {
         return Ok(());
     }
-    let target = chunk_path(&job.project, job.fingerprint, segment);
+    let target = chunk_path(&job.project, key, segment);
     if let Some(folder) = target.parent() {
         std::fs::create_dir_all(folder).map_err(|error| format!("{}: {error}", folder.display()))?;
     }
@@ -471,6 +550,7 @@ fn build_chunk(
         hardware: true,
         threads: 2,
         intra: true,
+        keyint: 0,
         software_only: false,
     };
     let mut encoder = concat_media::Encoder::create(
@@ -555,12 +635,18 @@ fn build_chunk(
 /// One cached chunk as a one-clip timeline. The file already carries the
 /// finished picture at timeline rate, so the monitor only decodes and
 /// scales it; no document clip, effect or transition is consulted.
-fn cached_clips(job: &Job, segment: u32, seg_frames: u32) -> Arc<Vec<ExportClip>> {
+fn cached_clips(
+    job: &Job,
+    key: u64,
+    segment: u32,
+    seg_frames: u32,
+    total_frames: u32,
+) -> Arc<Vec<ExportClip>> {
     let start_frame = segment * seg_frames;
-    let end_frame = (start_frame + seg_frames).min(job.total_frames);
+    let end_frame = (start_frame + seg_frames).min(total_frames);
     let start = f64::from(start_frame) / job.fps;
     let duration = f64::from(end_frame.saturating_sub(start_frame).max(1)) / job.fps;
-    let path = chunk_path(&job.project, job.fingerprint, segment);
+    let path = chunk_path(&job.project, key, segment);
     let mut clip = ExportClip::blank(ClipKind::Video, start, duration, 0);
     clip.path = path.to_string_lossy().into_owned();
     clip.source_start = 0.0;
@@ -585,8 +671,11 @@ fn mark_failed(shared: &Shared, id: u64, segment: u32) {
     if let Ok(mut current) = shared.current.lock()
         && current.id == id
     {
+        // A chunk that failed is not a chunk that is done: it is not in
+        // `ready`, so it must not be in `done` either, or the progress and
+        // the "ready/total" readout count a chunk the monitor can never
+        // show (audit 2026-12-23, finding 2).
         current.failed.insert(segment);
-        current.done.insert(segment);
         current.building = None;
         current.building_progress = 0.0;
     }
@@ -688,14 +777,23 @@ pub fn segments_for(
 
 /// Whether `clip` asks enough of the live compositor that Final Cut would
 /// pre-render it: effects, a filter chain, a transition, mirrored/blended
-/// pictures, keyframes, a crop, a matte, a speed curve or frame
-/// interpolation. Plain cuts of proxy footage already play in real time
-/// and are left alone.
+/// pictures, keyframes, a crop, a matte, a mask, a speed curve. Plain cuts
+/// of proxy footage already play in real time and are left alone.
+///
+/// A chunk holds picture only, so nothing that is sound alone asks for one.
+/// A layer or a transition has no file of its own - its treatment runs over
+/// what is beneath it - so their empty `path` is not a reason to skip them.
+/// Frame interpolation is not asked for here: only the export builds the
+/// stand-in, so to the monitor such a clip is plain footage at its speed.
 pub fn needs_render(clip: &ExportClip) -> bool {
-    if clip.hidden || clip.path.is_empty() {
+    if clip.hidden {
         return false;
     }
-    if clip.muted && clip.kind == ClipKind::Audio {
+    if matches!(clip.kind, ClipKind::Audio | ClipKind::SoundLayer) {
+        return false;
+    }
+    let own_picture = matches!(clip.kind, ClipKind::Video | ClipKind::Image);
+    if own_picture && clip.path.is_empty() {
         return false;
     }
     let blend = clip.blend.trim().to_ascii_lowercase();
@@ -709,34 +807,121 @@ pub fn needs_render(clip: &ExportClip) -> bool {
         || clip.opacity < 0.999
         || clip.crop.is_some()
         || clip.matte.is_some()
+        || !clip.masks.is_empty()
         || !clip.speed_curve.is_empty()
-        || clip.frame_interp
         || clip.kind == ClipKind::Layer
 }
 
-/// A document's cache fingerprint. Hashes the recipe, cache size, the
-/// document's own serialised form, and the flattened clips' paths and
-/// spans - so an edit, a relink or a swapped media file is another cache,
-/// while the same document reopens to the chunks it already has.
-pub fn fingerprint(doc: &str, clips: &[ExportClip], width: u32, height: u32) -> u64 {
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    RECIPE.hash(&mut hasher);
-    width.hash(&mut hasher);
-    height.hash(&mut hasher);
-    doc.hash(&mut hasher);
-    clips.len().hash(&mut hasher);
-    for clip in clips {
-        clip.path.hash(&mut hasher);
-        clip.start.to_bits().hash(&mut hasher);
-        clip.duration.to_bits().hash(&mut hasher);
-        if let Ok(meta) = std::fs::metadata(&clip.path) {
-            meta.len().hash(&mut hasher);
-            if let Ok(modified) = meta.modified()
-                && let Ok(since) = modified.duration_since(std::time::UNIX_EPOCH)
-            {
-                since.as_secs().hash(&mut hasher);
-            }
+/// One clip that touches a chunk the document wants, and what it is made
+/// of: its whole content as text, and the stamp of the file it reads.
+struct Touching {
+    /// The first and last chunk the clip covers.
+    first: u32,
+    last: u32,
+    /// The clip as its `Debug` text: every field it has, so an edit to any
+    /// of them - a keyframe, an effect's knob, a mask - is another key,
+    /// and a field added to `ExportClip` is covered without a list here
+    /// to keep in step.
+    text: String,
+    /// The file's size and modification time, to the nanosecond; zero for
+    /// a clip with no file of its own.
+    media: u64,
+}
+
+/// The key each wanted chunk is named by, in the order the worker builds
+/// them: the chunk under the playhead first, then outward from it.
+///
+/// A key is the recipe, the cache's size, the rate, the colour and canvas,
+/// the frame's settings, the chunk's own frames and every clip that
+/// touches it - so an edit to one clip makes new the chunks that clip
+/// touches and leaves the rest of the timeline's chunks standing, where
+/// one fingerprint for the whole document threw every chunk away for an
+/// edit to a caption at the far end (audit 2026-12-23, finding 5).
+pub fn chunk_keys(
+    job: &Job,
+    segments: &[u32],
+    seg_frames: u32,
+    total_frames: u32,
+) -> Vec<(u32, u64)> {
+    let wanted: HashSet<u32> = segments.iter().copied().collect();
+    let mut touching: Vec<Touching> = Vec::new();
+    for clip in job.clips.iter() {
+        // A chunk holds picture: a hidden clip draws nothing and a sound
+        // clip nothing to see, so neither is part of what a chunk looks
+        // like - and turning a track's sound up must not cost a chunk.
+        if clip.hidden || matches!(clip.kind, ClipKind::Audio | ClipKind::SoundLayer) {
+            continue;
         }
+        let start = clip.start.max(0.0);
+        let end = clip.start + clip.duration;
+        if end <= start || total_frames == 0 || seg_frames == 0 {
+            continue;
+        }
+        let first = ((start * job.fps).floor() as u32).min(total_frames - 1) / seg_frames;
+        let last = (((end * job.fps) - 1e-6).floor().max(0.0) as u32).min(total_frames - 1)
+            / seg_frames;
+        if !(first..=last).any(|segment| wanted.contains(&segment)) {
+            continue;
+        }
+        touching.push(Touching {
+            first,
+            last,
+            text: format!("{clip:?}"),
+            media: media_stamp(&clip.path),
+        });
+    }
+    let settings = format!("{:?}", job.settings);
+    let colour = format!("{:?}", job.color_space);
+    let mut keys: Vec<(u32, u64)> = segments
+        .iter()
+        .map(|&segment| {
+            let start_frame = segment * seg_frames;
+            let end_frame = (start_frame + seg_frames).min(total_frames);
+            // A stable hash: these names are the chunk files on disk, and
+            // `DefaultHasher` is free to change between Rust releases - an
+            // upgrade would then orphan every project's chunks at once.
+            let mut hasher = crate::media::StableHasher::new();
+            RECIPE.hash(&mut hasher);
+            job.cache_width.hash(&mut hasher);
+            job.cache_height.hash(&mut hasher);
+            job.fps.to_bits().hash(&mut hasher);
+            colour.hash(&mut hasher);
+            job.canvas.hash(&mut hasher);
+            settings.hash(&mut hasher);
+            start_frame.hash(&mut hasher);
+            end_frame.hash(&mut hasher);
+            for clip in touching
+                .iter()
+                .filter(|clip| clip.first <= segment && segment <= clip.last)
+            {
+                clip.text.hash(&mut hasher);
+                clip.media.hash(&mut hasher);
+            }
+            (segment, hasher.finish())
+        })
+        .collect();
+    let anchor = ((job.playhead.max(0.0) * job.fps) as u32) / seg_frames.max(1);
+    keys.sort_by_key(|(segment, _)| (segment.abs_diff(anchor), *segment));
+    keys
+}
+
+/// The stamp of the file at `path`: its size and modification time, to the
+/// nanosecond - two writes inside one second used to leave a chunk of the
+/// first standing for the second. Zero for no file, or one that cannot be
+/// stat'ed.
+fn media_stamp(path: &str) -> u64 {
+    if path.is_empty() {
+        return 0;
+    }
+    let Ok(meta) = std::fs::metadata(path) else {
+        return 0;
+    };
+    let mut hasher = crate::media::StableHasher::new();
+    meta.len().hash(&mut hasher);
+    if let Ok(modified) = meta.modified()
+        && let Ok(since) = modified.duration_since(std::time::UNIX_EPOCH)
+    {
+        since.as_nanos().hash(&mut hasher);
     }
     hasher.finish()
 }
@@ -749,6 +934,38 @@ mod tests {
         let mut clip = ExportClip::blank(ClipKind::Video, 0.0, duration, 0);
         clip.path = "clip.mp4".to_owned();
         clip
+    }
+
+    /// A job over `clips`, four seconds long at 30 fps, with the playhead
+    /// at the start.
+    fn job(clips: Vec<ExportClip>) -> Job {
+        use std::num::NonZeroU32;
+        Job {
+            project: std::env::temp_dir().join("concat-render-cache-keys"),
+            clips: Arc::new(clips),
+            settings: concat_doc::model::Frame {
+                width: NonZeroU32::new(1920).expect("width"),
+                height: NonZeroU32::new(1080).expect("height"),
+                rate: concat_doc::Rate::FPS_30,
+                canvas: concat_doc::model::Color::BLACK,
+                color: concat_doc::model::ColorSpace::Sdr,
+            },
+            rate: FrameRate::THIRTY,
+            fps: 30.0,
+            duration: 4.0,
+            cache_width: 1920,
+            cache_height: 1080,
+            color_space: ColorSpace::Sdr,
+            canvas: [0, 0, 0, 255],
+            playhead: 0.0,
+        }
+    }
+
+    /// The keys of the chunks `segments` names, by segment.
+    fn keys(job: &Job, segments: &[u32]) -> HashMap<u32, u64> {
+        chunk_keys(job, segments, 60, 120)
+            .into_iter()
+            .collect()
     }
 
     #[test]
@@ -780,13 +997,170 @@ mod tests {
     }
 
     #[test]
-    fn fingerprint_follows_document_and_media_meta() {
-        let clips = [clip(3.0)];
-        let a = fingerprint("doc-a", &clips, 3840, 2160);
-        let b = fingerprint("doc-b", &clips, 3840, 2160);
-        let c = fingerprint("doc-a", &clips, 1920, 1080);
-        assert_ne!(a, b);
-        assert_ne!(a, c);
-        assert_eq!(a, fingerprint("doc-a", &clips, 3840, 2160));
+    fn a_layer_and_a_transition_are_rendered_though_they_have_no_file() {
+        // Neither carries a path of its own: the treatment runs over what
+        // is beneath. Both used to be skipped for that reason alone, so a
+        // timeline's adjustments and transitions were never pre-rendered.
+        let mut layer = ExportClip::blank(ClipKind::Layer, 0.0, 2.0, 1);
+        layer.path.clear();
+        assert!(needs_render(&layer));
+
+        let mut transition = ExportClip::blank(ClipKind::Transition, 0.0, 1.0, 2);
+        transition.path.clear();
+        assert!(needs_render(&transition));
+
+        // A picture with no file draws nothing and asks for nothing.
+        let mut missing = clip(2.0);
+        missing.path.clear();
+        assert!(!needs_render(&missing));
+    }
+
+    #[test]
+    fn masks_ask_for_a_render_and_frame_interpolation_does_not() {
+        use concat_core::animate::RidingMask;
+        use concat_core::mask::{ShapeMask, StackedMask};
+
+        let mut masked = clip(2.0);
+        masked
+            .masks
+            .push(RidingMask::still(StackedMask::adding(ShapeMask::default())));
+        assert!(needs_render(&masked), "a mask is drawn by the compositor");
+
+        // Only the export builds the interpolated stand-in; to the monitor
+        // such a clip is plain footage, so it used to trigger a whole
+        // chunk of pre-rendering for nothing.
+        let mut interpolated = clip(2.0);
+        interpolated.frame_interp = true;
+        assert!(!needs_render(&interpolated));
+    }
+
+    #[test]
+    fn sound_alone_never_asks_for_a_chunk() {
+        // A chunk holds picture only: an audible clip with effects used to
+        // have its stretch rendered as silent video.
+        let mut treated = clip(2.0);
+        treated.kind = ClipKind::Audio;
+        treated.opacity = 0.5;
+        treated.filter_chain = "aecho=0.8:0.9:1000:0.3".to_owned();
+        assert!(!needs_render(&treated));
+
+        let mut layer = ExportClip::blank(ClipKind::SoundLayer, 0.0, 2.0, 1);
+        layer.filter_chain = "acompressor".to_owned();
+        assert!(!needs_render(&layer));
+    }
+
+    #[test]
+    fn a_failed_chunk_is_never_counted_as_ready() {
+        let shared = Shared::default();
+        {
+            let mut current = shared.current.lock().expect("the cache's state");
+            current.id = 7;
+            current.segments = 2;
+        }
+        mark_ready(&shared, 7, 0, Arc::new(vec![clip(1.0)]));
+        mark_failed(&shared, 7, 1);
+        let report = shared.current.lock().expect("the cache's state").report();
+        assert_eq!(report.ready, 1);
+        assert_eq!(report.total, 2);
+        assert!(!report.complete, "a chunk that failed is not a chunk ready");
+        assert!(!report.building);
+        assert!((report.progress - 0.5).abs() < 1e-6, "{}", report.progress);
+    }
+
+    /// Two clips, one in each chunk: an edit to the far one leaves the
+    /// near one's key alone, and an edit to the near one changes it. One
+    /// fingerprint for the whole document threw both away.
+    #[test]
+    fn a_chunk_key_follows_only_the_clips_that_touch_it() {
+        let mut near = clip(2.0);
+        near.opacity = 0.8;
+        let mut far = clip(2.0);
+        far.start = 2.0;
+        far.opacity = 0.8;
+        let segments = [0, 1];
+        let both = keys(&job(vec![near.clone(), far.clone()]), &segments);
+        assert_eq!(both.len(), 2);
+        assert_ne!(both[&0], both[&1], "different clips, different keys");
+
+        // The same document again is the same keys.
+        let again = keys(&job(vec![near.clone(), far.clone()]), &segments);
+        assert_eq!(both, again);
+
+        // An edit at the far end costs the far chunk only.
+        let mut moved = far.clone();
+        moved.rotation = 3.0;
+        let edited = keys(&job(vec![near.clone(), moved]), &segments);
+        assert_eq!(edited[&0], both[&0], "the near chunk still stands");
+        assert_ne!(edited[&1], both[&1]);
+
+        // An edit to the near clip costs the near chunk.
+        let mut nearer = near.clone();
+        nearer.rotation = 3.0;
+        let edited = keys(&job(vec![nearer, far.clone()]), &segments);
+        assert_ne!(edited[&0], both[&0]);
+
+        // A sound clip is not part of what a chunk looks like: adding one
+        // over the picture, or turning it up, costs no chunk. (Turning the
+        // picture clip itself into sound does - the chunk no longer shows
+        // it.)
+        let mut loud = clip(2.0);
+        loud.kind = ClipKind::Audio;
+        loud.volume = 2.0;
+        let edited = keys(&job(vec![near.clone(), far.clone(), loud]), &segments);
+        assert_eq!(edited[&0], both[&0]);
+        assert_eq!(edited[&1], both[&1]);
+    }
+
+    /// A file replaced on disk is another chunk, though nothing in the
+    /// document says so.
+    #[test]
+    fn a_chunk_key_follows_the_file_it_reads() {
+        let dir = std::env::temp_dir().join(format!("concat-render-cache-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let media = dir.join("clip.mp4");
+        std::fs::write(&media, b"one").expect("writes");
+        let mut reading = clip(2.0);
+        reading.path = media.to_string_lossy().into_owned();
+        reading.opacity = 0.8;
+        let segments = [0];
+        let first = keys(&job(vec![reading.clone()]), &segments)[&0];
+        std::fs::write(&media, b"one more byte").expect("writes");
+        let second = keys(&job(vec![reading.clone()]), &segments)[&0];
+        assert_ne!(first, second, "a changed file is another chunk");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The chunk under the playhead is built first, then outward from it.
+    #[test]
+    fn chunks_are_built_from_the_playhead_outwards() {
+        let mut near = clip(2.0);
+        near.opacity = 0.8;
+        let mut middle = clip(2.0);
+        middle.start = 2.0;
+        middle.opacity = 0.8;
+        let mut far = clip(2.0);
+        far.start = 4.0;
+        far.opacity = 0.8;
+        let mut asked = job(vec![near, middle, far]);
+        asked.duration = 6.0;
+        let segments = [0, 1, 2];
+        let order: Vec<u32> = chunk_keys(&asked, &segments, 60, 180)
+            .into_iter()
+            .map(|(segment, _)| segment)
+            .collect();
+        assert_eq!(order, [0, 1, 2], "the playhead at the start");
+        asked.playhead = 5.0;
+        let order: Vec<u32> = chunk_keys(&asked, &segments, 60, 180)
+            .into_iter()
+            .map(|(segment, _)| segment)
+            .collect();
+        assert_eq!(order, [2, 1, 0], "the playhead at the end");
+        asked.playhead = 2.5;
+        let order: Vec<u32> = chunk_keys(&asked, &segments, 60, 180)
+            .into_iter()
+            .map(|(segment, _)| segment)
+            .collect();
+        assert_eq!(order, [1, 0, 2], "the playhead in the middle");
     }
 }

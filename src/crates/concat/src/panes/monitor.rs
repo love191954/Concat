@@ -391,9 +391,24 @@ impl MonitorPane {
         };
         // A finished background render chunk already carries the finished
         // picture for this instant: show it instead of decoding proxies
-        // and drawing the whole effect stack again.
-        let rendered = studio.render_cache_hit(f64::from(time), width, height);
+        // and drawing the whole effect stack again. A chunk is drawn from
+        // the proxies at the cache's own size, so it stands in for the
+        // proxy picture and never for the file's own: at Full with Proxy
+        // Preferred off, playback and the paused frame read the originals
+        // (see `spec.proxy` below) and a chunk must not quietly take their
+        // place. A scrub reads the proxies at every quality, so it may.
+        let allow_cache = nearest || quality > 0 || studio.prefs.prefer_proxies();
+        let rendered = allow_cache
+            .then(|| studio.render_cache_hit(f64::from(time), width, height))
+            .flatten();
         let from_cache = rendered.is_some();
+        // The chunk after this one, when it is ready: a chunk's clip list
+        // ends where the chunk ends, so the frame ahead cannot ask for what
+        // lies past it - this is what playback decodes ahead into, so a cut
+        // into the next chunk does not wait on its file being opened.
+        let next = from_cache
+            .then(|| studio.render_cache_next_hit(f64::from(time), width, height))
+            .flatten();
         let clips = rendered.map_or(clips, |hit| hit.clips);
         let frame = doc_view::sequence(studio.doc())
             .map_or_else(Frame::hd, |sequence| sequence.frame.clone());
@@ -462,14 +477,31 @@ impl MonitorPane {
                 // the cost the scrub went to the nearest picture to avoid,
                 // and in the way of the next.
                 if !spec.nearest {
-                    let monitor = monitor.clone();
-                    let settings = settings.clone();
                     let ahead = if spec.moving {
                         concat_media::prefetch::AHEAD
                     } else {
                         2
                     };
-                    spawn_detached(move || monitor.prefetch(clips, &settings, spec, ahead));
+                    let prefetch = monitor.clone();
+                    let prefetch_settings = settings.clone();
+                    spawn_detached(move || {
+                        prefetch.prefetch(clips, &prefetch_settings, spec, ahead)
+                    });
+                    // The chunk after this one, at its own first frame: its
+                    // file is opened and its frames queued while this one
+                    // is still on screen, which the chunk's own one-clip
+                    // timeline cannot ask for.
+                    if let Some(next) = next {
+                        let prefetch = monitor.clone();
+                        let prefetch_settings = settings.clone();
+                        let spec = FrameSpec {
+                            time: next.start,
+                            ..spec
+                        };
+                        spawn_detached(move || {
+                            prefetch.prefetch(next.clips, &prefetch_settings, spec, ahead)
+                        });
+                    }
                 }
                 frame
             },

@@ -73,6 +73,7 @@ fn main() -> Result<(), String> {
     let rate = concat_core::FrameRate::checked(50, 1).ok_or("bad rate")?;
     let seg_frames = (fps * render_cache::SEGMENT_SECONDS).round() as u32;
     let segments = render_cache::segments_for(&clips, 3.0, fps, seg_frames);
+    println!("{} chunks wanted of this timeline", segments.len());
     let monitor = Monitor::new();
     // Baseline: the live compositor drawing the treated clip from proxies.
     let live = FrameSpec {
@@ -103,22 +104,20 @@ fn main() -> Result<(), String> {
         live_total / 8.0
     );
 
-    let fingerprint = render_cache::fingerprint("probe-doc", &clips, 1920, 1080);
     let cache = RenderCache::new();
     let start = Instant::now();
     cache.submit(Job {
         project: project.to_path_buf(),
-        fingerprint,
         clips: Arc::clone(&clips),
         settings: settings.clone(),
         rate,
         fps,
-        total_frames: 150,
-        segments: segments.clone(),
+        duration: 3.0,
         cache_width: 1920,
         cache_height: 1080,
         color_space: ColorSpace::Sdr,
         canvas: [0, 0, 0, 255],
+        playhead: 0.0,
     });
 
     let mut last = cache.report();
@@ -230,10 +229,6 @@ fn main() -> Result<(), String> {
             );
         }
     }
-    println!(
-        "sequential avg {:.1}ms/frame",
-        started.elapsed().as_secs_f64() * 1000.0 / 50.0
-    );
-    println!("fingerprint={fingerprint:016x}");
+    println!("sequential avg {:.1}ms/frame", started.elapsed().as_secs_f64() * 1000.0 / 50.0);
     Ok(())
 }

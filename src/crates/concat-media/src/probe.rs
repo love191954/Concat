@@ -479,6 +479,8 @@ mod tests {
             color_range: crate::ColorRange::Limited,
             hardware: false,
             threads: 0,
+            intra: false,
+            keyint: 0,
             software_only: false,
         };
         let rate = FrameRate::from_int(25);

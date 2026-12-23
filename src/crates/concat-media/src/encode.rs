@@ -440,6 +440,13 @@ pub struct EncodeOptions {
     /// away. Off for ordinary exports, whose frames predict from their
     /// predecessors.
     pub intra: bool,
+    /// Frames between keyframes when the file is not all-intra: a working
+    /// copy that is jumped about in - an HDR proxy, whose ten-bit HEVC
+    /// keyframes cost too much to have one a frame - wants them close
+    /// together, where an export leaves the encoder its own spacing. Zero
+    /// leaves the encoder's own, or the two seconds a bitrate-steered
+    /// family is given.
+    pub keyint: u32,
     /// The CPU and nothing else: no hardware encoder is opened, and on a
     /// phone its chip is passed over for Android's own software component.
     /// For an export going again after the hardware encoder stopped taking
@@ -460,6 +467,7 @@ impl Default for EncodeOptions {
             hardware: true,
             threads: 0,
             intra: false,
+            keyint: 0,
             software_only: false,
         }
     }
@@ -916,16 +924,28 @@ fn takes_ten_bits(encoder_name: &str) -> bool {
     }
 }
 
+/// What an all-intra file costs over the same picture encoded with frames
+/// predicting from one another: a keyframe carries the whole picture, so
+/// the rate an inter-frame encode holds the same quality at is a fraction
+/// of it. An encoder steered by a bitrate alone was handed that fraction
+/// for an all-intra file and spent it on blocky keyframes; measured on
+/// 1080p30 H.264 at the same picture, all-intra wants about three times
+/// the bits. A starting point, not a measurement of every file: an
+/// encoder that is steered by a quality needs none of this.
+const INTRA_KBPS_FACTOR: f64 = 3.0;
+
 /// The bitrate in kbps a CRF comes to, for an encoder that is steered by a
 /// bitrate alone: the export sheet's rule for its size estimate - 16 Mb/s
 /// for H.264 at 1080p30 and CRF 16, halving about every five steps -
-/// scaled by the pixels, the rate and the codec's size factor.
+/// scaled by the pixels, the rate and the codec's size factor, and by
+/// [`INTRA_KBPS_FACTOR`] where every frame is a keyframe.
 fn implied_kbps(
     codec: VideoCodec,
     crf: u8,
     width: u32,
     height: u32,
     rate: ffmpeg::Rational,
+    intra: bool,
 ) -> u32 {
     let fps = f64::from(rate.numerator()) / f64::from(rate.denominator().max(1));
     let pixels = f64::from(width) * f64::from(height) / (1920.0 * 1080.0);
@@ -933,7 +953,8 @@ fn implied_kbps(
         * 2f64.powf((16.0 - f64::from(crf)) / 5.0)
         * pixels
         * (fps / 30.0)
-        * f64::from(codec.size_factor());
+        * f64::from(codec.size_factor())
+        * if intra { INTRA_KBPS_FACTOR } else { 1.0 };
     (mbps * 1000.0).round().clamp(500.0, 200_000.0) as u32
 }
 
@@ -1129,7 +1150,7 @@ fn open_video(
         let kbps = if cbr || average {
             options.bitrate_kbps
         } else {
-            implied_kbps(options.codec, options.crf, width, height, rate)
+            implied_kbps(options.codec, options.crf, width, height, rate, options.intra)
         };
         video.set_bit_rate(ceiling(kbps) as usize * 1000);
         // Two seconds between keyframes, where MediaCodec's own default
@@ -1158,7 +1179,14 @@ fn open_video(
                 i32::from(videotoolbox_quality(options.crf)) * ffmpeg::sys::FF_QP2LAMBDA,
             );
         } else {
-            let kbps = implied_kbps(options.codec, options.crf, width, height, rate);
+            let kbps = implied_kbps(
+                options.codec,
+                options.crf,
+                width,
+                height,
+                rate,
+                options.intra,
+            );
             video.set_bit_rate(kbps as usize * 1000);
         }
     }
@@ -1403,6 +1431,13 @@ fn open_video(
     if options.intra {
         video.set_gop(1);
         video.set_max_b_frames(0);
+    } else if options.keyint > 0 {
+        // A working copy that is not all-intra is still jumped about in,
+        // so it is given a keyframe every `keyint` frames - over whatever
+        // spacing the family was handed above, and over the encoder's own
+        // default, which on the hardware encoders is hundreds of frames
+        // away: a scrub there walks from a keyframe most of the file back.
+        video.set_gop(options.keyint);
     }
     // HDR's own words to the software encoders, besides the tags they
     // read off the context: headers with every keyframe, and a PQ
@@ -2754,6 +2789,8 @@ mod tests {
             color_range: ColorRange::Limited,
             hardware: false,
             threads: 0,
+            intra: false,
+            keyint: 0,
             software_only: false,
         };
         let rate = FrameRate::new(concat_core::time::Rational::new(25, 1));
@@ -2850,29 +2887,41 @@ mod tests {
 
     /// An encoder steered by a bitrate alone is handed the rate the export
     /// sheet estimates the CRF at: 16 Mb/s for H.264 at 1080p30 and CRF 16,
-    /// about a quarter of that at CRF 26, and less again for HEVC.
+    /// about a quarter of that at CRF 26, and less again for HEVC - and
+    /// three times as much where every frame is a keyframe, which carries
+    /// the whole picture each time.
     #[test]
     fn a_bitrate_steered_encoder_gets_what_the_crf_comes_to() {
         let thirty = ffmpeg::Rational::new(30, 1);
         assert_eq!(
-            implied_kbps(VideoCodec::H264, 16, 1920, 1080, thirty),
+            implied_kbps(VideoCodec::H264, 16, 1920, 1080, thirty, false),
             16_000
         );
         assert_eq!(
-            implied_kbps(VideoCodec::H264, 26, 1920, 1080, thirty),
+            implied_kbps(VideoCodec::H264, 26, 1920, 1080, thirty, false),
             4_000
         );
         assert_eq!(
-            implied_kbps(VideoCodec::Hevc, 16, 1920, 1080, thirty),
+            implied_kbps(VideoCodec::Hevc, 16, 1920, 1080, thirty, false),
             9_600
         );
         let sixty = ffmpeg::Rational::new(60, 1);
         assert_eq!(
-            implied_kbps(VideoCodec::H264, 16, 3840, 2160, sixty),
+            implied_kbps(VideoCodec::H264, 16, 3840, 2160, sixty, false),
             128_000
         );
         // A thumbnail-sized file still gets a rate a chip will take.
-        assert_eq!(implied_kbps(VideoCodec::H264, 26, 64, 64, thirty), 500);
+        assert_eq!(implied_kbps(VideoCodec::H264, 26, 64, 64, thirty, false), 500);
+        // An all-intra proxy is given room for its keyframes: three times
+        // the figure, rounded once - so within a kilobit of three times the
+        // rounded plain rate.
+        let plain = implied_kbps(VideoCodec::H264, 18, 1920, 1080, thirty, false);
+        let intra = implied_kbps(VideoCodec::H264, 18, 1920, 1080, thirty, true);
+        assert!(
+            intra.abs_diff(plain * 3) <= 2,
+            "{intra} against {}",
+            plain * 3
+        );
     }
 
     /// Each kind of encoder is handed the pictures it reads, and ten bits
@@ -3448,6 +3497,8 @@ mod tests {
                     color_range: ColorRange::Limited,
                     hardware: true,
                     threads: 0,
+                    intra: false,
+                    keyint: 0,
                     software_only: false,
                 };
                 let mut encoder = match Encoder::create(&path, 64, 64, FrameRate::THIRTY, &options)
@@ -3501,6 +3552,7 @@ mod tests {
             hardware: true,
             threads: 0,
             intra: false,
+            keyint: 0,
             software_only: false,
         };
         let refused = std::env::temp_dir().join("concat-encode-hdr-h264.mp4");

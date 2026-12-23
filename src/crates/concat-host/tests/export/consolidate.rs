@@ -418,6 +418,8 @@ pub(super) fn counting(path: &Path) {
         color_range: concat_media::ColorRange::Limited,
         hardware: false,
         threads: 0,
+        intra: false,
+        keyint: 0,
         software_only: false,
     };
     let mut encoder = Encoder::create(path, WIDTH, HEIGHT, FrameRate::THIRTY, &options)

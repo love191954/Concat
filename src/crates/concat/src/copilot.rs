@@ -426,11 +426,11 @@ fn cinetic_render(arguments: &serde_json::Value) -> Result<serde_json::Value, St
             let studio = shell.studio.borrow();
             let root = studio.session.as_ref().map(|s| PathBuf::from(s.path()));
             let playhead = studio.playhead;
-            let _ = tx.send((root, playhead));
+            let _ = tx.send((root, playhead, host::project_epoch()));
         });
     })
     .map_err(|_| "窗口已关闭".to_owned())?;
-    let (root, playhead) = rx
+    let (root, playhead, epoch) = rx
         .recv_timeout(Duration::from_secs(10))
         .map_err(|_| "窗口没有响应".to_owned())?;
     let root = root.ok_or("当前没有打开的工程")?;
@@ -447,15 +447,33 @@ fn cinetic_render(arguments: &serde_json::Value) -> Result<serde_json::Value, St
     let blend = cinetic_blend_index(blend_name);
 
     note_message(&format!("🎬 Cinetic 开始渲染：{}", script.display()));
-    let path = cinetic::render_cached(&runtime, &root, &script, &args, OutputKind::Video, None)?;
+    // A project opened or closed since the render started is another one:
+    // stop the render instead of paying for a clip nobody will place.
+    let path = cinetic::render_cached_cancellable(
+        &runtime,
+        &root,
+        &script,
+        &args,
+        OutputKind::Video,
+        None,
+        |_| {},
+        &|| epoch != host::project_epoch(),
+    )?;
     let info = concat_host::media::probe(&path.to_string_lossy())
         .map_err(|error| format!("Cinetic 成片已生成，但媒体探测失败：{error}"))?;
 
     let (tx, rx) = mpsc::channel();
     let clip_name = name.clone();
     slint::invoke_from_event_loop(move || {
-        let mut outcome: Option<bool> = None;
+        let mut outcome: Result<bool, String> = Err("窗口已关闭".to_owned());
         host::Shell::with(|shell, app| {
+            // The render ran for the project that was open when it started.
+            // A project opened or closed since is another one: the clip must
+            // not land in it (audit 2026-12-23, finding 3).
+            if epoch != host::project_epoch() {
+                outcome = Err("渲染期间工程已切换，Cinetic 成片没有添加到时间线".to_owned());
+                return;
+            }
             let mut studio = shell.studio.borrow_mut();
             let placed = crate::cinetic_bank::place(&mut studio, info, &clip_name, at, blend);
             if placed {
@@ -463,15 +481,14 @@ fn cinetic_render(arguments: &serde_json::Value) -> Result<serde_json::Value, St
                 STATE.with_borrow_mut(|state| state.can_undo = true);
                 app.global::<Copilot>().set_can_undo(true);
             }
-            outcome = Some(placed);
+            outcome = Ok(placed);
         });
         let _ = tx.send(outcome);
     })
     .map_err(|_| "窗口已关闭".to_owned())?;
     let placed = rx
         .recv_timeout(Duration::from_secs(30))
-        .map_err(|_| "窗口没有响应".to_owned())?
-        .unwrap_or(false);
+        .map_err(|_| "窗口没有响应".to_owned())??;
     if !placed {
         return Err("Cinetic 成片已生成，但添加到时间线失败".to_owned());
     }

@@ -366,6 +366,7 @@ fn segment_options() -> EncodeOptions {
         hardware: false,
         threads: 2,
         intra: false,
+        keyint: 0,
         software_only: false,
     }
 }
@@ -386,6 +387,7 @@ fn copy_options() -> EncodeOptions {
         hardware: true,
         threads: 2,
         intra: false,
+        keyint: 0,
         software_only: false,
     }
 }

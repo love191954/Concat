@@ -2098,6 +2098,8 @@ mod tests {
             color_range: ColorRange::Limited,
             hardware: false,
             threads: 0,
+            intra: false,
+            keyint: 0,
             software_only: false,
         };
         let encoder = Encoder::create_tagged(

@@ -61,6 +61,8 @@ fn source(path: &Path, codec: VideoCodec) {
         color_range: concat_media::ColorRange::Limited,
         hardware: true,
         threads: 0,
+        intra: false,
+        keyint: 0,
         software_only: false,
     };
     let rate = FrameRate::THIRTY;

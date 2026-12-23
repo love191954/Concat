@@ -257,13 +257,15 @@ pub(super) fn bind(app: &App) {
             host::spawn_long(
                 move || -> Result<PathBuf, String> {
                     let runtime = Runtime::detect()?;
-                    cinetic::render_cached(
+                    cinetic::render_cached_cancellable(
                         &runtime,
                         &root,
                         &script,
                         &args,
                         OutputKind::Still,
                         Some(frame),
+                        |_| {},
+                        &|| epoch != host::project_epoch(),
                     )
                 },
                 move |studio, app, models, result| {
@@ -330,7 +332,7 @@ pub(super) fn bind(app: &App) {
                         let ticker = done_for_worker.clone();
                         let mut first = true;
                         let mut last = Instant::now();
-                        let path = cinetic::render_cached_with(
+                        let path = cinetic::render_cached_cancellable(
                             &runtime,
                             &root,
                             &script,
@@ -362,6 +364,9 @@ pub(super) fn bind(app: &App) {
                                     });
                                 });
                             },
+                            // The project was switched or closed: stop the
+                            // render instead of finishing a clip for nothing.
+                            &|| epoch != host::project_epoch(),
                         )?;
                         let info = media::probe(&path.to_string_lossy()).map_err(|error| {
                             format!("Cinetic 成片已生成，但媒体探测失败：{error}")

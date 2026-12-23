@@ -10,13 +10,14 @@
 
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::VecDeque,
+    collections::{HashMap, VecDeque},
     env, fs,
-    io::{BufRead, BufReader, Read},
+    io::{BufRead, BufReader},
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::{Child, Command, Stdio},
+    sync::{mpsc, Arc, Mutex, OnceLock},
     thread,
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
@@ -328,6 +329,28 @@ pub fn format_args(args: &[String]) -> String {
         .join(" ")
 }
 
+/// Stops a script and everything it started.
+///
+/// A Cinetic scene shells out to FFmpeg for its encode, so killing only the
+/// Python process used to leave that child running against a scratch folder
+/// nobody cleans up.
+fn kill_tree(child: &mut Child) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let pid = child.id().to_string();
+        let _ = Command::new("taskkill")
+            .args(["/T", "/F", "/PID", &pid])
+            .creation_flags(0x0800_0000)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
 /// Render a Cinetic script to `output`, reporting stdout lines as they come.
 ///
 /// The script contract is deliberately tiny: it receives any extra `args`,
@@ -351,7 +374,27 @@ pub fn run_script_with(
     kind: OutputKind,
     frame: Option<u32>,
     output: &Path,
+    on_progress: impl FnMut(&str),
+) -> Result<(), String> {
+    run_script_cancellable(runtime, script, args, kind, frame, output, on_progress, &|| false)
+}
+
+/// [`run_script_with`] that stops the script as soon as `cancelled` says so.
+///
+/// The child used to be waited on with a blocking `wait()` after stdout ran
+/// dry, so a project closed or switched mid-render left the render running
+/// to the end and held its whole stderr in memory (audit 2026-12-23,
+/// batch 2). Now stdout arrives through a channel, stderr keeps only its
+/// last lines, and the child is polled so a cancel lands at once.
+pub fn run_script_cancellable(
+    runtime: &Runtime,
+    script: &Path,
+    args: &[String],
+    kind: OutputKind,
+    frame: Option<u32>,
+    output: &Path,
     mut on_progress: impl FnMut(&str),
+    cancelled: &dyn Fn() -> bool,
 ) -> Result<(), String> {
     let script = script.canonicalize().map_err(|e| {
         format!(
@@ -401,31 +444,79 @@ pub fn run_script_with(
     })?;
     let stdout = child.stdout.take();
     let stderr = child.stderr.take();
-    let stderr_reader = thread::spawn(move || {
-        let mut buf = Vec::new();
-        if let Some(mut stream) = stderr {
-            let _ = stream.read_to_end(&mut buf);
-        }
-        String::from_utf8_lossy(&buf).into_owned()
+    // stdout lines travel through a channel so the loop below owns the
+    // child and can cancel it; stderr keeps its last lines only.
+    let (sender, receiver) = mpsc::channel::<String>();
+    let stdout_reader = stdout.map(|stream| {
+        let sender = sender.clone();
+        thread::spawn(move || {
+            for line in BufReader::new(stream).lines().map_while(Result::ok) {
+                let line = line.trim_end().to_owned();
+                if line.trim().is_empty() {
+                    continue;
+                }
+                if sender.send(line).is_err() {
+                    break;
+                }
+            }
+        })
+    });
+    drop(sender);
+    let stderr_reader = stderr.map(|stream| {
+        thread::spawn(move || {
+            let mut last: VecDeque<String> = VecDeque::new();
+            for line in BufReader::new(stream).lines().map_while(Result::ok) {
+                if last.len() >= 40 {
+                    last.pop_front();
+                }
+                last.push_back(line);
+            }
+            last
+        })
     });
     let mut recent: VecDeque<String> = VecDeque::new();
-    if let Some(stream) = stdout {
-        for line in BufReader::new(stream).lines().map_while(Result::ok) {
-            let line = line.trim_end().to_owned();
-            if line.trim().is_empty() {
-                continue;
-            }
+    let status = loop {
+        while let Ok(line) = receiver.try_recv() {
             on_progress(&line);
             if recent.len() >= 40 {
                 recent.pop_front();
             }
             recent.push_back(line);
         }
+        if cancelled() {
+            kill_tree(&mut child);
+            // A half-written output must never look like a finished render.
+            let _ = fs::remove_file(output);
+            return Err("Cinetic 渲染已取消".to_owned());
+        }
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) => thread::sleep(Duration::from_millis(120)),
+            Err(error) => {
+                kill_tree(&mut child);
+                let _ = fs::remove_file(output);
+                return Err(format!("等待 Cinetic 渲染结束失败：{error}"));
+            }
+        }
+    };
+    // The pipe closes with the child, so this ends on its own; the timeout
+    // only guards a grandchild that still holds it.
+    while let Ok(line) = receiver.recv_timeout(Duration::from_millis(300)) {
+        on_progress(&line);
+        if recent.len() >= 40 {
+            recent.pop_front();
+        }
+        recent.push_back(line);
     }
-    let status = child
-        .wait()
-        .map_err(|e| format!("等待 Cinetic 渲染结束失败：{e}"))?;
-    let stderr = stderr_reader.join().unwrap_or_default();
+    if let Some(reader) = stdout_reader {
+        let _ = reader.join();
+    }
+    let stderr = stderr_reader
+        .map(|reader| reader.join().unwrap_or_default())
+        .unwrap_or_default()
+        .into_iter()
+        .collect::<Vec<_>>()
+        .join("\n");
     if !status.success() {
         let stdout = recent.into_iter().collect::<Vec<_>>().join("\n");
         log::warn!(
@@ -518,6 +609,46 @@ pub fn video_filename(key: &str) -> String {
     format!("cinetic-{key}.mp4")
 }
 
+/// A finished render already sitting in the cache, under its own name or
+/// the pre-0.18.1 one.
+fn cached_file(file: &Path, folder: &Path, kind: OutputKind) -> Option<PathBuf> {
+    let filled = |path: &Path| {
+        path.is_file() && fs::metadata(path).map(|m| m.len() > 0).unwrap_or(false)
+    };
+    if filled(file) {
+        return Some(file.to_path_buf());
+    }
+    // Projects rendered before 0.18.1 have their video at `<key>/render.mp4`.
+    // Reading it by its old name keeps their saved paths valid; a fresh
+    // render always writes the unique name above.
+    if kind == OutputKind::Video {
+        let legacy = folder.join("render.mp4");
+        if filled(&legacy) {
+            return Some(legacy);
+        }
+    }
+    None
+}
+
+/// The lock guarding one cache key.
+///
+/// Two requests for the same scene used to run the script twice and race on
+/// the final rename, so the second caller could rename a file the first had
+/// already moved (audit 2026-12-23, batch 2).
+fn key_lock(key: &str) -> Arc<Mutex<()>> {
+    static LOCKS: OnceLock<Mutex<HashMap<String, Arc<Mutex<()>>>>> = OnceLock::new();
+    let locks = LOCKS.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut guard = locks.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if guard.len() > 64 {
+        // Only the keys being rendered right now are still referenced.
+        guard.retain(|_, lock| Arc::strong_count(lock) > 1);
+    }
+    guard
+        .entry(key.to_owned())
+        .or_insert_with(|| Arc::new(Mutex::new(())))
+        .clone()
+}
+
 /// [`render_cached`] while forwarding render progress lines.
 pub fn render_cached_with(
     runtime: &Runtime,
@@ -528,23 +659,37 @@ pub fn render_cached_with(
     frame: Option<u32>,
     on_progress: impl FnMut(&str),
 ) -> Result<PathBuf, String> {
+    render_cached_cancellable(
+        runtime, project_root, script, args, kind, frame, on_progress, &|| false,
+    )
+}
+
+/// [`render_cached_with`] that stops the render as soon as `cancelled` says so.
+pub fn render_cached_cancellable(
+    runtime: &Runtime,
+    project_root: &Path,
+    script: &Path,
+    args: &[String],
+    kind: OutputKind,
+    frame: Option<u32>,
+    mut on_progress: impl FnMut(&str),
+    cancelled: &dyn Fn() -> bool,
+) -> Result<PathBuf, String> {
     let key = cache_key(script, args, kind, frame)?;
     let folder = project_root.join("cinetic").join(&key);
     let file = folder.join(match kind {
         OutputKind::Still => format!("frame-{}.png", frame.unwrap_or(0)),
         OutputKind::Video => video_filename(&key),
     });
-    if file.is_file() && fs::metadata(&file).map(|m| m.len() > 0).unwrap_or(false) {
-        return Ok(file);
+    if let Some(hit) = cached_file(&file, &folder, kind) {
+        return Ok(hit);
     }
-    // Projects rendered before 0.18.1 have their video at `<key>/render.mp4`.
-    // Reading it by its old name keeps their saved paths valid; a fresh
-    // render always writes the unique name above.
-    if kind == OutputKind::Video {
-        let legacy = folder.join("render.mp4");
-        if legacy.is_file() && fs::metadata(&legacy).map(|m| m.len() > 0).unwrap_or(false) {
-            return Ok(legacy);
-        }
+    // The second caller of a key waits here and then finds the first
+    // render's file instead of rendering the same scene again.
+    let lock = key_lock(&key);
+    let _guard = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some(hit) = cached_file(&file, &folder, kind) {
+        return Ok(hit);
     }
     fs::create_dir_all(&folder)
         .map_err(|e| format!("创建 Cinetic 缓存目录 {} 失败：{e}", folder.display()))?;
@@ -557,14 +702,15 @@ pub fn render_cached_with(
         OutputKind::Video => "mp4",
     };
     let part = folder.join(format!("part-{}-{nonce}.{extension}", std::process::id()));
-    if let Err(error) = run_script_with(
+    if let Err(error) = run_script_cancellable(
         runtime,
         script,
         args,
         kind,
         frame,
         &part,
-        on_progress,
+        &mut on_progress,
+        cancelled,
     ) {
         let _ = fs::remove_file(&part);
         return Err(error);

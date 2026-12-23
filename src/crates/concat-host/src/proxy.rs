@@ -135,7 +135,7 @@ pub fn path_for(
     hdr: bool,
 ) -> Option<PathBuf> {
     let meta = std::fs::metadata(media).ok()?;
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    let mut hasher = crate::media::StableHasher::new();
     RECIPE.hash(&mut hasher);
     media.hash(&mut hasher);
     meta.len().hash(&mut hasher);
@@ -148,7 +148,9 @@ pub fn path_for(
     if let Ok(modified) = meta.modified()
         && let Ok(since) = modified.duration_since(std::time::UNIX_EPOCH)
     {
-        since.as_secs().hash(&mut hasher);
+        // To the nanosecond: two writes inside one second used to leave a
+        // proxy of the first standing for the second.
+        since.as_nanos().hash(&mut hasher);
     }
     Some(
         project
@@ -156,6 +158,14 @@ pub fn path_for(
             .join("proxy")
             .join(format!("{:016x}.mp4", hasher.finish())),
     )
+}
+
+/// The name `target`'s proxy is written under before it is moved into
+/// place: beside the target, under a name the muxer still knows the format
+/// of. A sweep deletes every `.mp4` it is not told to keep, so the writer
+/// registers this alongside the target - see [`ensure`].
+pub fn partial_of(target: &Path) -> PathBuf {
+    target.with_extension("part.mp4")
 }
 
 /// The proxy of `media` under `project`, read as `range`, when it has
@@ -195,6 +205,7 @@ pub fn ensure(
         return true;
     }
     let writing = writing();
+    let partial = partial_of(&target);
     {
         let mut writing = writing
             .lock()
@@ -202,14 +213,20 @@ pub fn ensure(
         if !writing.insert(target.clone()) {
             return true;
         }
+        // The sweep takes every `.mp4` in the folder it is not told to keep,
+        // and the copy is written under this name before it is moved into
+        // place: registered as well, or a sweep while a copy is being
+        // written takes the half-written file away and no proxy ever
+        // arrives (audit 2026-12-23, finding 1).
+        writing.insert(partial.clone());
     }
     let source = media.to_owned();
     let size = size_for(width, height);
     let priority = priority_for(width, height);
-    set_progress(&source, Some(0.0));
+    set_progress(&target, &source, Some(0.0));
     crate::scheduler().submit(priority, move || {
         let written = write(&source, &target, size, range);
-        set_progress(&source, None);
+        set_progress(&target, &source, None);
         match written {
             Ok(()) => {
                 crate::scheduler()
@@ -219,7 +236,14 @@ pub fn ensure(
             }
             Err(error) => log::warn!("{source}: no proxy: {error}"),
         }
-        writing
+        let mut writing = writing
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        writing.remove(&target);
+        writing.remove(&partial);
+        // A copy asked to stop has stopped: a later ask for the same file
+        // is a new copy, and must not be stopped by the old request.
+        cancelled()
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .remove(&target);
@@ -290,11 +314,62 @@ fn writing() -> &'static Mutex<HashSet<PathBuf>> {
     WRITING.get_or_init(|| Mutex::new(HashSet::new()))
 }
 
-/// How far each file's proxy is, 0 to 1, by the file's path: queued at 0,
-/// moved on as its frames are written, gone once it is there or has
-/// failed. What a card says while a scrub over the file still lags.
-fn preparing() -> &'static Mutex<std::collections::HashMap<String, f32>> {
-    static PREPARING: OnceLock<Mutex<std::collections::HashMap<String, f32>>> = OnceLock::new();
+/// The proxies asked to stop, by target: a project that closed, or a file
+/// that left it, while its copy was still being written. The writer sees
+/// it between two frames, drops what it has and removes its partial file.
+fn cancelled() -> &'static Mutex<HashSet<PathBuf>> {
+    static CANCELLED: OnceLock<Mutex<HashSet<PathBuf>>> = OnceLock::new();
+    CANCELLED.get_or_init(|| Mutex::new(HashSet::new()))
+}
+
+/// Whether the copy being written to `target` has been asked to stop.
+fn is_cancelled(target: &Path) -> bool {
+    cancelled()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .contains(target)
+}
+
+/// Asks for every proxy being written under `project` to stop: the project
+/// is closing, and a copy of a file it no longer holds is a copy nobody
+/// will read. Only what is being written now is asked; a copy that starts
+/// later is a new one.
+pub fn cancel_under(project: &Path) {
+    let folder = project.join("cache").join("proxy");
+    let writing = writing()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut cancelled = cancelled()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    for target in writing.iter() {
+        if target.starts_with(&folder) {
+            cancelled.insert(target.clone());
+        }
+    }
+}
+
+/// Asks for every proxy being written to stop - the window is going away,
+/// and a copy half written is a copy that will be written again.
+pub fn cancel_all() {
+    let writing = writing()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut cancelled = cancelled()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    cancelled.extend(writing.iter().cloned());
+}
+
+/// How far each copy being written is, 0 to 1, by the file it is written
+/// to, with the media it stands in for beside it. Keyed by the target and
+/// not by the media: one file can be asked for twice over - read as
+/// another range, or as HDR and as SDR - and each copy has a progress of
+/// its own, where keyed by the media they wrote over each other's. What a
+/// card says while a scrub over the file still lags.
+fn preparing() -> &'static Mutex<std::collections::HashMap<PathBuf, (String, f32)>> {
+    static PREPARING: OnceLock<Mutex<std::collections::HashMap<PathBuf, (String, f32)>>> =
+        OnceLock::new();
     PREPARING.get_or_init(|| Mutex::new(std::collections::HashMap::new()))
 }
 
@@ -304,8 +379,19 @@ pub fn progress(media: &str) -> Option<f32> {
     preparing()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .get(media)
-        .copied()
+        .values()
+        .find(|(source, _)| source == media)
+        .map(|(_, fraction)| *fraction)
+}
+
+/// How far the copy being written to `target` is, 0 to 1; None when
+/// nothing is writing it.
+pub fn progress_of(target: &Path) -> Option<f32> {
+    preparing()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .get(target)
+        .map(|(_, fraction)| *fraction)
 }
 
 /// Whether any proxy is queued or being written: while one is, a window
@@ -317,16 +403,19 @@ pub fn any_preparing() -> bool {
         .is_empty()
 }
 
-fn set_progress(media: &str, done: Option<f32>) {
+fn set_progress(target: &Path, media: &str, done: Option<f32>) {
     let mut preparing = preparing()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     match done {
         Some(fraction) => {
-            preparing.insert(media.to_owned(), fraction.clamp(0.0, 1.0));
+            preparing.insert(
+                target.to_path_buf(),
+                (media.to_owned(), fraction.clamp(0.0, 1.0)),
+            );
         }
         None => {
-            preparing.remove(media);
+            preparing.remove(target);
         }
     }
 }
@@ -334,7 +423,9 @@ fn set_progress(media: &str, done: Option<f32>) {
 /// Removes the proxies under `project` that `keep` does not name: the
 /// copies of media no longer in the project, or read as a range they no
 /// longer are. Nothing else sweeps this folder, and there is a proxy of
-/// every video the project ever held (audit 2026-09-23, #15). One being written is left for its writer.
+/// every video the project ever held (audit 2026-09-23, #15). One being
+/// written is left for its writer - the target and the `.part.mp4` it is
+/// written under are both registered while it is.
 /// Returns how many files went.
 pub fn sweep(project: &Path, keep: &HashSet<PathBuf>) -> usize {
     let dir = project.join("cache").join("proxy");
@@ -344,6 +435,19 @@ pub fn sweep(project: &Path, keep: &HashSet<PathBuf>) -> usize {
     let writing = writing()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
+    // A copy still being written for a file the project no longer holds is
+    // asked to stop: nothing will read it, and it is taking the proxy lane
+    // from the copies that will be.
+    {
+        let mut cancelled = cancelled()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        for target in writing.iter() {
+            if target.starts_with(&dir) && !keep.contains(target) {
+                cancelled.insert(target.clone());
+            }
+        }
+    }
     let mut removed = 0;
     for entry in entries.flatten() {
         let path = entry.path();
@@ -372,17 +476,59 @@ pub fn write(
     (width, height): (u32, u32),
     range: Option<ColorRange>,
 ) -> Result<(), String> {
-    let info = concat_media::probe(source).map_err(|error| error.to_string())?;
+    match write_once(source, target, (width, height), range, false) {
+        Ok(()) => Ok(()),
+        Err(Stopped::Said(reason)) => Err(reason),
+        Err(Stopped::Stalled(detail)) => {
+            // A hardware encoder that stopped taking frames part way
+            // through left a file it will never finish: the copy is
+            // started again on the CPU's encoder rather than dropped.
+            log::warn!("{source}: {detail}; writing the proxy again on the software encoder");
+            write_once(source, target, (width, height), range, true).map_err(|stopped| {
+                match stopped {
+                    Stopped::Said(reason) => reason,
+                    Stopped::Stalled(detail) => format!(
+                        "the hardware encoder stopped taking frames part way through, and the \
+                         software encoder the copy went on with failed too: {detail}"
+                    ),
+                }
+            })
+        }
+    }
+}
+
+/// Why a copy stopped being written.
+enum Stopped {
+    /// Its reason, in words.
+    Said(String),
+    /// The platform's hardware encoder stopped taking frames part way
+    /// through.
+    Stalled(String),
+}
+
+/// One pass at writing the copy: as asked, or on the CPU's encoder alone
+/// when `software_only` is set - the second pass after the hardware
+/// encoder stopped taking frames.
+fn write_once(
+    source: &str,
+    target: &Path,
+    (width, height): (u32, u32),
+    range: Option<ColorRange>,
+    software_only: bool,
+) -> Result<(), Stopped> {
+    let info = concat_media::probe(source).map_err(|error| Stopped::Said(error.to_string()))?;
     let (rate, signal) = info
         .video
         .as_ref()
         .map(|video| (video.frame_rate, video.signal))
-        .ok_or_else(|| "no video stream".to_owned())?;
+        .ok_or_else(|| Stopped::Said("no video stream".to_owned()))?;
     // A proxy has no alpha channel, so a see-through file's copy would
     // play with its clear parts black, over everything below it. Such a
     // file plays from itself.
     if info.video.as_ref().is_some_and(|video| video.alpha) {
-        return Err("its picture has an alpha channel, which a proxy would lose".to_owned());
+        return Err(Stopped::Said(
+            "its picture has an alpha channel, which a proxy would lose".to_owned(),
+        ));
     }
     let hdr = matches!(signal, Signal::Hlg | Signal::Pq);
     let source_uhd = info
@@ -391,11 +537,11 @@ pub fn write(
         .is_some_and(|video| video.width.max(video.height) >= UHD_LONG_SIDE);
     if let Some(folder) = target.parent() {
         std::fs::create_dir_all(folder)
-            .map_err(|error| format!("{}: {error}", folder.display()))?;
+            .map_err(|error| Stopped::Said(format!("{}: {error}", folder.display())))?;
     }
     // Written beside the target under a name the muxer still knows the
     // format of, and moved into place only when whole.
-    let partial = target.with_extension("part.mp4");
+    let partial = partial_of(target);
     let mut options = DecodeOptions::default()
         .scaled_to(width, height)
         .threaded(2)
@@ -407,7 +553,8 @@ pub fn write(
     if !source_uhd {
         options = options.in_software();
     }
-    let mut decoder = Decoder::open(source, &options).map_err(|error| error.to_string())?;
+    let mut decoder =
+        Decoder::open(source, &options).map_err(|error| Stopped::Said(error.to_string()))?;
     let encoding = EncodeOptions {
         codec: if hdr {
             VideoCodec::Hevc
@@ -430,15 +577,25 @@ pub fn write(
         // media engine does it for nothing where there is one.
         hardware: true,
         threads: 2,
+        // Every frame a keyframe is what a scrub wants, and what an SDR
+        // copy gets. Ten-bit HEVC keyframes cost far more than H.264's, so
+        // an HDR copy is not all-intra - but it is still jumped about in,
+        // so it is given a keyframe every second rather than the hundreds
+        // of frames the hardware encoders space them at by default.
         intra: !hdr,
-        software_only: false,
+        keyint: if hdr {
+            (rate.fps().as_f64().round() as u32).max(1)
+        } else {
+            0
+        },
+        software_only,
     };
     let mut encoder = if hdr {
         Encoder::create_hdr(&partial, width, height, rate, &encoding, signal)
     } else {
         Encoder::create(&partial, width, height, rate, &encoding)
     }
-    .map_err(|error| error.to_string())?;
+    .map_err(|error| Stopped::Said(error.to_string()))?;
     // How many frames to expect, for the card's progress; a file whose
     // length is unknown says nothing until it is done.
     let expected = info
@@ -447,20 +604,39 @@ pub fn write(
         .filter(|frames| *frames >= 1.0);
     let result = (|| {
         let mut written = 0u64;
-        while let Some(frame) = decoder.next_frame().map_err(|error| error.to_string())? {
-            encoder
-                .write_frame(&frame)
-                .map_err(|error| error.to_string())?;
+        while let Some(frame) = decoder
+            .next_frame()
+            .map_err(|error| Stopped::Said(error.to_string()))?
+        {
+            // Asked to stop - the project closed, or the file left it:
+            // what has been written is dropped rather than finished for a
+            // reader that is not there.
+            if is_cancelled(target) {
+                return Err(Stopped::Said("cancelled".to_owned()));
+            }
+            if let Err(error) = encoder.write_frame(&frame) {
+                return Err(if error.stalled_on_hardware() {
+                    Stopped::Stalled(error.to_string())
+                } else {
+                    Stopped::Said(error.to_string())
+                });
+            }
             written += 1;
             // A percent at a time: the lock is shared with the window,
             // which reads it on every publish of the bin.
             if let Some(expected) = expected
                 && written.is_multiple_of((expected / 100.0).ceil().max(1.0) as u64)
             {
-                set_progress(source, Some((written as f64 / expected) as f32));
+                set_progress(target, source, Some((written as f64 / expected) as f32));
             }
         }
-        encoder.finish().map_err(|error| error.to_string())
+        encoder.finish().map_err(|error| {
+            if error.stalled_on_hardware() {
+                Stopped::Stalled(error.to_string())
+            } else {
+                Stopped::Said(error.to_string())
+            }
+        })
     })();
     // Windows will not rename or delete a file something still holds open,
     // and a finished encoder keeps its output open until it is dropped.
@@ -468,7 +644,7 @@ pub fn write(
     drop(decoder);
     match result {
         Ok(()) => std::fs::rename(&partial, target)
-            .map_err(|error| format!("{}: {error}", target.display())),
+            .map_err(|error| Stopped::Said(format!("{}: {error}", target.display()))),
         Err(error) => {
             let _ = std::fs::remove_file(&partial);
             Err(error)
@@ -774,22 +950,33 @@ mod tests {
         let kept = dir.join("1111111111111111.mp4");
         let stale = dir.join("2222222222222222.mp4");
         let busy = dir.join("3333333333333333.mp4");
-        let partial = dir.join("4444444444444444.mp4.part");
-        for file in [&kept, &stale, &busy, &partial] {
+        // The name a copy is really written under - `write` writes
+        // `{hash}.part.mp4`, which a sweep reads as just another `.mp4`.
+        let busy_partial = partial_of(&busy);
+        // A copy whose writer died long ago: nobody registered it, so the
+        // sweep takes it.
+        let orphan = partial_of(&dir.join("4444444444444444.mp4"));
+        for file in [&kept, &stale, &busy, &busy_partial, &orphan] {
             std::fs::write(file, b"x").expect("writes");
         }
-        writing()
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .insert(busy.clone());
+        {
+            let mut writing = writing()
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            writing.insert(busy.clone());
+            writing.insert(busy_partial.clone());
+        }
         let keep: HashSet<PathBuf> = [kept.clone()].into_iter().collect();
-        assert_eq!(sweep(&scratch, &keep), 1);
-        assert!(kept.is_file() && busy.is_file() && partial.is_file());
-        assert!(!stale.is_file());
-        writing()
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .remove(&busy);
+        assert_eq!(sweep(&scratch, &keep), 2);
+        assert!(kept.is_file() && busy.is_file() && busy_partial.is_file());
+        assert!(!stale.is_file() && !orphan.is_file());
+        {
+            let mut writing = writing()
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            writing.remove(&busy);
+            writing.remove(&busy_partial);
+        }
         let _ = std::fs::remove_dir_all(&scratch);
     }
 }

@@ -419,6 +419,67 @@ pub fn fnv1a(bytes: &[u8]) -> u64 {
     hash
 }
 
+/// The same FNV-1a as a [`Hasher`], for keys built from anything that
+/// implements [`Hash`] - a proxy's name, a render cache's fingerprint.
+///
+/// `DefaultHasher` is free to change between Rust releases, and these
+/// names outlive the process: a toolchain upgrade would orphan every
+/// project's proxies and pre-rendered chunks at once. Every integer is
+/// taken little-endian rather than in the machine's order, so a
+/// big-endian machine writes the same key as a little-endian one.
+#[derive(Clone, Copy, Debug)]
+pub struct StableHasher(u64);
+
+impl StableHasher {
+    /// A hasher over nothing yet.
+    pub fn new() -> Self {
+        Self(0xcbf2_9ce4_8422_2325)
+    }
+}
+
+impl Default for StableHasher {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl std::hash::Hasher for StableHasher {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        for &byte in bytes {
+            self.0 ^= u64::from(byte);
+            self.0 = self.0.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+    }
+
+    fn write_u8(&mut self, value: u8) {
+        self.write(&[value]);
+    }
+
+    fn write_u16(&mut self, value: u16) {
+        self.write(&value.to_le_bytes());
+    }
+
+    fn write_u32(&mut self, value: u32) {
+        self.write(&value.to_le_bytes());
+    }
+
+    fn write_u64(&mut self, value: u64) {
+        self.write(&value.to_le_bytes());
+    }
+
+    fn write_u128(&mut self, value: u128) {
+        self.write(&value.to_le_bytes());
+    }
+
+    fn write_usize(&mut self, value: usize) {
+        self.write(&(value as u64).to_le_bytes());
+    }
+}
+
 /// Where one artwork file lives inside a project's cache.
 ///
 /// The cache sits in the project folder so it travels with the project and
@@ -1227,6 +1288,29 @@ mod tests {
             peaks_key("/a.mp4", Some(2), WaveChannel::RightBoth),
             format!("{:016x}-s2-wR2-b1000.peaks", fnv1a(b"/a.mp4"))
         );
+    }
+
+    #[test]
+    fn the_stable_hasher_is_fnv1a_over_what_hash_writes() {
+        use std::hash::{Hash, Hasher};
+
+        // Pinned: a change here would rename every proxy and every
+        // pre-rendered chunk, so the bytes it hashes are spelled out.
+        let mut text = StableHasher::new();
+        "concat".hash(&mut text);
+        assert_eq!(text.finish(), fnv1a(b"concat\xff"));
+
+        let mut number = StableHasher::new();
+        1u64.hash(&mut number);
+        assert_eq!(number.finish(), fnv1a(&1u64.to_le_bytes()));
+
+        let mut wide = StableHasher::new();
+        1u128.hash(&mut wide);
+        assert_eq!(wide.finish(), fnv1a(&1u128.to_le_bytes()));
+
+        let mut size = StableHasher::new();
+        1usize.hash(&mut size);
+        assert_eq!(size.finish(), fnv1a(&1u64.to_le_bytes()));
     }
 
     #[test]

@@ -1165,9 +1165,9 @@ pub struct Studio {
     /// timeline composited ahead of time into 1080p chunks, read by the
     /// monitor when ready. Never used by export.
     pub render_cache: concat_host::render_cache::RenderCache,
-    /// The fingerprint the cache was last asked for, so a frame of an
-    /// unchanged document does not submit the same job again.
-    render_cache_key: Option<u64>,
+    /// The document revision and size the cache was last asked for, so a
+    /// frame of an unchanged document does not submit the same job again.
+    render_cache_key: Option<(u64, u32, u32)>,
     /// The monitor: its frame, and the requests for the next.
     pub monitor: crate::panes::monitor::MonitorPane,
 

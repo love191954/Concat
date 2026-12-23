@@ -12,8 +12,13 @@
 //! video-only: sound keeps reading the original file, so audio timing and
 //! pitch handling are untouched.
 
+use std::collections::VecDeque;
+use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Child, Command, Stdio};
+use std::sync::mpsc;
+use std::thread;
+use std::time::Duration;
 
 use concat_core::time::FrameRate;
 
@@ -68,7 +73,7 @@ fn locate_rife() -> Option<PathBuf> {
         if path.is_file() {
             return Some(path);
         }
-        for name in ["rife-ncnn-vulkan.exe", "rife-ncnn-vulkan.exe"] {
+        for name in ["rife-ncnn-vulkan.exe", "rife-ncnn-vulkan"] {
             let candidate = path.join(name);
             if candidate.is_file() {
                 return Some(candidate);
@@ -105,19 +110,95 @@ fn hidden_command(program: &Path) -> Command {
     command
 }
 
-fn run(mut command: Command, what: &str) -> Result<(), String> {
-    let output = command
-        .output()
+/// Stops a helper and everything it started.
+fn kill(child: &mut Child) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // FFmpeg and RIFE are single processes, but a wrapper around them is
+        // not: a tree kill leaves no orphan holding the scratch folder.
+        let pid = child.id().to_string();
+        let _ = Command::new("taskkill")
+            .args(["/T", "/F", "/PID", &pid])
+            .creation_flags(0x0800_0000)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+/// Keeps the last few stderr lines, the ones that say why a pass failed.
+fn push_tail(tail: &mut VecDeque<String>, line: String) {
+    if tail.len() == 6 {
+        tail.pop_front();
+    }
+    tail.push_back(line);
+}
+
+/// Runs a helper to the end, stopping it as soon as the export is cancelled.
+///
+/// `Command::output()` used to wait for the whole pass and held every stderr
+/// line in memory: RIFE writes one per frame, and a cancelled export still
+/// paid for the full interpolation (audit 2026-12-23, batch 2). Now stderr
+/// is read on a thread of its own, only the last lines are kept, and the
+/// child is polled so a cancel lands within a fraction of a second.
+fn run(mut command: Command, what: &str, cancelled: &dyn Fn() -> bool) -> Result<(), String> {
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped());
+    let mut child = command
+        .spawn()
         .map_err(|error| format!("{what}: could not start: {error}"))?;
-    if output.status.success() {
-        Ok(())
-    } else {
-        let text = String::from_utf8_lossy(&output.stderr);
-        let tail: Vec<&str> = text.lines().rev().take(6).collect();
-        Err(format!(
-            "{what} failed: {}",
-            tail.into_iter().rev().collect::<Vec<_>>().join(" | ")
-        ))
+    let (sender, receiver) = mpsc::channel::<String>();
+    let reader = child.stderr.take().map(|stream| {
+        thread::spawn(move || {
+            for line in BufReader::new(stream).lines().map_while(Result::ok) {
+                if sender.send(line).is_err() {
+                    break;
+                }
+            }
+        })
+    });
+    let mut tail: VecDeque<String> = VecDeque::new();
+    loop {
+        while let Ok(line) = receiver.try_recv() {
+            push_tail(&mut tail, line);
+        }
+        if cancelled() {
+            kill(&mut child);
+            // The reader stops when its receiver is dropped; no join here,
+            // a grandchild may still hold the pipe.
+            return Err(format!("{what}: cancelled"));
+        }
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                // The pipe closes with the child, so this ends on its own;
+                // the timeout only guards a grandchild that still holds it.
+                while let Ok(line) = receiver.recv_timeout(Duration::from_millis(300)) {
+                    push_tail(&mut tail, line);
+                }
+                if let Some(reader) = reader {
+                    let _ = reader.join();
+                }
+                return if status.success() {
+                    Ok(())
+                } else {
+                    Err(format!(
+                        "{what} failed: {}",
+                        tail.iter().cloned().collect::<Vec<_>>().join(" | ")
+                    ))
+                };
+            }
+            Ok(None) => thread::sleep(Duration::from_millis(120)),
+            Err(error) => {
+                kill(&mut child);
+                return Err(format!("{what}: could not wait: {error}"));
+            }
+        }
     }
 }
 
@@ -153,7 +234,13 @@ fn plan(clip: &ExportClip, rate: FrameRate) -> Option<InterpPlan> {
         None => clip.duration * clip.speed.max(0.0),
     };
     let margin = 1.0;
-    let media_len = clip.media_duration.unwrap_or(f64::INFINITY);
+    // A clip saved without its probed length still has one on disk: without
+    // this fallback the range ran to the end of the file and the stand-in
+    // carried seconds the export never shows.
+    let media_len = clip
+        .media_duration
+        .or_else(|| info.duration.map(|duration| duration.as_f64()))
+        .unwrap_or(f64::INFINITY);
     let seg_start = (clip.source_start - margin).max(0.0);
     let seg_end = (clip.source_start + span + margin).min(media_len);
     if !seg_end.is_finite() || seg_end <= seg_start + 0.001 {
@@ -175,9 +262,10 @@ fn by_ffmpeg(
     clip: &ExportClip,
     plan: &InterpPlan,
     destination: &Path,
+    cancelled: &dyn Fn() -> bool,
 ) -> Result<(), String> {
     let filter = format!(
-        "minterpolate=fps={:.3}:mi_mode=mci:mc_mode=aobmc:me_mode=bidir:me=epzs:mb_size=16:vsbmc=1:scd=fdiff",
+        "minterpolate=fps={:.6}:mi_mode=mci:mc_mode=aobmc:me_mode=bidir:me=epzs:mb_size=16:vsbmc=1:scd=fdiff",
         plan.target_fps
     );
     let mut command = hidden_command(ffmpeg);
@@ -201,7 +289,7 @@ fn by_ffmpeg(
         "+faststart",
     ]);
     command.arg(destination);
-    run(command, "frame interpolation (FFmpeg)")
+    run(command, "frame interpolation (FFmpeg)", cancelled)
 }
 
 /// RIFE ncnn route: extract frames, run one or two interpolation passes
@@ -214,6 +302,7 @@ fn by_rife(
     plan: &InterpPlan,
     folder: &Path,
     destination: &Path,
+    cancelled: &dyn Fn() -> bool,
 ) -> Result<(), String> {
     let _ = std::fs::remove_dir_all(folder);
     std::fs::create_dir_all(folder)
@@ -234,7 +323,7 @@ fn by_rife(
         "1",
     ]);
     extract.arg(frames.join("%08d.png"));
-    run(extract, "frame interpolation (extract frames)")?;
+    run(extract, "frame interpolation (extract frames)", cancelled)?;
 
     let passes = if plan.multiplier >= 4 { 2 } else { 1 };
     let exe_folder = rife.parent().unwrap_or(Path::new("."));
@@ -253,14 +342,14 @@ fn by_rife(
         if let Some(model) = model {
             command.arg("-m").arg(model);
         }
-        run(command, "frame interpolation (RIFE)")?;
+        run(command, "frame interpolation (RIFE)", cancelled)?;
         let _ = std::fs::remove_dir_all(&input);
         input = output;
     }
 
     let mut encode = hidden_command(ffmpeg);
     encode.args(["-y", "-hide_banner", "-loglevel", "error", "-framerate"]);
-    encode.arg(format!("{:.3}", plan.target_fps));
+    encode.arg(format!("{:.6}", plan.target_fps));
     encode.args(["-start_number", "1", "-i"]);
     encode.arg(input.join("%08d.png"));
     encode.args([
@@ -276,7 +365,7 @@ fn by_rife(
         "+faststart",
     ]);
     encode.arg(destination);
-    run(encode, "frame interpolation (encode)")?;
+    run(encode, "frame interpolation (encode)", cancelled)?;
     let _ = std::fs::remove_dir_all(folder);
     Ok(())
 }
@@ -303,6 +392,7 @@ pub(crate) fn prepare(
             work.to_path_buf()
         });
         if let Err(error) = std::fs::create_dir_all(&*folder) {
+            let _ = std::fs::remove_dir_all(&*folder);
             return Err(format!(
                 "frame interpolation: could not make {}: {error}",
                 folder.display()
@@ -312,13 +402,26 @@ pub(crate) fn prepare(
         let ffmpeg = locate_ffmpeg();
         let scratch = folder.join(format!("clip-{index}-frames"));
         let result = match locate_rife() {
-            Some(rife) => by_rife(&ffmpeg, &rife, clip, &plan, &scratch, &destination).or_else(|error| {
-                eprintln!("frame interpolation: RIFE unavailable ({error}); using FFmpeg minterpolate");
-                by_ffmpeg(&ffmpeg, clip, &plan, &destination)
-            }),
-            None => by_ffmpeg(&ffmpeg, clip, &plan, &destination),
+            Some(rife) => by_rife(&ffmpeg, &rife, clip, &plan, &scratch, &destination, cancelled)
+                .or_else(|error| {
+                    if cancelled() {
+                        return Err(error);
+                    }
+                    eprintln!("frame interpolation: RIFE unavailable ({error}); using FFmpeg minterpolate");
+                    by_ffmpeg(&ffmpeg, clip, &plan, &destination, cancelled)
+                }),
+            None => by_ffmpeg(&ffmpeg, clip, &plan, &destination, cancelled),
         };
+        // Whichever route ran, the frames it extracted go: a RIFE run that
+        // failed halfway and fell back to FFmpeg used to leave a folder of
+        // PNGs behind for every such clip (audit 2026-12-23, finding 4).
+        let _ = std::fs::remove_dir_all(&scratch);
         if let Err(error) = result {
+            if cancelled() {
+                // The export is stopping: no stand-in for this clip, and no
+                // error to report - the render loop reports the cancel.
+                return Ok(Some(folder.clone()));
+            }
             let _ = std::fs::remove_dir_all(folder);
             return Err(error);
         }
@@ -378,6 +481,39 @@ mod tests {
         let fps = info.video.unwrap().frame_rate.fps().as_f64();
         assert!((fps - 60.0).abs() < 1.0, "stand-in rate is {fps}");
         let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn a_cancelled_pass_is_stopped_at_once() {
+        let ffmpeg = locate_ffmpeg();
+        let mut command = hidden_command(&ffmpeg);
+        command.args([
+            "-y",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=320x180:rate=30:duration=600",
+            "-f",
+            "null",
+            "-",
+        ]);
+        let started = std::time::Instant::now();
+        let error = match run(command, "frame interpolation (test)", &|| true) {
+            Err(error) => error,
+            Ok(()) => panic!("a cancelled pass must not run to the end"),
+        };
+        if error.contains("could not start") {
+            return; // ffmpeg is not on this test machine
+        }
+        assert!(error.contains("cancelled"), "{error}");
+        assert!(
+            started.elapsed() < Duration::from_secs(20),
+            "the cancel landed after {:?}",
+            started.elapsed()
+        );
     }
 
     #[test]
