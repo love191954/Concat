@@ -58,6 +58,16 @@ pub struct VideoStream {
     /// Animation's. A proxy, which has none, would draw its clear parts
     /// opaque over the lanes below.
     pub alpha: bool,
+    /// How many bits each colour component is stored in, as the stream's
+    /// own pixel format says: 8 for the usual picture, 10 or 12 for a
+    /// high-bit-depth one (HDR, HEVC Main 10, ProRes 422). 8 where the
+    /// format says nothing - a hardware surface, or a stream whose
+    /// parameters carry no format at all.
+    ///
+    /// What a writer has to know before it makes a stand-in for the
+    /// picture: writing 8 bits over a 10-bit source is what turns an HDR
+    /// clip into a washed-out one.
+    pub bit_depth: u8,
 }
 
 /// What an audio stream looks like.
@@ -241,7 +251,27 @@ fn video_stream(
         signal,
         keyframes: keyframes(stream, origin),
         alpha: has_alpha(stream),
+        bit_depth: bit_depth(stream),
     })
+}
+
+/// How many bits a colour component of the stream's picture is stored in;
+/// see [`VideoStream::bit_depth`]. 8 where the parameters carry no pixel
+/// format or one libavutil has no descriptor for - a hardware surface, say -
+/// because that is what a writer must assume rather than guess high.
+fn bit_depth(stream: &ffmpeg::format::stream::Stream<'_>) -> u8 {
+    // SAFETY: a live stream's codec parameters; for a video stream `format`
+    // holds an AVPixelFormat. A descriptor points into libavutil's static
+    // table, and a component's `depth` is a plain field of it.
+    let format = unsafe { (*stream.parameters().as_ptr()).format };
+    let depth = ffmpeg::format::Pixel::from(ffmpeg::sys::AVPixelFormat(format))
+        .descriptor()
+        .map_or(0, |descriptor| unsafe {
+            (*descriptor.as_ptr()).comp[0].depth
+        });
+    // A bitstream format has no depth to speak of; eight is what a writer
+    // must assume rather than guess high.
+    u8::try_from(depth).ok().filter(|bits| *bits > 0).unwrap_or(8)
 }
 
 /// Whether the stream's picture has an alpha channel; see

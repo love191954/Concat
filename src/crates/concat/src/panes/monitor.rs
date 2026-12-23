@@ -258,9 +258,36 @@ impl MonitorPane {
                 self.inexact = false;
                 self.request(studio, Lane::Main);
             }
-            MonitorMsg::Opened => self.failed = false,
-            MonitorMsg::Closed => self.image = slint::Image::default(),
+            MonitorMsg::Opened => {
+                self.reset();
+                self.failed = false;
+            }
+            MonitorMsg::Closed => {
+                self.reset();
+                self.image = slint::Image::default();
+            }
         }
+    }
+
+    /// Forgets everything about the frames in flight: what was asked for,
+    /// what is out, and the timer that refines a rested scrub.
+    ///
+    /// A project that opens or closes leaves a frame or a refine out for
+    /// the project before it. Those results are dropped when they land -
+    /// [`crate::host::spawn_frame`] drops anything made in an epoch that has
+    /// passed - so nothing would ever clear `busy` or `refining` again, and
+    /// the next project would wait for a frame that never comes (audit
+    /// 2026-12-23, finding 5). The quality tiers are the window's own and
+    /// stay.
+    fn reset(&mut self) {
+        self.busy = false;
+        self.wanted = false;
+        self.refining = false;
+        self.inexact = false;
+        self.moved = None;
+        self.asked = None;
+        self.cadence = Cadence::default();
+        self.rest.stop();
     }
 
     /// Puts a worker's frame on the monitor, or says once why it could not.
@@ -593,6 +620,33 @@ mod tests {
         assert_eq!(cadence.worst, ms(40));
         cadence.report(30.0);
         assert_eq!(cadence, Cadence::default(), "a report starts over");
+    }
+
+    /// Switching projects must not leave the pane waiting for a frame of the
+    /// project that closed: its result is dropped when it lands, so nothing
+    /// would clear the flags again and the new project would never draw.
+    #[test]
+    fn a_project_that_opens_or_closes_forgets_the_frames_in_flight() {
+        let mut pane = MonitorPane::default();
+        pane.busy = true;
+        pane.wanted = true;
+        pane.refining = true;
+        pane.inexact = true;
+        pane.moved = Some((1.0, std::time::Instant::now()));
+        pane.asked = Some(std::time::Instant::now());
+        pane.cadence.count(0, std::time::Duration::from_millis(10));
+        pane.quality.insert("timeline-1".to_owned(), 2);
+
+        pane.reset();
+
+        assert!(!pane.busy, "no frame is out");
+        assert!(!pane.wanted, "nothing is waiting for one");
+        assert!(!pane.refining, "no exact frame is out");
+        assert!(!pane.inexact, "the picture is not a near one");
+        assert!(pane.moved.is_none() && pane.asked.is_none());
+        assert_eq!(pane.cadence, Cadence::default());
+        // What the window owns is kept: the tier chosen per timeline.
+        assert_eq!(pane.quality.get("timeline-1"), Some(&2));
     }
 
     #[test]

@@ -8,6 +8,7 @@
 //! the open project. It does not interpret the motion itself - the same
 //! doctrine as `templates` and `packs`.
 
+use concat_core::Blend;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{HashMap, VecDeque},
@@ -71,12 +72,12 @@ impl Runtime {
             }
             path
         } else {
-            [r"D:\Cinetic", r"C:\Cinetic"]
+            root_candidates()
                 .into_iter()
-                .map(PathBuf::from)
                 .find(|path| path.is_dir())
                 .ok_or_else(|| {
-                    "未找到 Cinetic：请把仓库克隆到 D:\\Cinetic，或设置 CONCAT_CINETIC_ROOT".to_owned()
+                    "未找到 Cinetic：请把仓库放到程序目录旁的 cinetic，或设置 CONCAT_CINETIC_ROOT"
+                        .to_owned()
                 })?
         };
         let python = if let Some(path) = env::var_os("CONCAT_CINETIC_PYTHON") {
@@ -106,12 +107,26 @@ impl Runtime {
         let ffmpeg_dir = env::var_os("CONCAT_CINETIC_FFMPEG")
             .map(PathBuf::from)
             .and_then(ffmpeg_dir_from)
-            .or_else(|| ffmpeg_dir_from(PathBuf::from(r"D:\ffmpeg\bin")));
+            .or_else(|| ffmpeg_candidates().into_iter().find_map(ffmpeg_dir_from));
         Ok(Self {
             root,
             python,
             ffmpeg_dir,
         })
+    }
+
+    /// Whether `path` lies inside the Cinetic checkout.
+    ///
+    /// A script that arrives in a request - the Copilot's or the API's -
+    /// must stay inside it: those run whatever Python they are handed, and
+    /// a path from a request is not the person picking a file (audit
+    /// 2026-12-23, finding 4). The panel's own file dialog may still point
+    /// anywhere, since the person chose it.
+    pub fn contains(&self, path: &Path) -> bool {
+        match (path.canonicalize(), self.root.canonicalize()) {
+            (Ok(path), Ok(root)) => path.starts_with(root),
+            _ => false,
+        }
     }
 
     /// `PATH` for the child process: full FFmpeg and the virtualenv first.
@@ -128,6 +143,57 @@ impl Runtime {
         }
         env::join_paths(paths).unwrap_or_else(|_| env::var_os("PATH").unwrap_or_default())
     }
+}
+
+/// A program's file name on this platform.
+fn exe_name(stem: &str) -> String {
+    if cfg!(windows) {
+        format!("{stem}.exe")
+    } else {
+        stem.to_owned()
+    }
+}
+
+/// Where a Cinetic checkout may be, in the order they are tried: beside the
+/// program - so a fresh install finds the copy that came with it - and then
+/// the drive layouts this integration was developed against.
+fn root_candidates() -> Vec<PathBuf> {
+    let mut roots = Vec::new();
+    if let Some(dir) = program_dir() {
+        roots.push(dir.join("cinetic"));
+        roots.push(dir.join("motion").join("cinetic"));
+        if let Some(up) = dir.parent() {
+            roots.push(up.join("cinetic"));
+        }
+    }
+    roots.push(PathBuf::from(r"D:\Cinetic"));
+    roots.push(PathBuf::from(r"C:\Cinetic"));
+    roots
+}
+
+/// FFmpeg builds a Cinetic render may use, best first: the one beside the
+/// program, the one this integration was developed against, and whatever
+/// `PATH` holds. Cinetic shells out to FFmpeg for its encode, so the folder
+/// of the first one found is what its `PATH` starts with.
+fn ffmpeg_candidates() -> Vec<PathBuf> {
+    let name = exe_name("ffmpeg");
+    let mut found = Vec::new();
+    if let Some(dir) = program_dir() {
+        found.push(dir.join("motion").join(&name));
+        found.push(dir.join(&name));
+    }
+    found.push(PathBuf::from(r"D:\ffmpeg\bin").join(&name));
+    if let Some(paths) = env::var_os("PATH") {
+        found.extend(env::split_paths(&paths).map(|dir| dir.join(&name)));
+    }
+    found
+}
+
+/// The folder the running program sits in.
+fn program_dir() -> Option<PathBuf> {
+    env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(Path::to_path_buf))
 }
 
 fn ffmpeg_dir_from(path: PathBuf) -> Option<PathBuf> {
@@ -186,6 +252,10 @@ pub struct Scene {
 }
 
 /// Parse `folder/cinetic.json` into a scene.
+///
+/// The script a manifest names must be a relative path inside the scene's
+/// own folder: an absolute path or one that climbs out with `..` would let
+/// a manifest run any Python on the machine (audit 2026-12-23, finding 4).
 pub fn scene_from_manifest(folder: &Path) -> Result<Scene, String> {
     let manifest_path = folder.join("cinetic.json");
     let text = fs::read_to_string(&manifest_path)
@@ -196,11 +266,13 @@ pub fn scene_from_manifest(folder: &Path) -> Result<Scene, String> {
     if manifest.script.trim().is_empty() {
         return Err(format!("{} 没有填写 script", manifest_path.display()));
     }
-    let script = if raw_script.is_absolute() {
-        raw_script
-    } else {
-        folder.join(raw_script)
-    };
+    if raw_script.is_absolute() {
+        return Err(format!(
+            "{} 的 script 必须是场景目录内的相对路径",
+            manifest_path.display()
+        ));
+    }
+    let script = folder.join(raw_script);
     let script = script.canonicalize().map_err(|e| {
         format!(
             "{} 指向的脚本不存在：{}（{e}）",
@@ -208,6 +280,16 @@ pub fn scene_from_manifest(folder: &Path) -> Result<Scene, String> {
             script.display()
         )
     })?;
+    let inside = folder
+        .canonicalize()
+        .is_ok_and(|folder| script.starts_with(folder));
+    if !inside {
+        return Err(format!(
+            "{} 的 script 必须位于场景目录内：{}",
+            manifest_path.display(),
+            script.display()
+        ));
+    }
     let id = folder
         .file_name()
         .and_then(|name| name.to_str())
@@ -725,6 +807,216 @@ pub fn render_cached_cancellable(
     Ok(file)
 }
 
+// ---------------------------------------------------------------------------
+// The one way a Cinetic render is asked for and run.
+//
+// The panel, the Copilot and the API each used to carry their own copy of
+// "detect → resolve a scene, its arguments and its name → render → probe →
+// map a blend → import", and the blend mapping had already begun to drift
+// apart between them (audit 2026-12-23, batch 3). What a request resolves
+// to, and what running it produces, is here; placing the finished clip is
+// each surface's own, since each edits its own document.
+// ---------------------------------------------------------------------------
+
+/// The blend a Cinetic overlay is placed with when a caller names none:
+/// Screen, so a dark-background motion graphic shows the footage beneath it
+/// instead of replacing it.
+pub const DEFAULT_BLEND: Blend = Blend::Screen;
+
+/// The blend a caller names - in English or Chinese, whatever the case - or
+/// `None` for a name no mode has. Every surface parses names this way, so
+/// the Copilot's lenient default and the API's strict error cannot drift.
+pub fn blend_from_name(name: &str) -> Option<Blend> {
+    let name = name.trim();
+    if name.is_empty() {
+        return None;
+    }
+    let lower = name.to_ascii_lowercase();
+    if let Some(mode) = Blend::ALL.into_iter().find(|mode| mode.name() == lower) {
+        return Some(mode);
+    }
+    match name {
+        "正常" => Some(Blend::Normal),
+        "正片叠底" => Some(Blend::Multiply),
+        "滤色" => Some(Blend::Screen),
+        "相加" => Some(Blend::Add),
+        "变亮" => Some(Blend::Lighten),
+        "变暗" => Some(Blend::Darken),
+        _ => None,
+    }
+}
+
+/// The blend a panel's menu index names; Normal for an index off the list.
+pub fn blend_from_index(index: i32) -> Blend {
+    usize::try_from(index)
+        .ok()
+        .and_then(|index| Blend::ALL.get(index).copied())
+        .unwrap_or_default()
+}
+
+/// The menu index of a blend.
+pub fn blend_index(mode: Blend) -> i32 {
+    Blend::ALL
+        .iter()
+        .position(|other| *other == mode)
+        .unwrap_or(0) as i32
+}
+
+/// A clip's name from a script's file name: `jump/ink.py` is `ink`.
+pub fn stem(file: &str) -> String {
+    Path::new(file)
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .filter(|stem| !stem.trim().is_empty())
+        .unwrap_or("Cinetic")
+        .to_owned()
+}
+
+/// One request for a Cinetic render, however it arrived.
+#[derive(Clone, Debug)]
+pub struct Job {
+    /// A scene from the library, by id.
+    pub scene_id: Option<String>,
+    /// A script to run; the scene's own when `None`.
+    pub script: Option<PathBuf>,
+    /// Arguments for the script; the scene's own when `None`.
+    pub args: Option<Vec<String>>,
+    /// The name the finished clip is given; the script's stem when `None`.
+    pub name: Option<String>,
+    /// What to render: a whole video, or one still frame.
+    pub kind: OutputKind,
+    /// The frame a still is drawn at.
+    pub frame: Option<u32>,
+    /// Whether the script may lie outside the Cinetic checkout. Only the
+    /// panel says yes, and only because the person picked the file; see
+    /// [`Runtime::contains`].
+    pub allow_outside_root: bool,
+}
+
+impl Default for Job {
+    fn default() -> Self {
+        Self {
+            scene_id: None,
+            script: None,
+            args: None,
+            name: None,
+            kind: OutputKind::Video,
+            frame: None,
+            allow_outside_root: false,
+        }
+    }
+}
+
+/// What a job resolved to: the script to run, with what, under what name.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Plan {
+    /// The script, as an absolute path that exists.
+    pub script: PathBuf,
+    /// Arguments passed before `--frame` / `--output`.
+    pub args: Vec<String>,
+    /// The name the finished clip is given.
+    pub name: String,
+    /// What to render.
+    pub kind: OutputKind,
+    /// The frame a still is drawn at.
+    pub frame: Option<u32>,
+}
+
+/// Resolves a job against the runtime's scene library.
+pub fn plan(runtime: &Runtime, job: &Job) -> Result<Plan, String> {
+    let scenes = scenes(runtime);
+    let scene = match job.scene_id.as_deref().map(str::trim).filter(|id| !id.is_empty()) {
+        Some(id) => Some(
+            scenes
+                .iter()
+                .find(|scene| scene.id == id)
+                .cloned()
+                .ok_or_else(|| format!("没有这个 Cinetic 场景：{id}（先查看场景列表）"))?,
+        ),
+        None => None,
+    };
+    let script = match (job.script.as_ref(), &scene) {
+        (Some(script), _) => script.clone(),
+        (None, Some(scene)) => scene.script.clone(),
+        (None, None) => return Err("需要指定 Cinetic 场景或脚本".to_owned()),
+    };
+    let script = script
+        .canonicalize()
+        .map_err(|e| format!("找不到 Cinetic 脚本 {}：{e}", script.display()))?;
+    if !job.allow_outside_root && !runtime.contains(&script) {
+        return Err(format!(
+            "脚本必须位于 Cinetic 目录内（{}）：{}",
+            runtime.root.display(),
+            script.display()
+        ));
+    }
+    if job.kind == OutputKind::Still && job.frame.is_none() {
+        return Err("渲染 Cinetic 单帧需要指定帧号".to_owned());
+    }
+    let args = job
+        .args
+        .clone()
+        .or_else(|| scene.as_ref().map(|scene| scene.args.clone()))
+        .unwrap_or_default();
+    let name = job
+        .name
+        .as_deref()
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .map(str::to_owned)
+        .unwrap_or_else(|| stem(&script.to_string_lossy()));
+    Ok(Plan {
+        script,
+        args,
+        name,
+        kind: job.kind,
+        frame: job.frame,
+    })
+}
+
+/// Runs a plan into the project's cache and hands back the file it wrote.
+pub fn render_plan(
+    runtime: &Runtime,
+    project_root: &Path,
+    plan: &Plan,
+    on_progress: impl FnMut(&str),
+    cancelled: &dyn Fn() -> bool,
+) -> Result<PathBuf, String> {
+    render_cached_cancellable(
+        runtime,
+        project_root,
+        &plan.script,
+        &plan.args,
+        plan.kind,
+        plan.frame,
+        on_progress,
+        cancelled,
+    )
+}
+
+/// A finished video render: the file, and what the media probe says of it.
+pub struct Rendered {
+    /// The file in the project's cache.
+    pub path: PathBuf,
+    /// What the probe says of it - what every caller that places the clip
+    /// needs to add it to a project.
+    pub summary: crate::media::MediaSummary,
+}
+
+/// [`render_plan`] for a whole video, and what the probe says of the file.
+pub fn render_plan_clip(
+    runtime: &Runtime,
+    project_root: &Path,
+    plan: &Plan,
+    on_progress: impl FnMut(&str),
+    cancelled: &dyn Fn() -> bool,
+) -> Result<Rendered, String> {
+    let path = render_plan(runtime, project_root, plan, on_progress, cancelled)?;
+    let summary = crate::media::probe(&path.to_string_lossy())
+        .map_err(|error| format!("Cinetic 成片已生成，但媒体探测失败：{error}"))?;
+    Ok(Rendered { path, summary })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -818,5 +1110,231 @@ mod tests {
             cache_key(&script, &["--ink".to_owned(), "Cobalt".to_owned()], OutputKind::Still, Some(270)).unwrap()
         );
         let _ = fs::remove_dir_all(dir);
+    }
+
+    /// A runtime whose checkout holds one manifest scene, and the scene's
+    /// id. The Python is never run: these tests resolve, they do not render.
+    fn library(name: &str) -> (PathBuf, Runtime, String) {
+        let dir = scratch(name);
+        let folder = dir.join("examples").join("demo");
+        fs::create_dir_all(&folder).expect("scene folder");
+        fs::write(folder.join("ink.py"), "print('x')").expect("script");
+        fs::write(
+            folder.join("cinetic.json"),
+            r#"{"name":"演示","script":"ink.py","args":["--ink","Cobalt"],"preview_frame":7}"#,
+        )
+        .expect("manifest");
+        let runtime = Runtime {
+            root: dir.clone(),
+            python: PathBuf::from("python.exe"),
+            ffmpeg_dir: None,
+        };
+        (dir.clone(), runtime, "demo".to_owned())
+    }
+
+    #[test]
+    fn a_job_resolves_to_a_script_its_arguments_and_a_name() {
+        let (dir, runtime, id) = library("plan");
+        // A scene brings its own script, arguments and name.
+        let by_id = plan(
+            &runtime,
+            &Job {
+                scene_id: Some(id.clone()),
+                ..Job::default()
+            },
+        )
+        .expect("the scene resolves");
+        assert!(by_id.script.ends_with("ink.py"));
+        assert_eq!(by_id.args, ["--ink", "Cobalt"]);
+        assert_eq!(by_id.name, "ink");
+        assert_eq!(by_id.kind, OutputKind::Video);
+
+        // What the caller says wins over what the scene says.
+        let said = plan(
+            &runtime,
+            &Job {
+                scene_id: Some(id.clone()),
+                args: Some(vec!["--ink".to_owned(), "Coral".to_owned()]),
+                name: Some("  标题  ".to_owned()),
+                ..Job::default()
+            },
+        )
+        .expect("the scene resolves");
+        assert_eq!(said.args, ["--ink", "Coral"]);
+        assert_eq!(said.name, "标题");
+
+        // A still needs its frame, and a script alone needs no scene.
+        let still = plan(
+            &runtime,
+            &Job {
+                script: Some(by_id.script.clone()),
+                kind: OutputKind::Still,
+                frame: Some(120),
+                ..Job::default()
+            },
+        )
+        .expect("a script alone resolves");
+        assert_eq!(still.kind, OutputKind::Still);
+        assert_eq!(still.frame, Some(120));
+        assert!(still.args.is_empty(), "no scene, so no arguments of its own");
+        assert!(
+            plan(
+                &runtime,
+                &Job {
+                    script: Some(by_id.script.clone()),
+                    kind: OutputKind::Still,
+                    ..Job::default()
+                },
+            )
+            .is_err(),
+            "a still without a frame is refused"
+        );
+        assert!(plan(&runtime, &Job::default()).is_err(), "neither scene nor script");
+        assert!(
+            plan(
+                &runtime,
+                &Job {
+                    scene_id: Some("nope".to_owned()),
+                    ..Job::default()
+                },
+            )
+            .is_err(),
+            "an unknown scene is refused"
+        );
+        assert!(
+            plan(
+                &runtime,
+                &Job {
+                    script: Some(dir.join("missing.py")),
+                    ..Job::default()
+                },
+            )
+            .is_err(),
+            "a script that is not there is refused"
+        );
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_script_from_a_request_must_stay_inside_the_checkout() {
+        let (dir, runtime, id) = library("inside");
+        let outside = scratch("outside");
+        fs::write(outside.join("elsewhere.py"), "print('x')").expect("script");
+
+        // The panel may run what the person picked, wherever it lies.
+        let picked = plan(
+            &runtime,
+            &Job {
+                script: Some(outside.join("elsewhere.py")),
+                allow_outside_root: true,
+                ..Job::default()
+            },
+        )
+        .expect("the person's own file runs");
+        assert!(picked.script.ends_with("elsewhere.py"));
+
+        // A request that names it is refused.
+        let error = plan(
+            &runtime,
+            &Job {
+                script: Some(outside.join("elsewhere.py")),
+                ..Job::default()
+            },
+        )
+        .expect_err("a script outside the checkout is refused");
+        assert!(error.contains("必须位于 Cinetic 目录内"), "{error}");
+
+        // A path that climbs with `..` is judged by where it lands, not by
+        // how it is spelled: one that lands inside the checkout is fine.
+        fs::write(dir.join("escape.py"), "print('x')").expect("script");
+        let climb = dir.join("examples").join("..").join("escape.py");
+        let landed = plan(
+            &runtime,
+            &Job {
+                script: Some(climb),
+                ..Job::default()
+            },
+        )
+        .expect("a path that lands inside the checkout runs");
+        assert!(landed.script.ends_with("escape.py"));
+        assert!(!landed.script.to_string_lossy().contains(".."), "resolved");
+
+        // What the library itself holds is inside by construction.
+        assert!(runtime.contains(&dir.join("examples").join("demo").join("ink.py")));
+        assert!(!runtime.contains(&outside.join("elsewhere.py")));
+        let _ = plan(
+            &runtime,
+            &Job {
+                scene_id: Some(id),
+                ..Job::default()
+            },
+        )
+        .expect("a library scene is inside");
+        let _ = fs::remove_dir_all(dir);
+        let _ = fs::remove_dir_all(outside);
+    }
+
+    #[test]
+    fn a_manifest_may_not_point_out_of_its_folder() {
+        let dir = scratch("escape");
+        let folder = dir.join("examples").join("demo");
+        fs::create_dir_all(&folder).expect("scene folder");
+        fs::write(folder.join("ink.py"), "print('x')").expect("script");
+        // One folder up: inside the checkout, outside the scene's own.
+        let outside = dir.join("examples").join("outside.py");
+        fs::write(&outside, "print('x')").expect("outside script");
+        let manifest = |script: &str| {
+            fs::write(
+                folder.join("cinetic.json"),
+                format!(r#"{{"script":"{script}"}}"#),
+            )
+            .expect("manifest");
+        };
+
+        manifest("ink.py");
+        assert!(scene_from_manifest(&folder).is_ok(), "a script beside the manifest");
+
+        manifest("../outside.py");
+        let error = scene_from_manifest(&folder).expect_err("climbing out is refused");
+        assert!(error.contains("必须位于场景目录内"), "{error}");
+
+        let absolute = outside.to_string_lossy().replace('\\', "\\\\");
+        manifest(&absolute);
+        let error = scene_from_manifest(&folder).expect_err("an absolute path is refused");
+        assert!(error.contains("相对路径"), "{error}");
+
+        manifest("missing.py");
+        assert!(scene_from_manifest(&folder).is_err(), "a script that is not there");
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn every_surface_parses_blend_names_the_same_way() {
+        assert_eq!(blend_from_name("screen"), Some(Blend::Screen));
+        assert_eq!(blend_from_name("  Screen "), Some(Blend::Screen));
+        assert_eq!(blend_from_name("MULTIPLY"), Some(Blend::Multiply));
+        assert_eq!(blend_from_name("滤色"), Some(Blend::Screen));
+        assert_eq!(blend_from_name("正片叠底"), Some(Blend::Multiply));
+        assert_eq!(blend_from_name("变暗"), Some(Blend::Darken));
+        assert_eq!(blend_from_name("overlay"), None);
+        assert_eq!(blend_from_name("   "), None);
+        // The Copilot falls back to the default; the API refuses, and both
+        // read the same table.
+        assert_eq!(DEFAULT_BLEND, Blend::Screen);
+        for (index, mode) in Blend::ALL.into_iter().enumerate() {
+            assert_eq!(blend_from_index(index as i32), mode);
+            assert_eq!(blend_index(mode), index as i32);
+            assert_eq!(blend_from_name(mode.name()), Some(mode));
+        }
+        assert_eq!(blend_from_index(-1), Blend::Normal);
+        assert_eq!(blend_from_index(99), Blend::Normal);
+    }
+
+    #[test]
+    fn a_clip_is_named_after_its_script() {
+        assert_eq!(stem("jump/ink.py"), "ink");
+        assert_eq!(stem(r"D:\Cinetic\examples\jump\ink.py"), "ink");
+        assert_eq!(stem(""), "Cinetic");
+        assert_eq!(stem("   "), "Cinetic");
     }
 }

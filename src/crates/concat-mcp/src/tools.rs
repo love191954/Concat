@@ -665,7 +665,7 @@ pub fn catalogue() -> Vec<Tool> {
         method(
             "cinetic_render",
             "Render and overlay a Cinetic scene",
-            "Renders a Cinetic Python/Skia motion scene to MP4 in the project's cache and places it on a new top lane at `at` seconds. Give `sceneId` from `cinetic_scenes` or a `script` path accepting `--output` and `--frame`. Optional `args` overrides scene arguments, `name` names the clip; `blend` is normal, multiply, screen (default, removes the dark background of luminous overlays), add, lighten or darken. Rendering can take minutes.",
+            "Renders a Cinetic Python/Skia motion scene to MP4 in the project's cache and places it on a new top lane at `at` seconds. Give `sceneId` from `cinetic_scenes` or a `script` path accepting `--output` and `--frame`; a script path must lie inside the Cinetic root. Optional `args` overrides scene arguments, `name` names the clip; `blend` is normal, multiply, screen (default, removes the dark background of luminous overlays), add, lighten or darken. Rendering can take minutes.",
             "cinetic.render",
             Raw,
         ),

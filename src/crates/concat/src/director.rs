@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 use crate::{
-    doc_view, host,
+    child, doc_view, host,
     panes::{Msg, captions::caption_base, speech::SpeechMsg},
     ui::{App, Director},
 };
@@ -8,9 +8,8 @@ use concat_doc::commands::Cue;
 use concat_host::captions::{CAPTION_OFFSETS, CAPTION_SIZES, place_captions};
 use slint::ComponentHandle;
 use std::{
-    io::Write,
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::Command,
 };
 
 #[derive(serde::Deserialize)]
@@ -34,26 +33,20 @@ fn invoke(root: &Path, input: serde_json::Value) -> Result<ResultBoard, String> 
     let io = |e: std::io::Error| format!("编导组件无法运行，请检查安装目录或重新安装。{e}");
     let exe = std::env::current_exe().map_err(io)?;
     let dir = exe.parent().ok_or("找不到安装目录")?.join("motion");
-    let mut cmd = Command::new(dir.join("node.exe"));
+    let mut cmd = Command::new(dir.join(child::exe("node")));
     cmd.arg(dir.join("director.mjs"))
         .arg(root)
         .env_remove("NODE_OPTIONS")
-        .env_remove("NODE_PATH")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+        .env_remove("NODE_PATH");
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(0x08000000);
     }
-    let mut child = cmd.spawn().map_err(io)?;
-    let sent = child
-        .stdin
-        .take()
-        .ok_or("无法发送文稿")?
-        .write_all(input.to_string().as_bytes());
-    let out = child.wait_with_output().map_err(io)?;
+    // The payload goes down while the answer is read: writing all of it
+    // first and waiting afterwards deadlocks once it is larger than a pipe
+    // and the script answers before it has read everything.
+    let (out, sent) = child::run_with_input(&mut cmd, input.to_string().as_bytes()).map_err(io)?;
     if !out.status.success() {
         return Err(String::from_utf8_lossy(&out.stderr)
             .chars()
@@ -118,4 +111,55 @@ pub(super) fn bind(app: &App) {
  ui.set_summary(format!("{} · {msg}",out.summary).into());
  });
  }));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The shape `motion/director.mjs` answers with. Renaming a field here
+    /// without renaming it there makes every run end in 「无法读取分镜结果」,
+    /// so the contract is pinned on this side.
+    #[test]
+    fn the_board_the_director_answers_with_is_read() {
+        let board: ResultBoard = serde_json::from_str(
+            r#"{
+                "source": "口播稿",
+                "board": "1. 开场",
+                "summary": "已生成",
+                "speech": "旁白文本",
+                "style": 2,
+                "pace": 3,
+                "captions": [
+                    {"start": 0.0, "len": 1.5, "words": "第一句"},
+                    {"start": 1.5, "len": 2.0, "words": "第二句"}
+                ]
+            }"#,
+        )
+        .expect("a board");
+        assert_eq!(board.source, "口播稿");
+        assert_eq!(board.board, "1. 开场");
+        assert_eq!(board.summary, "已生成");
+        assert_eq!(board.speech, "旁白文本");
+        assert_eq!((board.style, board.pace), (2, 3));
+        assert_eq!(board.captions.len(), 2);
+        assert_eq!(board.captions[1].start, 1.5);
+        assert_eq!(board.captions[1].len, 2.0);
+        assert_eq!(board.captions[1].words, "第二句");
+    }
+
+    /// Nothing is defaulted: a board with a field missing is refused whole,
+    /// because a caption placed at a guessed time is worse than none.
+    #[test]
+    fn a_board_missing_a_field_is_refused() {
+        let without_captions =
+            r#"{"source":"","board":"","summary":"","speech":"","style":0,"pace":0}"#;
+        assert!(serde_json::from_str::<ResultBoard>(without_captions).is_err());
+        assert!(serde_json::from_str::<Caption>(r#"{"start":0.0,"len":1.0,"words":"x"}"#).is_ok());
+        assert!(serde_json::from_str::<Caption>(r#"{"start":0.0,"words":"x"}"#).is_err());
+        // What the script adds on top is ignored, not an error.
+        let extra = r#"{"source":"","board":"","summary":"","speech":"","style":0,"pace":0,
+            "captions":[],"took":1.5}"#;
+        assert!(serde_json::from_str::<ResultBoard>(extra).is_ok());
+    }
 }

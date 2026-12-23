@@ -381,7 +381,7 @@ pub fn tools() -> Vec<Value> {
                     "type": "object",
                     "properties": {
                         "sceneId": { "type": "string", "description": "cinetic_scenes 返回的场景 id，例如 jump.ink；与 script 二选一" },
-                        "script": { "type": "string", "description": "Cinetic 脚本路径（.py），与 sceneId 二选一" },
+                        "script": { "type": "string", "description": "Cinetic 脚本路径（.py），与 sceneId 二选一；必须位于 Cinetic 根目录内" },
                         "args": { "type": "string", "description": "传给脚本的额外参数，例如 --ink Coral；省略时使用场景默认参数" },
                         "at": { "type": "number", "description": "放置到时间线的起点（秒），省略则使用当前播放头" },
                         "name": { "type": "string", "description": "片段名称，省略则用脚本文件名" },

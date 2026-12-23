@@ -376,49 +376,38 @@ fn cinetic_arg_list(arguments: &serde_json::Value) -> Vec<String> {
 /// Renders a Cinetic scene on this worker thread (never the event loop) and
 /// then places the finished clip through the Studio's own command path.
 fn cinetic_render(arguments: &serde_json::Value) -> Result<serde_json::Value, String> {
-    use concat_host::cinetic::{self, OutputKind, Runtime};
+    use concat_host::cinetic::{self, Job, Runtime};
     let runtime = Runtime::detect()?;
-    let scenes = cinetic::scenes(&runtime);
-    let scene = arguments
-        .get("sceneId")
-        .and_then(|value| value.as_str())
-        .map(str::trim)
-        .filter(|id| !id.is_empty())
-        .map(|id| {
-            scenes
-                .iter()
-                .find(|scene| scene.id == id)
-                .cloned()
-                .ok_or_else(|| format!("没有这个 Cinetic 场景：{id}（先用 cinetic_scenes 查看）"))
-        })
-        .transpose()?;
-    let script_text = arguments
-        .get("script")
-        .and_then(|value| value.as_str())
-        .map(str::trim)
-        .filter(|text| !text.is_empty())
-        .map(str::to_owned);
-    let script = match (script_text, &scene) {
-        (Some(script), _) => PathBuf::from(script),
-        (None, Some(scene)) => scene.script.clone(),
-        (None, None) => return Err("cinetic_render 需要 sceneId 或 script".to_owned()),
+    // What the request names is resolved here, once: a scene's script, its
+    // arguments and the clip's name are the same whatever asked for them,
+    // and a script a request names must stay inside the Cinetic checkout
+    // (audit 2026-12-23, batch 3).
+    let job = Job {
+        scene_id: arguments
+            .get("sceneId")
+            .and_then(|value| value.as_str())
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+            .map(str::to_owned),
+        script: arguments
+            .get("script")
+            .and_then(|value| value.as_str())
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+            .map(PathBuf::from),
+        args: arguments
+            .get("args")
+            .is_some_and(|value| !value.is_null())
+            .then(|| cinetic_arg_list(arguments)),
+        name: arguments
+            .get("name")
+            .and_then(|value| value.as_str())
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+            .map(str::to_owned),
+        ..Job::default()
     };
-    let explicit_args = arguments.get("args").is_some_and(|value| !value.is_null());
-    let args = if explicit_args {
-        cinetic_arg_list(arguments)
-    } else {
-        scene
-            .as_ref()
-            .map(|scene| scene.args.clone())
-            .unwrap_or_default()
-    };
-    let name = arguments
-        .get("name")
-        .and_then(|value| value.as_str())
-        .map(str::trim)
-        .filter(|text| !text.is_empty())
-        .map(str::to_owned)
-        .unwrap_or_else(|| crate::cinetic_bank::stem(&script.to_string_lossy()));
+    let plan = cinetic::plan(&runtime, &job)?;
 
     let (tx, rx) = mpsc::channel();
     slint::invoke_from_event_loop(move || {
@@ -444,26 +433,24 @@ fn cinetic_render(arguments: &serde_json::Value) -> Result<serde_json::Value, St
         .and_then(|value| value.as_str())
         .map(str::trim)
         .unwrap_or("screen");
-    let blend = cinetic_blend_index(blend_name);
+    // A name nobody knows is the default rather than an error: the model
+    // asking for "overlay" still gets a clip that screens over the footage.
+    let blend = cinetic::blend_from_name(blend_name).unwrap_or(cinetic::DEFAULT_BLEND);
 
-    note_message(&format!("🎬 Cinetic 开始渲染：{}", script.display()));
+    note_message(&format!("🎬 Cinetic 开始渲染：{}", plan.script.display()));
     // A project opened or closed since the render started is another one:
     // stop the render instead of paying for a clip nobody will place.
-    let path = cinetic::render_cached_cancellable(
+    let rendered = cinetic::render_plan_clip(
         &runtime,
         &root,
-        &script,
-        &args,
-        OutputKind::Video,
-        None,
+        &plan,
         |_| {},
         &|| epoch != host::project_epoch(),
     )?;
-    let info = concat_host::media::probe(&path.to_string_lossy())
-        .map_err(|error| format!("Cinetic 成片已生成，但媒体探测失败：{error}"))?;
+    let (path, info) = (rendered.path, rendered.summary);
 
     let (tx, rx) = mpsc::channel();
-    let clip_name = name.clone();
+    let clip_name = plan.name.clone();
     slint::invoke_from_event_loop(move || {
         let mut outcome: Result<bool, String> = Err("窗口已关闭".to_owned());
         host::Shell::with(|shell, app| {
@@ -495,23 +482,10 @@ fn cinetic_render(arguments: &serde_json::Value) -> Result<serde_json::Value, St
     Ok(serde_json::json!({
         "ok": true,
         "path": path.display().to_string(),
-        "name": name,
+        "name": plan.name,
         "at": at,
-        "blend": blend_name,
+        "blend": blend.name(),
     }))
-}
-
-/// Maps a blend name to the index used by the clip blend list.
-fn cinetic_blend_index(name: &str) -> i32 {
-    match name.trim().to_ascii_lowercase().as_str() {
-        "normal" | "正常" => 0,
-        "multiply" | "正片叠底" => 1,
-        "screen" | "滤色" => 2,
-        "add" | "相加" => 3,
-        "lighten" | "变亮" => 4,
-        "darken" | "变暗" => 5,
-        _ => 2,
-    }
 }
 
 fn duck_audio(studio: &mut Studio, arguments: &serde_json::Value) -> Result<serde_json::Value, String> {
@@ -1110,7 +1084,27 @@ pub(super) fn bind(app: &App) {
 
 #[cfg(test)]
 mod tests {
-    use super::{short, trim_history};
+    use super::{cinetic_arg_list, short, trim_history};
+
+    /// The model may send a scene's arguments as one line or as a list; both
+    /// reach the script as the same words, and anything that is neither is
+    /// no arguments at all rather than an error.
+    #[test]
+    fn scene_arguments_are_read_as_a_line_or_as_a_list() {
+        let json = |text: &str| serde_json::from_str::<serde_json::Value>(text).expect("json");
+        assert_eq!(
+            cinetic_arg_list(&json(r#"{"args":"--title \"开场 标题\" --loop"}"#)),
+            ["--title", "开场 标题", "--loop"]
+        );
+        assert_eq!(
+            cinetic_arg_list(&json(r#"{"args":["--loop",3,null,"--fps"]}"#)),
+            ["--loop", "--fps"],
+            "a list is taken as it is, minus what is not a string"
+        );
+        assert!(cinetic_arg_list(&json("{}")).is_empty());
+        assert!(cinetic_arg_list(&json(r#"{"args":null}"#)).is_empty());
+        assert!(cinetic_arg_list(&json(r#"{"args":7}"#)).is_empty());
+    }
 
     #[test]
     fn trim_history_drops_whole_oldest_turns() {

@@ -32,6 +32,7 @@ mod ui {
 }
 
 mod batch_volume;
+mod child;
 mod chips;
 mod data_i18n;
 mod copilot;

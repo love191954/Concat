@@ -250,7 +250,10 @@ impl Draft {
         }
         self.preview = next.clone();
         s.speech_preview = next;
-        let clip = v::item(&self.base, self.id).unwrap();
+        // The transcript belongs to a clip of the document it was made from;
+        // a clip that is no longer there is a state to report, not to panic
+        // on (audit 2026-12-23, batch 3).
+        let clip = v::item(&self.base, self.id).ok_or("找不到这段素材，请重新识别")?;
         let speed = v::speed(clip);
         let mut gone = 0.;
         let mut count = 0;

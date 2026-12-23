@@ -1005,10 +1005,17 @@ impl Catalogue {
     /// folder. Built on first use; a built-in that fails to load is a
     /// build defect, and the tests catch it.
     pub fn builtin() -> &'static Catalogue {
-        if let Some(current) = *CURRENT.read().expect("catalogue lock") {
+        // A poisoned lock is a thread that panicked while it held it. What
+        // it guards is a pointer to a catalogue that is leaked and never
+        // changed again, so the value is still the right one to hand out;
+        // taking the process down here would turn one panic into a crash on
+        // every later call (audit 2026-12-23, batch 3).
+        if let Some(current) = *CURRENT.read().unwrap_or_else(|poisoned| poisoned.into_inner()) {
             return current;
         }
-        let mut slot = CURRENT.write().expect("catalogue lock");
+        let mut slot = CURRENT
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         if let Some(current) = *slot {
             return current;
         }
@@ -1067,7 +1074,9 @@ impl Catalogue {
             }
         }
         let built: &'static Catalogue = Box::leak(Box::new(catalogue));
-        *CURRENT.write().expect("catalogue lock") = Some(built);
+        *CURRENT
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(built);
         refused
     }
 

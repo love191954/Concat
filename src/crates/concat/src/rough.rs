@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The helper proposes source ranges. Only the GUI owns the edit session.
 use crate::{
-    doc_view as view, host,
+    child, doc_view as view, host,
     ui::{App, Rough},
 };
 use concat_doc::{
@@ -14,9 +14,8 @@ use slint::{ComponentHandle, SharedString};
 use std::{
     cell::RefCell,
     fs,
-    io::Write,
     path::{Path, PathBuf},
-    process::{self, Stdio},
+    process,
     time::SystemTime,
 };
 type Doc = Document<Model>;
@@ -207,24 +206,19 @@ fn layout(d: &Doc) -> Vec<(ItemId, Option<MediaId>, f64, f64, f64)> {
 fn invoke<T: serde::de::DeserializeOwned>(input: serde_json::Value) -> Result<T> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let dir = exe.parent().ok_or("缺少程序目录")?;
-    let mut cmd = process::Command::new(dir.join("speech-zh/python/python.exe"));
+    let mut cmd = process::Command::new(dir.join("speech-zh/python").join(child::exe("python")));
     cmd.args(["-I", "-X", "utf8"])
-        .arg(dir.join("ai-editor/planner.py"))
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+        .arg(dir.join("ai-editor/planner.py"));
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(0x08000000);
     }
-    let mut child = cmd.spawn().map_err(|e| format!("请检查本地分析组件 {e}"))?;
-    let sent = child
-        .stdin
-        .take()
-        .ok_or("无法发送指令")?
-        .write_all(input.to_string().as_bytes());
-    let out = child.wait_with_output().map_err(|e| e.to_string())?;
+    // The payload goes down while the answer is read: writing all of it
+    // first and waiting afterwards deadlocks once it is larger than a pipe
+    // and the planner answers before it has read everything.
+    let (out, sent) = child::run_with_input(&mut cmd, input.to_string().as_bytes())
+        .map_err(|e| format!("请检查本地分析组件 {e}"))?;
     sent.map_err(|e| e.to_string())?;
     let value: serde_json::Value =
         serde_json::from_slice(&out.stdout).map_err(|_| "分析失败，请检查本机模型设置")?;

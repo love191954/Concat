@@ -1035,80 +1035,50 @@ impl Api {
     ) -> Result<CineticRendered, ApiError> {
         use concat_host::cinetic;
         let runtime = cinetic::Runtime::detect().map_err(ApiError::failed)?;
-        let scenes = cinetic::scenes(&runtime);
-        let scene = match scene_id.map(str::trim).filter(|id| !id.is_empty()) {
-            Some(id) => Some(
-                scenes
-                    .iter()
-                    .find(|scene| scene.id == id)
-                    .cloned()
-                    .ok_or_else(|| ApiError::invalid(format!("No Cinetic scene: {id}")))?,
-            ),
-            None => None,
+        // What the request names is resolved the one way every surface
+        // resolves it, and a script a request names must stay inside the
+        // Cinetic checkout (audit 2026-12-23, batch 3).
+        let job = cinetic::Job {
+            scene_id: scene_id
+                .map(str::trim)
+                .filter(|id| !id.is_empty())
+                .map(str::to_owned),
+            script: script
+                .map(str::trim)
+                .filter(|text| !text.is_empty())
+                .map(PathBuf::from),
+            args: args.map(cinetic::parse_args),
+            name: name
+                .map(str::trim)
+                .filter(|text| !text.is_empty())
+                .map(str::to_owned),
+            ..cinetic::Job::default()
         };
-        let script = match (
-            script.map(str::trim).filter(|text| !text.is_empty()),
-            &scene,
-        ) {
-            (Some(script), _) => PathBuf::from(script),
-            (None, Some(scene)) => scene.script.clone(),
-            (None, None) => {
-                return Err(ApiError::invalid(
-                    "cinetic.render needs sceneId or script",
-                ));
-            }
-        };
-        let args = match args {
-            Some(text) => cinetic::parse_args(text),
-            None => scene
-                .as_ref()
-                .map(|scene| scene.args.clone())
-                .unwrap_or_default(),
-        };
-        let name = name
-            .map(str::trim)
-            .filter(|text| !text.is_empty())
-            .map(str::to_owned)
-            .unwrap_or_else(|| {
-                script
-                    .file_stem()
-                    .and_then(|stem| stem.to_str())
-                    .filter(|stem| !stem.trim().is_empty())
-                    .unwrap_or("Cinetic")
-                    .to_owned()
-            });
+        let plan = cinetic::plan(&runtime, &job).map_err(ApiError::invalid)?;
         let at = at.filter(|value| value.is_finite() && *value >= 0.0).unwrap_or(0.0);
-        let blend = blend
+        let blend_name = blend
             .map(str::trim)
             .filter(|text| !text.is_empty())
-            .unwrap_or("screen")
-            .to_ascii_lowercase();
-        let blend_mode = match blend.as_str() {
-            "normal" => dm::Blend::Normal,
-            "multiply" => dm::Blend::Multiply,
-            "screen" => dm::Blend::Screen,
-            "add" => dm::Blend::Add,
-            "lighten" => dm::Blend::Lighten,
-            "darken" => dm::Blend::Darken,
-            _ => {
-                return Err(ApiError::invalid(format!(
-                    "Unknown blend mode: {blend} (normal, multiply, screen, add, lighten, darken)"
-                )));
-            }
+            .unwrap_or("screen");
+        let mode = cinetic::blend_from_name(blend_name).ok_or_else(|| {
+            ApiError::invalid(format!(
+                "Unknown blend mode: {blend_name} (normal, multiply, screen, add, lighten, darken)"
+            ))
+        })?;
+        let blend_mode = match mode {
+            concat_core::Blend::Normal => dm::Blend::Normal,
+            concat_core::Blend::Multiply => dm::Blend::Multiply,
+            concat_core::Blend::Screen => dm::Blend::Screen,
+            concat_core::Blend::Add => dm::Blend::Add,
+            concat_core::Blend::Lighten => dm::Blend::Lighten,
+            concat_core::Blend::Darken => dm::Blend::Darken,
         };
         let project = PathBuf::from(self.session(path)?.path());
-        let output = cinetic::render_cached(
-            &runtime,
-            &project,
-            &script,
-            &args,
-            cinetic::OutputKind::Video,
-            None,
-        )
-        .map_err(ApiError::failed)?;
-        let summary = media::probe(&output.to_string_lossy()).map_err(ApiError::failed)?;
-        let mut media_item = summary.to_new_media();
-        media_item.name = format!("Cinetic · {name}.mp4");
+        let rendered = cinetic::render_plan_clip(&runtime, &project, &plan, |_| {}, &|| false)
+            .map_err(ApiError::failed)?;
+        let output = rendered.path;
+        let mut media_item = rendered.summary.to_new_media();
+        media_item.name = format!("Cinetic · {}.mp4", plan.name);
 
         let session = self.session_mut(path)?;
         let applied = (|| -> Result<(EditorView, String), String> {
@@ -1154,9 +1124,9 @@ impl Api {
         Ok(CineticRendered {
             view,
             output: output.display().to_string(),
-            name,
+            name: plan.name,
             at,
-            blend,
+            blend: mode.name().to_owned(),
             clip_id,
         })
     }

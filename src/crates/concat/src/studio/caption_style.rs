@@ -47,7 +47,9 @@ pub(super) fn plan(
         if lanes.len() != 1 {
             return Err("整轨套用时，请只选择一条轨道上的字幕");
         }
-        let lane = *lanes.iter().next().unwrap();
+        let Some(lane) = lanes.iter().next().copied() else {
+            return Err("整轨套用时，请只选择一条轨道上的字幕");
+        };
         ids = v::on_lane(d, lane)
             .filter_map(|(id, c)| v::title(c).map(|_| id))
             .collect();

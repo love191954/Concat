@@ -362,3 +362,76 @@ pub(super) fn bind(app: &App) {
         });
     });
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn folded_lanes() -> Vec<String> {
+        let set = FOLDED.lock().expect("fold state");
+        let mut ids: Vec<String> = set.iter().cloned().collect();
+        ids.sort();
+        ids
+    }
+
+    #[test]
+    fn folding_replaces_what_was_folded_before() {
+        let lane = "t7".parse::<LaneId>().expect("a lane id");
+        let other = "t8".parse::<LaneId>().expect("a lane id");
+
+        fold_lanes(&[lane.to_string()]);
+        assert_eq!(folded_lanes(), [lane.to_string()]);
+        assert!(is_folded(&lane));
+        assert!(!is_folded(&other));
+
+        // Only one timeline shows at a time: folding its group replaces the
+        // lanes of the one before, so no lane stays hidden by accident.
+        fold_lanes(&[other.to_string()]);
+        assert_eq!(folded_lanes(), [other.to_string()]);
+        assert!(!is_folded(&lane));
+        assert!(is_folded(&other));
+
+        clear_folded();
+        assert!(folded_lanes().is_empty());
+        assert!(!is_folded(&other));
+    }
+
+    #[test]
+    fn a_sidecar_reads_the_names_the_director_desk_writes() {
+        let meta: Meta = serde_json::from_str(
+            r#"{
+                "angles": [
+                    {"name": "主机位", "offset": -0.5, "mediaId": "m3"},
+                    {"name": "侧机位", "mediaId": "m4"}
+                ],
+                "tabs": [
+                    {"timelineId": "tl1", "name": "正片", "shotLane": "t1",
+                     "angleLanes": ["t2", "t3"], "folded": false},
+                    {"timelineId": "tl2", "name": "备用", "shotLane": "t4", "angleLanes": []}
+                ]
+            }"#,
+        )
+        .expect("the sidecar");
+        assert_eq!(meta.angles.len(), 2);
+        assert_eq!(meta.angles[0].name, "主机位");
+        assert_eq!(meta.angles[0].offset, -0.5);
+        assert_eq!(meta.angles[0].media_id, "m3");
+        // What the sidecar leaves out is the zero value, not an error.
+        assert_eq!(meta.angles[1].offset, 0.0);
+        assert_eq!(meta.tabs[0].timeline_id, "tl1");
+        assert_eq!(meta.tabs[0].shot_lane, "t1");
+        assert_eq!(meta.tabs[0].angle_lanes, ["t2", "t3"]);
+        assert_eq!(meta.tabs[0].folded, Some(false));
+        // Absent means folded away: the angle lanes stay out of the panel.
+        assert_eq!(meta.tabs[1].folded, None);
+        assert!(meta.tabs[1].angle_lanes.is_empty());
+    }
+
+    #[test]
+    fn a_sidecar_without_angles_or_tabs_is_still_read() {
+        let meta: Meta = serde_json::from_str("{}").expect("an empty sidecar");
+        assert!(meta.angles.is_empty() && meta.tabs.is_empty());
+        // Text that is not a sidecar at all is not one.
+        assert!(serde_json::from_str::<Meta>("not json").is_err());
+    }
+}

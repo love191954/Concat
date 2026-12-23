@@ -7,17 +7,18 @@ use crate::{
     studio::Studio,
     ui::{App, CineticBank},
 };
+use concat_core::Blend;
 use concat_doc::{
     commands::{Command, ItemPatch},
     model::{ItemId, LaneId, MediaId},
 };
 use concat_host::{
     cinetic::{self, OutputKind, Runtime},
-    media::{self, MediaSummary},
+    media::MediaSummary,
 };
 use slint::{ComponentHandle, ModelRc, VecModel};
 use std::{
-    path::{Path, PathBuf},
+    path::PathBuf,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -25,14 +26,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub(crate) fn stem(file: &str) -> String {
-    Path::new(file)
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .filter(|s| !s.trim().is_empty())
-        .unwrap_or("Cinetic")
-        .to_owned()
-}
+pub(crate) use concat_host::cinetic::stem;
 
 /// Import a rendered Cinetic clip and place it on a new top track at `at`,
 /// with the chosen blend mode so dark-background motion graphics can screen
@@ -42,7 +36,7 @@ pub(crate) fn place(
     info: MediaSummary,
     name: &str,
     at: f64,
-    blend_index: i32,
+    blend: Blend,
 ) -> bool {
     let found = doc_view::media_at_path(studio.committed(), &info.path).map(|(id, _)| id);
     let Some(media) = found.or_else(|| {
@@ -66,15 +60,11 @@ pub(crate) fn place(
             ripple: false,
         })
     {
-        let mode = concat_core::Blend::ALL
-            .get(blend_index.max(0) as usize)
-            .copied()
-            .unwrap_or_default();
         if let Some(item) = doc_view::parse::<ItemId>(&id) {
             let _ = studio.apply(Command::UpdateClip {
                 item,
                 patch: ItemPatch {
-                    blend: Some(doc_view::doc_blend(mode)),
+                    blend: Some(doc_view::doc_blend(blend)),
                     ..ItemPatch::default()
                 },
             });
@@ -257,16 +247,22 @@ pub(super) fn bind(app: &App) {
             host::spawn_long(
                 move || -> Result<PathBuf, String> {
                     let runtime = Runtime::detect()?;
-                    cinetic::render_cached_cancellable(
+                    // The person picked this file, so it may lie anywhere;
+                    // see `Runtime::contains`.
+                    let plan = cinetic::plan(
                         &runtime,
-                        &root,
-                        &script,
-                        &args,
-                        OutputKind::Still,
-                        Some(frame),
-                        |_| {},
-                        &|| epoch != host::project_epoch(),
-                    )
+                        &cinetic::Job {
+                            script: Some(script),
+                            args: Some(args),
+                            kind: OutputKind::Still,
+                            frame: Some(frame),
+                            allow_outside_root: true,
+                            ..cinetic::Job::default()
+                        },
+                    )?;
+                    cinetic::render_plan(&runtime, &root, &plan, |_| {}, &|| {
+                        epoch != host::project_epoch()
+                    })
                 },
                 move |studio, app, models, result| {
                     let ui = app.global::<CineticBank>();
@@ -318,7 +314,7 @@ pub(super) fn bind(app: &App) {
             }
             let args = cinetic::parse_args(&ui.get_args());
             let at = f64::from(studio.playhead.max(0.0));
-            let blend = ui.get_blend();
+            let blend = cinetic::blend_from_index(ui.get_blend());
             let epoch = host::project_epoch();
             let name = stem(&file);
             ui.set_busy(true);
@@ -329,16 +325,24 @@ pub(super) fn bind(app: &App) {
                 move || -> Result<(PathBuf, MediaSummary), String> {
                     let outcome = (|| -> Result<(PathBuf, MediaSummary), String> {
                         let runtime = Runtime::detect()?;
+                        // The person picked this file, so it may lie anywhere;
+                        // see `Runtime::contains`.
+                        let plan = cinetic::plan(
+                            &runtime,
+                            &cinetic::Job {
+                                script: Some(script),
+                                args: Some(args),
+                                allow_outside_root: true,
+                                ..cinetic::Job::default()
+                            },
+                        )?;
                         let ticker = done_for_worker.clone();
                         let mut first = true;
                         let mut last = Instant::now();
-                        let path = cinetic::render_cached_cancellable(
+                        let rendered = cinetic::render_plan_clip(
                             &runtime,
                             &root,
-                            &script,
-                            &args,
-                            OutputKind::Video,
-                            None,
+                            &plan,
                             move |line| {
                                 if ticker.load(Ordering::Relaxed) {
                                     return;
@@ -368,10 +372,7 @@ pub(super) fn bind(app: &App) {
                             // render instead of finishing a clip for nothing.
                             &|| epoch != host::project_epoch(),
                         )?;
-                        let info = media::probe(&path.to_string_lossy()).map_err(|error| {
-                            format!("Cinetic 成片已生成，但媒体探测失败：{error}")
-                        })?;
-                        Ok((path, info))
+                        Ok((rendered.path, rendered.summary))
                     })();
                     done_for_worker.store(true, Ordering::Relaxed);
                     outcome
@@ -397,4 +398,59 @@ pub(super) fn bind(app: &App) {
             );
         });
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn scene(name: &str, id: &str, description: &str) -> cinetic::Scene {
+        cinetic::Scene {
+            id: id.to_owned(),
+            name: name.to_owned(),
+            script: PathBuf::from(r"D:\Cinetic\examples\jump\ink.py"),
+            args: vec!["--ink".to_owned(), "Cobalt".to_owned()],
+            preview_frame: 270,
+            description: description.to_owned(),
+        }
+    }
+
+    /// The panel's two lines of text for a scene: what the selector shows,
+    /// and what stands under it when the manifest says nothing.
+    #[test]
+    fn a_scene_is_labelled_by_its_name_and_id() {
+        assert_eq!(
+            scene_label(&scene("Jump", "jump.ink", "5 秒水墨动效")),
+            "Jump · jump.ink"
+        );
+        assert_eq!(
+            scene_details(&scene("Jump", "jump.ink", "5 秒水墨动效")),
+            "5 秒水墨动效"
+        );
+        assert_eq!(scene_details(&scene("Jump", "jump.ink", "   ")), "Jump");
+        assert_eq!(scene_details(&scene("Jump", "jump.ink", "")), "Jump");
+    }
+
+    /// The panel's blend picker and the names the Copilot and the API send
+    /// are one table: the index a person picks is the mode those names mean.
+    #[test]
+    fn the_panels_blend_picker_is_the_shared_table() {
+        for (index, mode) in Blend::ALL.into_iter().enumerate() {
+            assert_eq!(cinetic::blend_from_index(index as i32), mode);
+            assert_eq!(cinetic::blend_from_name(mode.name()), Some(mode));
+        }
+        // The picker's own default: a dark-background overlay screens over
+        // the footage rather than covering it.
+        assert_eq!(cinetic::DEFAULT_BLEND, Blend::Screen);
+        assert_eq!(cinetic::blend_from_index(2), Blend::Screen);
+    }
+
+    /// A clip is named after the script it came from, whatever the panel's
+    /// field holds.
+    #[test]
+    fn a_clip_is_named_after_the_script_the_panel_holds() {
+        assert_eq!(stem(r"D:\Cinetic\examples\jump\ink.py"), "ink");
+        assert_eq!(stem("ink.py"), "ink");
+        assert_eq!(stem(""), "Cinetic");
+    }
 }
