@@ -439,6 +439,7 @@ fn clip_of(
                 speed: timing.speed,
                 preserve_pitch: item.sound.keep_pitch,
                 speed_curve: timing.curve,
+                frame_interp: item.picture.frame_interp,
                 animation: keys(item),
                 motion: motion(&item.picture.motion),
                 flip_h: item.picture.flip_h,

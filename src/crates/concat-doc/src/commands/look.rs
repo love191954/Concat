@@ -309,6 +309,9 @@ impl Ed<'_> {
             if let Some(keep) = p.keep_pitch {
                 item.sound.keep_pitch = keep;
             }
+            if let Some(interp) = p.frame_interp {
+                item.picture.frame_interp = interp;
+            }
             if let Some(channel_mix) = p.channel_mix {
                 item.sound.channel_mix = channel_mix;
             }

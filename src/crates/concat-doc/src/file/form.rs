@@ -1221,7 +1221,7 @@ over!(Sound = Sound::default(); volume, fade_in, fade_out, muted, keep_pitch, vo
 over!(ChannelMix = ChannelMix::default(); source, swap, mono_to_stereo);
 over!(Picture = Picture::default();
     offset_x, offset_y, scale, rotation, stretch_x, stretch_y, opacity, flip_h, flip_v, blend,
-    crop, cutout, stabilize, background, motion, expressions);
+    crop, cutout, stabilize, background, motion, expressions, frame_interp);
 over!(Title = Title::default();
     content, font_family, font_size, font_weight, italic, underline, strikethrough, color,
     opacity, align, case, line_height, tracking, max_width, max_height, stroke_color,

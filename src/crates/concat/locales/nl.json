@@ -976,6 +976,7 @@
   "speedRamp.bullet": "Kogel",
   "speedRamp.constant": "Constant",
   "speedRamp.curve": "Curve",
+  "speedRamp.frameInterp": "AI Frame Interpolation",
   "speedRamp.custom": "Aangepast",
   "speedRamp.fastest": "Snelst",
   "speedRamp.flashIn": "Flits in",

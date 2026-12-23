@@ -976,6 +976,7 @@
   "speedRamp.bullet": "Güllə",
   "speedRamp.constant": "Sabit",
   "speedRamp.curve": "Əyri",
+  "speedRamp.frameInterp": "AI Frame Interpolation",
   "speedRamp.custom": "Fərdi",
   "speedRamp.fastest": "Ən sürətli",
   "speedRamp.flashIn": "Flaş girişi",

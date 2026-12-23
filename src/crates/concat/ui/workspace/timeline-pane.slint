@@ -451,6 +451,23 @@ export component TimelinePane inherits Rectangle {
             HorizontalLayout {
                 alignment: end;
                 spacing: 6px;
+                if root.width > 400px: Rectangle {
+                    width: 54px;
+                    height: 24px;
+                    border-radius: Theme.r-xs;
+                    background: speed-touch.has-hover ? Theme.field : Theme.raised;
+                    Text {
+                        text: I18n.t("common.speed");
+                        font-size: Theme.fs;
+                        color: Theme.fg;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                    speed-touch := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { Editor.speed-open = true; }
+                    }
+                }
                 Select {
                     width: 86px;
                     height: 24px;

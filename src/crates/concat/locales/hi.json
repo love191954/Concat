@@ -976,6 +976,7 @@
   "speedRamp.bullet": "बुलेट",
   "speedRamp.constant": "स्थिर",
   "speedRamp.curve": "कर्व",
+  "speedRamp.frameInterp": "AI Frame Interpolation",
   "speedRamp.custom": "कस्टम",
   "speedRamp.fastest": "सबसे तेज़",
   "speedRamp.flashIn": "फ़्लैश इन",

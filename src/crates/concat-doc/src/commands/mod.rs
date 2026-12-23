@@ -302,6 +302,8 @@ pub struct ItemPatch {
     pub opacity: Option<f64>,
     /// Voices kept at their pitch.
     pub keep_pitch: Option<bool>,
+    /// Motion-compensated frame interpolation on slow stretches.
+    pub frame_interp: Option<bool>,
     /// Which channels a sound takes and how they map to the speakers.
     pub channel_mix: Option<crate::model::ChannelMix>,
     /// A shape's figure and paint; only a shape takes it.

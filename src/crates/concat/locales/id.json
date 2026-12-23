@@ -976,6 +976,7 @@
   "speedRamp.bullet": "Peluru",
   "speedRamp.constant": "Konstan",
   "speedRamp.curve": "Kurva",
+  "speedRamp.frameInterp": "AI Frame Interpolation",
   "speedRamp.custom": "Kustom",
   "speedRamp.fastest": "Paling cepat",
   "speedRamp.flashIn": "Kilat masuk",

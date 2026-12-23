@@ -1,0 +1,50 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Jareer Abdullah and Concat contributors
+
+import { I18n } from "../i18n.slint";
+import { Theme } from "../theme/theme.slint";
+import { Glyph } from "../icons.slint";
+import { Modal } from "../primitives/modal.slint";
+import { Editor } from "../editor.slint";
+import { SpeedPanel } from "../inspector/clip-inspector.slint";
+
+/// The speed sheet: regular speed and curve speed in one place, opened from
+/// the timeline's toolbar or a clip's context menu so the feature is where
+/// Jianying users look for it rather than buried in Transform.
+export component SpeedDialog inherits Modal {
+    open: Editor.speed-open;
+    title: I18n.t("common.speed");
+    glyph: Glyph.speed-curve;
+    surface-width: 480px;
+
+    closed => { Editor.speed-open = false; }
+
+    if Editor.selected-clip.present: VerticalLayout {
+        padding-left: Theme.pad;
+        padding-right: Theme.pad;
+        padding-top: 4px;
+        padding-bottom: Theme.pad;
+
+        SpeedPanel {
+            bare: true;
+            show-pitch: true;
+            selected: Editor.selected-clip;
+            set(field, value) => { Editor.clip-set(field, value); }
+            commit => { Editor.clip-commit(); }
+        }
+    }
+
+    if !Editor.selected-clip.present: VerticalLayout {
+        padding-left: Theme.pad;
+        padding-right: Theme.pad;
+        padding-top: 16px;
+        padding-bottom: 20px;
+        Text {
+            text: I18n.t("studio.selectClipTimelineFirst");
+            font-size: Theme.fs;
+            color: Theme.fg-dim;
+            wrap: word-wrap;
+            horizontal-alignment: center;
+        }
+    }
+}

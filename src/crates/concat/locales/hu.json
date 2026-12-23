@@ -976,6 +976,7 @@
   "speedRamp.bullet": "Golyó",
   "speedRamp.constant": "Állandó",
   "speedRamp.curve": "Görbe",
+  "speedRamp.frameInterp": "AI Frame Interpolation",
   "speedRamp.custom": "Egyéni",
   "speedRamp.fastest": "Leggyorsabb",
   "speedRamp.flashIn": "Villanó be",

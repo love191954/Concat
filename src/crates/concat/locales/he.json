@@ -976,6 +976,7 @@
   "speedRamp.bullet": "כדור",
   "speedRamp.constant": "קבוע",
   "speedRamp.curve": "עקומה",
+  "speedRamp.frameInterp": "AI Frame Interpolation",
   "speedRamp.custom": "מותאם אישית",
   "speedRamp.fastest": "הכי מהיר",
   "speedRamp.flashIn": "הבזק כניסה",

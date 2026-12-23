@@ -976,6 +976,7 @@
   "speedRamp.bullet": "رصاصة",
   "speedRamp.constant": "ثابت",
   "speedRamp.curve": "منحنى",
+  "speedRamp.frameInterp": "AI Frame Interpolation",
   "speedRamp.custom": "مخصص",
   "speedRamp.fastest": "الأسرع",
   "speedRamp.flashIn": "وميض للداخل",

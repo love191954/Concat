@@ -408,6 +408,10 @@ pub struct Picture {
     /// Expressions driving picture numbers; each replaces the animated
     /// value of its property while the clip plays.
     pub expressions: Vec<PropertyExpression>,
+    /// Motion-compensated frame interpolation for slow stretches: the
+    /// export generates in-between frames with AI (RIFE when available,
+    /// FFmpeg motion interpolation otherwise).
+    pub frame_interp: bool,
 }
 
 impl Default for Picture {
@@ -429,6 +433,7 @@ impl Default for Picture {
             background: None,
             motion: Motion::default(),
             expressions: Vec::new(),
+            frame_interp: false,
         }
     }
 }

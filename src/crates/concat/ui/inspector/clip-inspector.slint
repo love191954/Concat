@@ -1565,6 +1565,15 @@ export component SpeedPanel inherits VerticalLayout {
                     root.commit();
                 }
             }
+
+            if root.show-pitch && root.selected.kind == ClipKind.video: SwitchRow {
+                label: I18n.t("speedRamp.frameInterp");
+                checked: root.selected.frame-interp;
+                toggled(on) => {
+                    root.set(ClipField.frame-interp, on ? 1 : 0);
+                    root.commit();
+                }
+            }
         }
     }
 }

@@ -976,6 +976,7 @@
   "speedRamp.bullet": "Куля",
   "speedRamp.constant": "Стала",
   "speedRamp.curve": "Крива",
+  "speedRamp.frameInterp": "AI Frame Interpolation",
   "speedRamp.custom": "Власна",
   "speedRamp.fastest": "Найшвидше",
   "speedRamp.flashIn": "Спалах входу",

@@ -183,7 +183,7 @@ export enum TextAlignment { left, center, right }
 /// one per control.
 export enum ClipField {
     scale, offset-x, offset-y, rotation, stretch-x, stretch-y, opacity,
-    volume, speed, preserve-pitch, fade-in, fade-out,
+    volume, speed, preserve-pitch, frame-interp, fade-in, fade-out,
     flip-h, flip-v, blend, crop-left, crop-top, crop-right, crop-bottom,
     font-size, font-weight, italic, underline, strikethrough, text-case, text-opacity, align,
     stroke-width, shadow, glow-on, shadow-opacity, shadow-blur, shadow-distance, shadow-angle, glow-opacity, glow-blur, line-height, tracking, text-width, text-height,
@@ -467,6 +467,8 @@ export struct SelectedClipData {
     mono-to-stereo: bool,
     speed: float,
     preserve-pitch: bool,
+    /// AI frame interpolation for slow-motion stretches.
+    frame-interp: bool,
     // the picture's edges and colour
     flip-h: bool,
     flip-v: bool,

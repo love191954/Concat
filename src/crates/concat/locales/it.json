@@ -976,6 +976,7 @@
   "speedRamp.bullet": "Proiettile",
   "speedRamp.constant": "Costante",
   "speedRamp.curve": "Curva",
+  "speedRamp.frameInterp": "AI Frame Interpolation",
   "speedRamp.custom": "Personalizzato",
   "speedRamp.fastest": "Più veloce",
   "speedRamp.flashIn": "Flash in entrata",

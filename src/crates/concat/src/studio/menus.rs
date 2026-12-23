@@ -333,6 +333,7 @@ pub(super) fn match_commands(source: &Item, copy: ItemId, shift: TickDur) -> Vec
         ),
         flip_h: Some(picture.flip_h),
         flip_v: Some(picture.flip_v),
+        frame_interp: Some(picture.frame_interp),
         masks: Some(
             doc_view::masks(&source.masks)
                 .into_iter()

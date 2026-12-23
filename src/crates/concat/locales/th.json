@@ -976,6 +976,7 @@
   "speedRamp.bullet": "กระสุน",
   "speedRamp.constant": "คงที่",
   "speedRamp.curve": "เส้นโค้ง",
+  "speedRamp.frameInterp": "AI Frame Interpolation",
   "speedRamp.custom": "กำหนดเอง",
   "speedRamp.fastest": "เร็วที่สุด",
   "speedRamp.flashIn": "แฟลชเข้า",

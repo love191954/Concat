@@ -554,7 +554,13 @@ export component Seat inherits Rectangle {
             menu-height: Editor.menu-height;
             menu-token: Editor.menu-token;
             clip-context(id) => { Editor.clip-context(id); }
-            menu-selected(id) => { Editor.menu-selected(id); }
+            menu-selected(id) => {
+                if id == "speed" {
+                    Editor.speed-open = true;
+                } else {
+                    Editor.menu-selected(id);
+                }
+            }
             band-selected(a, b, c, d, additive) => { Editor.band-selected(a, b, c, d, additive); }
             scrolled(seconds) => { Editor.scrolled(seconds); }
             drop: Editor.drop;

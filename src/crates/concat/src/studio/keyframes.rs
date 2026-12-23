@@ -1460,6 +1460,7 @@ impl Studio {
                 .unwrap_or(0) as i32,
             speed: doc_view::speed(clip) as f32,
             preserve_pitch: clip.sound.keep_pitch,
+            frame_interp: picture.frame_interp,
             channel_source: match clip.sound.channel_mix.source {
                 model::ChannelSource::Stereo | model::ChannelSource::Unknown(_) => 0,
                 model::ChannelSource::Left => 1,
@@ -2553,6 +2554,18 @@ impl Studio {
             ),
             rule(),
         ];
+        // Speed sits with the clip's quick actions: regular and curve speed
+        // plus AI frame interpolation, in the sheet Jianying users expect.
+        if matches!(kind, Kind::Video | Kind::Audio) {
+            rows.push(action(
+                "speed",
+                t("common.speed"),
+                Glyph::None,
+                "",
+                !locked,
+            ));
+            rows.push(rule());
+        }
         // The picture sized to the frame, whole or covering it: beside the
         // inspector's two buttons, where a vertical cut is assembled clip
         // by clip.

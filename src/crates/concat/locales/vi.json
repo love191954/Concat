@@ -976,6 +976,7 @@
   "speedRamp.bullet": "Đạn",
   "speedRamp.constant": "Không đổi",
   "speedRamp.curve": "Đường cong",
+  "speedRamp.frameInterp": "AI Frame Interpolation",
   "speedRamp.custom": "Tùy chỉnh",
   "speedRamp.fastest": "Nhanh nhất",
   "speedRamp.flashIn": "Flash vào",

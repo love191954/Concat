@@ -976,6 +976,7 @@
   "speedRamp.bullet": "バレット",
   "speedRamp.constant": "一定",
   "speedRamp.curve": "カーブ",
+  "speedRamp.frameInterp": "AI Frame Interpolation",
   "speedRamp.custom": "カスタム",
   "speedRamp.fastest": "最速",
   "speedRamp.flashIn": "フラッシュイン",

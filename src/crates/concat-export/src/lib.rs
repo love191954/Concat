@@ -21,6 +21,7 @@
 //! filtergraph and mixed in a single pass.
 
 mod ahead;
+mod interp;
 pub mod chains;
 pub mod flatten;
 pub mod parts;
@@ -248,6 +249,20 @@ pub struct ExportClip {
     /// clip's length; empty for the constant `speed`. See `SpeedCurve`.
     #[serde(default)]
     pub speed_curve: Vec<(f64, f64)>,
+    /// Generate in-between frames on slow stretches with motion-compensated
+    /// interpolation (RIFE when present, FFmpeg otherwise).
+    #[serde(default)]
+    pub frame_interp: bool,
+    /// A higher-frame-rate stand-in generated for this export, used only
+    /// for the picture; the sound still reads `path`.
+    #[serde(skip)]
+    pub video_path_override: Option<String>,
+    /// Source seconds at the first frame of `video_path_override`.
+    #[serde(skip)]
+    pub video_source_offset: f64,
+    /// The stand-in's own length in seconds.
+    #[serde(skip)]
+    pub video_duration_override: Option<f64>,
     /// The curve's slope at each of `speed_curve`'s points, in speed per
     /// unit of `at`, when it bends smoothly through them; empty for
     /// straight lines.
@@ -455,6 +470,22 @@ impl ExportClip {
         SpeedCurve::with_tangents(&self.speed_curve, slopes)
     }
 
+    /// The file the picture decoder reads.
+    pub fn video_path(&self) -> &str {
+        self.video_path_override.as_deref().unwrap_or(&self.path)
+    }
+
+    /// Source seconds at the first frame of the picture file.
+    pub fn video_source_start(&self) -> f64 {
+        (self.source_start - self.video_source_offset).max(0.0)
+    }
+
+    /// The picture file's length in seconds, when known.
+    pub fn video_media_duration(&self) -> Option<f64> {
+        self.video_duration_override
+            .or_else(|| self.media_duration.map(|length| length - self.video_source_offset))
+    }
+
     /// A clip with nothing set but what places it: no file, unity gain,
     /// scale and speed, no fades, chains, keys or masks. Every literal in
     /// the workspace starts here and sets the few fields it means to, so a
@@ -480,6 +511,10 @@ impl ExportClip {
             speed: 1.0,
             preserve_pitch: true,
             speed_curve: Vec::new(),
+            frame_interp: false,
+            video_path_override: None,
+            video_source_offset: 0.0,
+            video_duration_override: None,
             speed_tangents: Vec::new(),
             animation: Vec::new(),
             flip_h: false,
@@ -1030,6 +1065,10 @@ fn last_frame_held(clip: &ExportClip, start: f64, length: f64, frame: f64) -> Ex
 /// numbers all read that one moment of it for the copy's whole span.
 fn held_at(clip: &ExportClip, start: f64, length: f64, head: bool) -> ExportClip {
     let mut held = clip.clone();
+    held.video_path_override = None;
+    held.video_source_offset = 0.0;
+    held.video_duration_override = None;
+    held.frame_interp = false;
     held.start = start;
     held.duration = length;
     held.speed = 1.0;
@@ -1061,7 +1100,7 @@ fn head_handle(clip: &ExportClip) -> f64 {
     } else if !clip.speed_curve.is_empty() {
         0.0
     } else {
-        clip.source_start / clip.speed.max(f64::EPSILON)
+        clip.video_source_start() / clip.speed.max(f64::EPSILON)
     }
 }
 
@@ -1076,9 +1115,9 @@ fn tail_handle(clip: &ExportClip, frame: f64) -> f64 {
     if !clip.speed_curve.is_empty() {
         return 0.0;
     }
-    clip.media_duration.map_or(0.0, |length| {
+    clip.video_media_duration().map_or(0.0, |length| {
         let speed = clip.speed.max(f64::EPSILON);
-        ((length - clip.source_start) / speed - clip.duration - frame).max(0.0)
+        ((length - clip.video_source_start()) / speed - clip.duration - frame).max(0.0)
     })
 }
 
@@ -1180,6 +1219,32 @@ pub fn render_on(
     // know transitions exist.
     let mut resolved = request.clips.clone();
     let transitions = resolve_transitions_at(&mut resolved, rate, request.effect_time_offset);
+
+    // Slow-motion stretches that asked for frame interpolation get a
+    // higher-frame-rate video-only stand-in before either picture or sound
+    // reads the clip list; sound keeps the original file and its timing.
+    let interp_work = output
+        .parent()
+        .unwrap_or(Path::new("."))
+        .join(format!(
+            ".{}.concat-interp-{}",
+            output
+                .file_stem()
+                .map_or_else(|| "concat".into(), |stem| stem.to_string_lossy()),
+            std::process::id()
+        ));
+    let wants_interp = resolved
+        .iter()
+        .any(|clip| clip.frame_interp && clip.kind == ClipKind::Video && !clip.hidden);
+    if wants_interp {
+        let (_, hinted) = timeline_extent(&resolved, rate, request.effect_time_offset);
+        reporter.emit(0, hinted.max(1), "interpolating frames");
+    }
+    let cancel_for_interp = reporter.cancel;
+    let interp_folder = interp::prepare(&mut resolved, rate, &interp_work, &|| {
+        cancel_for_interp.load(Ordering::Relaxed)
+    })
+    .map_err(Halt::Failed)?;
 
     // Stills composite exactly like footage; they only differ in how they are
     // decoded, which is handled where the decoder is opened.
@@ -1380,6 +1445,9 @@ pub fn render_on(
     let _ = std::fs::remove_file(&silent);
     let _ = std::fs::remove_file(&mixed);
     let _ = std::fs::remove_file(&muxed);
+    if let Some(folder) = &interp_folder {
+        let _ = std::fs::remove_dir_all(folder);
+    }
     // The parts are kept only for an export that failed, which the next
     // export of the same edit takes up; one that finished or was stopped
     // on purpose leaves nothing behind.

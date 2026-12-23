@@ -362,6 +362,7 @@ fn set_field(clip: &mut Item, kind: Kind, field: ClipField, value: f64, at: Tick
             }
         }
         ClipField::PreservePitch => clip.sound.keep_pitch = value != 0.0,
+        ClipField::FrameInterp => clip.picture.frame_interp = value != 0.0,
         ClipField::FlipH => clip.picture.flip_h = value != 0.0,
         ClipField::FlipV => clip.picture.flip_v = value != 0.0,
         ClipField::Blend => {

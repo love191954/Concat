@@ -976,6 +976,7 @@
   "speedRamp.bullet": "Pocisk",
   "speedRamp.constant": "Stała",
   "speedRamp.curve": "Krzywa",
+  "speedRamp.frameInterp": "AI Frame Interpolation",
   "speedRamp.custom": "Własne",
   "speedRamp.fastest": "Najszybciej",
   "speedRamp.flashIn": "Błysk na wejściu",

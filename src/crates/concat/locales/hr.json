@@ -976,6 +976,7 @@
   "speedRamp.bullet": "Metak",
   "speedRamp.constant": "Stalno",
   "speedRamp.curve": "Krivulja",
+  "speedRamp.frameInterp": "AI Frame Interpolation",
   "speedRamp.custom": "Prilagođeno",
   "speedRamp.fastest": "Najbrže",
   "speedRamp.flashIn": "Bljesak na ulazu",

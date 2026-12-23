@@ -976,6 +976,7 @@
   "speedRamp.bullet": "불릿",
   "speedRamp.constant": "일정",
   "speedRamp.curve": "곡선",
+  "speedRamp.frameInterp": "AI Frame Interpolation",
   "speedRamp.custom": "사용자 지정",
   "speedRamp.fastest": "가장 빠름",
   "speedRamp.flashIn": "플래시 인",

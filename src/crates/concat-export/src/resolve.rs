@@ -326,8 +326,8 @@ pub(crate) fn build_timeline(
             continue;
         }
 
-        let mut engine_clip = Clip::new(MediaRef::new(&clip.path), start, duration);
-        engine_clip.source_start = quantise(clip.source_start, rate);
+        let mut engine_clip = Clip::new(MediaRef::new(clip.video_path()), start, duration);
+        engine_clip.source_start = quantise(clip.video_source_start(), rate);
         // A still is one picture, held: read once and the same frame drawn
         // at every instant, which the compositor then never uploads twice.
         // Paced like footage, a title was decoded, converted, copied and

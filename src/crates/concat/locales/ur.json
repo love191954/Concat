@@ -976,6 +976,7 @@
   "speedRamp.bullet": "بُلٹ",
   "speedRamp.constant": "مستقل",
   "speedRamp.curve": "کروو",
+  "speedRamp.frameInterp": "AI Frame Interpolation",
   "speedRamp.custom": "حسبِ ضرورت",
   "speedRamp.fastest": "سب سے تیز",
   "speedRamp.flashIn": "فلیش اِن",

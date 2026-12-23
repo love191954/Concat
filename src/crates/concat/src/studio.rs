@@ -2195,6 +2195,7 @@ fn patch_words(patch: &ItemPatch) -> String {
         (patch.fade_in.is_some() || patch.fade_out.is_some(), "fade"),
         (patch.opacity.is_some(), "opacity"),
         (patch.keep_pitch.is_some(), "keep pitch"),
+        (patch.frame_interp.is_some(), "frame interpolation"),
         (patch.channel_mix.is_some(), "channel mix"),
         (patch.muted.is_some(), "mute"),
         (patch.flip_h.is_some() || patch.flip_v.is_some(), "flip"),
@@ -2428,6 +2429,9 @@ fn clip_edit_commands(item: ItemId, before: &Item, after: &Item, magnetic: bool)
     }
     if after.sound.keep_pitch != before.sound.keep_pitch {
         patch.keep_pitch = Some(after.sound.keep_pitch);
+    }
+    if now.frame_interp != was.frame_interp {
+        patch.frame_interp = Some(now.frame_interp);
     }
     if after.sound.channel_mix != before.sound.channel_mix {
         patch.channel_mix = Some(after.sound.channel_mix.clone());

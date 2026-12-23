@@ -64,6 +64,7 @@ import { ConfirmData, ConfirmDialog } from "dialogs/confirm.slint";
 import { AccountDialog, AccountPhase, AccountSheetData } from "dialogs/account.slint";
 import { ChineseSpeech, CaptionsDialog, CaptionsSheetData } from "dialogs/captions.slint";
 import { Speech, SpeechDialog, SpeechSheetData } from "dialogs/speech.slint";
+import { SpeedDialog } from "dialogs/speed.slint";
 import { NewVoiceData, NewVoiceDialog } from "dialogs/new-voice.slint";
 import { AvatarData } from "primitives/avatar.slint";
 import { VoiceoverData, VoiceoverPanel } from "dialogs/voiceover.slint";
@@ -950,6 +951,18 @@ export component App inherits Window {
             y: 0;
             width: root.width;
             height: root.height;
+        }
+
+        SpeedDialog {
+            fill: root.sheets-fill;
+            inset-top: root.safe-area-insets.top;
+            inset-bottom: root.safe-area-insets.bottom;
+            inset-left: root.safe-area-insets.left;
+            inset-right: root.safe-area-insets.right;
+            x: 0;
+            y: root.sheets-top;
+            width: root.width;
+            height: root.height - root.sheets-top;
         }
     }
 

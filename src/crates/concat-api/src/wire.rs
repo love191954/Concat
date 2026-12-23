@@ -2872,6 +2872,7 @@ fn patch(item: &m::Item, model: &Model, patch: &ClipPatch) -> Result<doc::ItemPa
         name: patch.name.clone(),
         opacity: patch.opacity.map(|o| finite(o, "opacity")).transpose()?,
         keep_pitch: patch.preserve_pitch,
+        frame_interp: None,
         channel_mix: None,
         shape: patch.shape.as_ref().map(ShapeStyle::doc).transpose()?,
         title: match &patch.text {
