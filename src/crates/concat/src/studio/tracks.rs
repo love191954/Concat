@@ -271,6 +271,21 @@ fn route_with(
     locked: impl Fn(LaneId) -> bool,
     mix_media: bool,
 ) -> Result<Command, &'static str> {
+    if let Command::Batch { commands } = cmd {
+        let mut staged = d.clone();
+        let count = commands.len();
+        let mut routed = Vec::with_capacity(count);
+        for (index, command) in commands.into_iter().enumerate() {
+            let command = route_with(&staged, command, &locked, mix_media)?;
+            if index + 1 < count {
+                staged = made(&staged, &command)
+                    .map_err(|_| "批量编辑无法放置素材")?
+                    .0;
+            }
+            routed.push(command);
+        }
+        return Ok(Command::Batch { commands: routed });
+    }
     let media_role = |id| {
         if v::media(d, id).is_some_and(|m| m.kind == model::MediaKind::Audio) {
             Audio
@@ -853,6 +868,64 @@ mod tests {
             assert_ne!(lane, main);
             assert!(v::lane(&b.document, lane).unwrap().visible);
         }
+    }
+
+    #[test]
+    fn batch_auto_placement_uses_visible_unlocked_lanes_and_staged_edits() {
+        let mut b = Bench::new();
+        let main = b.main_lane();
+        let media = b.add_media("scene.mp4", model::MediaKind::Video, 10.);
+        b.apply(&Command::SetTrackFlag {
+            lane: main,
+            flag: concat_doc::commands::LaneFlag::Visible,
+            value: false,
+        });
+        let before = b.document.clone();
+        let batch = Command::Batch {
+            commands: vec![
+                Command::AddClipAtFirstFree {
+                    media,
+                    start: v::tick(1.),
+                },
+                Command::Batch {
+                    commands: vec![Command::AddClipRangeAtFirstFree {
+                        media,
+                        start: v::tick(1.),
+                        source_in: v::tick(2.),
+                        source_out: v::tick(4.),
+                        lane: None,
+                    }],
+                },
+            ],
+        };
+        let routed = route(&b.document, batch, |_| false).unwrap();
+        let (after, _) = made(&b.document, &routed).unwrap();
+        let placed = v::items(&after);
+        assert_eq!(placed.len(), 2);
+        assert_ne!(placed[0].1.lane, placed[1].1.lane);
+        for (_, clip) in placed {
+            assert_ne!(clip.lane, main);
+            assert!(v::lane(&after, clip.lane).unwrap().visible);
+        }
+        let range = Command::Batch {
+            commands: vec![Command::AddClipRangeAtFirstFree {
+                media,
+                start: v::tick(1.),
+                source_in: v::tick(2.),
+                source_out: v::tick(4.),
+                lane: None,
+            }],
+        };
+        let unblocked = route(&before, range.clone(), |_| false).unwrap();
+        let (without_lock, _) = made(&before, &unblocked).unwrap();
+        let locked = v::items(&without_lock)[0].1.lane;
+        let routed = route(&before, range, |id| id == locked).unwrap();
+        let (after_locked, _) = made(&before, &routed).unwrap();
+        assert!(
+            v::items(&after_locked)
+                .iter()
+                .all(|(_, clip)| clip.lane != locked)
+        );
     }
 
     #[test]
