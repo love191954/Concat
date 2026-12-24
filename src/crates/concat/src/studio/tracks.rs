@@ -267,8 +267,17 @@ fn route(
 
 fn route_with(
     d: &Document<Doc>,
-    mut cmd: Command,
+    cmd: Command,
     locked: impl Fn(LaneId) -> bool,
+    mix_media: bool,
+) -> Result<Command, &'static str> {
+    route_with_locked(d, cmd, &locked, mix_media)
+}
+
+fn route_with_locked(
+    d: &Document<Doc>,
+    mut cmd: Command,
+    locked: &dyn Fn(LaneId) -> bool,
     mix_media: bool,
 ) -> Result<Command, &'static str> {
     if let Command::Batch { commands } = cmd {
@@ -285,7 +294,7 @@ fn route_with(
             {
                 return Err("批量编辑尚未完成前一项，无法继续放置素材");
             }
-            let command = route_with(&staged, command, &locked, mix_media)?;
+            let command = route_with_locked(&staged, command, locked, mix_media)?;
             pending.push(command.clone());
             routed.push(command);
             if index + 1 < count {
