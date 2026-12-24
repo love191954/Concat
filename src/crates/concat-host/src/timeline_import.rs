@@ -194,7 +194,7 @@ mod tests {
         .expect("reads");
         assert_eq!(imported.items.len(), 1);
         assert_eq!(std::fs::read(&file).unwrap(), before);
-        assert!(!concat_doc::save::pending(&file).is_some());
+        assert!(concat_doc::save::pending(&file).is_none());
     }
 
     #[test]

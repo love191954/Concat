@@ -835,7 +835,6 @@ fn input_schema(schemas: &Schemas, tool: &Tool) -> Option<Value> {
             }
             Some(schema)
         }
-        Action::EditPreview => schemas.method("edit.preview"),
         Action::Mask => {
             let update = schemas.command("updateClip")?;
             let mut masks = update

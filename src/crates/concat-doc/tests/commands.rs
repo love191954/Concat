@@ -865,8 +865,10 @@ fn a_caption_keeps_its_timed_words_through_an_edit_and_a_restyle() {
 fn a_restyle_moves_no_caption_and_a_look_is_told_by_the_look_alone() {
     use concat_doc::model::TimedWord;
     let mut h = project();
-    let mut look = CaptionLook::default();
-    look.offset_y = 0.35;
+    let look = CaptionLook {
+        offset_y: 0.35,
+        ..CaptionLook::default()
+    };
     let cue = |start: f64, words: &str| Cue {
         start: secs(start),
         len: len(1.0),

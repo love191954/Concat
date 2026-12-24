@@ -117,8 +117,9 @@ pub struct Hit {
     pub clips: Arc<Vec<ExportClip>>,
     /// Which chunk this is, by index.
     pub segment: u32,
-    /// Where the chunk starts and ends on the timeline, in seconds.
+    /// When the chunk starts on the timeline, in seconds.
     pub start: f64,
+    /// When the chunk ends on the timeline, in seconds.
     pub end: f64,
 }
 
@@ -138,8 +139,9 @@ pub struct Job {
     pub fps: f64,
     /// How long the timeline is, in seconds.
     pub duration: f64,
-    /// The frame the chunks are drawn to.
+    /// Width of each rendered frame, in pixels.
     pub cache_width: u32,
+    /// Height of each rendered frame, in pixels.
     pub cache_height: u32,
     /// The colour space the chunks are written in.
     pub color_space: ColorSpace,

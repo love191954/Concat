@@ -131,13 +131,15 @@ pub(crate) fn locate_ffmpeg() -> Result<PathBuf, String> {
 }
 
 pub(crate) fn command(ffmpeg: &Path) -> Command {
-    let mut command = Command::new(ffmpeg);
+    let command = Command::new(ffmpeg);
     #[cfg(windows)]
-    {
+    let command = {
         use std::os::windows::process::CommandExt;
         // CREATE_NO_WINDOW: a headless QA call must not flash a console.
+        let mut command = command;
         command.creation_flags(0x0800_0000);
-    }
+        command
+    };
     command
 }
 
@@ -292,10 +294,10 @@ fn parse_freeze(text: &str, duration: f64) -> Vec<Span> {
             {
                 *to = Some(*start + length);
             }
-        } else if line.contains("freeze_end:") {
-            if let (Some((start, _)), Some(end)) = (open.take(), value_after(line, "freeze_end:")) {
-                push_span(&mut spans, start, end);
-            }
+        } else if line.contains("freeze_end:")
+            && let (Some((start, _)), Some(end)) = (open.take(), value_after(line, "freeze_end:"))
+        {
+            push_span(&mut spans, start, end);
         }
     }
     if let Some((start, to)) = open {

@@ -658,13 +658,17 @@ pub fn run_turn_streaming(
     run_loop(config, messages, executor, &mut ask, on_delta)
 }
 
+type ChatRequest<'a> = dyn FnMut(&Config, &[Value], &[Value]) -> Result<Value, String> + 'a;
+type StreamingChatRequest<'a> =
+    dyn FnMut(&Config, &[Value], &[Value], &mut dyn FnMut(&str)) -> Result<Value, String> + 'a;
+
 /// [`run_turn`] with the transport chosen by the caller: tests pass a fake
 /// `ask`, the window passes [`chat`].
 pub fn run_turn_with(
     config: &Config,
     messages: &mut Vec<Value>,
     executor: &mut dyn FnMut(&str, &Value) -> Result<Value, String>,
-    ask: &mut dyn FnMut(&Config, &[Value], &[Value]) -> Result<Value, String>,
+    ask: &mut ChatRequest<'_>,
 ) -> Result<String, String> {
     let mut adapter = |config: &Config,
                        messages: &[Value],
@@ -679,7 +683,7 @@ fn run_loop(
     config: &Config,
     messages: &mut Vec<Value>,
     executor: &mut dyn FnMut(&str, &Value) -> Result<Value, String>,
-    ask: &mut dyn FnMut(&Config, &[Value], &[Value], &mut dyn FnMut(&str)) -> Result<Value, String>,
+    ask: &mut StreamingChatRequest<'_>,
     on_delta: &mut dyn FnMut(&str),
 ) -> Result<String, String> {
     config.check()?;

@@ -169,7 +169,7 @@ fn find_clip(document: &Model) -> Result<ItemId, String> {
             let TimeMap::Linear { speed, .. } = &cut.time else {
                 continue;
             };
-            if speed.num() <= 0 || speed.den() <= 0 {
+            if speed.num() <= 0 || speed.den() == 0 {
                 continue;
             }
             if cut.take == Take::Sound {

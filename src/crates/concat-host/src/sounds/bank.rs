@@ -7,10 +7,12 @@ use std::{
     time::Duration,
 };
 
+/// Directory of the sound bank shipped beside the executable.
 pub fn folder() -> Option<PathBuf> {
     Some(std::env::current_exe().ok()?.parent()?.join("audio-bank"))
 }
 
+/// Loads the catalogue of the shipped sound bank.
 pub fn installed() -> Catalogue {
     folder()
         .and_then(|dir| std::fs::read(dir.join("catalogue.json")).ok())
@@ -88,6 +90,7 @@ fn get(url: &str) -> Result<ureq::Response, String> {
     .map_err(|e| format!("网络素材暂不可用：{e}"))
 }
 
+/// Searches Openverse for CC0 sound previews.
 pub fn search(query: &str) -> Result<Vec<Listed>, String> {
     let mut q = query.trim().chars().take(90).collect::<String>();
     for (zh, en) in [
@@ -207,6 +210,7 @@ pub(super) fn fetch(
     Ok(target)
 }
 
+/// Lists audio previews already saved to the local library.
 pub fn saved(dirs: &AppDirs) -> Vec<Listed> {
     std::fs::read_dir(cache_dir(dirs))
         .into_iter()

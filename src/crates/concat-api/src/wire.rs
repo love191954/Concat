@@ -1988,7 +1988,7 @@ impl Matte {
     fn doc(&self) -> Result<m::Matte, String> {
         Ok(m::Matte {
             source: id(&self.source)?,
-            mode: match self.mode.clone() {
+            mode: match self.mode {
                 MatteMode::Luma => m::MatteMode::Luma,
                 MatteMode::LumaInverted => m::MatteMode::LumaInverted,
                 MatteMode::Alpha => m::MatteMode::Alpha,

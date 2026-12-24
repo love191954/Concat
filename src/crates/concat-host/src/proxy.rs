@@ -113,8 +113,7 @@ pub fn size_for(width: u32, height: u32) -> (u32, u32) {
     let (width, height) = (width.max(2), height.max(2));
     let long = width.max(height);
     let target = (long / DIVISOR)
-        .max(SHORTEST_LONG_SIDE)
-        .min(LONGEST_LONG_SIDE)
+        .clamp(SHORTEST_LONG_SIDE, LONGEST_LONG_SIDE)
         .min(long);
     let scale = f64::from(target) / f64::from(long);
     let side = |px: u32| (((f64::from(px) * scale).round() as u32) & !1).max(2);

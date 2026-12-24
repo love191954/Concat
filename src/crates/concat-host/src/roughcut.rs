@@ -265,7 +265,7 @@ fn find_clip(document: &Model) -> Result<ItemId, String> {
             let TimeMap::Linear { speed, .. } = &cut.time else {
                 continue;
             };
-            if speed.num() <= 0 || speed.den() <= 0 || document.media.get(cut.media).is_none() {
+            if speed.num() <= 0 || speed.den() == 0 || document.media.get(cut.media).is_none() {
                 continue;
             }
             if cut.take == Take::Sound {
@@ -337,7 +337,8 @@ pub fn analyze(
 
     // Gather the visible words of the captions heard in this clip, with
     // their timeline and source times.
-    let mut raw: Vec<(ItemId, String, f64, f64, f64, f64, bool, bool)> = Vec::new();
+    type CaptionWord = (ItemId, String, f64, f64, f64, f64, bool, bool);
+    let mut raw: Vec<CaptionWord> = Vec::new();
     let mut captions: Vec<ItemId> = document.items.index().heard_in(id).collect();
     captions.sort_by_key(|caption_id| {
         let start = document
