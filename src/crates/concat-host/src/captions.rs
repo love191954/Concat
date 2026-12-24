@@ -401,7 +401,10 @@ mod tests {
             Content::Title(title) => title.clone(),
             _ => panic!("a title"),
         };
-        assert_eq!(title.content, "扬州炒饭扬州包子", "the words are left alone");
+        assert_eq!(
+            title.content, "扬州炒饭扬州包子",
+            "the words are left alone"
+        );
         let words: Vec<(u32, u32, bool, f64, f64)> = title
             .words
             .iter()

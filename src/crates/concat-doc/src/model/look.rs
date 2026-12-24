@@ -1014,8 +1014,16 @@ mod tests {
             ..WordLooks::default()
         };
         let spoken_keyword = looks.resolve(WordTime::Spoken, true, false);
-        assert_eq!(spoken_keyword.color, Some(red), "the keyword wins over spoken");
-        assert_eq!(spoken_keyword.scale, Some(1.2), "the spoken look's rest stays");
+        assert_eq!(
+            spoken_keyword.color,
+            Some(red),
+            "the keyword wins over spoken"
+        );
+        assert_eq!(
+            spoken_keyword.scale,
+            Some(1.2),
+            "the spoken look's rest stays"
+        );
         assert_eq!(spoken_keyword.font_weight, Some(900.0));
         let away = looks.resolve(WordTime::Said, true, true);
         assert_eq!(away.color, Some(red), "the keyword over the other line");

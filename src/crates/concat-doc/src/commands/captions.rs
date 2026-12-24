@@ -677,7 +677,8 @@ impl Ed<'_> {
             }
             held = true;
             let span = f64::from((word.to - word.from).max(1));
-            let at = |at: u32| word.start + (word.end - word.start) * f64::from(at - word.from) / span;
+            let at =
+                |at: u32| word.start + (word.end - word.start) * f64::from(at - word.from) / span;
             let rest = word.keyword && !on;
             let (lo, hi) = (word.from.max(from), word.to.min(to));
             if word.from < lo {
