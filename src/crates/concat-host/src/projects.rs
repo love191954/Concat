@@ -854,6 +854,8 @@ pub fn clear_cache_with_document(
     if let Some(current) = current {
         referenced.extend(referenced_paths(root, current));
     }
+    // Release Windows file handles after validation, while writers are excluded.
+    crate::scheduler().pool().forget_under(&cache_dir);
     let (removed, empty) = sweep_dir(&cache_dir, &cache_dir, &referenced)?;
     if empty {
         std::fs::remove_dir(&cache_dir)
