@@ -241,6 +241,10 @@ impl Item {
 
 /// What an item shows.
 #[derive(Clone, PartialEq, Debug)]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "Keep the public Content::Title(Title) constructor compatible with existing editors"
+)]
 pub enum Content {
     /// A cut of a file in the bin.
     Media(MediaCut),

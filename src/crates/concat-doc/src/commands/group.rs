@@ -194,13 +194,13 @@ impl Ed<'_> {
         let id_map: BTreeMap<ItemId, ItemId> = copies.iter().copied().collect();
         for (old_id, new_id) in &copies {
             let link = self.d.items.get(*old_id).and_then(|item| item.link.clone());
-            if let Some(mut link) = link {
-                if let Some(target) = id_map.get(&link.to) {
-                    link.to = *target;
-                    self.d
-                        .items
-                        .update(*new_id, |item| item.link = Some(link))?;
-                }
+            if let Some(mut link) = link
+                && let Some(target) = id_map.get(&link.to)
+            {
+                link.to = *target;
+                self.d
+                    .items
+                    .update(*new_id, |item| item.link = Some(link))?;
             }
         }
 
