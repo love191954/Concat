@@ -1606,9 +1606,10 @@ impl Api {
         };
         self.book.start(
             JobStatus::running(&started.job, &started.path, &started.output),
-            slot.cancel_handle(),
+            Some(slot.cancel_handle()),
         );
         let job = ExportJob {
+            book: Arc::clone(&self.book),
             name: started.job.clone(),
             path: started.path.clone(),
             render,
@@ -1644,7 +1645,7 @@ impl Api {
     /// [`Request::ExportCancel`].
     pub fn cancel(&mut self, job: &str) -> Result<(), ApiError> {
         self.jobs.reap(&self.book);
-        if !self.jobs.running.iter().any(|(name, _)| name == job) {
+        if !self.book.cancel_export(job) {
             return Err(ApiError::new(
                 ErrorCode::NotFound,
                 format!("no job {job} is running"),
@@ -1654,7 +1655,6 @@ impl Api {
         // the render itself.
         self.cutouts.cancel();
         self.stabilizers.cancel();
-        self.exporter.cancel();
         Ok(())
     }
 
@@ -2435,9 +2435,8 @@ impl Api {
         label: &'static str,
         work: impl FnOnce() -> Event + Send + 'static,
     ) -> Result<Started, ApiError> {
-        let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
         self.book
-            .start(JobStatus::running(&started.job, &started.path, ""), cancel);
+            .start(JobStatus::running(&started.job, &started.path, ""), None);
         let events = Arc::clone(&self.events);
         use concat_host::jobs::sched::{End, Job, Lane};
         let ticket = concat_host::jobs::scheduler().submit_then(
@@ -2984,6 +2983,7 @@ enum Render {
 
 /// An export in flight: everything its thread needs, owned.
 struct ExportJob {
+    book: Arc<job::Book>,
     name: String,
     path: String,
     render: Render,
@@ -2997,8 +2997,8 @@ struct ExportJob {
 }
 
 impl ExportJob {
-    /// The whole job, start to end, on the thread it is called from. The
-    /// slot is held until this returns, so the next export waits its turn.
+    /// Hold the slot through analysis and rendering. A caller receiving
+    /// the terminal event can start the next export immediately.
     fn run(self, slot: concat_host::jobs::Job) {
         let outcome = self
             .masks(&slot)
@@ -3026,6 +3026,8 @@ impl ExportJob {
                 },
             },
         };
+        self.book.finish_export(&self.name);
+        drop(slot);
         (self.events)(event);
     }
 
@@ -4691,6 +4693,14 @@ mod tests {
     fn an_export_is_a_job_that_reports_how_it_ended() {
         let (mut api, scratch, events) = api();
         let path = project(&mut api, &scratch, "Job");
+        let exporter = api.exporter();
+        let sink = Arc::clone(&api.events);
+        api.events = Arc::new(move |event| {
+            if matches!(event, Event::ExportDone { .. } | Event::ExportFailed { .. }) {
+                assert!(!exporter.is_busy(), "a listener can start the next export");
+            }
+            sink(event);
+        });
         // A still that does not exist: the job starts, since the timeline
         // has a clip, and fails in the render, which is an event.
         let added = view(ok(api.dispatch(Request::EditApply {

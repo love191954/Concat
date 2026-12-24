@@ -32,8 +32,8 @@ pub(crate) struct Book {
 
 #[derive(Default)]
 struct Inner {
-    /// Each running job's stop flag, by name.
-    running: BTreeMap<String, Arc<AtomicBool>>,
+    /// Export stop flags by job name. Background jobs use their own controls.
+    export_flags: BTreeMap<String, Arc<AtomicBool>>,
     /// Running jobs' states, by name.
     states: BTreeMap<String, JobStatus>,
     /// Finished jobs, in the order they finished.
@@ -47,10 +47,12 @@ impl Book {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    /// A job has begun, stopped by `cancel`.
-    pub(crate) fn start(&self, status: JobStatus, cancel: Arc<AtomicBool>) {
+    /// A job has begun, with a stop flag if it is an export.
+    pub(crate) fn start(&self, status: JobStatus, export_flag: Option<Arc<AtomicBool>>) {
         let mut inner = self.inner();
-        inner.running.insert(status.job.clone(), cancel);
+        if let Some(flag) = export_flag {
+            inner.export_flags.insert(status.job.clone(), flag);
+        }
         inner.states.insert(status.job.clone(), status);
     }
 
@@ -151,7 +153,7 @@ impl Book {
             }
         }
         if status.state != JobState::Running {
-            inner.running.remove(&job);
+            inner.export_flags.remove(&job);
             if let Some(done) = inner.states.remove(&job) {
                 inner.finished.push_back(done);
                 while inner.finished.len() > FINISHED_KEPT {
@@ -189,16 +191,32 @@ impl Book {
 
     /// How many jobs are running: begun and not yet finished.
     pub(crate) fn running(&self) -> usize {
-        self.inner().running.len()
+        self.inner().states.len()
     }
 
-    /// Raises every running job's stop flag. How many there were.
+    /// Stop accepting cancellation before releasing the shared slot. The
+    /// next export can start analysis before this one's final event arrives.
+    pub(crate) fn finish_export(&self, job: &str) {
+        self.inner().export_flags.remove(job);
+    }
+
+    /// Cancel only the named export.
+    pub(crate) fn cancel_export(&self, job: &str) -> bool {
+        let inner = self.inner();
+        let Some(flag) = inner.export_flags.get(job) else {
+            return false;
+        };
+        flag.store(true, Ordering::Relaxed);
+        true
+    }
+
+    /// Raises each export's stop flag and returns the number of running jobs.
     pub(crate) fn cancel_all(&self) -> usize {
         let inner = self.inner();
-        for flag in inner.running.values() {
+        for flag in inner.export_flags.values() {
             flag.store(true, Ordering::Relaxed);
         }
-        inner.running.len()
+        inner.states.len()
     }
 }
 
@@ -208,7 +226,10 @@ mod tests {
 
     fn begun(book: &Book, job: &str) -> Arc<AtomicBool> {
         let flag = Arc::new(AtomicBool::new(false));
-        book.start(JobStatus::running(job, "/p", "/o.mp4"), Arc::clone(&flag));
+        book.start(
+            JobStatus::running(job, "/p", "/o.mp4"),
+            Some(Arc::clone(&flag)),
+        );
         flag
     }
 
@@ -239,6 +260,21 @@ mod tests {
         assert_eq!((done.width, done.height), (Some(16), Some(9)));
         assert_eq!(book.cancel_all(), 0, "a finished job has no flag to raise");
         assert!(book.status("j2").is_none());
+    }
+
+    #[test]
+    fn a_late_cancel_leaves_the_next_export_running() {
+        let book = Book::default();
+        begun(&book, "j1");
+        book.finish_export("j1");
+        let next = begun(&book, "j2");
+        book.start(JobStatus::running("background", "/p", ""), None);
+        assert!(!book.cancel_export("background"));
+        assert!(!book.cancel_export("j1"));
+        book.abandon("j1");
+        assert!(!next.load(Ordering::Relaxed));
+        assert!(book.cancel_export("j2"));
+        assert!(next.load(Ordering::Relaxed));
     }
 
     #[test]
