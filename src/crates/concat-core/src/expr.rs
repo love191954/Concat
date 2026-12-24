@@ -413,14 +413,14 @@ impl<'a> Parser<'a> {
     }
 
     fn take(&mut self, token: &Token) -> bool {
-        let same = match (self.peek(), token) {
-            (Some(Token::LParen), Token::LParen) => true,
-            (Some(Token::RParen), Token::RParen) => true,
-            (Some(Token::Comma), Token::Comma) => true,
-            (Some(Token::Question), Token::Question) => true,
-            (Some(Token::Colon), Token::Colon) => true,
-            _ => false,
-        };
+        let same = matches!(
+            (self.peek(), token),
+            (Some(Token::LParen), Token::LParen)
+                | (Some(Token::RParen), Token::RParen)
+                | (Some(Token::Comma), Token::Comma)
+                | (Some(Token::Question), Token::Question)
+                | (Some(Token::Colon), Token::Colon)
+        );
         if same {
             self.at += 1;
         }
