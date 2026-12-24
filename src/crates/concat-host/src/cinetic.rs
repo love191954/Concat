@@ -879,7 +879,9 @@ pub fn blend_index(mode: Blend) -> i32 {
 
 /// A clip's name from a script's file name: `jump/ink.py` is `ink`.
 pub fn stem(file: &str) -> String {
-    Path::new(file)
+    // Scene requests and saved projects can carry paths from another OS.
+    let portable = file.replace('\\', "/");
+    Path::new(&portable)
         .file_stem()
         .and_then(|stem| stem.to_str())
         .filter(|stem| !stem.trim().is_empty())
