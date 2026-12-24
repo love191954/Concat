@@ -534,6 +534,11 @@ fn build_chunk(
     total_frames: u32,
     monitor: &Monitor,
 ) -> Result<(), String> {
+    let access = crate::projects::cache_access(&job.project);
+    let _using_cache = access.read().unwrap_or_else(|e| e.into_inner());
+    if !still_current(shared, id) {
+        return Err("cancelled".to_owned());
+    }
     let start_frame = segment * seg_frames;
     let end_frame = (start_frame + seg_frames).min(total_frames);
     if end_frame <= start_frame {
@@ -631,6 +636,10 @@ fn build_chunk(
         return Err(format!("finish: {error}"));
     }
     drop(encoder);
+    if !still_current(shared, id) {
+        let _ = std::fs::remove_file(&partial);
+        return Err("cancelled".to_owned());
+    }
     if target.exists() {
         let _ = std::fs::remove_file(&target);
     }
@@ -696,6 +705,8 @@ fn mark_failed(shared: &Shared, id: u64, segment: u32) {
 /// Removes half-written chunks and, once the folder is over budget, the
 /// oldest files not in `keep`.
 pub fn sweep(project: &Path, keep: &HashSet<PathBuf>) {
+    let access = crate::projects::cache_access(project);
+    let _using_cache = access.read().unwrap_or_else(|e| e.into_inner());
     let dir = project.join("cache").join("render");
     let Ok(entries) = std::fs::read_dir(&dir) else {
         return;

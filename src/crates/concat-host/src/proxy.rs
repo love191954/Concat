@@ -197,6 +197,8 @@ pub fn ensure(
     let Some(target) = path_for(project, media, range, hdr) else {
         return false;
     };
+    let access = crate::projects::cache_access(project);
+    let _using_cache = access.read().unwrap_or_else(|e| e.into_inner());
     let pool = crate::scheduler().pool();
     if target.is_file() {
         if pool.proxy_of(Path::new(media)).as_deref() != Some(target.as_path()) {
@@ -224,7 +226,9 @@ pub fn ensure(
     let size = size_for(width, height);
     let priority = priority_for(width, height);
     set_progress(&target, &source, Some(0.0));
+    let worker_access = std::sync::Arc::clone(&access);
     crate::scheduler().submit(priority, move || {
+        let _using_cache = worker_access.read().unwrap_or_else(|e| e.into_inner());
         let written = write(&source, &target, size, range);
         set_progress(&target, &source, None);
         match written {
@@ -428,6 +432,8 @@ fn set_progress(target: &Path, media: &str, done: Option<f32>) {
 /// written under are both registered while it is.
 /// Returns how many files went.
 pub fn sweep(project: &Path, keep: &HashSet<PathBuf>) -> usize {
+    let access = crate::projects::cache_access(project);
+    let _using_cache = access.read().unwrap_or_else(|e| e.into_inner());
     let dir = project.join("cache").join("proxy");
     let Ok(entries) = std::fs::read_dir(&dir) else {
         return 0;

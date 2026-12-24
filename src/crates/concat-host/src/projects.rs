@@ -14,7 +14,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
@@ -228,6 +228,7 @@ pub enum Saved {
 /// One project's writes: the lock that runs them one at a time, and the
 /// highest ticket already on disk.
 struct Writes {
+    cache: Arc<RwLock<()>>,
     /// Held for a whole write - the temporary file, its flush and the
     /// rename - so two workers never write one manifest at once.
     writing: Mutex<()>,
@@ -260,6 +261,7 @@ fn write_state(key: &Path) -> Arc<Writes> {
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     Arc::clone(all.entry(key.to_path_buf()).or_insert_with(|| {
         Arc::new(Writes {
+            cache: Arc::default(),
             writing: Mutex::new(()),
             written: AtomicU64::new(0),
         })
@@ -810,16 +812,48 @@ fn is_device_name(name: &str) -> bool {
     matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL") || port("COM") || port("LPT")
 }
 
+/// Background jobs share a read guard while using cache files. Manual
+/// cleanup takes the exclusive guard without blocking the window on a job.
+pub fn cache_access(root: &Path) -> Arc<RwLock<()>> {
+    Arc::clone(&write_state(&project_key(root)).cache)
+}
+
 /// Removes regenerable cached artwork, waveforms, proxies and scratch data
 /// from a project folder while keeping derived media (`freeze-*`, `enhance-*`,
 /// `reverse-*`) and any file in `cache/` referenced by the saved document.
 pub fn clear_cache(path: &str) -> Result<usize, String> {
+    clear_cache_with_document(path, None)
+}
+
+/// Also protects files referenced by edits that have not reached disk yet.
+pub fn clear_cache_with_document(
+    path: &str,
+    current: Option<&concat_doc::model::Model>,
+) -> Result<usize, String> {
     let root = Path::new(path);
+    let access = cache_access(root);
+    let _exclusive = access
+        .try_write()
+        .map_err(|_| "Cache files are in use. Retry after background work finishes.".to_owned())?;
     let cache_dir = root.join("cache");
-    if !cache_dir.exists() {
+    if !cache_dir.try_exists().map_err(|error| error.to_string())? {
         return Ok(0);
     }
-    let referenced = referenced_paths(root);
+    if cache_dir.is_symlink() {
+        return Err("Cannot clear a linked cache directory".to_owned());
+    }
+    if concat_doc::save::pending(&crate::session::document_path(root)).is_some() {
+        return Err("A project save is pending. Retry after saving.".to_owned());
+    }
+    let mut referenced = Vec::new();
+    if let Some(saved) = crate::session::read_document(root)? {
+        referenced.extend(referenced_paths(root, &saved));
+    } else if read_document(path)?.is_some_and(|manifest| !is_settings_only(&manifest)) {
+        return Err("Save the imported project before clearing its cache.".to_owned());
+    }
+    if let Some(current) = current {
+        referenced.extend(referenced_paths(root, current));
+    }
     let (removed, empty) = sweep_dir(&cache_dir, &cache_dir, &referenced)?;
     if empty {
         std::fs::remove_dir(&cache_dir)
@@ -830,10 +864,7 @@ pub fn clear_cache(path: &str) -> Result<usize, String> {
 
 /// Paths inside the project's saved document (`media` and `fonts`) that must
 /// not be swept if they live inside `cache/`.
-fn referenced_paths(root: &Path) -> Vec<PathBuf> {
-    let Ok(Some(document)) = crate::session::read_document(root) else {
-        return Vec::new();
-    };
+fn referenced_paths(root: &Path, document: &concat_doc::model::Model) -> Vec<PathBuf> {
     let resolve = |raw: &str| {
         let path = Path::new(raw);
         if path.is_absolute() {
@@ -1317,7 +1348,16 @@ mod tests {
         concat_doc::save::save_document(&crate::session::document_path(root_path), &doc.0)
             .expect("saves document");
 
+        let mut current = Doc::new();
+        current.media(Media {
+            path: "cache/unsaved.png".to_owned(),
+            name: "unsaved.png".to_owned(),
+            kind: MediaKind::Image,
+            size: Size::new(16, 9),
+            ..Media::default()
+        });
         let kept = [
+            cache.join("unsaved.png"),
             cache.join("freeze-c1-500.png"),
             cache.join("freeze-c2-1000.jpg"),
             cache.join("enhance-deadbeef-2x.png"),
@@ -1336,7 +1376,7 @@ mod tests {
             std::fs::write(file, b"data").expect("writes file");
         }
 
-        let removed = clear_cache(&root).expect("clears");
+        let removed = clear_cache_with_document(&root, Some(&current.0)).expect("clears");
         assert_eq!(removed, swept.len());
         for file in &kept {
             assert!(
@@ -1352,6 +1392,25 @@ mod tests {
         assert!(!cache.join("audio").exists());
 
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn clear_cache_refuses_busy_or_unreadable_projects_before_deleting_anything() {
+        let root = scratch("clear-cache-busy");
+        let project = Path::new(&root);
+        let cache = project.join("cache");
+        std::fs::create_dir_all(&cache).unwrap();
+        let partial = cache.join("proxy.part.mp4");
+        std::fs::write(&partial, b"writing").unwrap();
+        let access = cache_access(project);
+        let writer = access.read().unwrap();
+        assert!(clear_cache(&root).is_err());
+        assert!(partial.exists());
+        drop(writer);
+        std::fs::write(crate::session::document_path(project), b"{").unwrap();
+        assert!(clear_cache(&root).is_err());
+        assert!(partial.exists());
+        std::fs::remove_dir_all(project).unwrap();
     }
 
     #[test]

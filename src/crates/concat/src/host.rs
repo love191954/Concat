@@ -822,6 +822,8 @@ fn save_media_art_cache(
     thumbnail: Option<&concat_core::frame::Frame>,
     strip: Option<(&concat_core::frame::Frame, u32)>,
 ) {
+    let access = concat_host::projects::cache_access(std::path::Path::new(project));
+    let _using_cache = access.read().unwrap_or_else(|e| e.into_inner());
     let dir = art_cache_dir(project);
     if std::fs::create_dir_all(&dir).is_err() {
         return;
@@ -912,6 +914,8 @@ fn save_window_art_cache(
     frame: &concat_core::frame::Frame,
     frames: u32,
 ) {
+    let access = concat_host::projects::cache_access(std::path::Path::new(project));
+    let _using_cache = access.read().unwrap_or_else(|e| e.into_inner());
     let dir = art_cache_dir(project);
     if std::fs::create_dir_all(&dir).is_err() {
         return;
@@ -1071,6 +1075,8 @@ pub fn media_peaks(
     stream: Option<u32>,
     channel: concat_media::peaks::WaveChannel,
 ) -> MediaArt {
+    let access = concat_host::projects::cache_access(std::path::Path::new(&project));
+    let _using_cache = access.read().unwrap_or_else(|e| e.into_inner());
     MediaArt {
         // A clip whose waveform cannot be read shows none, which is all a
         // user sees, so the reason goes to the log (#905).

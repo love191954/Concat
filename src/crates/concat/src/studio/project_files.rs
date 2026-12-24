@@ -355,7 +355,15 @@ impl Studio {
         else {
             return;
         };
-        match concat_host::projects::clear_cache(&path) {
+        self.pause();
+        self.render_cache.stop();
+        self.render_cache_key = None;
+        self.flat = None;
+        // Release cached readers before removing files on Windows. Even a
+        // partially failed sweep can invalidate an adopted proxy.
+        self.host.monitor.clear();
+        self.proxied.clear();
+        match concat_host::projects::clear_cache_with_document(&path, Some(&self.document)) {
             Ok(count) => self.notify(&format!("Cleared {count} cache files"), false),
             Err(error) => self.notify(&format!("Cache clear failed: {error}"), true),
         }
