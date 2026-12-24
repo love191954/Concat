@@ -283,7 +283,9 @@ fn route_with(
     // Keep every kind of material to lanes of its own kind: a lane's
     // role from its contents, or Empty for a fresh lane, decides.
     let check = |lane: LaneId, want: Role| -> Result<(), &'static str> {
-        if let Some(row) = layout.iter().find(|r| r.id == lane) && !row.accepts(want) {
+        if let Some(row) = layout.iter().find(|r| r.id == lane)
+            && !row.accepts(want)
+        {
             return Err("不能把素材放到其他类型的轨道");
         }
         Ok(())
@@ -394,9 +396,7 @@ fn route_with(
             len.unwrap_or(TITLE_LEN),
         ),
         Command::PlaceCaptions {
-            cues,
-            lane: None,
-            ..
+            cues, lane: None, ..
         } => {
             // Captions join an existing visible text or caption lane when
             // every cue fits on it; otherwise the document reuses the top
@@ -570,7 +570,12 @@ pub(super) fn detach_to_audio(
 }
 impl Studio {
     pub(super) fn routed(&self, cmd: Command) -> Result<Command, &'static str> {
-        route_with(&self.document, cmd, |id| self.lane_locked(id), self.prefs.mix_media)
+        route_with(
+            &self.document,
+            cmd,
+            |id| self.lane_locked(id),
+            self.prefs.mix_media,
+        )
     }
 
     /// The panel's rows under this studio's two timeline modes.
@@ -640,9 +645,7 @@ impl Studio {
                 !r.main
                     && r.role.same_family(role)
                     && !self.lane_locked(r.id)
-                    && v::lane(doc, r.id).is_some_and(|l| {
-                        l.visible && l.muted == clicked_muted
-                    })
+                    && v::lane(doc, r.id).is_some_and(|l| l.visible && l.muted == clicked_muted)
             })
             .map(|r| Row {
                 id: r.id,
@@ -707,9 +710,7 @@ impl Studio {
         }
         for candidate in &candidates {
             if !kept.contains(&candidate.id) {
-                commands.push(Command::RemoveTrack {
-                    lane: candidate.id,
-                });
+                commands.push(Command::RemoveTrack { lane: candidate.id });
             }
         }
         if commands.is_empty() {
@@ -986,7 +987,11 @@ mod tests {
         let cmd = route(&b.document, add_text(10.), |_| false).unwrap();
         let second: ItemId = b.apply(&cmd).created.unwrap().typed().unwrap();
         assert_eq!(v::item(&b.document, second).unwrap().lane, text_lane);
-        assert_eq!(rows(&b.document).len(), before, "a second text reuses its lane");
+        assert_eq!(
+            rows(&b.document).len(),
+            before,
+            "a second text reuses its lane"
+        );
         assert!(
             route(
                 &b.document,

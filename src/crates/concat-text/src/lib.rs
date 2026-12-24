@@ -2016,14 +2016,31 @@ fn paint(fonts: &Fonts, style: &TitleStyle, width: u32, height: u32) -> Result<P
     // shadow pixel-identical until its settings are edited.
     let effect = |fx: &Shadow, glow: bool| {
         let angle = fx.angle.to_radians() as f32;
-        let d = if glow { 0.0 } else { em * fx.distance.clamp(0.,1.) as f32 };
-        let blur = (em * fx.blur.clamp(0.,0.5) as f32).round().min(512.) as usize;
-        ((d*angle.cos(),d*angle.sin()),blur,colour(&fx.color).unwrap_or(Color::BLACK))
+        let d = if glow {
+            0.0
+        } else {
+            em * fx.distance.clamp(0., 1.) as f32
+        };
+        let blur = (em * fx.blur.clamp(0., 0.5) as f32).round().min(512.) as usize;
+        (
+            (d * angle.cos(), d * angle.sin()),
+            blur,
+            colour(&fx.color).unwrap_or(Color::BLACK),
+        )
     };
-    let shadow = style.shadow.then(|| style.shadow_style.as_ref().map_or_else(
-        || ((em*0.05,em*0.07),(em*0.04).round().max(1.) as usize,Color::from_rgba8(0,0,0,150)),
-        |s|effect(s,false)));
-    let effects = [shadow,style.glow.as_ref().map(|s|effect(s,true))];
+    let shadow = style.shadow.then(|| {
+        style.shadow_style.as_ref().map_or_else(
+            || {
+                (
+                    (em * 0.05, em * 0.07),
+                    (em * 0.04).round().max(1.) as usize,
+                    Color::from_rgba8(0, 0, 0, 150),
+                )
+            },
+            |s| effect(s, false),
+        )
+    });
+    let effects = [shadow, style.glow.as_ref().map(|s| effect(s, true))];
     let plate_rect = plate
         .and_then(|_| Rect::from_xywh(outer_left, (frame_h - outer_h) / 2.0, outer_w, outer_h));
     // A pixel more than the edges, for the anti-aliasing either side.
@@ -2047,7 +2064,7 @@ fn paint(fonts: &Fonts, style: &TitleStyle, width: u32, height: u32) -> Result<P
         if let Some(((dx, dy), depth, _)) = extrude {
             ink.add(path.bounds(), (dx * depth, dy * depth), edge + 1.0);
         }
-        for &(shadow_offset,shadow_blur,_) in effects.iter().flatten() {
+        for &(shadow_offset, shadow_blur, _) in effects.iter().flatten() {
             // The blur is a box run twice, so it spreads twice its radius.
             ink.add(path.bounds(), shadow_offset, 2.0 * shadow_blur as f32 + 1.0);
         }
@@ -2132,9 +2149,13 @@ fn paint(fonts: &Fonts, style: &TitleStyle, width: u32, height: u32) -> Result<P
     // The shadow: the words again, offset down and right, black, blurred on
     // a layer of their own and laid under the real words - every look's
     // under all of them, one shadow for the title.
-    for &(shadow_offset,shadow_blur,tint) in effects.iter().flatten() {
-        if words.is_empty() || tint.alpha()==0.0 {continue}
-        let Some(mut layer)=Pixmap::new(canvas.width(),canvas.height()) else {continue};
+    for &(shadow_offset, shadow_blur, tint) in effects.iter().flatten() {
+        if words.is_empty() || tint.alpha() == 0.0 {
+            continue;
+        }
+        let Some(mut layer) = Pixmap::new(canvas.width(), canvas.height()) else {
+            continue;
+        };
         let mut shade = Paint {
             anti_alias: true,
             ..Paint::default()
@@ -2147,7 +2168,12 @@ fn paint(fonts: &Fonts, style: &TitleStyle, width: u32, height: u32) -> Result<P
             if alpha == 0 {
                 continue;
             }
-            shade.set_color(Color::from_rgba8(tint.to_color_u8().red(), tint.to_color_u8().green(), tint.to_color_u8().blue(), alpha));
+            shade.set_color(Color::from_rgba8(
+                tint.to_color_u8().red(),
+                tint.to_color_u8().green(),
+                tint.to_color_u8().blue(),
+                alpha,
+            ));
             layer.fill_path(path, &shade, FillRule::Winding, offset, None);
         }
         // Only where the shadow can reach: the words' bounds, moved as the
@@ -2218,8 +2244,7 @@ fn paint(fonts: &Fonts, style: &TitleStyle, width: u32, height: u32) -> Result<P
         paint.set_color(side);
         for step in (1..=steps).rev() {
             let at = step as f32;
-            let slice =
-                Transform::from_translate(shift_x + dx * at, shift_y + dy * at);
+            let slice = Transform::from_translate(shift_x + dx * at, shift_y + dy * at);
             for (_, path) in &words {
                 canvas.fill_path(path, &paint, FillRule::Winding, slice, None);
                 if solid_edge > 0.0 {
@@ -2271,10 +2296,7 @@ fn paint(fonts: &Fonts, style: &TitleStyle, width: u32, height: u32) -> Result<P
         let stops: Vec<Color> = g.colors.iter().filter_map(|stop| colour(stop)).collect();
         (stops.len() >= 2).then_some(stops)
     });
-    let gradient_angle = style
-        .gradient
-        .as_ref()
-        .map_or(90.0, |g| g.angle) as f32;
+    let gradient_angle = style.gradient.as_ref().map_or(90.0, |g| g.angle) as f32;
     // The words, each look in its own colour, or in the gradient's blend.
     for (look, path) in &words {
         let mut painted = false;
@@ -2545,27 +2567,37 @@ mod tests {
     /// every alignment, size and shape of block, at the frame's edges too.
     #[test]
     fn adjustable_shadow_and_glow_change_pixels() {
-        let fonts=Fonts::bundled();
-        let mut t=style("Test");
-        let paint=|t:&TitleStyle| render_frame(&fonts,t,640,360).unwrap().rgba;
-        t.shadow=false;
-        let plain=paint(&t);
-        t.shadow=true;
-        t.shadow_style=Some(Shadow{color:"#ff000000".into(),blur:0.,distance:0.4,angle:0.});
-        assert!(paint(&t)==plain);
-        t.shadow_style.as_mut().unwrap().color="#ff0000ff".into();
-        let right=paint(&t);
-        assert!(right!=plain);
-        t.shadow_style.as_mut().unwrap().angle=180.;
-        let left=paint(&t);
-        assert!(left!=right);
-        t.shadow_style.as_mut().unwrap().blur=0.15;
-        let soft=paint(&t);
-        assert!(soft!=left);
-        t.glow=Some(Shadow{color:"#00ff00ff".into(),blur:0.18,distance:0.,angle:0.});
-        assert!(paint(&t)!=soft);
-        t.shadow=false;
-        assert!(paint(&t)!=plain);
+        let fonts = Fonts::bundled();
+        let mut t = style("Test");
+        let paint = |t: &TitleStyle| render_frame(&fonts, t, 640, 360).unwrap().rgba;
+        t.shadow = false;
+        let plain = paint(&t);
+        t.shadow = true;
+        t.shadow_style = Some(Shadow {
+            color: "#ff000000".into(),
+            blur: 0.,
+            distance: 0.4,
+            angle: 0.,
+        });
+        assert!(paint(&t) == plain);
+        t.shadow_style.as_mut().unwrap().color = "#ff0000ff".into();
+        let right = paint(&t);
+        assert!(right != plain);
+        t.shadow_style.as_mut().unwrap().angle = 180.;
+        let left = paint(&t);
+        assert!(left != right);
+        t.shadow_style.as_mut().unwrap().blur = 0.15;
+        let soft = paint(&t);
+        assert!(soft != left);
+        t.glow = Some(Shadow {
+            color: "#00ff00ff".into(),
+            blur: 0.18,
+            distance: 0.,
+            angle: 0.,
+        });
+        assert!(paint(&t) != soft);
+        t.shadow = false;
+        assert!(paint(&t) != plain);
     }
 
     #[test]

@@ -1010,7 +1010,10 @@ impl Catalogue {
         // changed again, so the value is still the right one to hand out;
         // taking the process down here would turn one panic into a crash on
         // every later call (audit 2026-12-23, batch 3).
-        if let Some(current) = *CURRENT.read().unwrap_or_else(|poisoned| poisoned.into_inner()) {
+        if let Some(current) = *CURRENT
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+        {
             return current;
         }
         let mut slot = CURRENT

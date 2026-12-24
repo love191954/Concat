@@ -31,13 +31,7 @@ fn template_entry(items: &[SavedAsset], id: &str) -> Option<usize> {
         .position(|asset| matches!(&asset.source, Source::Template(held) if held == id))
 }
 
-fn summary_of(
-    family: &str,
-    size: f64,
-    stroke: bool,
-    shadow: bool,
-    plate: bool,
-) -> String {
+fn summary_of(family: &str, size: f64, stroke: bool, shadow: bool, plate: bool) -> String {
     let mut summary = format!("{} · {:.1}%", family, size * 100.);
     if stroke {
         summary.push_str(" · 描边");
@@ -389,7 +383,10 @@ fn refresh(studio: &Studio, app: &App) {
                         }
                         (summary, style.color)
                     }
-                    None => ("模板已失效，可编辑分组或移出收藏".into(), model::Color::WHITE),
+                    None => (
+                        "模板已失效，可编辑分组或移出收藏".into(),
+                        model::Color::WHITE,
+                    ),
                 },
             };
             PersonalData {
@@ -503,8 +500,7 @@ fn template_cards(studio: &Studio, group: i32) -> Vec<TextPresetData> {
         .filter(|preset| category.is_none_or(|wanted| preset.category == Some(wanted)))
         .filter(|preset| group != 6 || studio.has_template(&preset.id))
         .map(|preset| {
-            let mut card =
-                super::keyframes::preset_card(preset, studio.has_template(&preset.id));
+            let mut card = super::keyframes::preset_card(preset, studio.has_template(&preset.id));
             // Every template card shows the look as it will be painted:
             // its own words in its own style, on the dark card ground.
             if let Ok(path) = studio.host.titles.preset_card(
@@ -578,8 +574,14 @@ mod tests {
             source: Source::Template("concat.zh.title-double".into()),
             style_only: false,
         };
-        assert_eq!(template_entry(std::slice::from_ref(&asset), "concat.zh.title-double"), Some(0));
-        assert_eq!(template_entry(std::slice::from_ref(&asset), "concat.zh.name-news"), None);
+        assert_eq!(
+            template_entry(std::slice::from_ref(&asset), "concat.zh.title-double"),
+            Some(0)
+        );
+        assert_eq!(
+            template_entry(std::slice::from_ref(&asset), "concat.zh.name-news"),
+            None
+        );
         let json = serde_json::to_string(&asset).unwrap();
         let reopened: SavedAsset = serde_json::from_str(&json).unwrap();
         assert_eq!(reopened, asset);
@@ -587,15 +589,18 @@ mod tests {
         revise(&mut items, 0, " 片头模板 ", " 片头 ", "").unwrap();
         assert_eq!(items[0].name, "片头模板");
         assert_eq!(items[0].group, "片头");
-        assert_eq!(items[0].source, Source::Template("concat.zh.title-double".into()));
+        assert_eq!(
+            items[0].source,
+            Source::Template("concat.zh.title-double".into())
+        );
     }
 
     #[test]
     fn style_preserves_r6_and_omits_private_words() {
         let title = Title {
             content: "私人台词".into(),
-            shadow_style:Some(super::super::inspector::default_shadow()),
-            glow:Some(super::super::inspector::default_glow()),
+            shadow_style: Some(super::super::inspector::default_shadow()),
+            glow: Some(super::super::inspector::default_glow()),
             shadow: true,
             stroke_width: 0.03,
             ..Default::default()
@@ -606,8 +611,8 @@ mod tests {
             panic!()
         };
         assert!(t.to_title().shadow);
-        assert_eq!(t.to_title().shadow_style,title.shadow_style);
-        assert_eq!(t.to_title().glow,title.glow);
+        assert_eq!(t.to_title().shadow_style, title.shadow_style);
+        assert_eq!(t.to_title().glow, title.glow);
         let mut legacy = serde_json::to_value(save_text(&title, false)).unwrap();
         legacy.as_object_mut().unwrap().remove("style_only");
         let old: SavedAsset = serde_json::from_value(legacy).unwrap();

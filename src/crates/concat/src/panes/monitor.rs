@@ -457,9 +457,7 @@ impl MonitorPane {
             // a scrub and Half/Quarter playback read it, as before.
             proxy: !from_cache
                 && studio.prefs.scrub_copies()
-                && (nearest
-                    || studio.prefs.prefer_proxies()
-                    || (moving && quality > 0)),
+                && (nearest || studio.prefs.prefer_proxies() || (moving && quality > 0)),
             color_space: concat_export::ColorSpace::of(&frame.color),
             canvas: [
                 frame.canvas.r,

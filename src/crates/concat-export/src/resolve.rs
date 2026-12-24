@@ -443,10 +443,7 @@ pub(crate) fn build_timeline(
         let Some(targets) = clip.item_id.as_ref().and_then(|id| item_clips.get(id)) else {
             continue;
         };
-        let sources = item_clips
-            .get(&matte.source)
-            .cloned()
-            .unwrap_or_default();
+        let sources = item_clips.get(&matte.source).cloned().unwrap_or_default();
         if sources.is_empty() {
             continue;
         }

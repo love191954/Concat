@@ -11,7 +11,10 @@ impl Studio {
     /// gesture runs, the session's snapshot otherwise, and an empty one on
     /// the launch screen.
     pub fn doc(&self) -> &Doc {
-        self.echo.as_ref().or(self.speech_preview.as_deref()).unwrap_or(&self.document)
+        self.echo
+            .as_ref()
+            .or(self.speech_preview.as_deref())
+            .unwrap_or(&self.document)
     }
 
     /// The session's snapshot, never the echo: what a commit is measured

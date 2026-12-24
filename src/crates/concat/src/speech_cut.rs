@@ -224,12 +224,7 @@ fn start_analysis(studio: &mut crate::studio::Studio, app: &App) -> Result<()> {
     }
     host::spawn_in_project(
         move || {
-            concat_host::roughcut::analyze(
-                &doc,
-                Some(project.as_str()),
-                None,
-                Options::default(),
-            )
+            concat_host::roughcut::analyze(&doc, Some(project.as_str()), None, Options::default())
         },
         move |studio, app, _models, result| {
             let latest = STATE.with_borrow(|state| state.generation == generation);
@@ -323,13 +318,7 @@ fn start_scene_split(studio: &mut crate::studio::Studio, app: &App) -> Result<()
         ui.set_status("正在检测镜头切换点…".into());
     }
     host::spawn_in_project(
-        move || {
-            concat_host::scene::analyze(
-                &doc,
-                None,
-                concat_host::scene::Options::default(),
-            )
-        },
+        move || concat_host::scene::analyze(&doc, None, concat_host::scene::Options::default()),
         move |studio, app, _models, result| {
             let ui = app.global::<SpeechCut>();
             match result {
@@ -483,19 +472,25 @@ fn start_autocut(studio: &mut crate::studio::Studio, app: &App) -> Result<()> {
 pub(super) fn bind(app: &App) {
     let ui = app.global::<SpeechCut>();
     ui.on_set_single(move |single| {
-        host::Shell::with(|shell,app|{
-            let mut studio=shell.studio.borrow_mut();
+        host::Shell::with(|shell, app| {
+            let mut studio = shell.studio.borrow_mut();
             studio.flush_commit();
-            studio.single_caption=if single {studio.sole_selection()} else {None};
-            studio.publish(&app,&shell.models);
+            studio.single_caption = if single {
+                studio.sole_selection()
+            } else {
+                None
+            };
+            studio.publish(&app, &shell.models);
         });
     });
-    ui.on_sentence(move |index,subs| {
+    ui.on_sentence(move |index, subs| {
         host::Shell::with(|shell, app| {
-            let mut studio=shell.studio.borrow_mut();
-            let ui=app.global::<SpeechCut>();
-            if let Err(error)=transcript::change(&mut studio,&ui,index,subs){ui.set_status(error.into());}
-            studio.publish(&app,&shell.models);
+            let mut studio = shell.studio.borrow_mut();
+            let ui = app.global::<SpeechCut>();
+            if let Err(error) = transcript::change(&mut studio, &ui, index, subs) {
+                ui.set_status(error.into());
+            }
+            studio.publish(&app, &shell.models);
         });
     });
     ui.on_seek(move |seconds| {

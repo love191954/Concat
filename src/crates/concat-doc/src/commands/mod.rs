@@ -61,8 +61,9 @@ use crate::document::{ChangeSet, Commit, Document, Draft, Origin, Rejected};
 use crate::id::{AnyId, MintError, RawId, TypedId, Writer};
 use crate::model::{
     Background, BeatMarks, Bevel, CaptionLook, Color, ColorRange, Cover, Crop, CutIn, Cutout, Ease,
-    Effect, ExprProperty, Frame, Item, ItemId, LaneId, Mask, MaskId, Matte, Media, MediaId, Model, Motion, SequenceId,
-    ShapeStyle, Speed, SpeedPoint, Stabilize, Stroke, TextAnimator, TimedWord, Title, Violation, VoiceMix,
+    Effect, ExprProperty, Frame, Item, ItemId, LaneId, Mask, MaskId, Matte, Media, MediaId, Model,
+    Motion, SequenceId, ShapeStyle, Speed, SpeedPoint, Stabilize, Stroke, TextAnimator, TimedWord,
+    Title, Violation, VoiceMix,
 };
 use crate::table::TableError;
 use crate::time::{Tick, TickDur, TickLen};

@@ -1406,10 +1406,13 @@ impl Studio {
         };
         let gradient = shape.gradient.clone();
         let shadow = shape.shadow.clone();
-        let shade=text.shadow_style.clone().unwrap_or_else(inspector::default_shadow);
-        let glow=text.glow.clone().unwrap_or_else(inspector::default_glow);
-        let bevel=text.bevel.clone().unwrap_or_default();
-        let anim=text.animator.clone();
+        let shade = text
+            .shadow_style
+            .clone()
+            .unwrap_or_else(inspector::default_shadow);
+        let glow = text.glow.clone().unwrap_or_else(inspector::default_glow);
+        let bevel = text.bevel.clone().unwrap_or_default();
+        let anim = text.animator.clone();
         let enhanced = cut.and_then(|cut| cut.enhanced.as_ref());
         SelectedClipData {
             present: true,
@@ -1539,35 +1542,35 @@ impl Studio {
             stroke_hex: hex_of(stroke).into(),
             stroke_opacity: f32::from(stroke.alpha()) / 255.0,
             shadow: text.shadow,
-            shadow_color:doc_view::to_slint(shade.color),
-            shadow_opacity:f32::from(shade.color.a)/255.,
-            shadow_distance:shade.distance as f32,
-            shadow_blur:shade.blur as f32,
-            shadow_angle:shade.angle as f32,
-            glow_on:text.glow.is_some(),
-            glow_color:doc_view::to_slint(glow.color),
-            glow_opacity:f32::from(glow.color.a)/255.,
-            glow_blur:glow.blur as f32,
-            bevel_on:text.bevel.is_some(),
-            bevel_highlight:doc_view::to_slint(bevel.highlight),
-            bevel_highlight_hex:hex_of(doc_view::to_slint(bevel.highlight)).into(),
-            bevel_shadow:doc_view::to_slint(bevel.shadow),
-            bevel_shadow_hex:hex_of(doc_view::to_slint(bevel.shadow)).into(),
-            bevel_depth:bevel.depth as f32,
-            bevel_angle:bevel.angle as f32,
-            text_anim_kind:match anim.as_ref().map(|a| &a.kind) {
+            shadow_color: doc_view::to_slint(shade.color),
+            shadow_opacity: f32::from(shade.color.a) / 255.,
+            shadow_distance: shade.distance as f32,
+            shadow_blur: shade.blur as f32,
+            shadow_angle: shade.angle as f32,
+            glow_on: text.glow.is_some(),
+            glow_color: doc_view::to_slint(glow.color),
+            glow_opacity: f32::from(glow.color.a) / 255.,
+            glow_blur: glow.blur as f32,
+            bevel_on: text.bevel.is_some(),
+            bevel_highlight: doc_view::to_slint(bevel.highlight),
+            bevel_highlight_hex: hex_of(doc_view::to_slint(bevel.highlight)).into(),
+            bevel_shadow: doc_view::to_slint(bevel.shadow),
+            bevel_shadow_hex: hex_of(doc_view::to_slint(bevel.shadow)).into(),
+            bevel_depth: bevel.depth as f32,
+            bevel_angle: bevel.angle as f32,
+            text_anim_kind: match anim.as_ref().map(|a| &a.kind) {
                 Some(model::TextAnimKind::Typewriter) => 1,
                 Some(model::TextAnimKind::Pop) => 2,
                 Some(model::TextAnimKind::Wave) => 3,
                 _ => 0,
             },
-            text_anim_unit:match anim.as_ref().map(|a| &a.unit) {
+            text_anim_unit: match anim.as_ref().map(|a| &a.unit) {
                 Some(model::TextUnit::Word) => 1,
                 _ => 0,
             },
-            text_anim_duration:anim.as_ref().map_or(0.35, |a| a.duration) as f32,
-            text_anim_stagger:anim.as_ref().map_or(0.04, |a| a.stagger) as f32,
-            text_anim_strength:anim.as_ref().map_or(1.0, |a| a.strength) as f32,
+            text_anim_duration: anim.as_ref().map_or(0.35, |a| a.duration) as f32,
+            text_anim_stagger: anim.as_ref().map_or(0.04, |a| a.stagger) as f32,
+            text_anim_strength: anim.as_ref().map_or(1.0, |a| a.strength) as f32,
             plate,
             plate_hex: hex_of(plate).into(),
             plated: plate.alpha() > 0,
@@ -2569,13 +2572,7 @@ impl Studio {
         // Speed sits with the clip's quick actions: regular and curve speed
         // plus AI frame interpolation, in the sheet Jianying users expect.
         if matches!(kind, Kind::Video | Kind::Audio) {
-            rows.push(action(
-                "speed",
-                t("common.speed"),
-                Glyph::None,
-                "",
-                !locked,
-            ));
+            rows.push(action("speed", t("common.speed"), Glyph::None, "", !locked));
             rows.push(rule());
         }
         // The picture sized to the frame, whole or covering it: beside the
@@ -2609,14 +2606,16 @@ impl Studio {
                     t("studio.autoReframeVertical"),
                     Glyph::Maximize,
                     &keymap::label(&self.prefs, "auto-reframe-vertical"),
-                    !locked && doc_view::media_of(self.doc(), clip).is_some_and(|m| m.size.is_some()),
+                    !locked
+                        && doc_view::media_of(self.doc(), clip).is_some_and(|m| m.size.is_some()),
                 ));
                 rows.push(action(
                     "auto-reframe-square",
                     t("studio.autoReframeSquare"),
                     Glyph::Maximize,
                     &keymap::label(&self.prefs, "auto-reframe-square"),
-                    !locked && doc_view::media_of(self.doc(), clip).is_some_and(|m| m.size.is_some()),
+                    !locked
+                        && doc_view::media_of(self.doc(), clip).is_some_and(|m| m.size.is_some()),
                 ));
             }
             rows.push(rule());
@@ -2630,9 +2629,8 @@ impl Studio {
             .iter()
             .filter(|held| held.as_str() != id)
             .filter(|held| {
-                doc_view::item_by(self.doc(), held).is_some_and(|other| {
-                    doc_view::kind(self.doc(), other).is_visual()
-                })
+                doc_view::item_by(self.doc(), held)
+                    .is_some_and(|other| doc_view::kind(self.doc(), other).is_visual())
             })
             .count();
         if !locked && (other_visual > 0 || has_matte) {
@@ -2666,39 +2664,39 @@ impl Studio {
         if !locked {
             if let Some(item_id) = doc_view::parse::<ItemId>(id) {
                 if self.has_touching_neighbour(item_id) {
-                rows.push(action(
-                    "trim-roll",
-                    t("studio.trimRoll"),
-                    Glyph::None,
-                    &keymap::label(&self.prefs, "roll-forward"),
-                    true,
-                ));
+                    rows.push(action(
+                        "trim-roll",
+                        t("studio.trimRoll"),
+                        Glyph::None,
+                        &keymap::label(&self.prefs, "roll-forward"),
+                        true,
+                    ));
                 }
                 if matches!(clip.content, Content::Media(_) | Content::Nest(_)) {
+                    rows.push(action(
+                        "trim-slip",
+                        t("studio.trimSlip"),
+                        Glyph::None,
+                        &keymap::label(&self.prefs, "slip-forward"),
+                        true,
+                    ));
+                }
                 rows.push(action(
-                    "trim-slip",
-                    t("studio.trimSlip"),
+                    "trim-slide",
+                    t("studio.trimSlide"),
                     Glyph::None,
-                    &keymap::label(&self.prefs, "slip-forward"),
+                    &keymap::label(&self.prefs, "slide-forward"),
                     true,
                 ));
-            }
-            rows.push(action(
-                "trim-slide",
-                t("studio.trimSlide"),
-                Glyph::None,
-                &keymap::label(&self.prefs, "slide-forward"),
-                true,
-            ));
-            if matches!(kind, Kind::Video | Kind::Audio) {
-                rows.push(action(
-                    "trim-stretch",
-                    t("studio.trimStretch"),
-                    Glyph::None,
-                    &keymap::label(&self.prefs, "stretch-longer"),
-                    true,
-                ));
-            }
+                if matches!(kind, Kind::Video | Kind::Audio) {
+                    rows.push(action(
+                        "trim-stretch",
+                        t("studio.trimStretch"),
+                        Glyph::None,
+                        &keymap::label(&self.prefs, "stretch-longer"),
+                        true,
+                    ));
+                }
             }
             rows.push(rule());
         }
@@ -2713,7 +2711,8 @@ impl Studio {
             ));
             rows.push(rule());
         }
-        if doc_view::lane(self.doc(), clip.lane).is_some_and(|lane| lane.captions.is_some()) && !locked
+        if doc_view::lane(self.doc(), clip.lane).is_some_and(|lane| lane.captions.is_some())
+            && !locked
         {
             rows.push(action(
                 "polish-captions",

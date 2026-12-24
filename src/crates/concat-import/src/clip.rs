@@ -10,12 +10,11 @@ use std::collections::{BTreeMap, HashMap};
 
 use concat_doc::commands::{self, Command, MIN_LEN, speed_from_decimal};
 use concat_doc::model::{
-    Animated, Background, Blend, BrushTool, ChannelMix, ChannelSource, Content, Crop, CutIn, Cutout,
-    CutoutMode, Effect,
-    Enhanced, Entry, Frame, Item, ItemId, Key, Lane, LaneId, Loop, Mask, MaskId, MaskMode,
-    MaskShape, MaskSource, Media, MediaCut, MediaId, MediaKind, Model, Motion, Move, OrderKey,
-    Param, Picture, Sequence, Sound, Speed, SpeedPoint, Stabilize, Stroke, Subject, Take, TimeMap,
-    VoiceKind, VoiceMix,
+    Animated, Background, Blend, BrushTool, ChannelMix, ChannelSource, Content, Crop, CutIn,
+    Cutout, CutoutMode, Effect, Enhanced, Entry, Frame, Item, ItemId, Key, Lane, LaneId, Loop,
+    Mask, MaskId, MaskMode, MaskShape, MaskSource, Media, MediaCut, MediaId, MediaKind, Model,
+    Motion, Move, OrderKey, Param, Picture, Sequence, Sound, Speed, SpeedPoint, Stabilize, Stroke,
+    Subject, Take, TimeMap, VoiceKind, VoiceMix,
 };
 use concat_doc::{Document, Origin, Tick, TickDur, TickLen};
 use serde_json::Value;
@@ -619,9 +618,7 @@ fn sound(build: &mut Build, place: &str, f: &mut Fields<'_>, kept: &mut Kept) ->
                 None | Some("stereo") => ChannelSource::Stereo,
                 Some("left") => ChannelSource::Left,
                 Some("right") => ChannelSource::Right,
-                Some(other) => {
-                    ChannelSource::Unknown(build.raw(&Value::String(other.to_owned())))
-                }
+                Some(other) => ChannelSource::Unknown(build.raw(&Value::String(other.to_owned()))),
             };
             let mix = ChannelMix {
                 source,

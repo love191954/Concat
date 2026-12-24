@@ -418,36 +418,47 @@ fn by_rife(
     cancelled: &dyn Fn() -> bool,
 ) -> Result<(), String> {
     let _ = std::fs::remove_dir_all(folder);
-    std::fs::create_dir_all(folder)
-        .map_err(|error| format!("frame interpolation: could not make {}: {error}", folder.display()))?;
+    std::fs::create_dir_all(folder).map_err(|error| {
+        format!(
+            "frame interpolation: could not make {}: {error}",
+            folder.display()
+        )
+    })?;
     let frames = folder.join("in");
-    std::fs::create_dir_all(&frames)
-        .map_err(|error| format!("frame interpolation: could not make {}: {error}", frames.display()))?;
+    std::fs::create_dir_all(&frames).map_err(|error| {
+        format!(
+            "frame interpolation: could not make {}: {error}",
+            frames.display()
+        )
+    })?;
     let mut extract = hidden_command(ffmpeg);
     extract.args(["-y", "-hide_banner", "-loglevel", "error", "-ss"]);
     extract.arg(format!("{:.6}", plan.seg_start));
     extract.args(["-t", &format!("{:.6}", plan.seg_duration), "-i"]);
     extract.arg(&clip.path);
-    extract.args([
-        "-an",
-        "-fps_mode",
-        "passthrough",
-        "-start_number",
-        "1",
-    ]);
+    extract.args(["-an", "-fps_mode", "passthrough", "-start_number", "1"]);
     extract.arg(frames.join("%08d.png"));
     run(extract, "frame interpolation (extract frames)", cancelled)?;
 
     let passes = if plan.multiplier >= 4 { 2 } else { 1 };
     let exe_folder = rife.parent().unwrap_or(Path::new("."));
-    let model = ["rife-v4.6", "models/rife-v4.6", "rife-v4.25", "models/rife-v4.25"]
-        .into_iter()
-        .find(|name| exe_folder.join(*name).is_dir());
+    let model = [
+        "rife-v4.6",
+        "models/rife-v4.6",
+        "rife-v4.25",
+        "models/rife-v4.25",
+    ]
+    .into_iter()
+    .find(|name| exe_folder.join(*name).is_dir());
     let mut input = frames.clone();
     for pass in 0..passes {
         let output = folder.join(format!("pass{pass}"));
-        std::fs::create_dir_all(&output)
-            .map_err(|error| format!("frame interpolation: could not make {}: {error}", output.display()))?;
+        std::fs::create_dir_all(&output).map_err(|error| {
+            format!(
+                "frame interpolation: could not make {}: {error}",
+                output.display()
+            )
+        })?;
         let mut command = hidden_command(rife);
         command.current_dir(exe_folder);
         command.arg("-i").arg(&input);
@@ -534,13 +545,22 @@ pub(crate) fn prepare(
         } else {
             match locate_rife() {
                 Some(rife) => by_rife(
-                    &ffmpeg, &encoder, &rife, clip, &plan, &scratch, &destination, cancelled,
+                    &ffmpeg,
+                    &encoder,
+                    &rife,
+                    clip,
+                    &plan,
+                    &scratch,
+                    &destination,
+                    cancelled,
                 )
                 .or_else(|error| {
                     if cancelled() {
                         return Err(error);
                     }
-                    eprintln!("frame interpolation: RIFE unavailable ({error}); using FFmpeg minterpolate");
+                    eprintln!(
+                        "frame interpolation: RIFE unavailable ({error}); using FFmpeg minterpolate"
+                    );
                     by_ffmpeg(&ffmpeg, &encoder, clip, &plan, &destination, cancelled)
                 }),
                 None => by_ffmpeg(&ffmpeg, &encoder, clip, &plan, &destination, cancelled),
@@ -583,20 +603,21 @@ mod tests {
     ) -> Option<PathBuf> {
         let path = folder.join(name);
         let mut command = hidden_command(&locate_ffmpeg());
-        command.args(["-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i"]);
-        command.arg(format!(
-            "testsrc2=size=320x180:rate=30:duration={seconds}"
-        ));
+        command.args([
+            "-y",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+        ]);
+        command.arg(format!("testsrc2=size=320x180:rate=30:duration={seconds}"));
         if sound {
             command.args(["-f", "lavfi", "-i"]);
             command.arg(format!("sine=frequency=440:duration={seconds}"));
         }
-        command.args([
-            "-c:v",
-            "ffv1",
-            "-pix_fmt",
-            pixel_format(ten_bit),
-        ]);
+        command.args(["-c:v", "ffv1", "-pix_fmt", pixel_format(ten_bit)]);
         if sound {
             command.args(["-c:a", "aac", "-shortest"]);
         }
@@ -657,7 +678,10 @@ mod tests {
         // Eight bits: the first the build has. Ten: the first that can.
         assert_eq!(choose(&[openh264, x264], false), Some(openh264));
         assert_eq!(choose(&[openh264, x264], true), Some(x264));
-        assert!(choose(&[openh264], true).is_none(), "nothing here can hold it");
+        assert!(
+            choose(&[openh264], true).is_none(),
+            "nothing here can hold it"
+        );
         assert!(choose(&[], false).is_none());
         assert_eq!(pixel_format(false), "yuv420p");
         assert_eq!(pixel_format(true), "yuv420p10le");
@@ -683,7 +707,9 @@ mod tests {
         clip.media_duration = Some(1.5);
         let rate = FrameRate::checked(30, 1).unwrap();
         assert!(
-            plan(&clip, rate).expect("a half-speed ten-bit clip is planned").ten_bit,
+            plan(&clip, rate)
+                .expect("a half-speed ten-bit clip is planned")
+                .ten_bit,
             "a ten-bit source asks for a ten-bit stand-in"
         );
 
@@ -694,7 +720,10 @@ mod tests {
             Some(standin) => {
                 let info = concat_media::probe(standin).expect("the stand-in probes");
                 let depth = info.video.expect("a video stream").bit_depth;
-                assert!(depth > 8, "the stand-in keeps the source's depth, not {depth}");
+                assert!(
+                    depth > 8,
+                    "the stand-in keeps the source's depth, not {depth}"
+                );
             }
             None => {
                 // Left alone is the one right answer when nothing here can
@@ -832,9 +861,17 @@ mod tests {
         let leftovers: Vec<_> = std::fs::read_dir(&folder)
             .unwrap()
             .filter_map(Result::ok)
-            .filter(|entry| entry.file_name().to_string_lossy().contains(".concat-interp-"))
+            .filter(|entry| {
+                entry
+                    .file_name()
+                    .to_string_lossy()
+                    .contains(".concat-interp-")
+            })
             .collect();
-        assert!(leftovers.is_empty(), "temporary interpolation frames are cleaned up");
+        assert!(
+            leftovers.is_empty(),
+            "temporary interpolation frames are cleaned up"
+        );
         let _ = std::fs::remove_dir_all(&folder);
     }
 }

@@ -99,10 +99,7 @@ fn main() -> Result<(), String> {
         }
         live_total += started.elapsed().as_secs_f64() * 1000.0;
     }
-    println!(
-        "live composite avg {:.1}ms/frame",
-        live_total / 8.0
-    );
+    println!("live composite avg {:.1}ms/frame", live_total / 8.0);
 
     let cache = RenderCache::new();
     let start = Instant::now();
@@ -186,10 +183,7 @@ fn main() -> Result<(), String> {
         );
         let _ = pixels;
     }
-    println!(
-        "cache decode avg {:.1}ms/frame",
-        cached_total / 7.0
-    );
+    println!("cache decode avg {:.1}ms/frame", cached_total / 7.0);
     // Scrub path: nearest=true routes through the keyframe-aware reader.
     for local in [0.45, 1.15, 1.65] {
         let hit = cache.hit(local, 1920, 1080).ok_or("no chunk")?;
@@ -229,6 +223,9 @@ fn main() -> Result<(), String> {
             );
         }
     }
-    println!("sequential avg {:.1}ms/frame", started.elapsed().as_secs_f64() * 1000.0 / 50.0);
+    println!(
+        "sequential avg {:.1}ms/frame",
+        started.elapsed().as_secs_f64() * 1000.0 / 50.0
+    );
     Ok(())
 }

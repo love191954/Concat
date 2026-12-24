@@ -211,10 +211,7 @@ impl RelinkPane {
         if !ambiguous.is_empty() {
             let listed = shorten_list(&ambiguous);
             studio.notify(
-                &tf(
-                    "relink.ambiguous",
-                    &[&found, &ambiguous.len(), &listed],
-                ),
+                &tf("relink.ambiguous", &[&found, &ambiguous.len(), &listed]),
                 true,
             );
         } else if found == 0 {
@@ -262,10 +259,7 @@ impl RelinkPane {
         if !ambiguous.is_empty() {
             let listed = shorten_list(&ambiguous);
             studio.notify(
-                &tf(
-                    "relink.ambiguous",
-                    &[&found, &ambiguous.len(), &listed],
-                ),
+                &tf("relink.ambiguous", &[&found, &ambiguous.len(), &listed]),
                 true,
             );
         } else if found > 1 {
@@ -608,7 +602,10 @@ mod tests {
     fn relative_media_paths_resolve_inside_the_project() {
         let root = test_scratch("relative");
         let project = root.join("Project");
-        let media = project.join("cinetic").join("v1-blue").join("cinetic-v1-blue.mp4");
+        let media = project
+            .join("cinetic")
+            .join("v1-blue")
+            .join("cinetic-v1-blue.mp4");
         write_file(&media);
         let mut bench = crate::doc_view::bench::Bench::new();
         let id = bench.add_media("cinetic-v1-blue.mp4", MediaKind::Video, 2.0);
@@ -629,12 +626,8 @@ mod tests {
         let root = test_scratch("cinetic");
         let old_project = root.join("Old").join("Project");
         let new_project = root.join("New").join("Project");
-        let blue_rel = Path::new("cinetic")
-            .join("v1-blue")
-            .join("render.mp4");
-        let coral_rel = Path::new("cinetic")
-            .join("v1-coral")
-            .join("render.mp4");
+        let blue_rel = Path::new("cinetic").join("v1-blue").join("render.mp4");
+        let coral_rel = Path::new("cinetic").join("v1-coral").join("render.mp4");
         let blue = new_project.join(&blue_rel);
         let coral = new_project.join(&coral_rel);
         write_file(&blue);
@@ -671,7 +664,10 @@ mod tests {
         let index = index_folder(&new_folder, true);
         let item = missing(
             "m1",
-            &old_project.join("camera").join("clip.mp4").to_string_lossy(),
+            &old_project
+                .join("camera")
+                .join("clip.mp4")
+                .to_string_lossy(),
         );
         assert!(matches!(
             resolve_candidate(&item, &index, None, &new_folder),

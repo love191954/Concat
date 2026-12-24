@@ -317,10 +317,8 @@ impl Studio {
             .session
             .as_ref()
             .map(|session| std::path::PathBuf::from(session.path()));
-        let missing = crate::panes::relink::missing_media(
-            self.committed(),
-            project_root.as_deref(),
-        );
+        let missing =
+            crate::panes::relink::missing_media(self.committed(), project_root.as_deref());
         let before: Vec<String> = self
             .relink
             .items

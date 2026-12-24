@@ -10,18 +10,18 @@
 
 use concat_core::Blend;
 use serde::{Deserialize, Serialize};
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
 use std::{
     collections::{HashMap, VecDeque},
     env, fs,
     io::{BufRead, BufReader},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
-    sync::{mpsc, Arc, Mutex, OnceLock},
+    sync::{Arc, Mutex, OnceLock, mpsc},
     thread,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
-#[cfg(windows)]
-use std::os::windows::process::CommandExt;
 
 /// What a Cinetic invocation produces.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -333,7 +333,10 @@ pub fn scenes(runtime: &Runtime) -> Vec<Scene> {
         }
     }
     let jump = runtime.root.join("examples").join("jump").join("ink.py");
-    if jump.is_file() && let Ok(script) = jump.canonicalize() && !found.iter().any(|scene| scene.script == script) {
+    if jump.is_file()
+        && let Ok(script) = jump.canonicalize()
+        && !found.iter().any(|scene| scene.script == script)
+    {
         found.push(Scene {
             id: "jump.ink".to_owned(),
             name: "Jump · 水墨飞溅".to_owned(),
@@ -458,7 +461,16 @@ pub fn run_script_with(
     output: &Path,
     on_progress: impl FnMut(&str),
 ) -> Result<(), String> {
-    run_script_cancellable(runtime, script, args, kind, frame, output, on_progress, &|| false)
+    run_script_cancellable(
+        runtime,
+        script,
+        args,
+        kind,
+        frame,
+        output,
+        on_progress,
+        &|| false,
+    )
 }
 
 /// [`run_script_with`] that stops the script as soon as `cancelled` says so.
@@ -478,12 +490,9 @@ pub fn run_script_cancellable(
     mut on_progress: impl FnMut(&str),
     cancelled: &dyn Fn() -> bool,
 ) -> Result<(), String> {
-    let script = script.canonicalize().map_err(|e| {
-        format!(
-            "找不到 Cinetic 脚本 {}：{e}",
-            script.display()
-        )
-    })?;
+    let script = script
+        .canonicalize()
+        .map_err(|e| format!("找不到 Cinetic 脚本 {}：{e}", script.display()))?;
     if kind == OutputKind::Still && frame.is_none() {
         return Err("渲染 Cinetic 单帧需要指定帧号".to_owned());
     }
@@ -518,12 +527,9 @@ pub fn run_script_cancellable(
         .env("PYTHONUNBUFFERED", "1");
     #[cfg(windows)]
     cmd.creation_flags(0x0800_0000);
-    let mut child = cmd.spawn().map_err(|e| {
-        format!(
-            "启动 Cinetic 渲染失败（{}）：{e}",
-            runtime.python.display()
-        )
-    })?;
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| format!("启动 Cinetic 渲染失败（{}）：{e}", runtime.python.display()))?;
     let stdout = child.stdout.take();
     let stderr = child.stderr.take();
     // stdout lines travel through a channel so the loop below owns the
@@ -604,15 +610,16 @@ pub fn run_script_cancellable(
         log::warn!(
             "cinetic: {} 退出失败：{}",
             script.display(),
-            if stderr.trim().is_empty() { &stdout } else { &stderr }
+            if stderr.trim().is_empty() {
+                &stdout
+            } else {
+                &stderr
+            }
         );
         let detail = tail(&stderr, 12).or_else(|| tail(&stdout, 12));
         return Err(match detail {
             Some(detail) => format!("Cinetic 渲染失败：{detail}"),
-            None => format!(
-                "Cinetic 渲染失败（退出码 {}）",
-                status.code().unwrap_or(-1)
-            ),
+            None => format!("Cinetic 渲染失败（退出码 {}）", status.code().unwrap_or(-1)),
         });
     }
     if !output.is_file() {
@@ -694,9 +701,8 @@ pub fn video_filename(key: &str) -> String {
 /// A finished render already sitting in the cache, under its own name or
 /// the pre-0.18.1 one.
 fn cached_file(file: &Path, folder: &Path, kind: OutputKind) -> Option<PathBuf> {
-    let filled = |path: &Path| {
-        path.is_file() && fs::metadata(path).map(|m| m.len() > 0).unwrap_or(false)
-    };
+    let filled =
+        |path: &Path| path.is_file() && fs::metadata(path).map(|m| m.len() > 0).unwrap_or(false);
     if filled(file) {
         return Some(file.to_path_buf());
     }
@@ -720,7 +726,9 @@ fn cached_file(file: &Path, folder: &Path, kind: OutputKind) -> Option<PathBuf> 
 fn key_lock(key: &str) -> Arc<Mutex<()>> {
     static LOCKS: OnceLock<Mutex<HashMap<String, Arc<Mutex<()>>>>> = OnceLock::new();
     let locks = LOCKS.get_or_init(|| Mutex::new(HashMap::new()));
-    let mut guard = locks.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut guard = locks
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     if guard.len() > 64 {
         // Only the keys being rendered right now are still referenced.
         guard.retain(|_, lock| Arc::strong_count(lock) > 1);
@@ -742,7 +750,14 @@ pub fn render_cached_with(
     on_progress: impl FnMut(&str),
 ) -> Result<PathBuf, String> {
     render_cached_cancellable(
-        runtime, project_root, script, args, kind, frame, on_progress, &|| false,
+        runtime,
+        project_root,
+        script,
+        args,
+        kind,
+        frame,
+        on_progress,
+        &|| false,
     )
 }
 
@@ -925,7 +940,12 @@ pub struct Plan {
 /// Resolves a job against the runtime's scene library.
 pub fn plan(runtime: &Runtime, job: &Job) -> Result<Plan, String> {
     let scenes = scenes(runtime);
-    let scene = match job.scene_id.as_deref().map(str::trim).filter(|id| !id.is_empty()) {
+    let scene = match job
+        .scene_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+    {
         Some(id) => Some(
             scenes
                 .iter()
@@ -1022,10 +1042,8 @@ mod tests {
     use super::*;
 
     fn scratch(name: &str) -> PathBuf {
-        let dir = env::temp_dir().join(format!(
-            "concat-cinetic-test-{}-{name}",
-            std::process::id()
-        ));
+        let dir =
+            env::temp_dir().join(format!("concat-cinetic-test-{}-{name}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).expect("scratch");
         dir
@@ -1034,7 +1052,10 @@ mod tests {
     #[test]
     fn parses_quoted_arguments() {
         assert_eq!(parse_args("  --ink   Cobalt "), ["--ink", "Cobalt"]);
-        assert_eq!(parse_args("--title \"hello world\" --x 'a b'"), ["--title", "hello world", "--x", "a b"]);
+        assert_eq!(
+            parse_args("--title \"hello world\" --x 'a b'"),
+            ["--title", "hello world", "--x", "a b"]
+        );
         assert!(parse_args("   ").is_empty());
     }
 
@@ -1093,10 +1114,34 @@ mod tests {
         let dir = scratch("key");
         let script = dir.join("scene.py");
         fs::write(&script, "print('x')").expect("script");
-        let video_a = cache_key(&script, &["--ink".to_owned(), "Cobalt".to_owned()], OutputKind::Video, None).unwrap();
-        let video_b = cache_key(&script, &["--ink".to_owned(), "Coral".to_owned()], OutputKind::Video, None).unwrap();
-        let still_a = cache_key(&script, &["--ink".to_owned(), "Cobalt".to_owned()], OutputKind::Still, Some(270)).unwrap();
-        let still_b = cache_key(&script, &["--ink".to_owned(), "Cobalt".to_owned()], OutputKind::Still, Some(271)).unwrap();
+        let video_a = cache_key(
+            &script,
+            &["--ink".to_owned(), "Cobalt".to_owned()],
+            OutputKind::Video,
+            None,
+        )
+        .unwrap();
+        let video_b = cache_key(
+            &script,
+            &["--ink".to_owned(), "Coral".to_owned()],
+            OutputKind::Video,
+            None,
+        )
+        .unwrap();
+        let still_a = cache_key(
+            &script,
+            &["--ink".to_owned(), "Cobalt".to_owned()],
+            OutputKind::Still,
+            Some(270),
+        )
+        .unwrap();
+        let still_b = cache_key(
+            &script,
+            &["--ink".to_owned(), "Cobalt".to_owned()],
+            OutputKind::Still,
+            Some(271),
+        )
+        .unwrap();
         assert_ne!(video_a, video_b);
         assert_ne!(video_a, still_a);
         assert_ne!(still_a, still_b);
@@ -1107,7 +1152,13 @@ mod tests {
         assert!(file_a.ends_with(".mp4"));
         assert_eq!(
             still_a,
-            cache_key(&script, &["--ink".to_owned(), "Cobalt".to_owned()], OutputKind::Still, Some(270)).unwrap()
+            cache_key(
+                &script,
+                &["--ink".to_owned(), "Cobalt".to_owned()],
+                OutputKind::Still,
+                Some(270)
+            )
+            .unwrap()
         );
         let _ = fs::remove_dir_all(dir);
     }
@@ -1176,7 +1227,10 @@ mod tests {
         .expect("a script alone resolves");
         assert_eq!(still.kind, OutputKind::Still);
         assert_eq!(still.frame, Some(120));
-        assert!(still.args.is_empty(), "no scene, so no arguments of its own");
+        assert!(
+            still.args.is_empty(),
+            "no scene, so no arguments of its own"
+        );
         assert!(
             plan(
                 &runtime,
@@ -1189,7 +1243,10 @@ mod tests {
             .is_err(),
             "a still without a frame is refused"
         );
-        assert!(plan(&runtime, &Job::default()).is_err(), "neither scene nor script");
+        assert!(
+            plan(&runtime, &Job::default()).is_err(),
+            "neither scene nor script"
+        );
         assert!(
             plan(
                 &runtime,
@@ -1292,7 +1349,10 @@ mod tests {
         };
 
         manifest("ink.py");
-        assert!(scene_from_manifest(&folder).is_ok(), "a script beside the manifest");
+        assert!(
+            scene_from_manifest(&folder).is_ok(),
+            "a script beside the manifest"
+        );
 
         manifest("../outside.py");
         let error = scene_from_manifest(&folder).expect_err("climbing out is refused");
@@ -1304,7 +1364,10 @@ mod tests {
         assert!(error.contains("相对路径"), "{error}");
 
         manifest("missing.py");
-        assert!(scene_from_manifest(&folder).is_err(), "a script that is not there");
+        assert!(
+            scene_from_manifest(&folder).is_err(),
+            "a script that is not there"
+        );
         let _ = fs::remove_dir_all(dir);
     }
 

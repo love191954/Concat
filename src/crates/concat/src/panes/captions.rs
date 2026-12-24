@@ -680,11 +680,7 @@ impl CaptionsPane {
     /// inspector edits every selected caption as one batch, the way the
     /// caption list of Jianying does.
     fn sync_selection(&self, studio: &mut Studio) {
-        studio.selection = self
-            .list_selected
-            .iter()
-            .map(|id| id.to_string())
-            .collect();
+        studio.selection = self.list_selected.iter().map(|id| id.to_string()).collect();
     }
 
     /// The caption list's rows as the window draws them.

@@ -97,7 +97,10 @@ impl Studio {
             }
         }
         if targets.is_empty() {
-            self.notify("请先选中背景音乐（或需要避让人声的音频）再使用音频闪避", true);
+            self.notify(
+                "请先选中背景音乐（或需要避让人声的音频）再使用音频闪避",
+                true,
+            );
             return;
         }
         let Some(sequence) = sequence else {
@@ -309,7 +312,10 @@ impl Studio {
             }
         }
         if hits == 0 {
-            self.notify("字幕未发现可纠正的常见错别字（可在 caption-dictionary.txt 添加个人词典）", false);
+            self.notify(
+                "字幕未发现可纠正的常见错别字（可在 caption-dictionary.txt 添加个人词典）",
+                false,
+            );
             return;
         }
         self.apply(Command::EditCaptions { edits });
@@ -397,10 +403,7 @@ impl Studio {
         let mut frame = old_frame.clone();
         frame.width = NonZeroU32::new(tw).unwrap_or(old_frame.width);
         frame.height = NonZeroU32::new(th).unwrap_or(old_frame.height);
-        let mut commands: Vec<Command> = vec![Command::SetTimelineVideo {
-            sequence,
-            frame,
-        }];
+        let mut commands: Vec<Command> = vec![Command::SetTimelineVideo { sequence, frame }];
         let mut reframed = 0usize;
         let mut tracked = 0usize;
         for id in &targets {
@@ -527,14 +530,18 @@ impl Studio {
                     commands.push(Command::SetClipKey {
                         item: *id,
                         property: KeyProperty::OffsetX,
-                        at: Tick::new(content.clamp(item.offset.get(), item.offset.get() + item.len.get())),
+                        at: Tick::new(
+                            content.clamp(item.offset.get(), item.offset.get() + item.len.get()),
+                        ),
                         value: xs[i],
                         ease: Ease::LINEAR,
                     });
                     commands.push(Command::SetClipKey {
                         item: *id,
                         property: KeyProperty::OffsetY,
-                        at: Tick::new(content.clamp(item.offset.get(), item.offset.get() + item.len.get())),
+                        at: Tick::new(
+                            content.clamp(item.offset.get(), item.offset.get() + item.len.get()),
+                        ),
                         value: ys[i],
                         ease: Ease::LINEAR,
                     });
@@ -605,14 +612,20 @@ impl Studio {
             rank(a).cmp(&rank(b)).then_with(|| b.cmp(a))
         });
         let Some((source, _)) = candidates.first().cloned() else {
-            self.notify("请按住 Ctrl 同时选中目标片段和作为遮罩的另一段画面素材", true);
+            self.notify(
+                "请按住 Ctrl 同时选中目标片段和作为遮罩的另一段画面素材",
+                true,
+            );
             return;
         };
         self.apply(Command::SetClipMatte {
             item: target,
             matte: Some(model::Matte { source, mode }),
         });
-        self.notify("已设置轨道遮罩：可在右侧“画面”中继续调整，或右键清除", false);
+        self.notify(
+            "已设置轨道遮罩：可在右侧“画面”中继续调整，或右键清除",
+            false,
+        );
     }
 
     /// Take the track matte off a clip.

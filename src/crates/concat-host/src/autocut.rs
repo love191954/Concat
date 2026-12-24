@@ -14,7 +14,7 @@
 //! picture, detached sound and captions in step.
 
 use concat_doc::model::{Content, ItemId, MediaKind, Model, Take, TimeMap};
-use concat_doc::{Tick, TICKS_PER_SECOND};
+use concat_doc::{TICKS_PER_SECOND, Tick};
 
 use crate::media;
 
@@ -194,7 +194,12 @@ fn find_clip(document: &Model) -> Result<ItemId, String> {
 
 /// Turns the active runs of a boolean track (one entry per waveform bucket)
 /// into second spans, dropping blips shorter than [`MIN_SPEECH`].
-fn active_runs(active: &[bool], buckets_per_second: f64, first: usize, total: usize) -> Vec<(f64, f64)> {
+fn active_runs(
+    active: &[bool],
+    buckets_per_second: f64,
+    first: usize,
+    total: usize,
+) -> Vec<(f64, f64)> {
     let min_run = ((MIN_SPEECH * buckets_per_second).round() as usize).max(1);
     let mut runs: Vec<(usize, usize)> = Vec::new();
     let mut start: Option<usize> = None;
@@ -286,8 +291,8 @@ pub fn analyze(
 
     let clip_start = tick_seconds(item.start);
     let clip_end = tick_seconds(item.start + item.len);
-    let clip_src_start = (src_in.get() as f64 + item.offset.get() as f64 * speed_f)
-        / TICKS_PER_SECOND as f64;
+    let clip_src_start =
+        (src_in.get() as f64 + item.offset.get() as f64 * speed_f) / TICKS_PER_SECOND as f64;
     let clip_src_end = (src_in.get() as f64
         + (item.offset.get() + item.len.get()) as f64 * speed_f)
         / TICKS_PER_SECOND as f64;
@@ -370,7 +375,10 @@ pub fn analyze(
         return Err("There would be nothing left after cutting; lower the threshold or raise the minimum silence.".to_owned());
     }
     let note = if suggestions.is_empty() {
-        Some("No silence matched the settings; lower the threshold or shorten the minimum silence.".to_owned())
+        Some(
+            "No silence matched the settings; lower the threshold or shorten the minimum silence."
+                .to_owned(),
+        )
     } else {
         None
     };
@@ -431,12 +439,7 @@ mod tests {
             threshold_db: -59.0,
             ..Options::default()
         };
-        let runs = speech_runs(
-            &peaks,
-            0.0,
-            10.0,
-            options.tidy().threshold_amplitude(),
-        );
+        let runs = speech_runs(&peaks, 0.0, 10.0, options.tidy().threshold_amplitude());
         assert!(runs.is_empty());
     }
 

@@ -83,11 +83,7 @@ pub struct Report {
 
 /// Checks `file` for black frames, frozen frames, clipping and loudness,
 /// writing a 12-frame 4×3 contact sheet to `contact_sheet` when given.
-pub fn check(
-    file: &str,
-    contact_sheet: Option<&str>,
-    target_lufs: f64,
-) -> Result<Report, String> {
+pub fn check(file: &str, contact_sheet: Option<&str>, target_lufs: f64) -> Result<Report, String> {
     let path = Path::new(file);
     if !path.is_file() {
         return Err(format!("Media file is missing: {file}"));
@@ -150,9 +146,7 @@ fn run_analysis(ffmpeg: &Path, file: &Path, target_lufs: f64) -> Result<String, 
     // luma below 16 + pix_th * 219, so 0.10 flags saturated blue (Y≈32 after
     // export) as black. 0.05 keeps true black (Y=16) while avoiding that.
     let video = "blackdetect=d=0.1:pix_th=0.05,freezedetect=n=-60dB:d=0.5";
-    let audio = format!(
-        "loudnorm=I={target_lufs}:TP=-1.5:LRA=11:print_format=json"
-    );
+    let audio = format!("loudnorm=I={target_lufs}:TP=-1.5:LRA=11:print_format=json");
     let output = command(ffmpeg)
         .args(["-hide_banner", "-nostats", "-i"])
         .arg(file)
@@ -243,7 +237,13 @@ fn parse_analysis(file: &str, text: &str, target_lufs: f64) -> Report {
 /// `Duration: 00:00:03.00, start: ...`
 fn parse_duration(text: &str) -> Option<f64> {
     let line = text.lines().find(|line| line.contains("Duration:"))?;
-    let value = line.split("Duration:").nth(1)?.trim().split(',').next()?.trim();
+    let value = line
+        .split("Duration:")
+        .nth(1)?
+        .trim()
+        .split(',')
+        .next()?
+        .trim();
     let mut parts = value.split(':');
     let hours: f64 = parts.next()?.parse().ok()?;
     let minutes: f64 = parts.next()?.parse().ok()?;
@@ -366,9 +366,7 @@ pub fn measure_loudness(
         return Err(format!("Media file is missing: {file}"));
     }
     let ffmpeg = locate_ffmpeg()?;
-    let filter = format!(
-        "loudnorm=I={target_lufs}:TP=-1.5:LRA=11:print_format=json"
-    );
+    let filter = format!("loudnorm=I={target_lufs}:TP=-1.5:LRA=11:print_format=json");
     let mut cmd = command(&ffmpeg);
     cmd.args(["-hide_banner", "-nostats"]);
     if let Some(start) = start.filter(|s| s.is_finite() && *s > 0.0) {
@@ -449,7 +447,16 @@ fn make_contact_sheet(
     let output = command(ffmpeg)
         .args(["-hide_banner", "-loglevel", "error", "-y", "-i"])
         .arg(file)
-        .args(["-vf", &filter, "-frames:v", "1", "-q:v", "3", "-update", "1"])
+        .args([
+            "-vf",
+            &filter,
+            "-frames:v",
+            "1",
+            "-q:v",
+            "3",
+            "-update",
+            "1",
+        ])
         .arg(sheet)
         .output()
         .map_err(|error| format!("could not start ffmpeg for the contact sheet: {error}"))?;

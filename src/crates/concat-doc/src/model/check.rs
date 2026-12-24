@@ -847,10 +847,7 @@ fn one_item(cx: &mut Check<'_>, id: ItemId, item: &Item) {
         let known = !matches!(expression.property, super::item::ExprProperty::Unknown(_));
         let unique = !seen_expressions.contains(&&expression.property);
         seen_expressions.push(&expression.property);
-        if !known
-            || !unique
-            || concat_core::expr::compile(&expression.source).is_err()
-        {
+        if !known || !unique || concat_core::expr::compile(&expression.source).is_err() {
             cx.fault(
                 any,
                 Rule::OutOfBounds {
@@ -1287,22 +1284,67 @@ fn title(cx: &mut Check<'_>, id: AnyId, title: &Title) {
     }
     for fx in [&title.shadow_style, &title.glow].into_iter().flatten() {
         cx.number(id, "title.effect.angle", fx.angle, Domain::Any);
-        cx.number(id, "title.effect.distance", fx.distance, Domain::NonNegative);
+        cx.number(
+            id,
+            "title.effect.distance",
+            fx.distance,
+            Domain::NonNegative,
+        );
         cx.number(id, "title.effect.blur", fx.blur, Domain::NonNegative);
     }
     if let Some(bevel) = &title.bevel {
-        cx.number(id, "title.bevel.depth", bevel.depth, Domain::Between(0.0, 0.5));
+        cx.number(
+            id,
+            "title.bevel.depth",
+            bevel.depth,
+            Domain::Between(0.0, 0.5),
+        );
         cx.number(id, "title.bevel.angle", bevel.angle, Domain::Any);
     }
     if let Some(animator) = &title.animator {
-        cx.number(id, "title.animator.delay", animator.delay, Domain::Between(0.0, 60.0));
-        cx.number(id, "title.animator.duration", animator.duration, Domain::Between(0.02, 10.0));
-        cx.number(id, "title.animator.stagger", animator.stagger, Domain::Between(0.0, 5.0));
-        cx.number(id, "title.animator.strength", animator.strength, Domain::Between(0.0, 3.0));
-        cx.number(id, "title.animator.range_start", animator.range_start, Domain::Unit);
-        cx.number(id, "title.animator.range_end", animator.range_end, Domain::Unit);
+        cx.number(
+            id,
+            "title.animator.delay",
+            animator.delay,
+            Domain::Between(0.0, 60.0),
+        );
+        cx.number(
+            id,
+            "title.animator.duration",
+            animator.duration,
+            Domain::Between(0.02, 10.0),
+        );
+        cx.number(
+            id,
+            "title.animator.stagger",
+            animator.stagger,
+            Domain::Between(0.0, 5.0),
+        );
+        cx.number(
+            id,
+            "title.animator.strength",
+            animator.strength,
+            Domain::Between(0.0, 3.0),
+        );
+        cx.number(
+            id,
+            "title.animator.range_start",
+            animator.range_start,
+            Domain::Unit,
+        );
+        cx.number(
+            id,
+            "title.animator.range_end",
+            animator.range_end,
+            Domain::Unit,
+        );
         if animator.range_start > animator.range_end {
-            cx.fault(id, Rule::OutOfBounds { what: "title.animator.range" });
+            cx.fault(
+                id,
+                Rule::OutOfBounds {
+                    what: "title.animator.range",
+                },
+            );
         }
     }
     if let Some(looks) = &title.word_looks {

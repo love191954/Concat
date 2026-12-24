@@ -21,15 +21,13 @@ impl Studio {
         let width = 320;
         let height = 180;
         let frame = doc_view::sequence(self.doc()).map(|sequence| sequence.frame.clone());
-        let (color_space, canvas) = frame.map_or(
-            (concat_export::ColorSpace::Sdr, [0, 0, 0, 255]),
-            |f| {
+        let (color_space, canvas) =
+            frame.map_or((concat_export::ColorSpace::Sdr, [0, 0, 0, 255]), |f| {
                 (
                     concat_export::ColorSpace::of(&f.color),
                     [f.canvas.r, f.canvas.g, f.canvas.b, f.canvas.a],
                 )
-            },
-        );
+            });
         let spec = concat_host::preview::FrameSpec {
             time,
             width,
@@ -40,10 +38,7 @@ impl Studio {
             canvas,
             nearest: false,
         };
-        let pixels = self
-            .host
-            .monitor
-            .frame(clips, &_settings, spec)?;
+        let pixels = self.host.monitor.frame(clips, &_settings, spec)?;
         concat_host::scopes::analyze_rgba(width, height, &pixels)
     }
 
@@ -83,12 +78,7 @@ impl Studio {
         clip: Option<ItemId>,
     ) -> Result<concat_host::qa::Audio, String> {
         let (file, start, span) = self.loudness_window(clip)?;
-        concat_host::qa::measure_loudness(
-            &file,
-            Some(start),
-            (span > 0.0).then_some(span),
-            -14.0,
-        )
+        concat_host::qa::measure_loudness(&file, Some(start), (span > 0.0).then_some(span), -14.0)
     }
 }
 
@@ -156,7 +146,11 @@ pub(crate) fn loudness_summary(audio: &concat_host::qa::Audio) -> String {
         audio.integrated_lufs,
         audio.true_peak_db,
         audio.loudness_range,
-        if audio.clipping { "已削波" } else { "未削波" },
+        if audio.clipping {
+            "已削波"
+        } else {
+            "未削波"
+        },
         audio.target_lufs,
     )
 }

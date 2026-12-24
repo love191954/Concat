@@ -912,9 +912,9 @@ struct Failures {
 
 impl Failures {
     fn knows(&self, device: HwDevice, codec: ffmpeg::codec::Id, deep: bool) -> bool {
-        self.streams
-            .iter()
-            .any(|failure| failure.device == device && failure.codec == codec && failure.deep == deep)
+        self.streams.iter().any(|failure| {
+            failure.device == device && failure.codec == codec && failure.deep == deep
+        })
     }
 
     fn remember(&mut self, device: HwDevice, codec: ffmpeg::codec::Id, deep: bool) -> bool {

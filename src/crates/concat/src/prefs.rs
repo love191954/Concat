@@ -97,8 +97,8 @@ pub struct TitleLook {
     /// A solid extruded body behind the letters: `(colour, depth, angle)`.
     pub extrude: Option<(String, f64, f64)>,
     pub shadow: bool,
-    pub shadow_style: Option<(String,f64,f64,f64)>,
-    pub glow: Option<(String,f64,f64,f64)>,
+    pub shadow_style: Option<(String, f64, f64, f64)>,
+    pub glow: Option<(String, f64, f64, f64)>,
     /// The plate behind the words; none for none.
     pub plate: Option<String>,
     pub plate_padding_x: f64,
@@ -189,8 +189,14 @@ impl TitleLook {
                 .as_ref()
                 .map(|e| (hex(e.color), e.depth, e.angle)),
             shadow: title.shadow,
-            shadow_style: title.shadow_style.as_ref().map(|s|(hex(s.color),s.angle,s.distance,s.blur)),
-            glow: title.glow.as_ref().map(|s|(hex(s.color),s.angle,s.distance,s.blur)),
+            shadow_style: title
+                .shadow_style
+                .as_ref()
+                .map(|s| (hex(s.color), s.angle, s.distance, s.blur)),
+            glow: title
+                .glow
+                .as_ref()
+                .map(|s| (hex(s.color), s.angle, s.distance, s.blur)),
             plate: title.plate.map(hex),
             plate_padding_x: title.plate_padding_x,
             plate_padding_y: title.plate_padding_y,
@@ -301,8 +307,23 @@ impl TitleLook {
                 })
             }),
             shadow: self.shadow,
-            shadow_style: self.shadow_style.as_ref().map(|(c,a,d,b)|concat_doc::model::ShapeShadow{color:colour(c,base.stroke_color),angle:finite(*a,0.),distance:finite(*d,0.).max(0.),blur:finite(*b,0.).max(0.)}),
-            glow: self.glow.as_ref().map(|(c,a,d,b)|concat_doc::model::ShapeShadow{color:colour(c,base.stroke_color),angle:finite(*a,0.),distance:finite(*d,0.).max(0.),blur:finite(*b,0.).max(0.)}),
+            shadow_style: self.shadow_style.as_ref().map(|(c, a, d, b)| {
+                concat_doc::model::ShapeShadow {
+                    color: colour(c, base.stroke_color),
+                    angle: finite(*a, 0.),
+                    distance: finite(*d, 0.).max(0.),
+                    blur: finite(*b, 0.).max(0.),
+                }
+            }),
+            glow: self
+                .glow
+                .as_ref()
+                .map(|(c, a, d, b)| concat_doc::model::ShapeShadow {
+                    color: colour(c, base.stroke_color),
+                    angle: finite(*a, 0.),
+                    distance: finite(*d, 0.).max(0.),
+                    blur: finite(*b, 0.).max(0.),
+                }),
             bevel: None,
             animator: None,
             plate: self.plate.as_deref().and_then(crate::doc_view::parse_hex),
@@ -442,7 +463,7 @@ pub struct Preferences {
     /// Starred families, newest first.
     pub(crate) font_stars: Vec<String>,
     /// Family choices ranked by count, recent first on ties.
-    pub(crate) font_frequency: Vec<(String,u32)>,
+    pub(crate) font_frequency: Vec<(String, u32)>,
     /// User-named media references and text templates, shared across projects.
     pub(crate) personal_assets: Vec<crate::studio::personal::SavedAsset>,
     /// The playhead stops at the end of the content instead of going where

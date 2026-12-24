@@ -484,15 +484,15 @@ pub fn write(
             // through left a file it will never finish: the copy is
             // started again on the CPU's encoder rather than dropped.
             log::warn!("{source}: {detail}; writing the proxy again on the software encoder");
-            write_once(source, target, (width, height), range, true).map_err(|stopped| {
-                match stopped {
+            write_once(source, target, (width, height), range, true).map_err(
+                |stopped| match stopped {
                     Stopped::Said(reason) => reason,
                     Stopped::Stalled(detail) => format!(
                         "the hardware encoder stopped taking frames part way through, and the \
                          software encoder the copy went on with failed too: {detail}"
                     ),
-                }
-            })
+                },
+            )
         }
     }
 }

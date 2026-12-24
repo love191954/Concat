@@ -221,7 +221,10 @@ fn switch_angle(studio: &mut crate::studio::Studio, app: &App, index: i32) {
         ui.set_status("当前工程没有多机位组合".into());
         return;
     };
-    let Some(k) = (index >= 0).then_some(index as usize).filter(|k| *k < meta.angles.len()) else {
+    let Some(k) = (index >= 0)
+        .then_some(index as usize)
+        .filter(|k| *k < meta.angles.len())
+    else {
         ui.set_status("机位不存在".into());
         return;
     };

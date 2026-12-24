@@ -28,9 +28,9 @@ use concat_core::shader::RevealMap;
 use concat_media::SparseStill;
 
 use concat_doc::model::{
-    Color, Content, Item, ItemId, LineHead, Model, ShapeKind, ShapeStyle, SequenceId,
-    StrokeAlign, StrokeDash, TextAlign, TextAnimKind, TextAnimator, TextRun, TextUnit, TimeMap,
-    Title, WordMotion, WordMotionKind, WordTime,
+    Color, Content, Item, ItemId, LineHead, Model, SequenceId, ShapeKind, ShapeStyle, StrokeAlign,
+    StrokeDash, TextAlign, TextAnimKind, TextAnimator, TextRun, TextUnit, TimeMap, Title,
+    WordMotion, WordMotionKind, WordTime,
 };
 use concat_doc::time::{Tick, TickDur, TickLen};
 use concat_export::{ClipKind, ExportClip};
@@ -638,9 +638,7 @@ impl Titles {
                 id,
                 match (word, anim) {
                     (Some(word), _) => 3 * word.index + word.layer as usize,
-                    (_, Some(anim)) => {
-                        4 + anim.index * 2 + usize::from(anim.backdrop)
-                    }
+                    (_, Some(anim)) => 4 + anim.index * 2 + usize::from(anim.backdrop),
                     _ => 0,
                 },
             );
@@ -703,7 +701,9 @@ impl Titles {
                         concat_doc::model::MatteMode::LumaInverted => {
                             concat_export::ExportMatteMode::LumaInverted
                         }
-                        concat_doc::model::MatteMode::Alpha => concat_export::ExportMatteMode::Alpha,
+                        concat_doc::model::MatteMode::Alpha => {
+                            concat_export::ExportMatteMode::Alpha
+                        }
                         concat_doc::model::MatteMode::AlphaInverted => {
                             concat_export::ExportMatteMode::AlphaInverted
                         }
@@ -810,7 +810,9 @@ impl Titles {
                     }
                     (None, Some(anim)) => {
                         let mut share = whole;
-                        if let Some(animator) = painting.text().and_then(|text| text.animator.as_ref()) {
+                        if let Some(animator) =
+                            painting.text().and_then(|text| text.animator.as_ref())
+                        {
                             let keys = animator_keys(
                                 animator,
                                 &anim,
@@ -825,7 +827,11 @@ impl Titles {
                         // track above the sequence's lanes; the plate's
                         // backdrop layer goes above every unit.
                         share.track += lanes
-                            + if anim.backdrop { anim.total } else { anim.index };
+                            + if anim.backdrop {
+                                anim.total
+                            } else {
+                                anim.index
+                            };
                         share
                     }
                     (None, None) => whole,
@@ -1442,9 +1448,7 @@ fn placed_in<'a>(
                 let Some((a, b)) = view.overlap(item.start, end) else {
                     continue;
                 };
-                if chain.contains(&nest.sequence)
-                    || !model.sequences.contains(nest.sequence)
-                {
+                if chain.contains(&nest.sequence) || !model.sequences.contains(nest.sequence) {
                     continue;
                 }
                 let Some(span) = (b - a).to_len() else {
@@ -1850,8 +1854,18 @@ fn title_style(style: &Title) -> TitleStyle {
             angle: e.angle,
         }),
         shadow: style.shadow,
-        shadow_style: style.shadow_style.as_ref().map(|s|concat_text::Shadow{color:hex(s.color),angle:s.angle,distance:s.distance,blur:s.blur}),
-        glow: style.glow.as_ref().map(|s|concat_text::Shadow{color:hex(s.color),angle:s.angle,distance:s.distance,blur:s.blur}),
+        shadow_style: style.shadow_style.as_ref().map(|s| concat_text::Shadow {
+            color: hex(s.color),
+            angle: s.angle,
+            distance: s.distance,
+            blur: s.blur,
+        }),
+        glow: style.glow.as_ref().map(|s| concat_text::Shadow {
+            color: hex(s.color),
+            angle: s.angle,
+            distance: s.distance,
+            blur: s.blur,
+        }),
         bevel: style.bevel.as_ref().map(|b| concat_text::Bevel {
             highlight: hex(b.highlight),
             shadow: hex(b.shadow),
@@ -2054,11 +2068,7 @@ fn animator_style(title: &Title, moment: AnimMoment) -> (TitleStyle, Option<usiz
             .cloned()
             .unwrap_or_default();
         let _ = index;
-        runs.push(TextRun {
-            start,
-            end,
-            ..own
-        });
+        runs.push(TextRun { start, end, ..own });
     }
     let mut style = title_style(&Title {
         runs: runs.clone(),
@@ -2166,11 +2176,7 @@ fn animator_keys(
                 let fade = begin + 0.4 * (end - begin);
                 keys.push(key("opacity", fade / duration, 1.0, EASE_OUT));
             }
-            if focus.is_some()
-                && !keyed("scale")
-                && !keyed("offsetX")
-                && !keyed("offsetY")
-            {
+            if focus.is_some() && !keyed("scale") && !keyed("offsetX") && !keyed("offsetY") {
                 let mid = begin + 0.6 * (end - begin);
                 for (at, grown, ease) in [
                     (begin, start_scale, LINEAR),
@@ -2194,15 +2200,30 @@ fn animator_keys(
                 if begin > 0.0 {
                     let at = 0.0;
                     keys.push(key("scale", at, start_scale, LINEAR));
-                    keys.push(key("offsetX", at, dx * (1.0 - start_scale) / frame_w, LINEAR));
-                    keys.push(key("offsetY", at, dy * (1.0 - start_scale) / frame_h, LINEAR));
+                    keys.push(key(
+                        "offsetX",
+                        at,
+                        dx * (1.0 - start_scale) / frame_w,
+                        LINEAR,
+                    ));
+                    keys.push(key(
+                        "offsetY",
+                        at,
+                        dy * (1.0 - start_scale) / frame_h,
+                        LINEAR,
+                    ));
                 }
             } else if focus.is_none() && !keyed("scale") {
                 if begin > 0.0 {
                     keys.push(key("scale", 0.0, start_scale, LINEAR));
                 }
                 keys.push(key("scale", begin / duration, start_scale, LINEAR));
-                keys.push(key("scale", (begin + 0.6 * (end - begin)) / duration, over, EASE_OUT));
+                keys.push(key(
+                    "scale",
+                    (begin + 0.6 * (end - begin)) / duration,
+                    over,
+                    EASE_OUT,
+                ));
                 keys.push(key("scale", end / duration, 1.0, EASE));
             }
         }
@@ -2983,7 +3004,11 @@ mod tests {
             }
             paths.insert(card.still);
         }
-        assert_eq!(paths.len(), crate::caption_styles::builtins().len(), "each its own");
+        assert_eq!(
+            paths.len(),
+            crate::caption_styles::builtins().len(),
+            "each its own"
+        );
         let _ = std::fs::remove_dir_all(dirs.data.parent().expect("a scratch root"));
     }
 

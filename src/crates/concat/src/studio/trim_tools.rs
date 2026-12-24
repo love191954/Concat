@@ -34,16 +34,28 @@ impl Studio {
             "roll-back" => self.roll_selected(id, -frame),
             "roll-forward" => self.roll_selected(id, frame),
             "slip-back" => {
-                let _ = self.apply(Command::SlipClip { item: id, delta: -frame });
+                let _ = self.apply(Command::SlipClip {
+                    item: id,
+                    delta: -frame,
+                });
             }
             "slip-forward" => {
-                let _ = self.apply(Command::SlipClip { item: id, delta: frame });
+                let _ = self.apply(Command::SlipClip {
+                    item: id,
+                    delta: frame,
+                });
             }
             "slide-back" => {
-                let _ = self.apply(Command::SlideClip { item: id, delta: -frame });
+                let _ = self.apply(Command::SlideClip {
+                    item: id,
+                    delta: -frame,
+                });
             }
             "slide-forward" => {
-                let _ = self.apply(Command::SlideClip { item: id, delta: frame });
+                let _ = self.apply(Command::SlideClip {
+                    item: id,
+                    delta: frame,
+                });
             }
             "stretch-shorter" => {
                 let _ = self.apply(Command::RateStretch {

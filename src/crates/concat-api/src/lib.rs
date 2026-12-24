@@ -60,14 +60,14 @@ pub use wire::{Command, VideoSettings};
 
 pub use message::{
     API_VERSION, ApiError, AutocutReport, AutocutSuggestion, CaptionEditOp, CaptionInfo,
-    CaptionLayoutChange, CaptionLayoutInfo,
-    CaptionSegment, CaptionStyleInfo, CaptionWord, CaptionWordInfo, CaptionsEdited, CineticInfo,
-    CineticRendered, CineticSceneInfo, ClipBounds, Dirs, Done, EditPreviewInfo, EditorView, ErrorCode,
-    Event, ExportSpec, Fill, JobState, JobStatus, McpConfigInfo, ModelInfo, ModelsInfo, PackageInfo,
-    ParamInfo, PeaksInfo, Picture, ProxyInfo, ProxyState, QaAudio, QaIssue, QaReport, QaSpan, Reply,
-    Request, Response, RoughcutReport, RoughcutSpan, RoughcutSuggestion, RoughcutWord, SceneCut,
-    SceneReport, SettingsView, ScopesReport, ScopesWaveBand, ShapeCard, Started, VersionInfo,
-    VoiceItem, Written,
+    CaptionLayoutChange, CaptionLayoutInfo, CaptionSegment, CaptionStyleInfo, CaptionWord,
+    CaptionWordInfo, CaptionsEdited, CineticInfo, CineticRendered, CineticSceneInfo, ClipBounds,
+    Dirs, Done, EditPreviewInfo, EditorView, ErrorCode, Event, ExportSpec, Fill, JobState,
+    JobStatus, McpConfigInfo, ModelInfo, ModelsInfo, PackageInfo, ParamInfo, PeaksInfo, Picture,
+    ProxyInfo, ProxyState, QaAudio, QaIssue, QaReport, QaSpan, Reply, Request, Response,
+    RoughcutReport, RoughcutSpan, RoughcutSuggestion, RoughcutWord, SceneCut, SceneReport,
+    ScopesReport, ScopesWaveBand, SettingsView, ShapeCard, Started, VersionInfo, VoiceItem,
+    Written,
 };
 
 /// The export sheet's middle quality, and what an export gets when the
@@ -524,7 +524,9 @@ impl Api {
                     (None, Some(height)) => Some(((height * 16 / 9).max(1), height)),
                     (None, None) => None,
                 };
-                Ok(Reply::Scopes(Box::new(self.color_scopes(&path, time, size)?)))
+                Ok(Reply::Scopes(Box::new(
+                    self.color_scopes(&path, time, size)?,
+                )))
             }
             Request::AudioLoudness {
                 file,
@@ -624,9 +626,9 @@ impl Api {
                 time,
                 width,
                 height,
-            } => Ok(Reply::EditPreview(Box::new(self.edit_preview(
-                &path, &commands, time, width, height,
-            )?))),
+            } => Ok(Reply::EditPreview(Box::new(
+                self.edit_preview(&path, &commands, time, width, height)?,
+            ))),
             Request::MediaProbe { path } => {
                 Ok(Reply::Media(media::probe(&path).map_err(ApiError::failed)?))
             }
@@ -820,7 +822,9 @@ impl Api {
                 Ok(Reply::Done(Done {}))
             }
             Request::ExportStatus { job } => Ok(Reply::Job(self.job_status(&job)?)),
-            Request::ProxyEnsure { path, media_id } => Ok(Reply::Proxy(self.proxy_ensure(&path, &media_id)?)),
+            Request::ProxyEnsure { path, media_id } => {
+                Ok(Reply::Proxy(self.proxy_ensure(&path, &media_id)?))
+            }
             Request::PreviewFrame {
                 path,
                 time,
@@ -832,12 +836,12 @@ impl Api {
                 let size = width.zip(height);
                 let proxy = proxy.unwrap_or(false);
                 match output {
-                    Some(output) => Ok(Reply::Written(self.frame_with_proxy(
-                        &path, time, &output, size, proxy,
-                    )?)),
-                    None => Ok(Reply::Picture(self.picture_with_proxy(
-                        &path, time, size, proxy,
-                    )?)),
+                    Some(output) => Ok(Reply::Written(
+                        self.frame_with_proxy(&path, time, &output, size, proxy)?,
+                    )),
+                    None => Ok(Reply::Picture(
+                        self.picture_with_proxy(&path, time, size, proxy)?,
+                    )),
                 }
             }
         }
@@ -1015,7 +1019,10 @@ impl Api {
         Ok(CineticInfo {
             root: runtime.root.display().to_string(),
             python: runtime.python.display().to_string(),
-            ffmpeg: runtime.ffmpeg_dir.as_ref().map(|dir| dir.display().to_string()),
+            ffmpeg: runtime
+                .ffmpeg_dir
+                .as_ref()
+                .map(|dir| dir.display().to_string()),
             scenes,
         })
     }
@@ -1055,7 +1062,9 @@ impl Api {
             ..cinetic::Job::default()
         };
         let plan = cinetic::plan(&runtime, &job).map_err(ApiError::invalid)?;
-        let at = at.filter(|value| value.is_finite() && *value >= 0.0).unwrap_or(0.0);
+        let at = at
+            .filter(|value| value.is_finite() && *value >= 0.0)
+            .unwrap_or(0.0);
         let blend_name = blend
             .map(str::trim)
             .filter(|text| !text.is_empty())
@@ -1082,9 +1091,7 @@ impl Api {
 
         let session = self.session_mut(path)?;
         let applied = (|| -> Result<(EditorView, String), String> {
-            let add_media = session.apply(&DocCommand::AddMedia {
-                media: media_item,
-            })?;
+            let add_media = session.apply(&DocCommand::AddMedia { media: media_item })?;
             let media_id = add_media
                 .applied
                 .created
@@ -1096,8 +1103,8 @@ impl Api {
                 .created
                 .and_then(|id| id.typed::<dm::LaneId>())
                 .ok_or_else(|| "AddTrack did not return a lane id".to_owned())?;
-            let start = concat_doc::Tick::from_display_seconds(at)
-                .unwrap_or(concat_doc::Tick::ZERO);
+            let start =
+                concat_doc::Tick::from_display_seconds(at).unwrap_or(concat_doc::Tick::ZERO);
             let add_clip = session.apply(&DocCommand::AddClip {
                 media: media_id,
                 lane: lane_id,
@@ -1178,9 +1185,9 @@ impl Api {
                             .and_then(|sequence| candidate.sequences.get(sequence))
                             .map(|sequence| sequence.frame.clone())
                             .unwrap_or_else(|| fallback.clone());
-                        let scale =
-                            (PREVIEW_SIDE / f64::from(frame.width.get().max(frame.height.get())))
-                                .min(1.0);
+                        let scale = (PREVIEW_SIDE
+                            / f64::from(frame.width.get().max(frame.height.get())))
+                        .min(1.0);
                         Some((
                             (f64::from(frame.width.get()) * scale).round().max(1.0) as u32,
                             (f64::from(frame.height.get()) * scale).round().max(1.0) as u32,
@@ -1214,8 +1221,8 @@ impl Api {
         }
         let (width, height) = size.unwrap_or((320, 180));
         let (width, height, pixels) = self.pixels(path, time, Some((width, height)))?;
-        let report = concat_host::scopes::analyze_rgba(width, height, &pixels)
-            .map_err(ApiError::failed)?;
+        let report =
+            concat_host::scopes::analyze_rgba(width, height, &pixels).map_err(ApiError::failed)?;
         Ok(ScopesReport {
             width: report.width,
             height: report.height,
@@ -1272,9 +1279,10 @@ impl Api {
             .map_err(|error| ApiError::invalid(format!("{clip_id:?} is not a clip id: {error}")))?;
         let session = self.session(path)?;
         let document = session.document();
-        let item = document.items.get(id).ok_or_else(|| {
-            ApiError::invalid(format!("no clip {clip_id} in this project"))
-        })?;
+        let item = document
+            .items
+            .get(id)
+            .ok_or_else(|| ApiError::invalid(format!("no clip {clip_id} in this project")))?;
         let dm::Content::Media(cut) = &item.content else {
             return Err(ApiError::invalid(format!(
                 "clip {clip_id} is not a media clip and has no sound"
@@ -1793,9 +1801,9 @@ impl Api {
     /// reports whether this call hit the cache or started a build.
     pub fn proxy_ensure(&mut self, path: &str, media_id: &str) -> Result<ProxyInfo, ApiError> {
         let session = self.session(path)?;
-        let id: dm::MediaId = media_id.parse().map_err(|error| {
-            ApiError::invalid(format!("{media_id:?} is no file's id: {error}"))
-        })?;
+        let id: dm::MediaId = media_id
+            .parse()
+            .map_err(|error| ApiError::invalid(format!("{media_id:?} is no file's id: {error}")))?;
         let document = session.document();
         let media = document
             .media
@@ -1837,9 +1845,7 @@ impl Api {
             width: report.width,
             height: report.height,
             progress: report.progress,
-            path: report
-                .path
-                .map(|path| path.to_string_lossy().into_owned()),
+            path: report.path.map(|path| path.to_string_lossy().into_owned()),
         })
     }
 
@@ -2130,7 +2136,10 @@ impl Api {
             .map_err(|_| ApiError::invalid(format!("no clip {clip_id} on the timeline")))?;
         let mut cuts = Vec::with_capacity(spans.len());
         for span in spans {
-            if !span.start.is_finite() || !span.end.is_finite() || span.start < 0.0 || span.end < 0.0
+            if !span.start.is_finite()
+                || !span.end.is_finite()
+                || span.start < 0.0
+                || span.end < 0.0
             {
                 return Err(ApiError::invalid(
                     "a cut span is two source seconds from zero",
@@ -2142,7 +2151,13 @@ impl Api {
                 .ok_or_else(|| ApiError::invalid("a cut span is outside the timeline range"))?;
             cuts.push(concat_doc::commands::CutSpan { from, to });
         }
-        self.apply_doc(path, DocCommand::RoughCut { item: clip, spans: cuts })
+        self.apply_doc(
+            path,
+            DocCommand::RoughCut {
+                item: clip,
+                spans: cuts,
+            },
+        )
     }
 
     /// [`Request::AutocutPropose`]: reads a clip's cached waveform and
@@ -3660,7 +3675,8 @@ pub fn mcp_config_info() -> McpConfigInfo {
         }
     }))
     .unwrap_or_default();
-    let quoted_command = serde_json::to_string(&command).unwrap_or_else(|_| "\"concat\"".to_owned());
+    let quoted_command =
+        serde_json::to_string(&command).unwrap_or_else(|_| "\"concat\"".to_owned());
     let toml = format!(
         "[mcp_servers.concat]\ncommand = {quoted_command}\nargs = [\"--mcp\", \"headless\"]\n"
     );
@@ -4923,7 +4939,11 @@ mod tests {
     #[test]
     fn qa_check_refuses_bad_inputs_before_running() {
         let (api, scratch, _) = api();
-        let file = scratch.path().join("clip.mp4").to_string_lossy().into_owned();
+        let file = scratch
+            .path()
+            .join("clip.mp4")
+            .to_string_lossy()
+            .into_owned();
         let invalid = api
             .qa_check(&file, None, -100.0)
             .expect_err("out-of-range loudness target");

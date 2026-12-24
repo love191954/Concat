@@ -101,9 +101,7 @@ fn load_scene(app: &App, runtime: &Runtime, scenes: &[cinetic::Scene], index: us
     ui.set_frame(scene.preview_frame.to_string().into());
     ui.set_details(scene_details(scene).into());
     ui.set_has_preview(false);
-    ui.set_status(
-        format!("已选择场景：{}（{}）", scene.name, runtime.root.display()).into(),
-    );
+    ui.set_status(format!("已选择场景：{}（{}）", scene.name, runtime.root.display()).into());
 }
 
 fn refresh_scenes(app: &App, select_first: bool) {
@@ -111,8 +109,10 @@ fn refresh_scenes(app: &App, select_first: bool) {
     match Runtime::detect() {
         Ok(runtime) => {
             let scenes = cinetic::scenes(&runtime);
-            let labels: Vec<slint::SharedString> =
-                scenes.iter().map(|scene| scene_label(scene).into()).collect();
+            let labels: Vec<slint::SharedString> = scenes
+                .iter()
+                .map(|scene| scene_label(scene).into())
+                .collect();
             ui.set_scenes(ModelRc::new(VecModel::from(labels)));
             if scenes.is_empty() {
                 ui.set_selected(-1);

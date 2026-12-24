@@ -639,14 +639,20 @@ impl Studio {
         let searched = Some({
             use std::hash::{Hash, Hasher};
             let mut hasher = std::collections::hash_map::DefaultHasher::new();
-            (fonts, &self.font_query,self.font_index.tab,self.font_index.revision).hash(&mut hasher);
+            (
+                fonts,
+                &self.font_query,
+                self.font_index.tab,
+                self.font_index.revision,
+            )
+                .hash(&mut hasher);
             hasher.finish()
         });
         if self.fonts_published.get() != fonts || self.font_search_published.get() != searched {
             self.fonts_published.set(fonts);
             self.font_search_published.set(searched);
             let families = self.font_families();
-            self.publish_font_picker(app,models,&families);
+            self.publish_font_picker(app, models, &families);
             sync(
                 &models.font_families,
                 families.into_iter().map(SharedString::from).collect(),
@@ -679,7 +685,8 @@ impl Studio {
         editor.set_free_layers(self.prefs.free_layers);
         editor.set_mix_media(self.prefs.mix_media);
         editor.set_trim_follow(self.prefs.trim_follow);
-        app.global::<crate::ui::TemplateShelf>().set_scale(self.prefs.template_scale());
+        app.global::<crate::ui::TemplateShelf>()
+            .set_scale(self.prefs.template_scale());
         editor.set_meters_shown(self.prefs.meters_shown());
         editor.set_click_moves_playhead(self.prefs.click_moves_playhead());
         editor.set_preview_full(self.preview_full());

@@ -87,7 +87,10 @@ pub fn capture_timeline(
         .filter(|(_, item)| lane_set.contains(&item.lane))
         .map(|(id, item)| (id, (**item).clone()))
         .collect();
-    if items.iter().any(|(_, item)| matches!(item.content, Content::Nest(_))) {
+    if items
+        .iter()
+        .any(|(_, item)| matches!(item.content, Content::Nest(_)))
+    {
         return Err(
             "That timeline places another timeline inside it; nested timelines cannot be imported yet. Flatten it first."
                 .to_owned(),
@@ -104,10 +107,9 @@ pub fn capture_timeline(
     }
     let mut media = Vec::with_capacity(wanted.len());
     for id in wanted {
-        let file = document
-            .media
-            .get(id)
-            .ok_or_else(|| format!("The timeline to import names file {id}, which is not in its bin."))?;
+        let file = document.media.get(id).ok_or_else(|| {
+            format!("The timeline to import names file {id}, which is not in its bin.")
+        })?;
         media.push((id, (**file).clone()));
     }
 
@@ -126,10 +128,7 @@ pub fn capture_timeline(
     })
 }
 
-fn map_media(
-    media: &BTreeMap<MediaId, MediaId>,
-    old: MediaId,
-) -> Result<MediaId, CommandError> {
+fn map_media(media: &BTreeMap<MediaId, MediaId>, old: MediaId) -> Result<MediaId, CommandError> {
     media.get(&old).copied().ok_or_else(|| {
         CommandError::Refused(format!(
             "The timeline to import names file {old}, which was not copied with it."
@@ -192,11 +191,19 @@ impl Ed<'_> {
         if name.is_empty() {
             return refuse("An imported timeline needs a name.");
         }
-        if import.items.iter().any(|(_, item)| matches!(item.content, Content::Nest(_))) {
+        if import
+            .items
+            .iter()
+            .any(|(_, item)| matches!(item.content, Content::Nest(_)))
+        {
             return refuse("Nested timelines cannot be imported yet; flatten the draft first.");
         }
         let lane_set: BTreeSet<LaneId> = import.lanes.iter().map(|(id, _)| *id).collect();
-        if let Some((_, item)) = import.items.iter().find(|(_, item)| !lane_set.contains(&item.lane)) {
+        if let Some((_, item)) = import
+            .items
+            .iter()
+            .find(|(_, item)| !lane_set.contains(&item.lane))
+        {
             return refuse(&format!(
                 "The timeline to import has a clip on lane {}, which is not part of the timeline.",
                 item.lane

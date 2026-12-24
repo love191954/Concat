@@ -12,7 +12,7 @@
 //! document's own `RoughCut` command.
 
 use concat_doc::model::{Content, ItemId, MediaKind, Model, Take, TimeMap};
-use concat_doc::{Tick, TICKS_PER_SECOND};
+use concat_doc::{TICKS_PER_SECOND, Tick};
 
 use crate::media;
 
@@ -181,7 +181,6 @@ fn tick_seconds(t: Tick) -> f64 {
     t.get() as f64 / TICKS_PER_SECOND as f64
 }
 
-
 fn strip_punct(text: &str) -> String {
     text.trim()
         .trim_matches(|c: char| !c.is_alphanumeric())
@@ -200,7 +199,12 @@ fn is_filler(text: &str) -> bool {
     if ENGLISH.contains(&word.as_str()) {
         return true;
     }
-    let zh_filler = |c: char| matches!(c, '嗯' | '呃' | '额' | '唔' | '诶' | '唉' | '噢' | '哦' | '啊' | '喔');
+    let zh_filler = |c: char| {
+        matches!(
+            c,
+            '嗯' | '呃' | '额' | '唔' | '诶' | '唉' | '噢' | '哦' | '啊' | '喔'
+        )
+    };
     let chars: Vec<char> = word.chars().collect();
     !chars.is_empty() && chars.len() <= 3 && chars.iter().all(|c| zh_filler(*c))
 }
@@ -227,8 +231,7 @@ fn quiet_span(
     let (mut best, mut best_len) = (None, 0usize);
     let mut run_start: Option<usize> = None;
     for i in first..=last {
-        let quiet = i < last
-            && (-peaks.min[i]).max(peaks.max[i]) <= threshold;
+        let quiet = i < last && (-peaks.min[i]).max(peaks.max[i]) <= threshold;
         if quiet {
             run_start.get_or_insert(i);
         } else if let Some(start) = run_start.take() {
@@ -316,8 +319,8 @@ pub fn analyze(
         .ok_or_else(|| "The clip's file is missing from the bin.".to_owned())?;
     let clip_start = tick_seconds(item.start);
     let clip_end = tick_seconds(item.start + item.len);
-    let clip_src_start = (src_in.get() as f64 + item.offset.get() as f64 * speed_f)
-        / TICKS_PER_SECOND as f64;
+    let clip_src_start =
+        (src_in.get() as f64 + item.offset.get() as f64 * speed_f) / TICKS_PER_SECOND as f64;
     let clip_src_end = (src_in.get() as f64
         + (item.offset.get() + item.len.get()) as f64 * speed_f)
         / TICKS_PER_SECOND as f64;
@@ -439,19 +442,21 @@ pub fn analyze(
     let words: Vec<Word> = raw
         .into_iter()
         .enumerate()
-        .map(|(index, (caption, text, start, end, source_start, source_end, keyword, filler))| {
-            Word {
-                index,
-                caption,
-                text,
-                start,
-                end,
-                source_start,
-                source_end,
-                keyword,
-                filler,
-            }
-        })
+        .map(
+            |(index, (caption, text, start, end, source_start, source_end, keyword, filler))| {
+                Word {
+                    index,
+                    caption,
+                    text,
+                    start,
+                    end,
+                    source_start,
+                    source_end,
+                    keyword,
+                    filler,
+                }
+            },
+        )
         .collect();
 
     let peaks = if has_sound {
@@ -538,10 +543,8 @@ pub fn analyze(
         if gap < options.min_pause {
             continue;
         }
-        let a = (before.source_end + pad_src)
-            .max(clip_src_start + margin_src);
-        let b = (after.source_start - pad_src)
-            .min(clip_src_end - margin_src);
+        let a = (before.source_end + pad_src).max(clip_src_start + margin_src);
+        let b = (after.source_start - pad_src).min(clip_src_end - margin_src);
         if b <= a || (b - a) / speed_f < options.min_cut {
             continue;
         }
@@ -613,9 +616,7 @@ pub fn analyze(
 mod tests {
     use super::*;
     use concat_doc::commands::{Command, Cue, run};
-    use concat_doc::model::{
-        CaptionLook, ItemId, Media, MediaId, MediaKind, Size, TimedWord,
-    };
+    use concat_doc::model::{CaptionLook, ItemId, Media, MediaId, MediaKind, Size, TimedWord};
     use concat_doc::{Document, Origin, TickLen};
     use concat_media::peaks::Peaks;
 
@@ -709,7 +710,8 @@ mod tests {
     fn fillers_and_pauses_are_suggested_with_breath_margins() {
         // words at 0-0.4, 1.0-1.4 ("um"), 3.0-3.4: gap before um is 0.6,
         // gap after is 1.6 -> one pause after the filler.
-        let (doc, clip) = doc_with_captions(&[("hello", 0.0, 0.4), ("um", 1.0, 1.4), ("world", 3.0, 3.4)]);
+        let (doc, clip) =
+            doc_with_captions(&[("hello", 0.0, 0.4), ("um", 1.0, 1.4), ("world", 3.0, 3.4)]);
         let report = analyze(&doc, None, Some(clip), Options::default()).unwrap();
         assert_eq!(report.words.len(), 3);
         assert!(report.words[1].filler);

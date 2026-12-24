@@ -116,10 +116,17 @@ fn an_import_gets_fresh_ids_and_keeps_same_named_files_apart() {
     );
     let imported_sequence = created::<SequenceId>(&applied);
     assert_ne!(imported_sequence, dest_sequence);
-    assert_eq!(dest.media.len(), 3, "one existing and two independent imports");
+    assert_eq!(
+        dest.media.len(),
+        3,
+        "one existing and two independent imports"
+    );
     assert_eq!(dest.view.tabs, vec![dest_sequence, imported_sequence]);
     assert_eq!(dest.view.showing, Some(imported_sequence));
-    assert_eq!(dest.sequences.get(imported_sequence).unwrap().name, "Reused cut");
+    assert_eq!(
+        dest.sequences.get(imported_sequence).unwrap().name,
+        "Reused cut"
+    );
 
     let imported_media: Vec<(MediaId, &std::sync::Arc<Media>)> = dest
         .media
@@ -128,8 +135,14 @@ fn an_import_gets_fresh_ids_and_keeps_same_named_files_apart() {
         .collect();
     assert_eq!(imported_media.len(), 2);
     assert_ne!(imported_media[0].0, imported_media[1].0);
-    assert_eq!(dest.media.get(existing).unwrap().path, "D:\\already\\clip.mp4");
-    let paths: Vec<&str> = imported_media.iter().map(|(_, m)| m.path.as_str()).collect();
+    assert_eq!(
+        dest.media.get(existing).unwrap().path,
+        "D:\\already\\clip.mp4"
+    );
+    let paths: Vec<&str> = imported_media
+        .iter()
+        .map(|(_, m)| m.path.as_str())
+        .collect();
     assert!(paths.contains(&"C:\\media\\a\\clip.mp4"), "{paths:?}");
     assert!(paths.contains(&"C:\\media\\b\\clip.mp4"), "{paths:?}");
 
@@ -161,7 +174,11 @@ fn an_import_gets_fresh_ids_and_keeps_same_named_files_apart() {
         .map(|(id, _)| id)
         .filter(|id| !first_ids.contains(id) && *id != existing)
         .collect();
-    assert_eq!(second_import_ids.len(), 2, "a second import gets fresh file ids");
+    assert_eq!(
+        second_import_ids.len(),
+        2,
+        "a second import gets fresh file ids"
+    );
     let third_lane = lanes_of(&again, third_sequence)[0];
     let second_items: Vec<ItemId> = again
         .items
@@ -208,10 +225,20 @@ fn an_import_gets_fresh_ids_and_keeps_same_named_files_apart() {
     assert_eq!(relinked.media.get(one).unwrap().path, "E:\\found\\clip.mp4");
     assert_eq!(relinked.media.get(other).unwrap().path, other_path);
     assert!(relinked.media.get(other).unwrap().path != "E:\\found\\clip.mp4");
-    assert_eq!(relinked.media.get(existing).unwrap().path, "D:\\already\\clip.mp4");
+    assert_eq!(
+        relinked.media.get(existing).unwrap().path,
+        "D:\\already\\clip.mp4"
+    );
     assert_eq!(doc.media.get(first).unwrap().path, "C:\\media\\a\\clip.mp4");
-    assert_eq!(doc.media.get(second).unwrap().path, "C:\\media\\b\\clip.mp4");
-    assert_eq!(concat_doc::file::write(&doc), source_before, "the source is untouched");
+    assert_eq!(
+        doc.media.get(second).unwrap().path,
+        "C:\\media\\b\\clip.mp4"
+    );
+    assert_eq!(
+        concat_doc::file::write(&doc),
+        source_before,
+        "the source is untouched"
+    );
 }
 
 #[test]
@@ -251,7 +278,10 @@ fn a_missing_file_keeps_its_path_and_can_be_relinked_after_importing() {
     let imported_sequence = created::<SequenceId>(&applied);
     let source_before = concat_doc::file::write(&source);
     let (copy_id, copy) = dest.media.iter().next().expect("one imported file");
-    assert_eq!(copy.path, "Z:\\offline\\gone.mp4", "missing path stays for relinking");
+    assert_eq!(
+        copy.path, "Z:\\offline\\gone.mp4",
+        "missing path stays for relinking"
+    );
     let (dest, _) = with(
         &dest,
         Command::UpdateMediaPath {
@@ -260,7 +290,10 @@ fn a_missing_file_keeps_its_path_and_can_be_relinked_after_importing() {
         },
     );
     assert_eq!(dest.media.get(copy_id).unwrap().path, "E:\\back\\gone.mp4");
-    assert_eq!(source.media.get(media).unwrap().path, "Z:\\offline\\gone.mp4");
+    assert_eq!(
+        source.media.get(media).unwrap().path,
+        "Z:\\offline\\gone.mp4"
+    );
     assert_eq!(concat_doc::file::write(&source), source_before);
     assert_eq!(item_count(&dest), 1);
     assert!(dest.view.tabs.contains(&imported_sequence));
@@ -316,8 +349,15 @@ fn hidden_captions_stay_hidden_under_the_imported_clip() {
             ripple: false,
         },
     );
-    let held: usize = source.items.iter().map(|(_, item)| item.unheard.len()).sum();
-    assert_eq!(held, 1, "the cut-away caption is kept hidden under the clip");
+    let held: usize = source
+        .items
+        .iter()
+        .map(|(_, item)| item.unheard.len())
+        .sum();
+    assert_eq!(
+        held, 1,
+        "the cut-away caption is kept hidden under the clip"
+    );
     let source_items = item_count(&source);
     let source_before = concat_doc::file::write(&source);
 
@@ -342,16 +382,30 @@ fn hidden_captions_stay_hidden_under_the_imported_clip() {
         (id, item.as_ref())
     };
     assert_ne!(new_clip, clip);
-    assert_eq!(item.unheard.len(), 1, "hidden caption stays in its clip, not on a lane");
-    assert_eq!(item.unheard[0].heard.as_ref().expect("heard").clip, new_clip);
+    assert_eq!(
+        item.unheard.len(),
+        1,
+        "hidden caption stays in its clip, not on a lane"
+    );
+    assert_eq!(
+        item.unheard[0].heard.as_ref().expect("heard").clip,
+        new_clip
+    );
     let visible_on_lanes = dest
         .items
         .index()
         .on_lane(lanes_of(&dest, imported_sequence)[0])
         .count();
-    assert_eq!(visible_on_lanes, 1, "the hidden caption did not become a visible item");
+    assert_eq!(
+        visible_on_lanes, 1,
+        "the hidden caption did not become a visible item"
+    );
     assert_eq!(item_count(&dest), source_items);
-    assert_eq!(concat_doc::file::write(&source), source_before, "source is untouched");
+    assert_eq!(
+        concat_doc::file::write(&source),
+        source_before,
+        "source is untouched"
+    );
 }
 
 #[test]
@@ -366,11 +420,17 @@ fn a_nested_timeline_is_refused_by_capture_and_by_import() {
     let lane: LaneId = draft.mint().unwrap();
     draft
         .sequences
-        .insert(outer, Sequence::new("Outer", concat_doc::model::Frame::hd()))
+        .insert(
+            outer,
+            Sequence::new("Outer", concat_doc::model::Frame::hd()),
+        )
         .unwrap();
     draft
         .sequences
-        .insert(inner, Sequence::new("Inner", concat_doc::model::Frame::hd()))
+        .insert(
+            inner,
+            Sequence::new("Inner", concat_doc::model::Frame::hd()),
+        )
         .unwrap();
     draft
         .lanes
@@ -394,7 +454,10 @@ fn a_nested_timeline_is_refused_by_capture_and_by_import() {
             ),
         )
         .unwrap();
-    let nested = draft.commit().expect("a valid one-way nest").into_document();
+    let nested = draft
+        .commit()
+        .expect("a valid one-way nest")
+        .into_document();
     let error = capture_timeline(&nested, outer, None).expect_err("nested timelines refused");
     assert!(error.to_lowercase().contains("nested"), "{error}");
 
@@ -429,7 +492,10 @@ fn a_nested_timeline_is_refused_by_capture_and_by_import() {
         },
     )
     .expect_err("import refuses nesting");
-    assert!(error.to_string().to_lowercase().contains("nested"), "{error}");
+    assert!(
+        error.to_string().to_lowercase().contains("nested"),
+        "{error}"
+    );
 }
 
 #[test]

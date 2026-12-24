@@ -1175,9 +1175,7 @@ fn preview(mut arguments: Value, backend: &mut dyn Backend) -> Result<Outcome, A
 fn edit_preview(mut arguments: Value, backend: &mut dyn Backend) -> Result<Outcome, ApiError> {
     // Fit the preview frame to PREVIEW_SIDE when a time is asked for and no
     // size is given, the same way `preview_frame` does.
-    let wants_picture = arguments
-        .get("time")
-        .is_some_and(|value| !value.is_null());
+    let wants_picture = arguments.get("time").is_some_and(|value| !value.is_null());
     let sized = ["width", "height"]
         .iter()
         .all(|key| arguments.get(*key).is_some_and(|value| !value.is_null()));
@@ -1341,10 +1339,7 @@ mod tests {
                 "clip_expression",
                 json!({ "path": "/tmp/Cut", "clipId": "c1", "property": "scale", "source": "1 + 0.05 * sin(t * 6.28)" }),
             ),
-            (
-                "cinetic_scenes",
-                json!({}),
-            ),
+            ("cinetic_scenes", json!({})),
             (
                 "cinetic_render",
                 json!({ "path": "/tmp/Cut", "sceneId": "jump.ink", "at": 0.0, "blend": "screen" }),

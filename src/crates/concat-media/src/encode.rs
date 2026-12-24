@@ -1150,7 +1150,14 @@ fn open_video(
         let kbps = if cbr || average {
             options.bitrate_kbps
         } else {
-            implied_kbps(options.codec, options.crf, width, height, rate, options.intra)
+            implied_kbps(
+                options.codec,
+                options.crf,
+                width,
+                height,
+                rate,
+                options.intra,
+            )
         };
         video.set_bit_rate(ceiling(kbps) as usize * 1000);
         // Two seconds between keyframes, where MediaCodec's own default
@@ -2911,7 +2918,10 @@ mod tests {
             128_000
         );
         // A thumbnail-sized file still gets a rate a chip will take.
-        assert_eq!(implied_kbps(VideoCodec::H264, 26, 64, 64, thirty, false), 500);
+        assert_eq!(
+            implied_kbps(VideoCodec::H264, 26, 64, 64, thirty, false),
+            500
+        );
         // An all-intra proxy is given room for its keyframes: three times
         // the figure, rounded once - so within a kilobit of three times the
         // rounded plain rate.
@@ -3398,8 +3408,12 @@ mod tests {
         };
         if let Some((mut encoder, path)) = open(true, "ten") {
             if encoder.takes_deep() {
-                encoder.write_frame(&deep_frame(Signal::Sdr)).expect("takes sixteen bits");
-                encoder.write_frame(&Frame::black(64, 64)).expect("widens eight bits");
+                encoder
+                    .write_frame(&deep_frame(Signal::Sdr))
+                    .expect("takes sixteen bits");
+                encoder
+                    .write_frame(&Frame::black(64, 64))
+                    .expect("widens eight bits");
                 assert!(
                     encoder.write_frame(&deep_frame(Signal::Hlg)).is_err(),
                     "an HDR frame is not an SDR file's"
@@ -3409,7 +3423,10 @@ mod tests {
                 let (_, _, _, _, _, format, _) = tags_of(&path);
                 assert_eq!(format, Pixel::YUV420P10LE, "a ten-bit file");
             } else {
-                eprintln!("{} writes HEVC in eight bits here; skipped", encoder.encoder_name());
+                eprintln!(
+                    "{} writes HEVC in eight bits here; skipped",
+                    encoder.encoder_name()
+                );
             }
             let _ = std::fs::remove_file(&path);
         } else {
@@ -3417,8 +3434,12 @@ mod tests {
         }
         let (mut encoder, path) = open(false, "eight").expect("an eight-bit HEVC encoder opens");
         assert!(!encoder.takes_deep());
-        encoder.write_frame(&deep_frame(Signal::Sdr)).expect("narrows sixteen bits");
-        encoder.write_frame(&Frame::black(64, 64)).expect("takes eight bits");
+        encoder
+            .write_frame(&deep_frame(Signal::Sdr))
+            .expect("narrows sixteen bits");
+        encoder
+            .write_frame(&Frame::black(64, 64))
+            .expect("takes eight bits");
         encoder.finish().expect("finishes");
         let _ = std::fs::remove_file(&path);
     }

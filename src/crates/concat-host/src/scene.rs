@@ -7,7 +7,7 @@
 //! document's own split command.
 
 use concat_doc::model::{Content, ItemId, MediaKind, Model, Take, TimeMap};
-use concat_doc::{Tick, TICKS_PER_SECOND};
+use concat_doc::{TICKS_PER_SECOND, Tick};
 
 /// Default scene-change score (0..1): ffmpeg scene scores above this count
 /// as a new shot.
@@ -156,8 +156,8 @@ pub fn analyze(document: &Model, clip: Option<ItemId>, options: Options) -> Resu
 
     let clip_start = tick_seconds(item.start);
     let clip_end = tick_seconds(item.start + item.len);
-    let clip_src_start = (src_in.get() as f64 + item.offset.get() as f64 * speed_f)
-        / TICKS_PER_SECOND as f64;
+    let clip_src_start =
+        (src_in.get() as f64 + item.offset.get() as f64 * speed_f) / TICKS_PER_SECOND as f64;
     let clip_src_end = (src_in.get() as f64
         + (item.offset.get() + item.len.get()) as f64 * speed_f)
         / TICKS_PER_SECOND as f64;
@@ -227,7 +227,9 @@ fn parse_scores(text: &str) -> Vec<(f64, f32)> {
             let rest = &line[at + "lavfi.scene_score=".len()..];
             if let (Some(time), Some(score)) = (
                 frame_time,
-                rest.split_whitespace().next().and_then(|t| t.parse::<f32>().ok()),
+                rest.split_whitespace()
+                    .next()
+                    .and_then(|t| t.parse::<f32>().ok()),
             ) {
                 out.push((time, score));
             }
@@ -304,7 +306,7 @@ mod tests {
             min_scene: 0.5,
         };
         let scores = vec![
-            (0.1, 0.9),  // before the clip's source range
+            (0.1, 0.9), // before the clip's source range
             (1.25, 0.61),
             (1.40, 0.9), // too close to the previous cut
             (2.5, 0.4),

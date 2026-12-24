@@ -21,9 +21,9 @@
 //! filtergraph and mixed in a single pass.
 
 mod ahead;
-mod interp;
 pub mod chains;
 pub mod flatten;
+mod interp;
 pub mod parts;
 mod resolve;
 pub mod rgba;
@@ -486,8 +486,10 @@ impl ExportClip {
 
     /// The picture file's length in seconds, when known.
     pub fn video_media_duration(&self) -> Option<f64> {
-        self.video_duration_override
-            .or_else(|| self.media_duration.map(|length| length - self.video_source_offset))
+        self.video_duration_override.or_else(|| {
+            self.media_duration
+                .map(|length| length - self.video_source_offset)
+        })
     }
 
     /// A clip with nothing set but what places it: no file, unity gain,
@@ -1241,16 +1243,13 @@ pub fn render_on(
     // Slow-motion stretches that asked for frame interpolation get a
     // higher-frame-rate video-only stand-in before either picture or sound
     // reads the clip list; sound keeps the original file and its timing.
-    let interp_work = output
-        .parent()
-        .unwrap_or(Path::new("."))
-        .join(format!(
-            ".{}.concat-interp-{}",
-            output
-                .file_stem()
-                .map_or_else(|| "concat".into(), |stem| stem.to_string_lossy()),
-            std::process::id()
-        ));
+    let interp_work = output.parent().unwrap_or(Path::new(".")).join(format!(
+        ".{}.concat-interp-{}",
+        output
+            .file_stem()
+            .map_or_else(|| "concat".into(), |stem| stem.to_string_lossy()),
+        std::process::id()
+    ));
     let wants_interp = resolved
         .iter()
         .any(|clip| clip.frame_interp && clip.kind == ClipKind::Video && !clip.hidden);
@@ -1564,13 +1563,9 @@ pub fn render_audio(
     let mix: Vec<AudioClip> = sound.iter().flat_map(|clip| audio_pieces(clip)).collect();
     let buses = audio_buses(&resolved);
     progress(0, total_frames, "mixing audio");
-    let mixed = audio::mix_to_file_until(
-        &mix,
-        &buses,
-        timeline_end.as_f64(),
-        &temp,
-        &|| cancel.load(Ordering::Relaxed),
-    );
+    let mixed = audio::mix_to_file_until(&mix, &buses, timeline_end.as_f64(), &temp, &|| {
+        cancel.load(Ordering::Relaxed)
+    });
     if let Err(error) = mixed {
         let _ = std::fs::remove_file(&temp);
         return Err(Halt::from(error));
@@ -4179,18 +4174,12 @@ mod tests {
 
     #[test]
     fn multiply_masks_combines_coverage() {
-        let existing = concat_core::Frame::from_rgba(
-            2,
-            1,
-            vec![255, 255, 255, 255, 255, 255, 255, 0],
-        )
-        .unwrap();
-        let mut mask = concat_core::Frame::from_rgba(
-            2,
-            1,
-            vec![255, 255, 255, 255, 255, 255, 255, 255],
-        )
-        .unwrap();
+        let existing =
+            concat_core::Frame::from_rgba(2, 1, vec![255, 255, 255, 255, 255, 255, 255, 0])
+                .unwrap();
+        let mut mask =
+            concat_core::Frame::from_rgba(2, 1, vec![255, 255, 255, 255, 255, 255, 255, 255])
+                .unwrap();
         super::multiply_masks(&existing, &mut mask);
         assert_eq!(mask.pixel(0, 0).unwrap()[3], 255);
         assert_eq!(mask.pixel(1, 0).unwrap()[3], 0);
@@ -5959,11 +5948,30 @@ mod tests {
             return;
         };
         assert!(
-            matches!(recovered(DEVICE_LOSSES, Delivery { hdr: false, deep_sdr: false }, dead, false), Drawer::Cpu(_)),
+            matches!(
+                recovered(
+                    DEVICE_LOSSES,
+                    Delivery {
+                        hdr: false,
+                        deep_sdr: false
+                    },
+                    dead,
+                    false
+                ),
+                Drawer::Cpu(_)
+            ),
             "a third loss goes on on the CPU"
         );
         let dead = WgpuCompositor::new().expect("it opened a moment ago");
-        let fresh = on_gpu(recovered(1, Delivery { hdr: true, deep_sdr: false }, dead, false));
+        let fresh = on_gpu(recovered(
+            1,
+            Delivery {
+                hdr: true,
+                deep_sdr: false,
+            },
+            dead,
+            false,
+        ));
         assert!(!fresh.lost(), "a machine that draws opens another device");
     }
 
@@ -6193,12 +6201,28 @@ mod tests {
             eprintln!("no adapter here; skipped");
             return;
         };
-        let again = on_gpu(recovered(1, Delivery { hdr: false, deep_sdr: false }, window.sibling(), true));
+        let again = on_gpu(recovered(
+            1,
+            Delivery {
+                hdr: false,
+                deep_sdr: false,
+            },
+            window.sibling(),
+            true,
+        ));
         assert!(!again.lost(), "a sibling opens on a live device");
         let (was, now) = (window.adapter_info(), again.adapter_info());
         assert_eq!((was.name, was.backend), (now.name, now.backend));
         if WgpuCompositor::software().is_some() {
-            let slow = on_gpu(recovered(2, Delivery { hdr: false, deep_sdr: false }, window.sibling(), true));
+            let slow = on_gpu(recovered(
+                2,
+                Delivery {
+                    hdr: false,
+                    deep_sdr: false,
+                },
+                window.sibling(),
+                true,
+            ));
             assert!(slow.on_software_adapter(), "the software adapter opens");
         }
     }
@@ -6215,7 +6239,15 @@ mod tests {
             return;
         };
         first.lose_device();
-        let next = on_gpu(recovered(1, Delivery { hdr: false, deep_sdr: false }, first, false));
+        let next = on_gpu(recovered(
+            1,
+            Delivery {
+                hdr: false,
+                deep_sdr: false,
+            },
+            first,
+            false,
+        ));
         assert!(!next.lost(), "the export draws on a live device");
         let plan = concat_render::FramePlan::empty(32, 18);
         assert!(

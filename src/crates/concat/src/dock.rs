@@ -698,8 +698,7 @@ mod saved_tests {
         let of = |kind| placed.iter().find(|row| row.0 == kind).copied().unwrap();
         let (_, media_x, media_y, media_w, media_h) = of(PaneKind::Media);
         let (_, preview_x, preview_y, preview_w, preview_h) = of(PaneKind::Preview);
-        let (_, inspector_x, inspector_y, inspector_w, inspector_h) =
-            of(PaneKind::Inspector);
+        let (_, inspector_x, inspector_y, inspector_w, inspector_h) = of(PaneKind::Inspector);
         let (_, timeline_x, timeline_y, timeline_w, timeline_h) = of(PaneKind::Timeline);
         assert_eq!(media_y, preview_y);
         assert_eq!(media_y, inspector_y);
@@ -736,7 +735,12 @@ mod saved_tests {
             &[PaneKind::Inspector],
             &mut layout,
         );
-        assert!(layout.seats.iter().all(|seat| seat.kind != PaneKind::Inspector));
+        assert!(
+            layout
+                .seats
+                .iter()
+                .all(|seat| seat.kind != PaneKind::Inspector)
+        );
         let fold = layout
             .folds
             .iter()
@@ -770,7 +774,12 @@ mod saved_tests {
             &[PaneKind::Timeline],
             &mut bottom,
         );
-        assert!(bottom.seats.iter().all(|seat| seat.kind != PaneKind::Timeline));
+        assert!(
+            bottom
+                .seats
+                .iter()
+                .all(|seat| seat.kind != PaneKind::Timeline)
+        );
         let fold = bottom
             .folds
             .iter()

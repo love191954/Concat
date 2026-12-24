@@ -229,8 +229,8 @@ fn choose(app: &App, index: i32) {
 fn place(studio: &mut Studio, entry: &Entry, caption: &str) -> Result<(), String> {
     let meta = &entry.meta;
     let decor = entry.dir.join(&meta.decor);
-    let info = media::probe(&decor.to_string_lossy())
-        .map_err(|e| format!("读取模板装饰动画失败：{e}"))?;
+    let info =
+        media::probe(&decor.to_string_lossy()).map_err(|e| format!("读取模板装饰动画失败：{e}"))?;
     let found = doc_view::media_at_path(studio.committed(), &info.path).map(|(id, _)| id);
     let Some(media_id) = found.or_else(|| {
         let mut new_media = info.to_new_media();
@@ -344,8 +344,10 @@ pub(super) fn bind(app: &App) {
             }
             match place(&mut studio, &entry, &caption) {
                 Ok(()) => {
-                    let msg =
-                        format!("已叠加 AE 模板「{}」：装饰动画 + 可编辑字幕", entry.meta.name);
+                    let msg = format!(
+                        "已叠加 AE 模板「{}」：装饰动画 + 可编辑字幕",
+                        entry.meta.name
+                    );
                     ui.set_status(msg.clone().into());
                     studio.notify(&msg, false);
                 }
