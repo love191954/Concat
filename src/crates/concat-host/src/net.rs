@@ -187,11 +187,13 @@ pub fn post_json(
     })
 }
 
+type ResponseResult = Result<ureq::Response, Box<ureq::Error>>;
+
 /// `send` through the proxy named for `url`, and directly when there is
 /// none or it cannot carry the request.
 fn through(
     url: &str,
-    send: &dyn Fn(Option<&Route>) -> Result<ureq::Response, Box<ureq::Error>>,
+    send: &dyn Fn(Option<&Route>) -> ResponseResult,
 ) -> Result<ureq::Response, Box<Failure>> {
     let send = |route: Option<&Route>| {
         send(route).map_err(|error| {

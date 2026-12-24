@@ -1043,14 +1043,11 @@ mod tests {
     #[test]
     fn the_file_kept_is_readable_by_this_account_alone() {
         use std::os::unix::fs::PermissionsExt;
-        let (store, _folder) = store();
+        let folder = tempfile::tempdir().expect("a folder");
+        let path = folder.path().join("deep").join("hub-sign-in");
+        let store = Store::File(path.clone());
         store.save("first").expect("kept");
         store.save("second").expect("kept again");
-        let path = match &store {
-            Store::File(path) => path,
-            #[cfg(target_os = "macos")]
-            Store::System => panic!("a file store"),
-        };
         let mode = std::fs::metadata(path)
             .expect("the file")
             .permissions()
