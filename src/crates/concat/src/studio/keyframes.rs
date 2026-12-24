@@ -2241,6 +2241,62 @@ impl Studio {
         // The caption list, while the panel showing it is up.
         if self.captions.shown || self.captions.open {
             sync(&models.caption_rows, self.captions.list_data(self));
+            // The list's tools: the find bar's count and the match it is
+            // on, the keywords marked, the fillers found, and how the
+            // translation stands.
+            let tools = self.captions.tools(self);
+            sync(&models.caption_keywords, tools.keywords.clone());
+            sync(&models.caption_fillers, tools.fillers.clone());
+            sync(&models.caption_translate_languages, tools.languages.clone());
+            let list = app.global::<crate::ui::CaptionList>();
+            if list.get_match_count() != tools.match_count {
+                list.set_match_count(tools.match_count);
+            }
+            if list.get_match_index() != tools.match_index {
+                list.set_match_index(tools.match_index);
+            }
+            if list.get_match_row() != tools.match_row {
+                list.set_match_row(tools.match_row);
+            }
+            if list.get_match_from() != tools.match_from {
+                list.set_match_from(tools.match_from);
+            }
+            if list.get_match_to() != tools.match_to {
+                list.set_match_to(tools.match_to);
+            }
+            if list.get_find_revision() != tools.find_revision {
+                list.set_find_revision(tools.find_revision);
+            }
+            if list.get_reveal_row() != tools.reveal_row {
+                list.set_reveal_row(tools.reveal_row);
+            }
+            if list.get_reveal_revision() != tools.reveal_revision {
+                list.set_reveal_revision(tools.reveal_revision);
+            }
+            if list.get_keyword_look() != tools.keyword_look {
+                list.set_keyword_look(tools.keyword_look);
+            }
+            if list.get_filler_total() != tools.filler_total {
+                list.set_filler_total(tools.filler_total);
+            }
+            if list.get_filler_rows() != tools.filler_rows {
+                list.set_filler_rows(tools.filler_rows);
+            }
+            if list.get_has_translation() != tools.has_translation {
+                list.set_has_translation(tools.has_translation);
+            }
+            if list.get_lane() != tools.lane {
+                list.set_lane(tools.lane);
+            }
+            if list.get_translating() != tools.translating {
+                list.set_translating(tools.translating);
+            }
+            if list.get_translate_stage() != tools.translate_stage {
+                list.set_translate_stage(tools.translate_stage.clone());
+            }
+            if list.get_translate_message() != tools.translate_message {
+                list.set_translate_message(tools.translate_message.clone());
+            }
         }
         // The inspector is the captions' own while the Library's Captions
         // page is up, with nothing selected or a caption.

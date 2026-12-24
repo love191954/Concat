@@ -712,8 +712,11 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
             .set_matches(ModelRc::from(models.font_matches.clone()));
         let styles = app.global::<crate::ui::CaptionStyles>();
         styles.set_cards(ModelRc::from(models.caption_cards.clone()));
-        app.global::<crate::ui::CaptionList>()
-            .set_rows(ModelRc::from(models.caption_rows.clone()));
+        let list = app.global::<crate::ui::CaptionList>();
+        list.set_rows(ModelRc::from(models.caption_rows.clone()));
+        list.set_keywords(ModelRc::from(models.caption_keywords.clone()));
+        list.set_fillers(ModelRc::from(models.caption_fillers.clone()));
+        list.set_languages(ModelRc::from(models.caption_translate_languages.clone()));
     }
 
     // Settings > About's block, gathered once: nothing in it changes while
@@ -2010,6 +2013,15 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
                 state.handle(Msg::Captions(M::ListKeyword { index, caret }));
             }
         }));
+        list.on_keyword_range(on_window!(|state, row: i32, from: i32, to: i32| {
+            if let (Ok(index), Ok(from), Ok(to)) = (
+                usize::try_from(row),
+                usize::try_from(from),
+                usize::try_from(to),
+            ) {
+                state.handle(Msg::Captions(M::ListKeywordRange { index, from, to }));
+            }
+        }));
         list.on_select_all(on_window!(|state| {
             state.handle(Msg::Captions(M::ListSelectAll));
         }));
@@ -2032,6 +2044,75 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
         }));
         list.on_reset_style(on_window!(|state| {
             state.handle(Msg::Captions(M::ListResetStyle));
+        }));
+        list.on_find_changed(on_window!(
+            |state, find: SharedString, match_case: bool, whole_word: bool| {
+                state.handle(Msg::Captions(M::ListFindCount {
+                    find: find.to_string(),
+                    match_case,
+                    whole_word,
+                }));
+            }
+        ));
+        list.on_find_step(on_window!(
+            |state, find: SharedString, match_case: bool, whole_word: bool, backwards: bool| {
+                state.handle(Msg::Captions(M::ListFindStep {
+                    find: find.to_string(),
+                    match_case,
+                    whole_word,
+                    backwards,
+                }));
+            }
+        ));
+        list.on_replace_one(on_window!(
+            |state, find: SharedString, with: SharedString, match_case: bool, whole_word: bool| {
+                state.handle(Msg::Captions(M::ListReplaceOne {
+                    find: find.to_string(),
+                    with: with.to_string(),
+                    match_case,
+                    whole_word,
+                }));
+            }
+        ));
+        list.on_auto_keywords(on_window!(|state| {
+            state.handle(Msg::Captions(M::ListAutoKeywords));
+        }));
+        list.on_clear_keywords(on_window!(|state| {
+            state.handle(Msg::Captions(M::ListClearKeywords));
+        }));
+        list.on_keyword_look_picked(on_window!(|state, index: i32| {
+            if let Ok(index) = usize::try_from(index) {
+                state.handle(Msg::Captions(M::ListKeywordLook(index)));
+            }
+        }));
+        list.on_keyword_jump(on_window!(|state, row: i32| {
+            if let Ok(row) = usize::try_from(row) {
+                state.handle(Msg::Captions(M::ListKeywordJump(row)));
+            }
+        }));
+        list.on_fillers_detect(on_window!(|state| {
+            state.handle(Msg::Captions(M::ListFillersDetect));
+        }));
+        list.on_filler_toggle(on_window!(|state, index: i32| {
+            if let Ok(index) = usize::try_from(index) {
+                state.handle(Msg::Captions(M::ListFillerToggle(index)));
+            }
+        }));
+        list.on_fillers_apply(on_window!(|state| {
+            state.handle(Msg::Captions(M::ListFillersApply));
+        }));
+        list.on_translate(on_window!(|state, language: i32, above: bool| {
+            if let Ok(language) = usize::try_from(language) {
+                state.handle(Msg::Captions(M::ListTranslate { language, above }));
+            }
+        }));
+        list.on_translate_import(on_window!(|state| {
+            state.handle(Msg::Captions(M::ListTranslateImport));
+        }));
+        list.on_lane_picked(on_window!(|state, which: i32| {
+            if let Ok(which) = usize::try_from(which) {
+                state.handle(Msg::Captions(M::ListLane(which)));
+            }
         }));
     }
     app.global::<crate::ui::CaptionStyles>()

@@ -24,13 +24,14 @@ use std::sync::Arc;
 
 use concat_core::Halt;
 use concat_doc::commands::{CaptionEdit, Command, Cue};
-use concat_doc::model::{ItemId, LaneId, Title};
+use concat_doc::model::{CaptionLook, Color, Content, ItemId, LaneId, Title, WordLook};
 use concat_host::captions::{
     CAPTION_OFFSETS, CAPTION_SIZES, CaptionRow, Heard, HeardWord, caption_rows, heard_cues,
     place_captions,
 };
 
 use crate::doc_view::{self, Kind};
+use crate::panes::caption_tools;
 use crate::srt;
 use concat_host::caption_styles::CaptionPackage;
 use concat_host::captions::{Layout, LayoutChange};
@@ -44,11 +45,106 @@ use crate::panes::Msg;
 use crate::panes::pace::{Pace, Stage, Timings};
 use crate::panes::settings::installed;
 use crate::studio::Studio;
-use crate::ui::{CaptionRowData, CaptionsSheetData};
+use crate::ui::{CaptionRowData, CaptionsSheetData, FillerChip, KeywordChip};
 
 /// A rough speaking rate, for a script's timing and the speech sheet's
 /// estimate.
 pub const CHARS_PER_SECOND: f32 = 14.0;
+
+/// Which caption lanes the list shows: every lane, the originals' lane,
+/// or the translations' lane.
+const LANE_ALL: usize = 0;
+const LANE_SOURCE: usize = 1;
+const LANE_TRANSLATION: usize = 2;
+
+/// The keyword looks the caption list offers, in the order its panel
+/// lists them: what a word marked as a keyword is drawn in.
+pub fn keyword_look(index: usize) -> WordLook {
+    let gold = Color::rgb(0xff, 0xd6, 0x0a);
+    let red = Color::rgb(0xff, 0x45, 0x3a);
+    let blue = Color::rgb(0x0a, 0x84, 0xff);
+    let ink = Color::rgb(0x11, 0x11, 0x11);
+    match index {
+        1 => WordLook {
+            color: Some(red),
+            font_weight: Some(800.0),
+            ..WordLook::default()
+        },
+        2 => WordLook {
+            color: Some(ink),
+            plate: Some(gold),
+            ..WordLook::default()
+        },
+        3 => WordLook {
+            color: Some(ink),
+            plate: Some(gold),
+            scale: Some(1.15),
+            ..WordLook::default()
+        },
+        4 => WordLook {
+            color: Some(blue),
+            font_weight: Some(800.0),
+            ..WordLook::default()
+        },
+        // 5: the caption's own look, as it was before any keyword was
+        // marked.
+        5 => WordLook::default(),
+        _ => WordLook {
+            color: Some(gold),
+            font_weight: Some(800.0),
+            ..WordLook::default()
+        },
+    }
+}
+
+/// The byte offset of the character `chars` along `text`, which is where
+/// a text field's caret and selection are counted from.
+fn byte_at(text: &str, chars: usize) -> i32 {
+    text.char_indices()
+        .nth(chars)
+        .map(|(byte, _)| byte as i32)
+        .unwrap_or(text.len() as i32)
+}
+
+/// What the caption list's tools show, as the window draws it.
+pub struct CaptionTools {
+    /// How many the find bar's words match, and which one it is on.
+    pub match_count: i32,
+    pub match_index: i32,
+    /// The row the match is in, and the bytes of it in the row's words;
+    /// -1 for no row.
+    pub match_row: i32,
+    pub match_from: i32,
+    pub match_to: i32,
+    /// Bumped with every step, so the row takes the match in.
+    pub find_revision: i32,
+    /// The row last brought into view, and how many times one was.
+    pub reveal_row: i32,
+    pub reveal_revision: i32,
+    /// The keywords marked, each with how many of it there are and the
+    /// first row it is in.
+    pub keywords: Vec<KeywordChip>,
+    /// Which of [`keyword_look`]'s looks the captions' lane wears.
+    pub keyword_look: i32,
+    /// The fillers found, each with how many of it there are and whether
+    /// it is to be taken out.
+    pub fillers: Vec<FillerChip>,
+    /// How many fillers are to be taken out, and in how many captions.
+    pub filler_total: i32,
+    pub filler_rows: i32,
+    /// The captions have a translation lane beside them.
+    pub has_translation: bool,
+    /// Which lanes the list shows: see [`LANE_ALL`].
+    pub lane: i32,
+    /// The languages the bilingual captions are made in, each in its own
+    /// tongue, as the picker lists them.
+    pub languages: Vec<slint::SharedString>,
+    /// A translation is being made, what it says, and why the last one
+    /// failed when it did.
+    pub translating: bool,
+    pub translate_stage: slint::SharedString,
+    pub translate_message: slint::SharedString,
+}
 
 /// Everything that can happen to the captions sheet.
 #[derive(Clone, Debug)]
@@ -165,6 +261,97 @@ pub enum CaptionsMsg {
         /// The caret.
         caret: usize,
     },
+    /// The words selected in a row marked as a keyword, or not: `from` and
+    /// `to` are byte offsets into the row's words.
+    ListKeywordRange {
+        /// The row.
+        index: usize,
+        /// Where the selection starts.
+        from: usize,
+        /// Where it ends.
+        to: usize,
+    },
+    /// The find bar's words changed: count what they match.
+    ListFindCount {
+        /// What to find.
+        find: String,
+        /// Upper and lower case told apart.
+        match_case: bool,
+        /// Only whole words.
+        whole_word: bool,
+    },
+    /// The find bar's next match, or its previous one.
+    ListFindStep {
+        /// What to find.
+        find: String,
+        /// Upper and lower case told apart.
+        match_case: bool,
+        /// Only whole words.
+        whole_word: bool,
+        /// The match before the one the bar is on.
+        backwards: bool,
+    },
+    /// The one match the find bar is on replaced.
+    ListReplaceOne {
+        /// What to find.
+        find: String,
+        /// What to put in its place.
+        with: String,
+        /// Upper and lower case told apart.
+        match_case: bool,
+        /// Only whole words.
+        whole_word: bool,
+    },
+    /// The words the rules pick marked as the points of their lines.
+    ListAutoKeywords,
+    /// Every keyword unmarked.
+    ListClearKeywords,
+    /// The keyword look picked: which of the looks it is.
+    ListKeywordLook(usize),
+    /// A keyword's row brought into view and chosen.
+    ListKeywordJump(usize),
+    /// The fillers said in the captions looked for.
+    ListFillersDetect,
+    /// One filler switched off, or back on.
+    ListFillerToggle(usize),
+    /// The fillers found taken out of the captions.
+    ListFillersApply,
+    /// The captions translated into another language.
+    ListTranslate {
+        /// Row in [`caption_tools::LANGUAGES`].
+        language: usize,
+        /// The translations above the originals, not below them.
+        above: bool,
+    },
+    /// How far the translation has got.
+    ListTranslateProgress {
+        /// Which translation this is of.
+        generation: u64,
+        /// How many captions are translated.
+        done: usize,
+        /// How many there are.
+        all: usize,
+    },
+    /// The translation came back, or why it did not.
+    ListTranslated {
+        /// Which translation this is of.
+        generation: u64,
+        /// The translations above the originals, not below them.
+        above: bool,
+        /// Where each caption starts and ends, in seconds, in the order
+        /// the captions were sent.
+        plan: Vec<(f64, f64)>,
+        /// The translations, one a caption, or why there are none.
+        result: Result<Vec<String>, String>,
+    },
+    /// A SubRip file of translations asked for.
+    ListTranslateImport,
+    /// The SubRip file chosen: its cues as the translations of the
+    /// captions they sit over.
+    ListTranslateFrom(PathBuf),
+    /// Which caption lanes the list shows: 0 every lane, 1 the originals'
+    /// lane, 2 the translations' lane.
+    ListLane(usize),
 }
 
 /// The clip a transcription is running over, as the finished segments
@@ -260,6 +447,41 @@ pub struct CaptionsPane {
     list_selected: Vec<ItemId>,
     /// The row last clicked in it, which a Shift-click selects from.
     list_anchor: Option<usize>,
+    /// The match the find bar is on: the row, and the characters of the
+    /// match in its words.
+    find_at: Option<(usize, usize, usize)>,
+    /// What the bar's matches were last looked for: the words, whether
+    /// case is told apart and whether only whole words count.
+    find_key: (String, bool, bool),
+    /// Bumped with every step of the find bar, so the row it lands on
+    /// takes the match in.
+    find_revision: i32,
+    /// The row last brought into view, and how many times one was: a
+    /// keyword's row, or a caption the tools went to.
+    reveal_row: i32,
+    reveal_revision: i32,
+    /// The fillers found in the captions the list shows, each with how
+    /// many of it there are, and those switched off.
+    fillers: Vec<(String, usize)>,
+    fillers_off: Vec<String>,
+    /// How many fillers the switched-on ones make, and in how many
+    /// captions.
+    filler_total: usize,
+    filler_rows: usize,
+    /// Which of [`keyword_look`]'s looks the captions' lane wears.
+    keyword_look: usize,
+    /// The lane the translations were put on, when this session made
+    /// them; found again by where its captions sit when it did not.
+    translation_lane: Option<LaneId>,
+    /// Which caption lanes the list shows: 0 every lane, 1 the
+    /// originals' lane, 2 the translations' lane.
+    list_lane: usize,
+    /// A translation is being made, which one it is of, how far it has
+    /// got in words, and why the last one failed when it did.
+    translating: bool,
+    translate_generation: u64,
+    translate_stage: String,
+    translate_message: String,
 }
 
 impl CaptionsPane {
@@ -448,12 +670,12 @@ impl CaptionsPane {
                 toggle,
             } => self.list_click(studio, index, range, toggle),
             CaptionsMsg::ListFocused(index) => {
-                if let Some(row) = list_rows(studio).into_iter().nth(index) {
+                if let Some(row) = self.rows(studio).into_iter().nth(index) {
                     studio.seek(row.start as f32);
                 }
             }
             CaptionsMsg::ListText { item, text } => {
-                if let Some(row) = list_rows(studio).into_iter().find(|row| row.id == item) {
+                if let Some(row) = self.rows(studio).into_iter().find(|row| row.id == item) {
                     if text.trim().is_empty() {
                         edit_captions(studio, vec![CaptionEdit::Delete { items: vec![item] }]);
                     } else if text != row.text {
@@ -467,7 +689,7 @@ impl CaptionsPane {
                 match_case,
                 whole_word,
             } => {
-                let count: usize = list_rows(studio)
+                let count: usize = self.rows(studio)
                     .iter()
                     .map(|row| {
                         concat_doc::commands::caption_matches(
@@ -493,7 +715,7 @@ impl CaptionsPane {
                 studio.notify(&tf("captions.replacedCount", &[&count]), false);
             }
             CaptionsMsg::ListSplit { index, caret } => {
-                if let Some(row) = list_rows(studio).into_iter().nth(index)
+                if let Some(row) = self.rows(studio).into_iter().nth(index)
                     && let Some(word) = word_at(&row.text, caret)
                     && word > 0
                 {
@@ -507,7 +729,7 @@ impl CaptionsPane {
                 }
             }
             CaptionsMsg::ListMerge { caret_row } => {
-                let rows = list_rows(studio);
+                let rows = self.rows(studio);
                 let chosen: Vec<&CaptionRow> = rows
                     .iter()
                     .filter(|row| self.list_selected.contains(&row.id))
@@ -543,7 +765,7 @@ impl CaptionsPane {
                 }
             }
             CaptionsMsg::ListSelectAll => {
-                let rows = list_rows(studio);
+                let rows = self.rows(studio);
                 self.list_selected = rows.iter().map(|row| row.id).collect();
                 self.list_anchor = Some(0);
                 self.sync_selection(studio);
@@ -575,7 +797,7 @@ impl CaptionsPane {
                 );
             }
             CaptionsMsg::ListReflow { max_chars } => {
-                let rows = list_rows(studio);
+                let rows = self.rows(studio);
                 let chosen = self.chosen(studio);
                 let ids = if chosen.is_empty() {
                     rows.iter().map(|row| row.id).collect::<Vec<_>>()
@@ -609,7 +831,7 @@ impl CaptionsPane {
                 );
             }
             CaptionsMsg::ListResetStyle => {
-                let rows = list_rows(studio);
+                let rows = self.rows(studio);
                 let chosen = self.chosen(studio);
                 let ids = if chosen.is_empty() {
                     rows.iter().map(|row| row.id).collect::<Vec<_>>()
@@ -624,7 +846,7 @@ impl CaptionsPane {
                 let _ = studio.apply_saved_style(concat_doc::model::Title::default(), false);
             }
             CaptionsMsg::ListKeyword { index, caret } => {
-                if let Some(row) = list_rows(studio).into_iter().nth(index)
+                if let Some(row) = self.rows(studio).into_iter().nth(index)
                     && let Some(word) = word_at(&row.text, caret)
                 {
                     let on = !row.words.get(word).is_some_and(|w| w.keyword);
@@ -636,15 +858,826 @@ impl CaptionsPane {
                             on,
                         }],
                     );
+                    if on {
+                        self.ensure_keyword_look(studio, Some(row.lane));
+                    }
                 }
             }
+            CaptionsMsg::ListKeywordRange { index, from, to } => {
+                let Some(row) = self.rows(studio).into_iter().nth(index) else {
+                    return;
+                };
+                let chars = row.text.chars().count();
+                // Byte offsets, as the text field counts them, into characters.
+                let at = |byte: usize| {
+                    row.text
+                        .get(..byte.min(row.text.len()))
+                        .map(|head| head.chars().count())
+                        .unwrap_or(chars)
+                };
+                let (mut from, mut to) = (at(from), at(to));
+                if from > to {
+                    std::mem::swap(&mut from, &mut to);
+                }
+                if from >= to {
+                    return;
+                }
+                // Every one of them already a keyword: the press takes them off.
+                let marked = {
+                    let doc = studio.doc();
+                    let Some(item) = doc.items.get(row.id) else {
+                        return;
+                    };
+                    let Content::Title(title) = &item.content else {
+                        return;
+                    };
+                    (from..to).all(|at| {
+                        title
+                            .words
+                            .iter()
+                            .any(|w| w.keyword && (w.from as usize) <= at && (w.to as usize) > at)
+                    })
+                };
+                edit_captions(
+                    studio,
+                    vec![CaptionEdit::SetKeywordRange {
+                        item: row.id,
+                        from: u32::try_from(from).unwrap_or(u32::MAX),
+                        to: u32::try_from(to).unwrap_or(u32::MAX),
+                        on: !marked,
+                    }],
+                );
+                if !marked {
+                    self.ensure_keyword_look(studio, Some(row.lane));
+                }
+            }
+            CaptionsMsg::ListFindCount {
+                find,
+                match_case,
+                whole_word,
+            } => {
+                let hits = self.find_hits(studio, &find, match_case, whole_word);
+                self.find_key = (find, match_case, whole_word);
+                if self.find_at.is_some_and(|want| !hits.contains(&want)) {
+                    self.find_at = None;
+                }
+                // The bar goes on at the first match as soon as there is
+                // one, and shows it: the playhead stays where it is.
+                if self.find_at.is_none()
+                    && let Some(first) = hits.first().copied()
+                {
+                    self.find_at = Some(first);
+                    self.find_revision += 1;
+                }
+            }
+            CaptionsMsg::ListFindStep {
+                find,
+                match_case,
+                whole_word,
+                backwards,
+            } => {
+                let hits = self.find_hits(studio, &find, match_case, whole_word);
+                self.find_key = (find, match_case, whole_word);
+                self.find_revision += 1;
+                if hits.is_empty() {
+                    self.find_at = None;
+                    studio.notify(&t("captions.nothingMatched"), false);
+                    return;
+                }
+                let next = match self
+                    .find_at
+                    .and_then(|want| hits.iter().position(|hit| *hit == want))
+                {
+                    Some(at) if backwards => (at + hits.len() - 1) % hits.len(),
+                    Some(at) => (at + 1) % hits.len(),
+                    None if backwards => hits.len() - 1,
+                    None => 0,
+                };
+                self.find_at = hits.get(next).copied();
+                if let Some((row, _, _)) = self.find_at
+                    && let Some(caption) = self
+                        .rows(studio)
+                        .get(row)
+                        .map(|caption| (caption.id, caption.start))
+                {
+                    self.list_selected = vec![caption.0];
+                    self.list_anchor = Some(row);
+                    studio.seek(caption.1 as f32);
+                    self.sync_selection(studio);
+                }
+            }
+            CaptionsMsg::ListReplaceOne {
+                find,
+                with,
+                match_case,
+                whole_word,
+            } => {
+                let hits = self.find_hits(studio, &find, match_case, whole_word);
+                self.find_key = (find.clone(), match_case, whole_word);
+                let Some((row_index, from, to)) = self
+                    .find_at
+                    .and_then(|want| hits.iter().position(|hit| *hit == want))
+                    .and_then(|at| hits.get(at).copied())
+                    .or_else(|| hits.first().copied())
+                else {
+                    studio.notify(&t("captions.nothingMatched"), false);
+                    return;
+                };
+                let Some(caption) = self
+                    .rows(studio)
+                    .get(row_index)
+                    .map(|caption| (caption.id, caption.text.clone()))
+                else {
+                    return;
+                };
+                let chars: Vec<char> = caption.1.chars().collect();
+                if from >= to || to > chars.len() {
+                    return;
+                }
+                let mut text = String::new();
+                text.extend(&chars[..from]);
+                text.push_str(&with);
+                text.extend(&chars[to..]);
+                if text.trim().is_empty() {
+                    edit_captions(studio, vec![CaptionEdit::Delete { items: vec![caption.0] }]);
+                } else {
+                    edit_captions(
+                        studio,
+                        vec![CaptionEdit::SetText {
+                            item: caption.0,
+                            text,
+                        }],
+                    );
+                }
+                // The bar goes on to the match after the one replaced.
+                let after = from + with.chars().count();
+                let hits = self.find_hits(studio, &find, match_case, whole_word);
+                let next = hits
+                    .iter()
+                    .position(|(row, at, _)| {
+                        (*row == row_index && *at >= after) || *row > row_index
+                    })
+                    .unwrap_or(0);
+                self.find_at = hits.get(next).copied();
+                self.find_revision += 1;
+            }
+            CaptionsMsg::ListAutoKeywords => {
+                let rows = self.rows(studio);
+                let context: Vec<String> = self
+                    .mandarin_context
+                    .split(['、', '，', ',', ' ', '　'])
+                    .map(str::trim)
+                    .filter(|name| name.chars().count() >= 2)
+                    .map(str::to_owned)
+                    .collect();
+                let mut edits = Vec::new();
+                for row in &rows {
+                    for pick in caption_tools::keywords(&row.text, &context, 3) {
+                        edits.push(CaptionEdit::SetKeywordRange {
+                            item: row.id,
+                            from: pick.from,
+                            to: pick.to,
+                            on: true,
+                        });
+                    }
+                }
+                if edits.is_empty() {
+                    studio.notify(&t("captions.noKeywordsFound"), false);
+                    return;
+                }
+                let count = edits.len();
+                edit_captions(studio, edits);
+                let lane = self.source_lane(studio);
+                self.ensure_keyword_look(studio, lane);
+                studio.notify(
+                    &tf("captions.keywordsMarked", &[&count.to_string()]),
+                    false,
+                );
+            }
+            CaptionsMsg::ListClearKeywords => {
+                let doc = studio.doc();
+                let mut edits = Vec::new();
+                for row in self.rows(studio) {
+                    let Some(item) = doc.items.get(row.id) else {
+                        continue;
+                    };
+                    let Content::Title(title) = &item.content else {
+                        continue;
+                    };
+                    for word in title.words.iter().filter(|word| word.keyword) {
+                        edits.push(CaptionEdit::SetKeywordRange {
+                            item: row.id,
+                            from: word.from,
+                            to: word.to,
+                            on: false,
+                        });
+                    }
+                }
+                if !edits.is_empty() {
+                    edit_captions(studio, edits);
+                }
+            }
+            CaptionsMsg::ListKeywordLook(index) => {
+                let Some(lane) = self.source_lane(studio) else {
+                    return;
+                };
+                let Some(mut look) = studio
+                    .doc()
+                    .lanes
+                    .get(lane)
+                    .and_then(|lane| lane.captions.clone())
+                else {
+                    return;
+                };
+                let mut looks = look.title.word_looks.clone().unwrap_or_default();
+                looks.keyword = keyword_look(index);
+                look.title.word_looks = Some(looks);
+                self.keyword_look = index;
+                studio.apply(Command::SetCaptionLook {
+                    lane,
+                    look: Some(look),
+                });
+            }
+            CaptionsMsg::ListKeywordJump(index) => {
+                if let Some(caption) = self
+                    .rows(studio)
+                    .get(index)
+                    .map(|caption| (caption.id, caption.start))
+                {
+                    self.list_selected = vec![caption.0];
+                    self.list_anchor = Some(index);
+                    self.reveal_row = index as i32;
+                    self.reveal_revision += 1;
+                    studio.seek(caption.1 as f32);
+                    self.sync_selection(studio);
+                }
+            }
+            CaptionsMsg::ListFillersDetect => {
+                self.recount_fillers(studio);
+                if self.fillers.is_empty() {
+                    studio.notify(&t("captions.noFillersFound"), false);
+                }
+            }
+            CaptionsMsg::ListFillerToggle(index) => {
+                if let Some((word, _)) = self.fillers.get(index).cloned() {
+                    if self.fillers_off.contains(&word) {
+                        self.fillers_off.retain(|off| *off != word);
+                    } else {
+                        self.fillers_off.push(word);
+                    }
+                    self.recount_fillers(studio);
+                }
+            }
+            CaptionsMsg::ListFillersApply => {
+                let rows = self.rows(studio);
+                let active = caption_tools::active_fillers(&self.fillers_off);
+                let mut edits = Vec::new();
+                let mut removed = 0usize;
+                for row in &rows {
+                    let (text, found) = caption_tools::strip(&row.text, &active);
+                    if found == 0 {
+                        continue;
+                    }
+                    removed += found;
+                    if text.trim().is_empty() {
+                        edits.push(CaptionEdit::Delete { items: vec![row.id] });
+                    } else if text != row.text {
+                        edits.push(CaptionEdit::SetText {
+                            item: row.id,
+                            text,
+                        });
+                    }
+                }
+                if edits.is_empty() {
+                    studio.notify(&t("captions.noFillersFound"), false);
+                    return;
+                }
+                edit_captions(studio, edits);
+                self.recount_fillers(studio);
+                studio.notify(
+                    &tf("captions.fillersRemoved", &[&removed.to_string()]),
+                    false,
+                );
+            }
+            CaptionsMsg::ListTranslate { language, above } => {
+                let translations = self.translation_lane(studio);
+                let source: Vec<CaptionRow> = self
+                    .rows(studio)
+                    .into_iter()
+                    .filter(|row| Some(row.lane) != translations)
+                    .collect();
+                let Some(language) = caption_tools::LANGUAGES.get(language).copied() else {
+                    return;
+                };
+                if source.is_empty() {
+                    studio.notify(&t("captions.nothingToTranslate"), false);
+                    return;
+                }
+                let config = crate::copilot::stored_config();
+                if let Err(why) = config.check() {
+                    self.translate_message = why.clone();
+                    studio.notify(&why, true);
+                    return;
+                }
+                // A remote model needs its key; a local one does not.
+                let local = config.base_url.contains("localhost")
+                    || config.base_url.contains("127.0.0.1");
+                if config.api_key.trim().is_empty() && !local {
+                    let why = t("captions.translationNeedsCopilot");
+                    self.translate_message = why.clone();
+                    studio.notify(&why, true);
+                    return;
+                }
+                let texts: Vec<String> = source.iter().map(|row| row.text.clone()).collect();
+                let plan: Vec<(f64, f64)> = source.iter().map(|row| (row.start, row.end)).collect();
+                self.translating = true;
+                self.translate_message.clear();
+                self.translate_stage = t("captions.translating");
+                self.translate_generation += 1;
+                let generation = self.translate_generation;
+                let epoch = crate::host::project_epoch();
+                spawn_long_in_project(
+                    move || {
+                        caption_tools::translate(&config, &texts, language, |done, all| {
+                            on_ui_in_project(epoch, move |studio, _, _| {
+                                studio.handle(Msg::Captions(CaptionsMsg::ListTranslateProgress {
+                                    generation,
+                                    done,
+                                    all,
+                                }));
+                            });
+                        })
+                    },
+                    move |studio, _, _, result| {
+                        studio.handle(Msg::Captions(CaptionsMsg::ListTranslated {
+                            generation,
+                            above,
+                            plan,
+                            result,
+                        }));
+                    },
+                );
+            }
+            CaptionsMsg::ListTranslateProgress {
+                generation,
+                done,
+                all,
+            } => {
+                if generation == self.translate_generation && self.translating {
+                    self.translate_stage = tf(
+                        "captions.translatingProgress",
+                        &[&done.to_string(), &all.to_string()],
+                    );
+                }
+            }
+            CaptionsMsg::ListTranslated {
+                generation,
+                above,
+                plan,
+                result,
+            } => {
+                if generation != self.translate_generation {
+                    return;
+                }
+                self.translating = false;
+                self.translate_stage.clear();
+                match result {
+                    Ok(texts) => {
+                        self.translate_message.clear();
+                        self.place_translations(studio, &plan, &texts, above);
+                    }
+                    Err(why) => {
+                        self.translate_message = why.clone();
+                        studio.notify(&why, true);
+                    }
+                }
+            }
+            CaptionsMsg::ListTranslateImport => crate::host::pick_files_then(
+                t("captions.importTranslations"),
+                Some((t("captions.subRipSubtitles"), &["srt"])),
+                |studio, _, _, paths| {
+                    if let Some(path) = paths.into_iter().next() {
+                        studio.handle(Msg::Captions(CaptionsMsg::ListTranslateFrom(path)));
+                    }
+                },
+            ),
+            CaptionsMsg::ListTranslateFrom(path) => {
+                let cues = std::fs::read(&path)
+                    .map_err(|error| error.to_string())
+                    .map(|bytes| srt::parse(&String::from_utf8_lossy(&bytes)));
+                let cues = match cues {
+                    Ok(cues) => cues,
+                    Err(error) => {
+                        self.translate_message = tf("captions.couldNotReadSubtitles", &[&error]);
+                        return;
+                    }
+                };
+                let translations = self.translation_lane(studio);
+                let source: Vec<CaptionRow> = self
+                    .rows(studio)
+                    .into_iter()
+                    .filter(|row| Some(row.lane) != translations)
+                    .collect();
+                if source.is_empty() {
+                    studio.notify(&t("captions.nothingToTranslate"), false);
+                    return;
+                }
+                // Each caption takes the cue that sits over it; where the
+                // file's cues are as many as the captions, they are taken
+                // in order instead.
+                let by_time = cues.len() != source.len();
+                let mut texts: Vec<String> = Vec::with_capacity(source.len());
+                for (index, row) in source.iter().enumerate() {
+                    let cue = if by_time {
+                        cues.iter()
+                            .max_by(|a, b| {
+                                let over = |cue: &srt::Cue| {
+                                    let (from, to) = (
+                                        cue.start.display_seconds(),
+                                        cue.end.display_seconds(),
+                                    );
+                                    (to.min(row.end) - from.max(row.start)).max(0.0)
+                                };
+                                over(a).total_cmp(&over(b))
+                            })
+                            .filter(|cue| {
+                                let (from, to) = (
+                                    cue.start.display_seconds(),
+                                    cue.end.display_seconds(),
+                                );
+                                to.min(row.end) - from.max(row.start) > 0.0
+                            })
+                    } else {
+                        cues.get(index)
+                    };
+                    texts.push(cue.map(|cue| cue.text.clone()).unwrap_or_default());
+                }
+                let plan: Vec<(f64, f64)> = source.iter().map(|row| (row.start, row.end)).collect();
+                self.place_translations(studio, &plan, &texts, false);
+            }
+            CaptionsMsg::ListLane(which) => {
+                self.list_lane = if which == LANE_SOURCE || which == LANE_TRANSLATION {
+                    which
+                } else {
+                    LANE_ALL
+                };
+                self.list_selected.clear();
+                self.list_anchor = None;
+                self.sync_selection(studio);
+                self.recount_fillers(studio);
+            }
+        }
+    }
+
+    /// The rows the caption list shows: every caption lane, the lane the
+    /// originals are on, or the lane their translations are on.
+    fn rows(&self, studio: &Studio) -> Vec<CaptionRow> {
+        let all = all_rows(studio);
+        match self.list_lane {
+            LANE_SOURCE => {
+                let translations = self.translation_lane(studio);
+                all.into_iter()
+                    .filter(|row| Some(row.lane) != translations)
+                    .collect()
+            }
+            LANE_TRANSLATION => {
+                let translations = self.translation_lane(studio);
+                all.into_iter()
+                    .filter(|row| Some(row.lane) == translations)
+                    .collect()
+            }
+            _ => all,
+        }
+    }
+
+    /// The lane the originals are on: the caption lane with the most
+    /// captions, the translations' lane this session made left out.
+    fn source_lane(&self, studio: &Studio) -> Option<LaneId> {
+        let doc = studio.doc();
+        let sequence = doc.view.showing?;
+        let mut best: Option<(LaneId, usize)> = None;
+        for (lane, _) in doc.lanes.index().of(sequence) {
+            if doc.lanes.get(lane).is_none_or(|l| l.captions.is_none()) {
+                continue;
+            }
+            if self.translation_lane == Some(lane) {
+                continue;
+            }
+            let count = doc.items.index().on_lane(lane).count();
+            if best.is_none_or(|(_, most)| count > most) {
+                best = Some((lane, count));
+            }
+        }
+        best.map(|(lane, _)| lane)
+    }
+
+    /// The lane the translations are on: the one this session put them
+    /// on while it still is a caption lane, or, in a project opened with
+    /// them already there, the caption lane beside the originals whose
+    /// captions start where the originals' do.
+    fn translation_lane(&self, studio: &Studio) -> Option<LaneId> {
+        let doc = studio.doc();
+        if let Some(lane) = self.translation_lane
+            && doc.lanes.get(lane).is_some_and(|l| l.captions.is_some())
+        {
+            return Some(lane);
+        }
+        let sequence = doc.view.showing?;
+        let source = self.source_lane(studio)?;
+        let starts = |lane: LaneId| -> Vec<concat_doc::Tick> {
+            let mut out: Vec<concat_doc::Tick> = doc
+                .items
+                .index()
+                .on_lane(lane)
+                .filter_map(|(id, _, _)| doc.items.get(id).map(|item| item.start))
+                .collect();
+            out.sort();
+            out
+        };
+        let originals = starts(source);
+        if originals.is_empty() {
+            return None;
+        }
+        doc.lanes
+            .index()
+            .of(sequence)
+            .map(|(lane, _)| lane)
+            .filter(|lane| *lane != source)
+            .filter(|lane| {
+                doc.lanes
+                    .get(*lane)
+                    .is_some_and(|l| l.captions.is_some())
+            })
+            .find(|lane| starts(*lane) == originals)
+    }
+
+    /// Every match of the find bar's words over the rows shown, in order:
+    /// the row, and the characters the match runs from and up to.
+    fn find_hits(
+        &self,
+        studio: &Studio,
+        find: &str,
+        match_case: bool,
+        whole_word: bool,
+    ) -> Vec<(usize, usize, usize)> {
+        if find.is_empty() {
+            return Vec::new();
+        }
+        self.rows(studio)
+            .iter()
+            .enumerate()
+            .flat_map(|(index, row)| {
+                concat_doc::commands::caption_matches(&row.text, find, match_case, whole_word)
+                    .into_iter()
+                    .map(move |(from, to)| (index, from, to))
+            })
+            .collect()
+    }
+
+    /// The fillers said in the captions the list shows, each with how
+    /// many of it there are, and how many of the switched-on ones make
+    /// and in how many captions.
+    fn recount_fillers(&mut self, studio: &Studio) {
+        let rows = self.rows(studio);
+        let texts: Vec<&str> = rows.iter().map(|row| row.text.as_str()).collect();
+        let active = caption_tools::active_fillers(&self.fillers_off);
+        self.fillers = caption_tools::tally(&texts, &caption_tools::every_filler());
+        let (mut total, mut touched) = (0usize, 0usize);
+        for text in &texts {
+            let found = caption_tools::filler_spans(text, &active).len();
+            if found > 0 {
+                total += found;
+                touched += 1;
+            }
+        }
+        self.filler_total = total;
+        self.filler_rows = touched;
+    }
+
+    /// Every keyword marked in the captions the list shows, each with how
+    /// many of it there are and the first row it is in.
+    fn keyword_chips(&self, studio: &Studio) -> Vec<KeywordChip> {
+        let doc = studio.doc();
+        let mut out: Vec<KeywordChip> = Vec::new();
+        for (index, row) in self.rows(studio).iter().enumerate() {
+            let Some(item) = doc.items.get(row.id) else {
+                continue;
+            };
+            let Content::Title(title) = &item.content else {
+                continue;
+            };
+            for word in title.words.iter().filter(|word| word.keyword) {
+                let text: String = title
+                    .content
+                    .chars()
+                    .skip(word.from as usize)
+                    .take((word.to - word.from) as usize)
+                    .collect();
+                if text.trim().is_empty() {
+                    continue;
+                }
+                match out.iter_mut().find(|chip| chip.word == text) {
+                    Some(chip) => chip.count += 1,
+                    None => out.push(KeywordChip {
+                        word: text.into(),
+                        count: 1,
+                        row: index as i32,
+                    }),
+                }
+            }
+        }
+        out
+    }
+
+    /// The lane's keyword look, where it has none to draw marked words
+    /// in, given the one the panel has picked: a mark shows as soon as
+    /// it is made, whatever the lane was imported with.
+    fn ensure_keyword_look(&self, studio: &mut Studio, lane: Option<LaneId>) {
+        // 5 is the caption's own look, as it was before any mark.
+        if self.keyword_look == 5 {
+            return;
+        }
+        let Some(lane) = lane else {
+            return;
+        };
+        let Some(mut look) = studio
+            .doc()
+            .lanes
+            .get(lane)
+            .and_then(|lane| lane.captions.clone())
+        else {
+            return;
+        };
+        let has = look
+            .title
+            .word_looks
+            .as_ref()
+            .is_some_and(|looks| looks.keyword != WordLook::default());
+        if has {
+            return;
+        }
+        let mut looks = look.title.word_looks.clone().unwrap_or_default();
+        looks.keyword = keyword_look(self.keyword_look);
+        look.title.word_looks = Some(looks);
+        studio.apply(Command::SetCaptionLook {
+            lane,
+            look: Some(look),
+        });
+    }
+
+    /// The look the translations take: the originals' lane look, a little
+    /// smaller and set under it, or over it when asked or when there is
+    /// no room under it.
+    fn translation_look(&self, studio: &Studio, above: bool) -> CaptionLook {
+        let doc = studio.doc();
+        let base = self
+            .source_lane(studio)
+            .and_then(|lane| doc.lanes.get(lane))
+            .and_then(|lane| lane.captions.clone());
+        let mut look = base.unwrap_or_default();
+        look.title.font_size = (look.title.font_size * 0.82).clamp(0.02, 0.2);
+        const STEP: f64 = 0.09;
+        let under = look.offset_y + STEP;
+        look.offset_y = if !above && under <= 0.44 {
+            under
+        } else {
+            look.offset_y - STEP
+        };
+        look.offset_y = look.offset_y.clamp(-0.44, 0.44);
+        look
+    }
+
+    /// The translations laid on a caption lane of their own, over the
+    /// times of the captions they were made from; an earlier translation
+    /// lane is emptied first, so making them again does not pile lanes
+    /// up. One edit, one undo step.
+    fn place_translations(
+        &mut self,
+        studio: &mut Studio,
+        plan: &[(f64, f64)],
+        texts: &[String],
+        above: bool,
+    ) {
+        let cues: Vec<Cue> = plan
+            .iter()
+            .zip(texts)
+            .filter_map(|((start, end), text)| {
+                let text = text.trim();
+                if text.is_empty() {
+                    return None;
+                }
+                let at = concat_doc::Tick::from_display_seconds(start.max(0.0))?;
+                let len = concat_doc::TickLen::try_from(
+                    concat_doc::Tick::from_display_seconds((end - start).max(0.2))?.get(),
+                )
+                .ok()?;
+                Some(Cue {
+                    start: at,
+                    len,
+                    words: text.to_owned(),
+                    times: Vec::new(),
+                    heard: None,
+                })
+            })
+            .collect();
+        if cues.is_empty() {
+            studio.notify(&t("captions.nothingTranslated"), false);
+            return;
+        }
+        let look = self.translation_look(studio, above);
+        let mut commands = Vec::new();
+        if let Some(lane) = self.translation_lane(studio) {
+            let items: Vec<ItemId> = studio
+                .doc()
+                .items
+                .index()
+                .on_lane(lane)
+                .map(|(id, _, _)| id)
+                .collect();
+            if !items.is_empty() {
+                commands.push(Command::EditCaptions {
+                    edits: vec![CaptionEdit::Delete { items }],
+                });
+            }
+        }
+        let count = cues.len();
+        commands.push(Command::PlaceCaptions {
+            lane: None,
+            look,
+            cues,
+        });
+        let created = studio.apply(Command::Batch { commands });
+        if let Some(lane) = created.and_then(|id| id.typed::<LaneId>()) {
+            self.translation_lane = Some(lane);
+        }
+        studio.notify(
+            &tf("captions.translatedCount", &[&count.to_string()]),
+            false,
+        );
+    }
+
+    /// What the caption list's tools show, as the window draws it.
+    pub fn tools(&self, studio: &Studio) -> CaptionTools {
+        let rows = self.rows(studio);
+        let (find, match_case, whole_word) = self.find_key.clone();
+        let hits: Vec<(usize, usize, usize)> = if find.is_empty() {
+            Vec::new()
+        } else {
+            rows.iter()
+                .enumerate()
+                .flat_map(|(index, row)| {
+                    concat_doc::commands::caption_matches(&row.text, &find, match_case, whole_word)
+                        .into_iter()
+                        .map(move |(from, to)| (index, from, to))
+                })
+                .collect()
+        };
+        let at = self
+            .find_at
+            .and_then(|want| hits.iter().position(|hit| *hit == want));
+        let (match_row, match_from, match_to) = at
+            .and_then(|index| hits.get(index).copied())
+            .and_then(|(row, from, to)| rows.get(row).map(|caption| (row, from, to, &caption.text)))
+            .map(|(row, from, to, text)| (row as i32, byte_at(text, from), byte_at(text, to)))
+            .unwrap_or((-1, 0, 0));
+        CaptionTools {
+            match_count: hits.len() as i32,
+            match_index: at.map(|index| index as i32 + 1).unwrap_or(0),
+            match_row,
+            match_from,
+            match_to,
+            find_revision: self.find_revision,
+            reveal_row: self.reveal_row,
+            reveal_revision: self.reveal_revision,
+            keywords: self.keyword_chips(studio),
+            keyword_look: self.keyword_look as i32,
+            fillers: self
+                .fillers
+                .iter()
+                .map(|(word, count)| FillerChip {
+                    word: word.clone().into(),
+                    count: *count as i32,
+                    on: !self.fillers_off.iter().any(|off| off == word),
+                })
+                .collect(),
+            filler_total: self.filler_total as i32,
+            filler_rows: self.filler_rows as i32,
+            has_translation: self.translation_lane(studio).is_some(),
+            lane: self.list_lane as i32,
+            languages: caption_tools::LANGUAGE_NAMES
+                .iter()
+                .map(|name| (*name).into())
+                .collect(),
+            translating: self.translating,
+            translate_stage: self.translate_stage.clone().into(),
+            translate_message: self.translate_message.clone().into(),
         }
     }
 
     /// The captions the list's edits act on: those selected that are still
     /// there.
     fn chosen(&self, studio: &Studio) -> Vec<ItemId> {
-        list_rows(studio)
+        self.rows(studio)
             .into_iter()
             .map(|row| row.id)
             .filter(|id| self.list_selected.contains(id))
@@ -654,7 +1687,7 @@ impl CaptionsPane {
     /// A row clicked: the playhead to where the caption starts, and the
     /// selection as the keys held say.
     fn list_click(&mut self, studio: &mut Studio, index: usize, range: bool, toggle: bool) {
-        let rows = list_rows(studio);
+        let rows = self.rows(studio);
         let Some(row) = rows.get(index) else {
             return;
         };
@@ -689,7 +1722,7 @@ impl CaptionsPane {
 
     /// The caption list's rows as the window draws them.
     pub fn list_data(&self, studio: &Studio) -> Vec<CaptionRowData> {
-        list_rows(studio)
+        self.rows(studio)
             .into_iter()
             .map(|row| CaptionRowData {
                 id: row.id.to_string().into(),
@@ -1594,7 +2627,7 @@ fn wrap_caption(sentence: &str) -> Vec<String> {
 }
 
 /// Every caption of the timeline showing, in time order.
-fn list_rows(studio: &Studio) -> Vec<CaptionRow> {
+fn all_rows(studio: &Studio) -> Vec<CaptionRow> {
     let doc = studio.doc();
     doc.view
         .showing

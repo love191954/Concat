@@ -54,6 +54,11 @@ import {
 // over the clip's content time on export. Rust writes the clip's own
 // expressions into these and receives each applied formula back.
 export global Expressions {
+    /// Whether the editor is offered at all. Off for now: a formula typed
+    /// by hand is not something most people reach for, and the panel is
+    /// kept out of the way until it can be used by clicking. The fields,
+    /// the engine and what a project already holds are untouched by this.
+    in property <bool> shown: false;
     in-out property <string> scale: "";
     in-out property <string> offset-x: "";
     in-out property <string> offset-y: "";
@@ -1887,7 +1892,8 @@ export component VideoPanel inherits VerticalLayout {
     }
 
     // 表达式：用一段公式随片段内容时间驱动画面属性（导出时逐帧烘焙）。
-    Section {
+    // 暂时不显示入口（见 Expressions.shown），后端与工程里已有的公式都保留。
+    if Expressions.shown: Section {
         expr := SectionHeader {
             title: "表达式";
             collapsible: true;

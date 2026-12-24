@@ -904,6 +904,12 @@ pub struct Models {
     pub caption_cards: Rc<VecModel<crate::ui::CaptionStyleCard>>,
     /// The caption list's rows.
     pub caption_rows: Rc<VecModel<crate::ui::CaptionRowData>>,
+    /// The keywords marked in the captions, and the fillers found in them.
+    pub caption_keywords: Rc<VecModel<crate::ui::KeywordChip>>,
+    pub caption_fillers: Rc<VecModel<crate::ui::FillerChip>>,
+    /// The languages the bilingual captions are made in, each in its own
+    /// tongue.
+    pub caption_translate_languages: Rc<VecModel<SharedString>>,
 }
 
 impl Models {
@@ -984,6 +990,9 @@ impl Models {
             font_matches: Rc::new(VecModel::default()),
             caption_cards: Rc::new(VecModel::default()),
             caption_rows: Rc::new(VecModel::default()),
+            caption_keywords: Rc::new(VecModel::default()),
+            caption_fillers: Rc::new(VecModel::default()),
+            caption_translate_languages: Rc::new(VecModel::default()),
         }
     }
 }

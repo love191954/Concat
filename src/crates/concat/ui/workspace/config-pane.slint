@@ -771,8 +771,13 @@ export component ConfigPane inherits Rectangle {
         if root.caption-list-shown: PaneBody {
             padding: 0px;
 
-            PaneScroll {
-                if CaptionList.rows.length > 0: CaptionListSection { first: true; }
+            caption-scroll := PaneScroll {
+                if CaptionList.rows.length > 0: CaptionListSection {
+                    first: true;
+                    // The list keeps itself inside the pane, so that a row
+                    // it brings into view is not left under the fold.
+                    pane-height: caption-scroll.height;
+                }
                 if CaptionList.rows.length == 0: VerticalLayout {
                     padding: Theme.pad;
                     spacing: 6px;

@@ -81,6 +81,22 @@ pub enum CaptionEdit {
         /// A keyword.
         on: bool,
     },
+    /// A stretch of a caption's characters marked as a keyword, or not:
+    /// from the character `from` up to `to`, which may lie inside a word,
+    /// as it does in a Mandarin caption, that is one long run of them. A
+    /// timed word that holds the stretch is cut into the parts before it,
+    /// inside it and after it, their times shared out by character, so the
+    /// stretch is a word of its own in the keyword look.
+    SetKeywordRange {
+        /// The caption.
+        item: ItemId,
+        /// The first character.
+        from: u32,
+        /// One past the last.
+        to: u32,
+        /// A keyword.
+        on: bool,
+    },
     /// Every caption's text with `find` replaced by `with`; how many were
     /// replaced is the command's count.
     Replace {
@@ -122,9 +138,14 @@ fn seconds(t: TickDur) -> f64 {
     t.get() as f64 / TICKS_PER_SECOND as f64
 }
 
-/// `old`'s timed words on `new`: one for one where the words are as many,
-/// each word still there keeping its own otherwise.
+/// `old`'s timed words on `new`: one for one where the words are as many
+/// and none of them is a keyword, each word still there keeping its own
+/// otherwise. Where a keyword is marked the words go over by character
+/// instead, so that a mark is not lost to an edit of the words around it.
 pub(crate) fn words_for(old: &Title, new: &str) -> Vec<TimedWord> {
+    if old.words.iter().any(|word| word.keyword) {
+        return marked_words_for(&old.content, &old.words, new);
+    }
     let before = word_spans(&old.content);
     let after = word_spans(new);
     if before.len() == after.len() {
@@ -141,6 +162,70 @@ pub(crate) fn words_for(old: &Title, new: &str) -> Vec<TimedWord> {
         return out;
     }
     realign_words(&old.content, &old.words, new)
+}
+
+/// The timed words of `old` on `new`, by character: a word keeps the
+/// characters it still has, with its times shared out over them and its
+/// keyword mark, and a word the change falls inside of keeps all of it,
+/// the changed characters with it. What is gone or new is left without a
+/// word of its own.
+fn marked_words_for(old: &str, words: &[TimedWord], new: &str) -> Vec<TimedWord> {
+    let old_chars: Vec<char> = old.chars().collect();
+    let new_chars: Vec<char> = new.chars().collect();
+    // What the two texts share at the start and at the end; all between
+    // is what the edit changed.
+    let most = old_chars.len().min(new_chars.len());
+    let prefix = old_chars
+        .iter()
+        .zip(&new_chars)
+        .take_while(|(a, b)| a == b)
+        .count();
+    let suffix = old_chars
+        .iter()
+        .rev()
+        .zip(new_chars.iter().rev())
+        .take_while(|(a, b)| a == b)
+        .take(most - prefix)
+        .count();
+    let changed_to = old_chars.len() - suffix;
+    let shift = new_chars.len() as i64 - old_chars.len() as i64;
+    let moved = |at: usize| usize::try_from(at as i64 + shift).unwrap_or(new_chars.len());
+    let mut out: Vec<TimedWord> = Vec::with_capacity(words.len());
+    for word in words {
+        let from = (word.from as usize).min(old_chars.len());
+        let to = (word.to as usize).clamp(from, old_chars.len());
+        if from < prefix && to > changed_to {
+            // The change is inside the word: it goes on over it.
+            out.push(TimedWord {
+                from: from as u32,
+                to: moved(to) as u32,
+                start: word.start,
+                end: word.end,
+                keyword: word.keyword,
+            });
+            continue;
+        }
+        let kept: Vec<(usize, usize)> = [(from, to.min(prefix)), (from.max(changed_to), to)]
+            .into_iter()
+            .filter(|(a, b)| a < b)
+            .collect();
+        let chars: usize = kept.iter().map(|(a, b)| b - a).sum();
+        let span = (word.end - word.start).max(0.0);
+        let mut at = word.start;
+        for (a, b) in kept {
+            let share = span * (b - a) as f64 / chars as f64;
+            let start = if a >= changed_to { moved(a) } else { a };
+            out.push(TimedWord {
+                from: start as u32,
+                to: (start + (b - a)) as u32,
+                start: at,
+                end: at + share,
+                keyword: word.keyword,
+            });
+            at += share;
+        }
+    }
+    crate::model::tidy_words(new, &out)
 }
 
 /// Where in a caption's content its `index`th word is said, in seconds:
@@ -219,6 +304,9 @@ impl Ed<'_> {
                 }
                 CaptionEdit::SetKeyword { item, word, on } => {
                     self.set_keyword(*item, *word, *on)?;
+                }
+                CaptionEdit::SetKeywordRange { item, from, to, on } => {
+                    self.set_keyword_range(*item, *from, *to, *on)?;
                 }
                 CaptionEdit::Replace {
                     find,
@@ -544,6 +632,84 @@ impl Ed<'_> {
         })
     }
 
+    /// The characters `from` up to `to` of a caption marked as a keyword,
+    /// or not. A timed word that holds any of them is cut into the parts
+    /// before the stretch, inside it and after it, their times shared out
+    /// by character, so the stretch is a word of its own in the keyword
+    /// look; marking a stretch of a word that was a keyword takes the
+    /// rest of it out of that look, and unmarking one leaves the rest as
+    /// it was. A stretch no timed word holds is given a time as far into
+    /// the caption as it is into its text.
+    fn set_keyword_range(
+        &mut self,
+        id: ItemId,
+        from: u32,
+        to: u32,
+        on: bool,
+    ) -> Result<(), CommandError> {
+        let (item, title) = caption(self, id)?;
+        let chars = title.content.chars().count() as u32;
+        if from >= to || to > chars {
+            return refuse("The caption has no such stretch of words.");
+        }
+        let mut words: Vec<TimedWord> = Vec::with_capacity(title.words.len() + 2);
+        let mut held = false;
+        for word in &title.words {
+            if word.to <= from || word.from >= to {
+                words.push(*word);
+                continue;
+            }
+            held = true;
+            let span = f64::from((word.to - word.from).max(1));
+            let at = |at: u32| word.start + (word.end - word.start) * f64::from(at - word.from) / span;
+            let rest = word.keyword && !on;
+            let (lo, hi) = (word.from.max(from), word.to.min(to));
+            if word.from < lo {
+                words.push(TimedWord {
+                    from: word.from,
+                    to: lo,
+                    start: word.start,
+                    end: at(lo),
+                    keyword: rest,
+                });
+            }
+            words.push(TimedWord {
+                from: lo,
+                to: hi,
+                start: at(lo),
+                end: at(hi),
+                keyword: on,
+            });
+            if hi < word.to {
+                words.push(TimedWord {
+                    from: hi,
+                    to: word.to,
+                    start: at(hi),
+                    end: word.end,
+                    keyword: rest,
+                });
+            }
+        }
+        if !held {
+            let start = word_time(&item, &title, (from, to));
+            let len = seconds(item.len.dur()) * f64::from(to - from) / f64::from(chars.max(1));
+            words.push(TimedWord {
+                from,
+                to,
+                start,
+                end: start + len.max(0.0),
+                keyword: on,
+            });
+        }
+        words.sort_by_key(|word| word.from);
+        let words = crate::model::tidy_words(&title.content, &words);
+        self.update(id, |item| {
+            if let Content::Title(title) = &mut item.content {
+                title.words = words;
+            }
+        })
+    }
+
     fn replace_in_captions(
         &mut self,
         find: &str,
@@ -614,7 +780,45 @@ impl Ed<'_> {
 
 #[cfg(test)]
 mod tests {
-    use super::caption_matches;
+    use super::{caption_matches, marked_words_for};
+    use crate::model::TimedWord;
+
+    fn word(from: u32, to: u32, start: f64, keyword: bool) -> TimedWord {
+        TimedWord {
+            start,
+            end: start + 0.5,
+            from,
+            to,
+            keyword,
+        }
+    }
+
+    /// A mark survives an edit of the words around it: it moves with the
+    /// characters it still has, and a change inside it keeps all of it.
+    #[test]
+    fn a_keyword_keeps_its_mark_when_the_text_around_it_changes() {
+        let old = "那个，扬州有各类文博场馆149处。";
+        let words = [
+            word(0, 3, 0.0, false),
+            word(3, 5, 0.5, false),
+            word(5, 12, 1.0, false),
+            word(12, 16, 1.5, true),
+            word(16, 17, 2.0, false),
+        ];
+        let marked = |new: &str| -> Vec<(u32, u32)> {
+            marked_words_for(old, &words, new)
+                .iter()
+                .filter(|word| word.keyword)
+                .map(|word| (word.from, word.to))
+                .collect()
+        };
+        // The filler at the start goes: the mark moves up with its words.
+        assert_eq!(marked("扬州有各类文博场馆149处。"), [(9, 13)]);
+        // A number in the marked stretch changes: all of it stays marked.
+        assert_eq!(marked("那个，扬州有各类文博场馆150处。"), [(12, 16)]);
+        // The marked stretch is written over: what is left of it is marked.
+        assert_eq!(marked("那个，扬州有各类文博场馆很多处。"), [(14, 15)]);
+    }
 
     #[test]
     fn find_tells_case_and_whole_words_apart_when_asked() {

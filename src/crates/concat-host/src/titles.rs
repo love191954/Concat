@@ -1920,7 +1920,9 @@ fn spoken_style(title: &Title, moment: Moment) -> (TitleStyle, Option<usize>) {
         let other_line = !breaks.is_empty() && line_of(word.from) != said_line;
         let mut look = looks.resolve(time, word.keyword, other_line);
         let spoken = time == WordTime::Spoken;
-        if spoken && moment.tint.is_some() {
+        // A keyword keeps its own colour: it was marked to stand out, and
+        // the lane's turn-by-turn colours would hide it.
+        if spoken && moment.tint.is_some() && !word.keyword {
             look.color = moment.tint;
         }
         match moment.layer {
@@ -2771,10 +2773,10 @@ mod tests {
             runs(1),
             [
                 (0, None, Some(0.9)),
-                (4, white.clone(), None),
+                (4, Some("#ff0000".to_owned()), None),
                 (8, None, Some(0.4))
             ],
-            "the spoken look wins over the keyword's"
+            "the keyword's look wins over the spoken one"
         );
         assert_eq!(
             runs(2),
@@ -2787,12 +2789,22 @@ mod tests {
         // A tint from the lane's variety is the spoken word's colour.
         let tinted = Moment {
             tint: Some(Color::rgb(0, 0xff, 0)),
-            ..spoken_at(1, Layer::Whole)
+            ..spoken_at(0, Layer::Whole)
         };
         let (style, spoken) = spoken_style(&title, tinted);
         assert_eq!(
             style.runs[spoken.unwrap()].color.as_deref(),
             Some("#00ff00")
+        );
+        // …but never over a keyword's own colour.
+        let tinted = Moment {
+            tint: Some(Color::rgb(0, 0xff, 0)),
+            ..spoken_at(1, Layer::Whole)
+        };
+        let (style, spoken) = spoken_style(&title, tinted);
+        assert_eq!(
+            style.runs[spoken.unwrap()].color.as_deref(),
+            Some("#ff0000")
         );
     }
 

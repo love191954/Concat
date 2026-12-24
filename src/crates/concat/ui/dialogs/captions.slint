@@ -189,6 +189,22 @@ export struct CaptionRowData {
     selected: bool,
 }
 
+/// A keyword marked in the captions: the word, how many of it there are,
+/// and the first row it is in.
+export struct KeywordChip {
+    word: string,
+    count: int,
+    row: int,
+}
+
+/// A filler said in the captions: the word, how many of it there are, and
+/// whether it is to be taken out.
+export struct FillerChip {
+    word: string,
+    count: int,
+    on: bool,
+}
+
 /// The caption list: every caption of the timeline showing, edited in
 /// place. A global, as the style search is, so the Library page and the
 /// phone's sheet read one list without it being handed down through
@@ -211,10 +227,51 @@ export global CaptionList {
     in-out property <int> caret: 0;
     /// The row last clicked: its start/end fields are open for editing.
     in-out property <int> active-row: -1;
+    /// The row whose words are selected, and the bytes the selection runs
+    /// from and up to; -1 for no row.
+    in-out property <int> selection-row: -1;
+    in-out property <int> selection-from: 0;
+    in-out property <int> selection-to: 0;
     /// How many rows are selected, for the batch-edit summary.
     in property <int> selected-count: 0;
     /// Longest line, in characters, that "break long lines" aims for.
     in-out property <float> limit-chars: 16;
+    /// Which lanes the list shows: 0 every lane, 1 the originals', 2 the
+    /// translations'.
+    in-out property <int> lane: 0;
+    /// How many the find bar's words match, and which one it is on; 0 for
+    /// none.
+    in property <int> match-count: 0;
+    in property <int> match-index: 0;
+    /// The row the match is in, and the bytes of it in that row's words;
+    /// -1 for no row.
+    in property <int> match-row: -1;
+    in property <int> match-from: 0;
+    in property <int> match-to: 0;
+    /// Bumped with every step of the find bar, so the row takes the match
+    /// in.
+    in property <int> find-revision: 0;
+    /// The row last brought into view, and how many times one was.
+    in property <int> reveal-row: -1;
+    in property <int> reveal-revision: 0;
+    /// The keywords marked, and which of the looks they are drawn in.
+    in property <[KeywordChip]> keywords;
+    in property <int> keyword-look: 0;
+    /// The fillers found, how many of the switched-on ones there are, and
+    /// in how many captions.
+    in property <[FillerChip]> fillers;
+    in property <int> filler-total: 0;
+    in property <int> filler-rows: 0;
+    /// The captions have a translation lane beside them.
+    in property <bool> has-translation: false;
+    /// The languages the bilingual captions are made in, each in its own
+    /// tongue.
+    in property <[string]> languages;
+    /// A translation is being made, what it says, and why the last one
+    /// failed when it did.
+    in property <bool> translating: false;
+    in property <string> translate-stage;
+    in property <string> translate-message;
     /// A row clicked: with Shift, the rows from the last click to it; with
     /// Ctrl or Cmd, it added to the selection or taken out.
     callback row-clicked(index: int, range: bool, toggle: bool);
@@ -223,6 +280,13 @@ export global CaptionList {
     /// A caption's words, once its row's field is let go.
     callback text-committed(id: string, text: string);
     callback replace-all(find: string, with: string, match-case: bool, whole-word: bool);
+    /// The find bar's words, or its options, changed.
+    callback find-changed(find: string, match-case: bool, whole-word: bool);
+    /// The find bar stepped to the next match, or with `backwards` the one
+    /// before.
+    callback find-step(find: string, match-case: bool, whole-word: bool, backwards: bool);
+    /// The match the bar is on replaced.
+    callback replace-one(find: string, with: string, match-case: bool, whole-word: bool);
     /// The row holding the caret cut before the word the caret is in.
     callback split(row: int, caret: int);
     /// The rows selected joined, or the one holding the caret with the
@@ -242,6 +306,29 @@ export global CaptionList {
     callback reset-style();
     /// The word at the caret marked as a keyword, or not.
     callback keyword(row: int, caret: int);
+    /// The words selected in a row marked as a keyword, or not: `from` and
+    /// `to` are byte offsets into the row's words.
+    callback keyword-range(row: int, from: int, to: int);
+    /// The keywords of every caption marked by rule.
+    callback auto-keywords();
+    callback clear-keywords();
+    /// Which look the keywords are drawn in.
+    callback keyword-look-picked(index: int);
+    /// The row a keyword was first said in.
+    callback keyword-jump(row: int);
+    /// The fillers of the captions looked for.
+    callback fillers-detect();
+    /// A filler switched off, or on again, by its place in the list.
+    callback filler-toggle(index: int);
+    /// The fillers switched on taken out of the captions.
+    callback fillers-apply();
+    /// The captions translated into the language picked, over their own
+    /// times, on a lane of their own.
+    callback translate(language: int, above: bool);
+    /// A subtitle file of translations picked to import.
+    callback translate-import();
+    /// Which lanes the list shows.
+    callback lane-picked(which: int);
 }
 
 /// A quiet numeric time field that commits once, when Enter or blur lands,
@@ -343,17 +430,186 @@ component CaptionTimeField inherits Rectangle {
     }
 }
 
+/// One word as a chip: the word, how many of it there are, and whether it
+/// is switched on. The keywords marked and the fillers found both come as
+/// these.
+component CaptionChip inherits Rectangle {
+    in property <string> word;
+    in property <int> count;
+    in property <bool> on: true;
+    callback clicked();
+
+    height: 24px;
+    border-radius: Theme.r-xs;
+    background: root.on ? Theme.accent-soft : Theme.field;
+    border-width: 1px;
+    border-color: root.on ? Theme.accent : Theme.line;
+
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        spacing: 4px;
+
+        Text {
+            text: root.word;
+            color: root.on ? Theme.fg : Theme.fg-dim;
+            font-size: Theme.fs-sm;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: 1;
+        }
+        Text {
+            text: "×" + root.count;
+            color: Theme.fg-muted;
+            font-size: Theme.fs-xs;
+            vertical-alignment: center;
+        }
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+/// One of the looks a keyword can be drawn in, as a swatch: the word in
+/// the ink and on the plate it will wear. The looks are the Rust side's,
+/// in its order: gold and bold, red and bold, ink on gold, ink on gold
+/// and larger, blue and bold, and the caption's own.
+component CaptionLookChip inherits Rectangle {
+    in property <int> look;
+    in property <bool> picked;
+    callback clicked();
+
+    property <color> ink: root.look == 0 ? #ffd60a
+        : root.look == 1 ? #ff453a
+        : root.look == 4 ? #0a84ff
+        : root.look == 5 ? Theme.fg
+        : #111111;
+    property <color> plate: root.look == 2 || root.look == 3 ? #ffd60a : Colors.transparent;
+
+    width: 34px;
+    height: 24px;
+    border-radius: Theme.r-xs;
+    background: Theme.field;
+    border-width: root.picked ? 2px : 1px;
+    border-color: root.picked ? Theme.accent : Theme.line;
+
+    Rectangle {
+        x: 5px;
+        y: 4px;
+        width: parent.width - 10px;
+        height: parent.height - 8px;
+        border-radius: 3px;
+        background: root.plate;
+
+        Text {
+            width: parent.width;
+            height: parent.height;
+            text: "字";
+            color: root.ink;
+            font-size: root.look == 3 ? Theme.fs : Theme.fs-sm;
+            font-weight: root.look == 5 ? 400 : 700;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
 /// One row: where the caption starts, and its words to edit. The row last
     /// clicked opens two quiet time fields for its start and end.
 component CaptionListRow inherits Rectangle {
     in property <CaptionRowData> caption;
     in property <int> index;
+    /// The row's place and height in the list, for the list to bring it
+    /// into view.
+    callback reveal-requested(y: length, height: length);
 
     property <bool> lit: touch.has-hover;
+    /// Whether this row took the find bar's match last.
+    property <bool> took-match: false;
+    /// The find bar's steps, as the list counts them.
+    property <int> find-revision: CaptionList.find-revision;
+    /// The keyword steps, as the list counts them.
+    property <int> reveal-revision: CaptionList.reveal-revision;
     background: root.caption.selected ? Theme.accent-soft
         : root.lit ? Theme.field-hover
         : transparent;
     border-radius: Theme.r;
+
+    /// The find bar's match in this row, selected. A row that is not
+    /// typed in keeps the selection, and a TextInput paints it without
+    /// the focus.
+    function take-match() {
+        if (CaptionList.match-row == root.index && CaptionList.match-from < CaptionList.match-to) {
+            root.took-match = true;
+            words.set-selection-offsets(CaptionList.match-from, CaptionList.match-to);
+        }
+    }
+
+    /// The words selected here, told to the list, so that the keyword
+    /// button can mark just those.
+    function tell-selection() {
+        if (words.has-focus) {
+            CaptionList.selection-row = root.index;
+            CaptionList.selection-from = words.anchor-position-byte-offset;
+            CaptionList.selection-to = words.cursor-position-byte-offset;
+        }
+    }
+
+    // The find bar stepped: this row takes the match, and gives it up
+    // when the bar moves on.
+    changed find-revision => {
+        if (CaptionList.match-row == root.index) {
+            root.take-match();
+            root.reveal-requested(root.y, root.height);
+            settle.restart();
+        } else if (root.took-match) {
+            root.took-match = false;
+            words.clear-selection();
+        }
+    }
+
+    // The rows above may have changed height since the last pass, so the
+    // match is taken, and the row brought into view, once more after the
+    // list has settled.
+    settle := Timer {
+        interval: 40ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            if (CaptionList.match-row == root.index) {
+                root.take-match();
+                root.reveal-requested(root.y, root.height);
+            }
+        }
+    }
+
+    // A keyword was stepped to: this row is brought into view.
+    changed reveal-revision => {
+        if (CaptionList.reveal-row == root.index) {
+            root.reveal-requested(root.y, root.height);
+            settle-reveal.restart();
+        }
+    }
+
+    // The rows above may have changed height since the last pass, so the
+    // row is brought into view once more after the list has settled.
+    settle-reveal := Timer {
+        interval: 40ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            if (CaptionList.reveal-row == root.index) {
+                root.reveal-requested(root.y, root.height);
+            }
+        }
+    }
 
     touch := TouchArea {
         pointer-event(event) => {
@@ -404,6 +660,7 @@ component CaptionListRow inherits Rectangle {
                         CaptionList.active-row = root.index;
                         CaptionList.caret-row = root.index;
                         CaptionList.caret = self.cursor-position-byte-offset;
+                        root.tell-selection();
                         CaptionList.row-focused(root.index);
                     } else if (self.text != root.caption.text) {
                         CaptionList.text-committed(root.caption.id, self.text);
@@ -413,7 +670,9 @@ component CaptionListRow inherits Rectangle {
                     if (self.has-focus) {
                         CaptionList.caret = self.cursor-position-byte-offset;
                     }
+                    root.tell-selection();
                 }
+                changed anchor-position-byte-offset => { root.tell-selection(); }
             }
         }
 
@@ -442,40 +701,360 @@ component CaptionListRow inherits Rectangle {
 export component CaptionListSection inherits DialogSection {
     title: I18n.t("captions.captionList");
     property <int> limit: Math.round(CaptionList.limit-chars);
+    /// Which tool is open: 0 find and replace, 1 the keywords, 2 the
+    /// fillers, 3 the translation. One at a time, as Jianying's subtitle
+    /// list has them, so the list itself keeps its room.
+    property <int> tool: 0;
+    /// The language the bilingual captions are made in.
+    property <int> language: 0;
+    /// The translation goes over the words, not under them.
+    property <bool> above: false;
+    /// The looks a keyword can wear, as the swatches show them.
+    property <[int]> looks: [0, 1, 2, 3, 4, 5];
+    /// The height of the pane this section sits in, when it is told. The
+    /// body stops there and the list gives way, so that a row brought to
+    /// the list's foot is never left under the pane's fold: with a tool
+    /// open the room left for the list is less than the height it asks
+    /// for, and a find step would then land out of sight.
+    in property <length> pane-height: 10000px;
+    body-max-height: root.pane-height - root.chrome-height;
 
-    HorizontalLayout {
-        spacing: 6px;
-        Field {
-            value: CaptionList.find;
-            placeholder: I18n.t("captions.find");
-            edited(text) => { CaptionList.find = text; }
+    // The row the find bar, or a keyword, was on is brought into view:
+    // `content-y` is how far the content sits above the list's top, so
+    // the list is scrolled down by its negative.
+    function reveal(y: length, h: length) {
+        if (y < -flick.content-y) {
+            flick.scroll-to({ x: 0px, y: Math.max(0px, y - 8px) }, ScrollBehavior.instant);
+        } else if (y + h > -flick.content-y + flick.height) {
+            flick.scroll-to({ x: 0px, y: y + h - flick.height + 8px }, ScrollBehavior.instant);
         }
-        Field {
-            value: CaptionList.with;
-            placeholder: I18n.t("captions.replaceWith");
-            edited(text) => { CaptionList.with = text; }
+    }
+
+    // The fillers are looked for as soon as their tool is opened, so the
+    // chips are there without a further press.
+    changed tool => {
+        if (root.tool == 2) {
+            CaptionList.fillers-detect();
         }
     }
 
     HorizontalLayout {
         spacing: 6px;
         alignment: start;
-        Button {
-            label: I18n.t("captions.matchCase");
-            ghost: !CaptionList.match-case;
-            clicked => { CaptionList.match-case = !CaptionList.match-case; }
-        }
-        Button {
-            label: I18n.t("captions.wholeWord");
-            ghost: !CaptionList.whole-word;
-            clicked => { CaptionList.whole-word = !CaptionList.whole-word; }
+
+        SegmentedControl {
+            options: [
+                I18n.t("captions.toolFind"),
+                I18n.t("captions.toolKeywords"),
+                I18n.t("captions.toolFillers"),
+                I18n.t("captions.toolBilingual"),
+            ];
+            icons: [Glyph.search, Glyph.text-mark, Glyph.eraser, Glyph.captions];
+            current <=> root.tool;
         }
         Rectangle { horizontal-stretch: 1; }
-        Button {
-            label: I18n.t("captions.replaceAll");
-            glyph: Glyph.search;
-            enabled: CaptionList.find != "";
-            clicked => { CaptionList.replace-all(CaptionList.find, CaptionList.with, CaptionList.match-case, CaptionList.whole-word); }
+        if CaptionList.has-translation: SegmentedControl {
+            options: [
+                I18n.t("captions.laneAll"),
+                I18n.t("captions.laneSource"),
+                I18n.t("captions.laneTranslation"),
+            ];
+            current: CaptionList.lane;
+            changed(index) => { CaptionList.lane-picked(index); }
+        }
+    }
+
+    // Find and replace: the matches counted, stepped through one at a
+    // time, and replaced one or all.
+    if root.tool == 0: VerticalLayout {
+        spacing: 6px;
+
+        HorizontalLayout {
+            spacing: 6px;
+            Field {
+                value: CaptionList.find;
+                placeholder: I18n.t("captions.find");
+                edited(text) => {
+                    CaptionList.find = text;
+                    CaptionList.find-changed(text, CaptionList.match-case, CaptionList.whole-word);
+                }
+            }
+            Field {
+                value: CaptionList.with;
+                placeholder: I18n.t("captions.replaceWith");
+                edited(text) => { CaptionList.with = text; }
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 6px;
+            alignment: start;
+            Button {
+                label: I18n.t("captions.matchCase");
+                ghost: !CaptionList.match-case;
+                clicked => {
+                    CaptionList.match-case = !CaptionList.match-case;
+                    CaptionList.find-changed(CaptionList.find, CaptionList.match-case, CaptionList.whole-word);
+                }
+            }
+            Button {
+                label: I18n.t("captions.wholeWord");
+                ghost: !CaptionList.whole-word;
+                clicked => {
+                    CaptionList.whole-word = !CaptionList.whole-word;
+                    CaptionList.find-changed(CaptionList.find, CaptionList.match-case, CaptionList.whole-word);
+                }
+            }
+            Rectangle { horizontal-stretch: 1; }
+            if CaptionList.find != "": Text {
+                text: CaptionList.match-count > 0
+                    ? "\{CaptionList.match-index}/\{CaptionList.match-count}"
+                    : I18n.t("captions.nothingMatched");
+                color: CaptionList.match-count > 0 ? Theme.fg-muted : Theme.fg-dim;
+                font-size: Theme.fs-sm;
+                vertical-alignment: center;
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 6px;
+            alignment: start;
+            Button {
+                label: I18n.t("captions.findPrevious");
+                glyph: Glyph.chevron-up;
+                ghost: true;
+                enabled: CaptionList.match-count > 0;
+                clicked => { CaptionList.find-step(CaptionList.find, CaptionList.match-case, CaptionList.whole-word, true); }
+            }
+            Button {
+                label: I18n.t("captions.findNext");
+                glyph: Glyph.chevron-down;
+                ghost: true;
+                enabled: CaptionList.match-count > 0;
+                clicked => { CaptionList.find-step(CaptionList.find, CaptionList.match-case, CaptionList.whole-word, false); }
+            }
+            Rectangle { horizontal-stretch: 1; }
+            Button {
+                label: I18n.t("captions.replaceOne");
+                enabled: CaptionList.match-count > 0;
+                clicked => { CaptionList.replace-one(CaptionList.find, CaptionList.with, CaptionList.match-case, CaptionList.whole-word); }
+            }
+            Button {
+                label: I18n.t("captions.replaceAll");
+                glyph: Glyph.search;
+                enabled: CaptionList.find != "";
+                clicked => { CaptionList.replace-all(CaptionList.find, CaptionList.with, CaptionList.match-case, CaptionList.whole-word); }
+            }
+        }
+    }
+
+    // Keywords: the words that matter marked by rule, the look they are
+    // drawn in, and every one of them as a chip that goes to where it was
+    // first said.
+    if root.tool == 1: VerticalLayout {
+        spacing: 6px;
+
+        HorizontalLayout {
+            spacing: 6px;
+            alignment: start;
+            Button {
+                label: I18n.t("captions.autoKeywords");
+                glyph: Glyph.wand;
+                enabled: CaptionList.rows.length > 0;
+                clicked => { CaptionList.auto-keywords(); }
+            }
+            Button {
+                label: I18n.t("captions.clearKeywords");
+                glyph: Glyph.eraser;
+                ghost: true;
+                enabled: CaptionList.keywords.length > 0;
+                clicked => { CaptionList.clear-keywords(); }
+            }
+            Rectangle { horizontal-stretch: 1; }
+            if CaptionList.keywords.length > 0: Text {
+                text: I18n.t1("captions.keywordsCount", "\{CaptionList.keywords.length}");
+                color: Theme.fg-muted;
+                font-size: Theme.fs-sm;
+                vertical-alignment: center;
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 6px;
+            alignment: start;
+            Text {
+                text: I18n.t("captions.keywordLook");
+                color: Theme.fg-muted;
+                font-size: Theme.fs-sm;
+                vertical-alignment: center;
+            }
+            for look[index] in root.looks: CaptionLookChip {
+                look: look;
+                picked: CaptionList.keyword-look == look;
+                clicked => { CaptionList.keyword-look-picked(look); }
+            }
+        }
+
+        if CaptionList.keywords.length == 0: Text {
+            text: I18n.t("captions.noKeywordsYet");
+            color: Theme.fg-dim;
+            font-size: Theme.fs-sm;
+            wrap: word-wrap;
+        }
+        if CaptionList.keywords.length > 0: Rectangle {
+            height: Math.min(words-grid.height, 132px);
+            clip: true;
+            horizontal-stretch: 1;
+
+            words-flick := Flickable {
+                width: parent.width;
+                height: parent.height;
+                content-height: words-grid.height;
+
+                words-grid := Rectangle {
+                    width: words-flick.width;
+                    property <length> gap: 6px;
+                    property <int> columns: Math.max(2, Math.floor((self.width + self.gap) / (96px + self.gap)));
+                    property <length> cell-w: (self.width - (self.columns - 1) * self.gap) / self.columns;
+                    property <int> rows: Math.ceil(CaptionList.keywords.length / self.columns);
+                    height: self.rows * (24px + self.gap) - self.gap;
+
+                    for chip[index] in CaptionList.keywords: CaptionChip {
+                        x: Math.mod(index, words-grid.columns) * (words-grid.cell-w + words-grid.gap);
+                        y: Math.floor(index / words-grid.columns) * (24px + words-grid.gap);
+                        width: words-grid.cell-w;
+                        word: chip.word;
+                        count: chip.count;
+                        clicked => { CaptionList.keyword-jump(chip.row); }
+                    }
+                }
+            }
+        }
+    }
+
+    // Fillers: the words that say nothing, each as a chip that can be
+    // switched off, and one press that takes the rest out of the
+    // captions. The sound is left as it is.
+    if root.tool == 2: VerticalLayout {
+        spacing: 6px;
+
+        HorizontalLayout {
+            spacing: 6px;
+            alignment: start;
+            Button {
+                label: I18n.t("captions.detectFillers");
+                glyph: Glyph.search;
+                ghost: true;
+                clicked => { CaptionList.fillers-detect(); }
+            }
+            Button {
+                label: I18n.t("captions.removeFillers");
+                glyph: Glyph.eraser;
+                enabled: CaptionList.filler-total > 0;
+                clicked => { CaptionList.fillers-apply(); }
+            }
+            Rectangle { horizontal-stretch: 1; }
+            if CaptionList.filler-total > 0: Text {
+                text: I18n.t2("captions.fillersToRemove",
+                    "\{CaptionList.filler-total}", "\{CaptionList.filler-rows}");
+                color: Theme.fg-muted;
+                font-size: Theme.fs-sm;
+                vertical-alignment: center;
+            }
+        }
+
+        if CaptionList.fillers.length == 0: Text {
+            text: I18n.t("captions.noFillersYet");
+            color: Theme.fg-dim;
+            font-size: Theme.fs-sm;
+            wrap: word-wrap;
+        }
+        if CaptionList.fillers.length > 0: Rectangle {
+            height: Math.min(fillers-grid.height, 132px);
+            clip: true;
+            horizontal-stretch: 1;
+
+            fillers-flick := Flickable {
+                width: parent.width;
+                height: parent.height;
+                content-height: fillers-grid.height;
+
+                fillers-grid := Rectangle {
+                    width: fillers-flick.width;
+                    property <length> gap: 6px;
+                    property <int> columns: Math.max(2, Math.floor((self.width + self.gap) / (96px + self.gap)));
+                    property <length> cell-w: (self.width - (self.columns - 1) * self.gap) / self.columns;
+                    property <int> rows: Math.ceil(CaptionList.fillers.length / self.columns);
+                    height: self.rows * (24px + self.gap) - self.gap;
+
+                    for chip[index] in CaptionList.fillers: CaptionChip {
+                        x: Math.mod(index, fillers-grid.columns) * (fillers-grid.cell-w + fillers-grid.gap);
+                        y: Math.floor(index / fillers-grid.columns) * (24px + fillers-grid.gap);
+                        width: fillers-grid.cell-w;
+                        word: chip.word;
+                        count: chip.count;
+                        on: chip.on;
+                        clicked => { CaptionList.filler-toggle(index); }
+                    }
+                }
+            }
+        }
+    }
+
+    // Bilingual captions: the captions translated into another language,
+    // on a lane of their own under the words, over the same times.
+    if root.tool == 3: VerticalLayout {
+        spacing: 6px;
+
+        HorizontalLayout {
+            spacing: 6px;
+            Select {
+                options: CaptionList.languages;
+                current <=> root.language;
+                horizontal-stretch: 1;
+            }
+            Button {
+                label: I18n.t("captions.translationAbove");
+                ghost: !root.above;
+                clicked => { root.above = !root.above; }
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 6px;
+            alignment: start;
+            Button {
+                label: I18n.t("captions.generateTranslations");
+                glyph: Glyph.sparkle;
+                enabled: !CaptionList.translating && CaptionList.rows.length > 0;
+                clicked => { CaptionList.translate(root.language, root.above); }
+            }
+            Button {
+                label: I18n.t("captions.importTranslations");
+                glyph: Glyph.import;
+                ghost: true;
+                enabled: !CaptionList.translating;
+                clicked => { CaptionList.translate-import(); }
+            }
+        }
+
+        if CaptionList.translating: Text {
+            text: CaptionList.translate-stage;
+            color: Theme.fg-muted;
+            font-size: Theme.fs-sm;
+            wrap: word-wrap;
+        }
+        if CaptionList.translate-message != "": Text {
+            text: CaptionList.translate-message;
+            color: Theme.danger;
+            font-size: Theme.fs-sm;
+            wrap: word-wrap;
+        }
+        Text {
+            text: I18n.t("captions.bilingualHint");
+            color: Theme.fg-dim;
+            font-size: Theme.fs-sm;
+            wrap: word-wrap;
         }
     }
 
@@ -547,7 +1126,14 @@ export component CaptionListSection inherits DialogSection {
         border-color: Theme.line;
         border-radius: Theme.r;
         clip: true;
-        height: Math.min(list.preferred-height + 8px, 320px);
+        // The list is the one child that gives way when the body is held to
+        // the room the pane has, so that a row brought to its foot is not
+        // left under the pane's fold. It never asks for more than its rows
+        // take, and never shows fewer than a few.
+        vertical-stretch: 1;
+        min-height: 120px;
+        max-height: 320px;
+        preferred-height: list.preferred-height + 8px;
 
         flick := Flickable {
             x: 4px;
@@ -562,6 +1148,7 @@ export component CaptionListSection inherits DialogSection {
                 for row[index] in CaptionList.rows: CaptionListRow {
                     caption: row;
                     index: index;
+                    reveal-requested(y, h) => { root.reveal(y, h); }
                 }
             }
         }
@@ -587,7 +1174,15 @@ export component CaptionListSection inherits DialogSection {
             label: I18n.t("captions.keyword");
             ghost: true;
             enabled: CaptionList.caret-row >= 0;
-            clicked => { CaptionList.keyword(CaptionList.caret-row, CaptionList.caret); }
+            clicked => {
+                // Words selected in the row are marked as they stand; with
+                // nothing selected, the word at the caret is.
+                if (CaptionList.selection-row == CaptionList.caret-row && CaptionList.selection-from != CaptionList.selection-to) {
+                    CaptionList.keyword-range(CaptionList.caret-row, CaptionList.selection-from, CaptionList.selection-to);
+                } else {
+                    CaptionList.keyword(CaptionList.caret-row, CaptionList.caret);
+                }
+            }
         }
     }
 

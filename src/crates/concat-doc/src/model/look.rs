@@ -405,9 +405,9 @@ pub enum WordTime {
 /// How a caption's words look by where each stands against the word
 /// being said: a look for each, laid over the title's in this order - the
 /// title's own; `other_line` for a word on a line of the screen other than
-/// the one being said; `keyword` for a keyword; then `upcoming`, `spoken`
-/// or `said` by its time, so the spoken look wins over the keyword's for
-/// what it sets.
+/// the one being said; `upcoming`, `spoken` or `said` by its time; then
+/// `keyword` for a keyword, so a word marked as one keeps its look
+/// whatever is being said: it was marked to stand out.
 #[derive(Clone, PartialEq, Debug, Default)]
 pub struct WordLooks {
     /// A word not said yet.
@@ -434,14 +434,15 @@ impl WordLooks {
         if other_line {
             look = look.under(self.other_line);
         }
-        if keyword {
-            look = look.under(self.keyword);
-        }
-        look.under(match time {
+        look = look.under(match time {
             WordTime::Upcoming => self.upcoming,
             WordTime::Spoken => self.spoken,
             WordTime::Said => self.said,
-        })
+        });
+        if keyword {
+            look = look.under(self.keyword);
+        }
+        look
     }
 
     /// Whether the looks change anything as the words are said.
@@ -990,7 +991,7 @@ mod tests {
     }
 
     #[test]
-    fn a_word_s_look_is_built_line_keyword_then_time() {
+    fn a_word_s_look_is_built_line_time_then_keyword() {
         let red = Color::rgb(255, 0, 0);
         let gold = Color::rgb(255, 214, 10);
         let grey = Color::rgb(128, 128, 128);
@@ -1013,12 +1014,9 @@ mod tests {
             ..WordLooks::default()
         };
         let spoken_keyword = looks.resolve(WordTime::Spoken, true, false);
-        assert_eq!(spoken_keyword.color, Some(gold), "spoken wins over keyword");
-        assert_eq!(
-            spoken_keyword.font_weight,
-            Some(900.0),
-            "the keyword's rest stays"
-        );
+        assert_eq!(spoken_keyword.color, Some(red), "the keyword wins over spoken");
+        assert_eq!(spoken_keyword.scale, Some(1.2), "the spoken look's rest stays");
+        assert_eq!(spoken_keyword.font_weight, Some(900.0));
         let away = looks.resolve(WordTime::Said, true, true);
         assert_eq!(away.color, Some(red), "the keyword over the other line");
         assert_eq!(away.opacity, Some(0.5));
