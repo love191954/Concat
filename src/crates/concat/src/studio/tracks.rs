@@ -455,7 +455,9 @@ fn route_with(
     };
     let mut create = None;
     let lane = if let Some(id) = pick(&layout, role, |id| {
-        !locked(id) && v::is_free(d, id, start, len, &[])
+        !locked(id)
+            && v::lane(d, id).is_some_and(|lane| lane.visible)
+            && v::is_free(d, id, start, len, &[])
     }) {
         id
     } else {
@@ -822,6 +824,37 @@ mod tests {
         b.add_clip(video, picture, 0.);
         assert_eq!(main_lane(&b.document), Some(picture));
     }
+    #[test]
+    fn automatic_placement_avoids_hidden_main_lane() {
+        let mut b = Bench::new();
+        let main = b.main_lane();
+        let media = b.add_media("scene.mp4", model::MediaKind::Video, 10.);
+        b.apply(&Command::SetTrackFlag {
+            lane: main,
+            flag: concat_doc::commands::LaneFlag::Visible,
+            value: false,
+        });
+        for cmd in [
+            Command::AddClipAtFirstFree {
+                media,
+                start: v::tick(1.),
+            },
+            Command::AddClipRangeAtFirstFree {
+                media,
+                start: v::tick(4.),
+                source_in: v::tick(2.),
+                source_out: v::tick(3.),
+                lane: None,
+            },
+        ] {
+            let routed = route(&b.document, cmd, |_| false).unwrap();
+            let clip: ItemId = b.apply(&routed).created.unwrap().typed().unwrap();
+            let lane = v::item(&b.document, clip).unwrap().lane;
+            assert_ne!(lane, main);
+            assert!(v::lane(&b.document, lane).unwrap().visible);
+        }
+    }
+
     #[test]
     fn source_range_routing_respects_locked_and_audio_lanes() {
         let mut b = Bench::new();
