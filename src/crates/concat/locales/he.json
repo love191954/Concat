@@ -730,6 +730,8 @@
   "previewPane.renderReady": "Pre-render {0}/{1}",
   "previewPane.saveFrameAs": "שמירת פריים הווידאו בשם…",
   "previewPane.source": "מקור",
+  "previewPane.speed": "Playback speed",
+  "previewPane.speedNormal": "Normal",
   "project.hdrMonitorNote": "המוניטור מציג ציר זמן HDR עם מיפוי טונים ל-SDR, עד שתגיע תצוגה מקדימה ב-HDR.",
   "project.output": "פלט · {0}",
   "project.project": "פרויקט",

@@ -730,6 +730,8 @@
   "previewPane.renderReady": "Pre-render {0}/{1}",
   "previewPane.saveFrameAs": "Videóképkocka mentése másként…",
   "previewPane.source": "Forrás",
+  "previewPane.speed": "Playback speed",
+  "previewPane.speedNormal": "Normal",
   "project.hdrMonitorNote": "A monitor az HDR idővonalat SDR-re tónusleképezve mutatja, amíg meg nem érkezik az HDR előnézet.",
   "project.output": "Kimenet · {0}",
   "project.project": "Projekt",

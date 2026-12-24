@@ -730,6 +730,8 @@
   "previewPane.renderReady": "Pre-render {0}/{1}",
   "previewPane.saveFrameAs": "Сохранить кадр как…",
   "previewPane.source": "Источник",
+  "previewPane.speed": "Playback speed",
+  "previewPane.speedNormal": "Normal",
   "project.hdrMonitorNote": "Пока нет HDR-просмотра, монитор показывает HDR-таймлайн, приведённый к SDR.",
   "project.output": "Вывод · {0}",
   "project.project": "Проект",

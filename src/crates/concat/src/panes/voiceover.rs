@@ -564,6 +564,9 @@ impl VoiceoverPane {
         // panel says otherwise. At the end of the cut there is nothing to
         // roll, and the take just records.
         studio.host.playback.set_muted(studio.prefs.voiceover.mute);
+        // The take rolls at the speed of the voice: a preview left
+        // fast-forwarding goes back to real time for it.
+        studio.set_play_rate(1.0);
         if !studio.playing && studio.playhead < studio.duration() {
             studio.play_toggle();
         }
@@ -605,6 +608,7 @@ impl VoiceoverPane {
             studio.seek(held);
         }
         mic.resume();
+        studio.set_play_rate(1.0);
         if !studio.playing && studio.playhead < studio.duration() {
             studio.play_toggle();
         }

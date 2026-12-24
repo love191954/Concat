@@ -868,6 +868,9 @@ export component PreviewPane inherits Rectangle {
     in property <float> frame-rate: 30;
     in property <int> ratio-index;
     in property <int> quality-index;
+    /// The preview speed's row in the monitor's picker: 0 real time, then
+    /// 2x, 4x, 6x and 8x; see `PLAY_RATES`.
+    in property <int> playback-speed;
     /// Proxy Preferred: every quality and every paused frame reads the
     /// proxy copy where there is one.
     in property <bool> proxy-preferred;
@@ -921,6 +924,8 @@ export component PreviewPane inherits Rectangle {
     callback step(frames: float);
     callback ratio-changed(index: int);
     callback quality-changed(index: int);
+    /// The speed picker: 0 is real time, then 2x, 4x, 6x and 8x.
+    callback playback-speed-changed(index: int);
     callback proxy-toggled(on: bool);
 
     // The stage's own gestures; see the Editor global for what each means.
@@ -1408,11 +1413,12 @@ export component PreviewPane inherits Rectangle {
             // A narrow pane sheds the row's least-used parts first, so the
             // right end - the full-screen button with it - is never cut
             // off. In order, from widths measured off the row (buttons 26,
-            // the timecode 116, the ratio 46, the quality about 70, the
-            // total about 105): the quality under 612 px, the ratio under
-            // 536, the total under 484, and the four frame and skip
-            // buttons under 370. What always stays fits a 250 px pane:
-            // the timecode, play, the way back to fit and full screen.
+            // the timecode 116, the ratio 46, the speed about 66, the
+            // quality about 70, the total about 105): the speed, the
+            // quality and the proxy under 612 px, the ratio under 536, the
+            // total under 484, and the four frame and skip buttons under
+            // 370. What always stays fits a 250 px pane: the timecode,
+            // play, the way back to fit and full screen.
             HorizontalLayout {
                 padding-left: 10px;
                 padding-right: 10px;
@@ -1512,6 +1518,28 @@ export component PreviewPane inherits Rectangle {
                             names: root.ratio-names;
                             current: root.ratio-index;
                             changed(index) => { root.ratio-changed(index); }
+                        }
+                    }
+
+                    // Playback speed for skimming the material or the cut:
+                    // real time, or 2x, 4x, 6x and 8x fast-forward, the
+                    // picture and its sped-up sound running together.
+                    if root.width >= 612px: VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            speed-pick := Select {
+                                snug: true;
+                                width: self.natural-width;
+                                glyph: Glyph.clock;
+                                current: root.playback-speed;
+                                options: ["1x", "2x", "4x", "6x", "8x"];
+                                details: [I18n.t("previewPane.speedNormal"), "", "", "", ""];
+                                changed(index) => { root.playback-speed-changed(index); }
+                            }
+                            Tip {
+                                text: I18n.t("previewPane.speed");
+                                active: speed-pick.hovered;
+                            }
                         }
                     }
 

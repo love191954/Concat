@@ -730,6 +730,8 @@
   "previewPane.renderReady": "Pre-render {0}/{1}",
   "previewPane.saveFrameAs": "Videoframe opslaan als…",
   "previewPane.source": "Bron",
+  "previewPane.speed": "Playback speed",
+  "previewPane.speedNormal": "Normal",
   "project.hdrMonitorNote": "De monitor toont een HDR-tijdlijn omgezet naar SDR, totdat HDR-voorvertoning beschikbaar is.",
   "project.output": "Uitvoer · {0}",
   "project.project": "Project",

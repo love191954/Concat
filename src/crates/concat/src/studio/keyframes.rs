@@ -2162,6 +2162,7 @@ impl Studio {
                 .map_or(-1, |index| index as i32),
         );
         editor.set_quality_index(self.quality_of() as i32);
+        editor.set_playback_speed(self.play_rate_index() as i32);
         editor.set_proxy_preferred(self.prefs.prefer_proxies());
 
         // The Details panel, and the sheet its Modify button opens. The
@@ -3267,6 +3268,13 @@ impl Studio {
                     t("common.zoomOut"),
                     Glyph::Minus,
                     &keymap::label(&self.prefs, "zoom-out"),
+                    true,
+                ),
+                row(
+                    "zoom-fit",
+                    t("tray.zoomToFit"),
+                    Glyph::Fit,
+                    &keymap::label(&self.prefs, "zoom-fit"),
                     true,
                 ),
                 rule(),

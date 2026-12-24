@@ -730,6 +730,8 @@
   "previewPane.renderReady": "预渲染 {0}/{1}",
   "previewPane.saveFrameAs": "视频帧另存为…",
   "previewPane.source": "源",
+  "previewPane.speed": "倍速",
+  "previewPane.speedNormal": "正常",
   "project.hdrMonitorNote": "在支持 HDR 预览之前，监视器会把 HDR 时间线色调映射为 SDR 显示。",
   "project.output": "输出 · {0}",
   "project.project": "项目",

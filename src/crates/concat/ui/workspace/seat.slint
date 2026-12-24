@@ -220,6 +220,8 @@ export component Seat inherits Rectangle {
             frame-rate: Editor.frame-rate;
             ratio-index: Editor.ratio-index;
             quality-index: Editor.quality-index;
+            playback-speed: Editor.playback-speed;
+            playback-speed-changed(index) => { Editor.playback-speed-changed(index); }
             proxy-preferred: Editor.proxy-preferred;
             proxy-toggled(on) => { Editor.proxy-toggled(on); }
             render-status: Editor.render-status;

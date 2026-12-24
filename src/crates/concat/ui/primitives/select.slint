@@ -57,6 +57,10 @@ export component Select inherits Rectangle {
 
     callback changed(index: int);
 
+    /// The pointer is over the trigger, for a caller's tooltip (a custom
+    /// component has no `has-hover` of its own to bind one to).
+    out property <bool> hovered: trigger.has-hover;
+
     property <bool> ring;
     property <length> row-h: 26px;
     /// What the rows need, and what the list is given: the rows, capped

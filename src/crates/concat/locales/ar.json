@@ -730,6 +730,8 @@
   "previewPane.renderReady": "Pre-render {0}/{1}",
   "previewPane.saveFrameAs": "حفظ إطار الفيديو باسم…",
   "previewPane.source": "المصدر",
+  "previewPane.speed": "Playback speed",
+  "previewPane.speedNormal": "Normal",
   "project.hdrMonitorNote": "تعرض شاشة العرض مخططًا زمنيًا بتقنية HDR مع تعيين درجاته إلى SDR، إلى أن تتوفر معاينة HDR.",
   "project.output": "الإخراج · {0}",
   "project.project": "المشروع",

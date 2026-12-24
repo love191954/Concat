@@ -324,6 +324,12 @@ pub const ACTIONS: &[Action] = &[
         id: "zoom-out",
         defaults: &["ctrl+-"],
     },
+    // The timeline's fit button on the keyboard: the whole cut across the
+    // lanes, as FCP and Premiere put Zoom to Fit on Shift+Z.
+    Action {
+        id: "zoom-fit",
+        defaults: &["shift+z"],
+    },
     // The playhead.
     Action {
         id: "play",
@@ -435,6 +441,7 @@ pub fn name(id: &str) -> String {
         "monitor-actual" => format!("{} · 100%", i18n::t("common.preview")),
         "zoom-in" => i18n::t("common.zoomIn"),
         "zoom-out" => i18n::t("common.zoomOut"),
+        "zoom-fit" => i18n::t("tray.zoomToFit"),
         "play" => i18n::t("previewPane.play"),
         "start" => i18n::t("common.goToStart"),
         "end" => i18n::t("common.goToEnd"),
@@ -835,6 +842,23 @@ mod tests {
         assert_eq!(press("+", true, true).as_deref(), Some("ctrl+plus"));
         assert_eq!(press("+", false, true).as_deref(), Some("ctrl+plus"));
         assert_eq!(press("=", false, true).as_deref(), Some("ctrl+="));
+    }
+
+    /// Shift+Z fits the whole cut across the timeline - the chord FCP and
+    /// Premiere give Zoom to Fit - and is a row like any other: rebindable
+    /// in Settings, which hands the chord on to whoever asked for it.
+    #[test]
+    fn zoom_fit_ships_on_shift_z_and_can_be_rebound() {
+        let mut prefs = Preferences::default();
+        assert_eq!(resolve(&prefs, "shift+z"), Some("zoom-fit"));
+        assert_eq!(bound(&prefs, "zoom-fit"), Some("shift+z"));
+        assert_eq!(bind(&mut prefs, "zoom-fit", "ctrl+alt+z"), None);
+        assert_eq!(resolve(&prefs, "shift+z"), None);
+        assert_eq!(resolve(&prefs, "ctrl+alt+z"), Some("zoom-fit"));
+        // Its alias is not left behind: a rebound action answers to the new
+        // chord alone.
+        assert_eq!(bind(&mut prefs, "zoom-fit", "shift+z"), None);
+        assert_eq!(resolve(&prefs, "ctrl+alt+z"), None);
     }
 
     #[test]

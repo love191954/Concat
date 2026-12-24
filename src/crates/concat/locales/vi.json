@@ -730,6 +730,8 @@
   "previewPane.renderReady": "Pre-render {0}/{1}",
   "previewPane.saveFrameAs": "Lưu khung hình video thành…",
   "previewPane.source": "Nguồn",
+  "previewPane.speed": "Playback speed",
+  "previewPane.speedNormal": "Normal",
   "project.hdrMonitorNote": "Màn hình xem hiển thị timeline HDR đã ánh xạ tông màu sang SDR, cho đến khi có xem trước HDR.",
   "project.output": "Đầu ra · {0}",
   "project.project": "Dự án",

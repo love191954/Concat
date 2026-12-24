@@ -730,6 +730,8 @@
   "previewPane.renderReady": "Pre-render {0}/{1}",
   "previewPane.saveFrameAs": "ذخیرهٔ فریم ویدیو به‌عنوان…",
   "previewPane.source": "منبع",
+  "previewPane.speed": "Playback speed",
+  "previewPane.speedNormal": "Normal",
   "project.hdrMonitorNote": "مانیتور تا رسیدن پیش‌نمایش HDR، تایم‌لاین HDR را با Tone Mapping به SDR نشان می‌دهد.",
   "project.output": "خروجی · {0}",
   "project.project": "پروژه",

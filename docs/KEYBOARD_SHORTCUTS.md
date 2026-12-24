@@ -71,6 +71,7 @@ On the start screen only `Ctrl` + `O`, `Ctrl` + `Q` (Windows/Linux) and `Ctrl` +
 | `Ctrl` + `,` | Settings |
 | `Ctrl` + `=` / `Ctrl` + `+` | Zoom timeline in |
 | `Ctrl` + `-` | Zoom timeline out |
+| `Shift` + `Z` | Zoom timeline to fit: the whole cut across the lane area (the tray's Fit button) |
 
 ## Fixed keys
 

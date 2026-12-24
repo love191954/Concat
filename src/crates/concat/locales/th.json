@@ -730,6 +730,8 @@
   "previewPane.renderReady": "Pre-render {0}/{1}",
   "previewPane.saveFrameAs": "บันทึกเฟรมวิดีโอเป็น…",
   "previewPane.source": "ต้นฉบับ",
+  "previewPane.speed": "Playback speed",
+  "previewPane.speedNormal": "Normal",
   "project.hdrMonitorNote": "จอมอนิเตอร์แสดงไทม์ไลน์ HDR แบบแมปโทนเป็น SDR จนกว่าการแสดงตัวอย่าง HDR จะพร้อมใช้",
   "project.output": "เอาต์พุต · {0}",
   "project.project": "โปรเจกต์",

@@ -730,6 +730,8 @@
   "previewPane.renderReady": "Pre-render {0}/{1}",
   "previewPane.saveFrameAs": "ویڈیو فریم بطور محفوظ کریں…",
   "previewPane.source": "ماخذ",
+  "previewPane.speed": "Playback speed",
+  "previewPane.speedNormal": "Normal",
   "project.hdrMonitorNote": "جب تک HDR پیش منظر نہیں آتا، مانیٹر HDR ٹائم لائن کو SDR میں ٹون میپ کر کے دکھاتا ہے۔",
   "project.output": "آؤٹ پٹ · {0}",
   "project.project": "پروجیکٹ",

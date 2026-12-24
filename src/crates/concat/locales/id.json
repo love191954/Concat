@@ -730,6 +730,8 @@
   "previewPane.renderReady": "Pre-render {0}/{1}",
   "previewPane.saveFrameAs": "Simpan Bingkai Video Sebagai…",
   "previewPane.source": "Sumber",
+  "previewPane.speed": "Playback speed",
+  "previewPane.speedNormal": "Normal",
   "project.hdrMonitorNote": "Monitor menampilkan linimasa HDR yang dipetakan nadanya ke SDR, sampai pratinjau HDR tersedia.",
   "project.output": "Keluaran · {0}",
   "project.project": "Proyek",

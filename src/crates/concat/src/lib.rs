@@ -1943,6 +1943,11 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     editor.on_quality_changed(on_window!(|state, index: i32| {
         state.handle(Msg::Monitor(MonitorMsg::QualityChanged(index)));
     }));
+    editor.on_playback_speed_changed(on_window!(|state, index: i32| {
+        if let Ok(index) = usize::try_from(index) {
+            state.set_play_rate_index(index);
+        }
+    }));
     editor.on_proxy_toggled(on_window!(|state, on: bool| {
         state.handle(Msg::Monitor(MonitorMsg::ProxyPreferred(on)));
     }));
@@ -2409,7 +2414,7 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     app.global::<Focus>()
         .on_release(|| Shell::with(|_, app| app.invoke_blur()));
     editor.on_shortcut(move |action: SharedString| match action.as_str() {
-        "import" | "export" | "settings" | "zoom-in" | "zoom-out" | "start" | "end"
+        "import" | "export" | "settings" | "zoom-in" | "zoom-out" | "zoom-fit" | "start" | "end"
         | "prev-edit" | "next-edit" | "snap" | "magnetic" | "linkage" | "pan" | "preview-axis"
         | "preview-full" => {
             Shell::with(|_, app| app.invoke_app_menu_selected(action.clone()));
@@ -2572,8 +2577,8 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
                 // menu's own handler, so the key and the row cannot come
                 // apart — the same door on_shortcut keeps open.
                 "save" | "undo" | "redo" | "import" | "export" | "settings" | "zoom-in"
-                | "zoom-out" | "start" | "end" | "prev-edit" | "next-edit" | "snap" | "pan"
-                | "preview-axis" | "preview-full" | "magnetic" | "linkage" | "delete" => {
+                | "zoom-out" | "zoom-fit" | "start" | "end" | "prev-edit" | "next-edit" | "snap"
+                | "pan" | "preview-axis" | "preview-full" | "magnetic" | "linkage" | "delete" => {
                     let _asked = studio::Asked::by("shortcut");
                     app.invoke_app_menu_selected(SharedString::from(action));
                 }
@@ -3225,6 +3230,12 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
                         "sort-kind" => state.handle(Msg::Media(MediaMsg::SortChanged(2))),
                         "zoom-in" => state.handle(Msg::Timeline(TimelineMsg::ZoomIn)),
                         "zoom-out" => state.handle(Msg::Timeline(TimelineMsg::ZoomOut)),
+                        // The tray's fit button, from the keyboard or the
+                        // View row: the whole cut across the lanes' width.
+                        "zoom-fit" => {
+                            let width = state.lanes.width;
+                            state.handle(Msg::Timeline(TimelineMsg::ZoomToFit(width)))
+                        }
                         "start" => {
                             state.pause();
                             state.seek(0.0);

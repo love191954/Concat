@@ -1157,6 +1157,11 @@ pub struct Studio {
     pub media_focused: bool,
     pub playhead: f32,
     pub playing: bool,
+    /// How fast the preview transport runs: 1.0 is real time, then 2.0,
+    /// 4.0, 6.0 and 8.0 - see [`monitor::PLAY_RATES`]. Not saved with the
+    /// project: a fresh window starts at real time, and a voiceover take
+    /// puts it back there so the picture rolls at the speed of the voice.
+    pub play_rate: f32,
     transport: slint::Timer,
     /// The preview axis: the instant under the pointer while it crosses the
     /// lanes, which the monitor shows instead of the playhead's. None when
@@ -3154,6 +3159,7 @@ impl Studio {
             playhead: 0.0,
             // ~20px a second: a ten-second cut fits a pane at its default width.
             playing: false,
+            play_rate: 1.0,
             transport: slint::Timer::default(),
             hover: None,
             hover_hush: slint::Timer::default(),

@@ -730,6 +730,8 @@
   "previewPane.renderReady": "Pre-render {0}/{1}",
   "previewPane.saveFrameAs": "Video kadrını belə saxla…",
   "previewPane.source": "Mənbə",
+  "previewPane.speed": "Playback speed",
+  "previewPane.speedNormal": "Normal",
   "project.hdrMonitorNote": "Monitor HDR önbaxışı gələnə qədər HDR zaman xəttini SDR-ə ton xəritələnmiş şəkildə göstərir.",
   "project.output": "Çıxış · {0}",
   "project.project": "Layihə",

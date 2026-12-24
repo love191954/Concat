@@ -534,6 +534,11 @@ struct Shared {
     origin_micros: AtomicI64,
     epoch: std::time::Instant,
     playing: AtomicBool,
+    /// How many timeline seconds the transport runs through per second of
+    /// wall time, as f32 bits: 1.0 is real time, 2.0 twice as fast. The
+    /// clock and the samples the callback reads advance by it together, so
+    /// the sound is sped up with the picture.
+    rate: AtomicU32,
     /// Whether an output stream is up and its callback is what moves the
     /// clock. While there is none - a machine with no speakers, a remote
     /// desktop, headphones just unplugged, a stream that failed and is
@@ -567,6 +572,7 @@ impl Shared {
             origin_micros: AtomicI64::new(0),
             epoch: std::time::Instant::now(),
             playing: AtomicBool::new(false),
+            rate: AtomicU32::new(1.0f32.to_bits()),
             driven: AtomicBool::new(false),
             muted: AtomicBool::new(false),
             peak_left: AtomicU32::new(0),
@@ -577,22 +583,31 @@ impl Shared {
     /// Lands the clock at `heard`, the part of the timeline the speakers
     /// are saying now, held at `floor` - where Play or a seek put the
     /// playhead - until the sound gets there, so the picture waits for the
-    /// sound rather than stepping back to meet it.
+    /// sound rather than stepping back to meet it. The origin is laid as
+    /// the wall time `heard` would have been said at the current rate.
     fn stamp_heard(&self, heard: f64, floor: f64) {
         let position = (heard.max(floor).max(0.0) * 1_000_000.0) as u64;
         self.position_micros.store(position, Ordering::Relaxed);
         self.origin_micros.store(
-            self.now_micros() - (heard * 1_000_000.0) as i64,
+            self.now_micros() - (heard / self.rate() * 1_000_000.0) as i64,
             Ordering::Relaxed,
         );
+    }
+
+    /// How many timeline seconds pass per second of wall time: 1.0 is real
+    /// time; see [`Playback::set_rate`].
+    fn rate(&self) -> f64 {
+        f64::from(f32::from_bits(self.rate.load(Ordering::Relaxed)))
     }
 
     /// Lands the clock at `seconds`, now.
     fn stamp(&self, seconds: f64) {
         let position = (seconds.max(0.0) * 1_000_000.0) as u64;
         self.position_micros.store(position, Ordering::Relaxed);
-        self.origin_micros
-            .store(self.now_micros() - position as i64, Ordering::Relaxed);
+        self.origin_micros.store(
+            self.now_micros() - (position as f64 / self.rate()) as i64,
+            Ordering::Relaxed,
+        );
     }
 
     fn now_micros(&self) -> i64 {
@@ -615,22 +630,25 @@ impl Shared {
     }
 
     /// The clock between callbacks: where the last one left it plus the
-    /// time since, while playing, so a reader polling faster than the
-    /// device's buffers sees time move smoothly and not in buffer steps.
-    /// Held to [`COAST`] past the device's last word while a device drives
-    /// it; with no device there is no word to wait for, and it is the
-    /// wall's time from where Play, a seek or the last stream left it.
+    /// time since at the current rate, while playing, so a reader polling
+    /// faster than the device's buffers sees time move smoothly and not in
+    /// buffer steps. Held to [`COAST`] past the device's last word while a
+    /// device drives it; with no device there is no word to wait for, and
+    /// it is the wall's time from where Play, a seek or the last stream
+    /// left it.
     fn position_now(&self) -> f64 {
         let position = self.written();
         if !self.playing.load(Ordering::Relaxed) {
             return position;
         }
-        let run_on =
-            (self.now_micros() - self.origin_micros.load(Ordering::Relaxed)) as f64 / 1_000_000.0;
+        let rate = self.rate();
+        let run_on = (self.now_micros() - self.origin_micros.load(Ordering::Relaxed)) as f64
+            / 1_000_000.0
+            * rate;
         if !self.driven.load(Ordering::Relaxed) {
             return run_on.max(position);
         }
-        run_on.clamp(position, position + COAST.as_secs_f64())
+        run_on.clamp(position, position + COAST.as_secs_f64() * rate)
     }
 
     /// Lands the stored position where the clock is now: before a pause
@@ -927,6 +945,35 @@ impl Playback {
             fine_timer(false);
         }
         let _ = self.tx.send(Msg::Pause);
+    }
+
+    /// How fast the transport runs: how many timeline seconds pass per second
+    /// of wall time. 1.0 is real time; 2.0, 4.0 and so on fast-forward the
+    /// picture with a sped-up version of the sound. The rate holds across
+    /// Play and pause until it is set again; changing it while playing
+    /// anchors the clock where it stands, so nothing jumps.
+    pub fn set_rate(&self, rate: f32) {
+        let rate = if rate.is_finite() && rate > 0.0 {
+            rate
+        } else {
+            1.0
+        };
+        let old = f32::from_bits(self.shared.rate.load(Ordering::Relaxed));
+        if (old - rate).abs() <= f32::EPSILON {
+            return;
+        }
+        if self.shared.playing.load(Ordering::Relaxed) {
+            let now = self.position_now();
+            self.shared.rate.store(rate.to_bits(), Ordering::Relaxed);
+            self.shared.stamp(now);
+        } else {
+            self.shared.rate.store(rate.to_bits(), Ordering::Relaxed);
+        }
+    }
+
+    /// The rate [`Playback::set_rate`] last set.
+    pub fn rate(&self) -> f32 {
+        self.shared.rate() as f32
     }
 
     /// Moves the playhead, playing or paused.
@@ -1749,6 +1796,12 @@ where
                 }
 
                 let silent = shared.muted.load(Ordering::Relaxed);
+                // The transport's rate: 1.0 is real time, 2.0 reads two
+                // timeline seconds (and so two seconds of the 48k PCM) for
+                // every second the speakers play. The clip's local time
+                // and the read index follow from `position`, so the sound
+                // is sped up with the picture without a second clock.
+                let rate = shared.rate();
                 let begun = position;
                 let (mut loudest_left, mut loudest_right) = (0.0f32, 0.0f32);
                 for frame in data.chunks_mut(channels) {
@@ -1796,7 +1849,7 @@ where
                         *extra = T::from_sample(0.0);
                     }
 
-                    position += step;
+                    position += step * rate;
                 }
 
                 // One writer, so a load and a store keep the larger without
@@ -1819,7 +1872,7 @@ where
                     .playback
                     .duration_since(stamp.callback)
                     .min(MOST_AHEAD);
-                shared.stamp_heard(begun - ahead.as_secs_f64(), floor);
+                shared.stamp_heard(begun - ahead.as_secs_f64() * rate, floor);
             },
             {
                 let events = Arc::clone(events);
@@ -1946,6 +1999,54 @@ mod tests {
             (5.01..=5.01 + COAST.as_secs_f64()).contains(&between),
             "{between}"
         );
+    }
+
+    /// At 2x the clock runs two timeline seconds per second of wall time,
+    /// with no device and with one: the device's word is held to the rate
+    /// as it coasts between buffers, and a pause lands and holds it.
+    #[test]
+    fn a_faster_rate_runs_the_clock_faster() {
+        let shared = Shared::new();
+        shared.rate.store(2.0f32.to_bits(), Ordering::Relaxed);
+        shared.stamp(5.0);
+        shared.playing.store(true, Ordering::Relaxed);
+        let wait = COAST / 2;
+        std::thread::sleep(wait);
+        let now = shared.position_now();
+        assert!(now >= 5.0 + wait.as_secs_f64() * 2.0, "{now}");
+        assert!(now < 5.0 + wait.as_secs_f64() * 2.0 + 0.1, "{now}");
+
+        // Paused: landed where it got to, and held.
+        shared.settle();
+        shared.playing.store(false, Ordering::Relaxed);
+        let held = shared.position();
+        assert!(held >= 5.0 + wait.as_secs_f64() * 2.0, "{held}");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        assert_eq!(shared.position_now(), held);
+
+        // A stream drives it: coasting from a heard 6 s runs on at the rate
+        // for COAST of wall time, and no further.
+        shared.playing.store(true, Ordering::Relaxed);
+        shared.driven.store(true, Ordering::Relaxed);
+        shared.stamp(6.0);
+        shared.stamp_heard(6.0, 6.0);
+        assert_eq!(shared.position_now(), 6.0);
+        std::thread::sleep(COAST + std::time::Duration::from_millis(20));
+        let stalled = shared.position_now();
+        assert!(
+            (stalled - (6.0 + COAST.as_secs_f64() * 2.0)).abs() < 1e-3,
+            "{stalled}"
+        );
+
+        // Back at real time: the same wall wait is one timeline second a
+        // second again.
+        shared.rate.store(1.0f32.to_bits(), Ordering::Relaxed);
+        shared.driven.store(false, Ordering::Relaxed);
+        shared.stamp(6.0);
+        std::thread::sleep(wait);
+        let real = shared.position_now();
+        assert!(real >= 6.0 + wait.as_secs_f64(), "{real}");
+        assert!(real < 6.0 + wait.as_secs_f64() + 0.05, "{real}");
     }
 
     /// A minimal RIFF/WAVE: fmt chunk, then a data chunk with `samples`.

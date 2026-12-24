@@ -730,6 +730,8 @@
   "previewPane.renderReady": "Pre-render {0}/{1}",
   "previewPane.saveFrameAs": "Зберегти кадр відео як…",
   "previewPane.source": "Джерело",
+  "previewPane.speed": "Playback speed",
+  "previewPane.speedNormal": "Normal",
   "project.hdrMonitorNote": "Монітор показує HDR-часову шкалу з тоновим відображенням у SDR, доки не з’явиться перегляд HDR.",
   "project.output": "Вихід · {0}",
   "project.project": "Проєкт",

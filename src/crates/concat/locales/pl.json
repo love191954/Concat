@@ -730,6 +730,8 @@
   "previewPane.renderReady": "Pre-render {0}/{1}",
   "previewPane.saveFrameAs": "Zapisz klatkę wideo jako…",
   "previewPane.source": "Źródło",
+  "previewPane.speed": "Playback speed",
+  "previewPane.speedNormal": "Normal",
   "project.hdrMonitorNote": "Monitor pokazuje oś czasu HDR zmapowaną do SDR, dopóki nie pojawi się podgląd HDR.",
   "project.output": "Wyjście · {0}",
   "project.project": "Projekt",

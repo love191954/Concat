@@ -9,6 +9,11 @@ use super::*;
 /// a timeline not painted yet, and wait for the painter's thread.
 const LIVE_AT_ONCE: usize = 4;
 
+/// The preview transport's speeds, in the order the monitor's picker lists
+/// them: real time, then the fast-forward ones for skimming footage and
+/// the timeline. The index into this is what the window holds.
+pub(crate) const PLAY_RATES: [f32; 5] = [1.0, 2.0, 4.0, 6.0, 8.0];
+
 impl Studio {
     // ── the monitor ──
 
@@ -342,6 +347,7 @@ impl Studio {
         // pointer that happens to be over the lanes must not stay on it.
         self.end_hover();
         self.playing = true;
+        self.host.playback.set_rate(self.play_rate);
         log::debug!("playback: playing from {:.3}s", self.playhead);
         self.host.playback.play(f64::from(self.playhead));
         self.wake_meters();
@@ -391,6 +397,35 @@ impl Studio {
                 });
             },
         );
+    }
+
+    /// The preview speed the monitor's picker shows: the index of the
+    /// current rate in [`PLAY_RATES`].
+    pub fn play_rate_index(&self) -> usize {
+        PLAY_RATES
+            .iter()
+            .position(|rate| (rate - self.play_rate).abs() < 1e-6)
+            .unwrap_or(0)
+    }
+
+    /// The monitor's speed picker: 0 is real time, then 2x, 4x, 6x and 8x.
+    /// A playback already rolling keeps going from where it stands, at the
+    /// new speed; the timeline and the source preview share the setting.
+    pub fn set_play_rate_index(&mut self, index: usize) {
+        let rate = PLAY_RATES.get(index).copied().unwrap_or(1.0);
+        self.set_play_rate(rate);
+    }
+
+    /// Sets the preview's playback speed; see [`PLAY_RATES`]. The engine's
+    /// clock and samples run at this rate from now on.
+    pub fn set_play_rate(&mut self, rate: f32) {
+        let rate = if rate.is_finite() && rate > 0.0 {
+            rate
+        } else {
+            1.0
+        };
+        self.play_rate = rate;
+        self.host.playback.set_rate(rate);
     }
 
     pub fn pause(&mut self) {

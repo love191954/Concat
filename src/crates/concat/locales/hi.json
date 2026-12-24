@@ -730,6 +730,8 @@
   "previewPane.renderReady": "Pre-render {0}/{1}",
   "previewPane.saveFrameAs": "वीडियो फ़्रेम इस रूप में सेव करें…",
   "previewPane.source": "स्रोत",
+  "previewPane.speed": "Playback speed",
+  "previewPane.speedNormal": "Normal",
   "project.hdrMonitorNote": "जब तक HDR प्रीव्यू नहीं आता, मॉनिटर HDR टाइमलाइन को SDR में टोन-मैप करके दिखाता है।",
   "project.output": "आउटपुट · {0}",
   "project.project": "प्रोजेक्ट",
