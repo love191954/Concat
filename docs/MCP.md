@@ -67,6 +67,13 @@ Tools are named for what they do, and their argument schemas are generated from 
 | Looking | `preview_frame` (the composited frame as an image), `project_cover` (the project's cover as a PNG), `clips_bounds` (where each title and shape is drawn) |
 | Setup | `mcp_config` (ready-to-paste settings for Claude Code, Cursor and Codex; also printed by `concat --mcp-config`) |
 
+To place just part of a source clip, use `edit_apply` with
+`{"op":"addClipRangeAtFirstFree","mediaId":"<imported media id>","start":10,"sourceIn":2,"sourceOut":5}`.
+The range is `[sourceIn, sourceOut)` in seconds of the source file; `start` is
+the destination time on the timeline. The editor's source-monitor I/O buttons
+and the agent use this same document edit. Invalid or out-of-bounds ranges
+are refused without changing the project; placement is one undo step.
+
 Edits stay in memory until `project_save`, as in the window. Times are seconds; a keyframe's position is a fraction of its clip (0 to 1); sizes and offsets are fractions of the frame.
 
 ## Protocol

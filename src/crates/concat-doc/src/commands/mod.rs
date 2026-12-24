@@ -412,6 +412,18 @@ pub enum Command {
         /// Where; below zero is zero.
         start: Tick,
     },
+    /// Place only the selected source span on the first lane that fits.
+    /// The source window is half-open: `[source_in, source_out)`.
+    AddClipRangeAtFirstFree {
+        /// File in the project bin.
+        media: MediaId,
+        /// Place in the timeline.
+        start: Tick,
+        /// First source tick included.
+        source_in: Tick,
+        /// First source tick excluded.
+        source_out: Tick,
+    },
     /// Place only the sound of each file, without a picture or reattachment link.
     AddSoundClips {
         /// Files in bin order.
@@ -1118,7 +1130,9 @@ impl Command {
                 [one] => return one.label(),
                 _ => "Edit",
             },
-            Command::AddClip { .. } | Command::AddClipAtFirstFree { .. } => "Add clip",
+            Command::AddClip { .. }
+            | Command::AddClipAtFirstFree { .. }
+            | Command::AddClipRangeAtFirstFree { .. } => "Add clip",
             Command::AddClipsInSequence { .. } => "Add clips",
             Command::AddSoundClips { .. } => "Add audio only",
             Command::AddTextClip { .. } => "Add title",
@@ -1407,6 +1421,16 @@ impl Ed<'_> {
             }
             C::AddClipAtFirstFree { media, start } => {
                 let id = self.add_clip_first_free(*media, *start)?;
+                self.created_item(id);
+                Ok(())
+            }
+            C::AddClipRangeAtFirstFree {
+                media,
+                start,
+                source_in,
+                source_out,
+            } => {
+                let id = self.add_clip_range_first_free(*media, *start, *source_in, *source_out)?;
                 self.created_item(id);
                 Ok(())
             }

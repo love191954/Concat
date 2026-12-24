@@ -231,6 +231,9 @@ export component Seat inherits Rectangle {
             playhead-free: Editor.playhead-free && !SourcePreview.open;
             playing: SourcePreview.open ? SourcePreview.playing : Editor.playing;
             source-name: SourcePreview.open ? SourcePreview.name : "";
+            source-in: SourcePreview.in-point;
+            source-out: SourcePreview.out-point;
+            source-can-place: SourcePreview.can-place;
             has-picture: Editor.has-picture;
             clip-name: Editor.preview-clip-name;
             frame: Editor.preview-frame;
@@ -259,6 +262,9 @@ export component Seat inherits Rectangle {
                 }
             }
             source-closed => { SourcePreview.closed(); }
+            source-mark-in => { SourcePreview.mark-in(); }
+            source-mark-out => { SourcePreview.mark-out(); }
+            source-place-range => { SourcePreview.place-range(); }
             ratio-changed(index) => { Editor.ratio-changed(index); }
             quality-changed(index) => { Editor.quality-changed(index); }
             stage-pressed(x, y, additive) => {

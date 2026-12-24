@@ -124,6 +124,33 @@ impl Ed<'_> {
         self.insert_item(item)
     }
 
+    pub(crate) fn add_clip_range_first_free(
+        &mut self,
+        media: MediaId,
+        start: Tick,
+        source_in: Tick,
+        source_out: Tick,
+    ) -> Result<ItemId, CommandError> {
+        let file = self.media(media)?;
+        let duration = length_of(&file);
+        let Some(span) = source_out
+            .checked_since(source_in)
+            .and_then(TickDur::to_len)
+        else {
+            return refuse("The source out point must be after the in point.");
+        };
+        if source_in < Tick::ZERO || span < MIN_LEN || source_out > Tick::ZERO + duration {
+            return refuse("The source range must fit inside the file and be long enough to edit.");
+        }
+        let sequence = self.showing()?;
+        let start = floor_zero(start);
+        let lane = self.first_free(sequence, start, span)?;
+        let mut item = self.cut(media, lane, start)?;
+        item.offset = source_in;
+        item.len = span;
+        self.insert_item(item)
+    }
+
     /// `addClipsInSequence`.
     pub(crate) fn add_clips_in_sequence(
         &mut self,

@@ -37,6 +37,8 @@ pub struct Source {
     pub clips: Arc<Vec<concat_export::ExportClip>>,
     pub duration: f64,
     pub time: f64,
+    pub in_point: f64,
+    pub out_point: f64,
     pub playing: bool,
     /// Follows the speakers' clock while it plays.
     timer: slint::Timer,
@@ -139,6 +141,8 @@ impl Studio {
             clips,
             duration,
             time: 0.0,
+            in_point: 0.0,
+            out_point: duration,
             playing: false,
             timer: slint::Timer::default(),
         });
@@ -198,6 +202,8 @@ impl Studio {
             clips,
             duration,
             time: 0.0,
+            in_point: 0.0,
+            out_point: duration,
             playing: false,
             timer: slint::Timer::default(),
         });
@@ -277,6 +283,44 @@ impl Studio {
         self.request_preview();
     }
 
+    pub fn mark_source_in(&mut self) {
+        if let Some(source) = self.source.as_mut() {
+            source.in_point = source.time;
+        }
+    }
+
+    pub fn mark_source_out(&mut self) {
+        if let Some(source) = self.source.as_mut() {
+            source.out_point = source.time;
+        }
+    }
+
+    pub fn add_source_range(&mut self) {
+        let Some(source) = self.source.as_ref() else {
+            return;
+        };
+        let Some(media) = doc_view::parse(&source.media_id) else {
+            return;
+        };
+        let (Some(source_in), Some(source_out)) = (
+            Tick::from_display_seconds(source.in_point),
+            Tick::from_display_seconds(source.out_point),
+        ) else {
+            return;
+        };
+        if source_in >= source_out {
+            return;
+        }
+        let start = doc_view::tick(f64::from(self.playhead.max(0.0)));
+        self.close_source();
+        self.apply(Command::AddClipRangeAtFirstFree {
+            media,
+            start,
+            source_in,
+            source_out,
+        });
+    }
+
     /// What the window shows of the source: the chip, the card's line, the
     /// monitor's readout.
     pub fn publish_source(&self, app: &crate::ui::App) {
@@ -289,6 +333,11 @@ impl Studio {
                 preview.set_card(source.card.as_str().into());
                 preview.set_time(source.time as f32);
                 preview.set_duration(source.duration as f32);
+                preview.set_in_point(source.in_point as f32);
+                preview.set_out_point(source.out_point as f32);
+                preview.set_can_place(
+                    !source.media_id.is_empty() && source.out_point > source.in_point,
+                );
                 preview.set_playing(source.playing);
                 preview.set_progress(if source.duration > 0.0 {
                     (source.time / source.duration) as f32
@@ -298,6 +347,7 @@ impl Studio {
             }
             None => {
                 preview.set_open(false);
+                preview.set_can_place(false);
                 preview.set_row(-1);
                 preview.set_card(SharedString::new());
                 preview.set_playing(false);
