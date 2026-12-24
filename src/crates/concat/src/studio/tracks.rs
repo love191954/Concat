@@ -277,7 +277,12 @@ fn route_with(
         let mut routed = Vec::with_capacity(count);
         let mut pending = Vec::new();
         for (index, command) in commands.into_iter().enumerate() {
-            if !pending.is_empty() && !matches!(&command, Command::RemoveClips { .. }) {
+            if !pending.is_empty()
+                && !matches!(
+                    &command,
+                    Command::RemoveClips { .. } | Command::TrimClip { .. }
+                )
+            {
                 return Err("批量编辑尚未完成前一项，无法继续放置素材");
             }
             let command = route_with(&staged, command, &locked, mix_media)?;
@@ -970,6 +975,50 @@ mod tests {
         b.apply(&routed);
         assert!(v::item(&b.document, transition).is_none());
         assert_eq!(v::item(&b.document, clip).unwrap().start, v::tick(10.));
+    }
+
+    #[test]
+    fn routing_preserves_multi_trim_transition_cleanup() {
+        let mut b = Bench::new();
+        let main = b.main_lane();
+        let media = b.add_media("scene.mp4", model::MediaKind::Video, 4.);
+        let first = b.add_clip(media, main, 0.);
+        let second = b.add_clip(media, main, 6.);
+        let overlay = b.lane(0);
+        let transition: ItemId = b
+            .apply(&Command::AddTransitionClip {
+                start: v::tick(1.),
+                len: Some(v::len(1.)),
+                package: "concat.cross-fade".into(),
+                name: "Fade".into(),
+                lane: Some(overlay),
+            })
+            .created
+            .unwrap()
+            .typed()
+            .unwrap();
+        let trims = Command::Batch {
+            commands: vec![
+                Command::TrimClip {
+                    item: first,
+                    edge: TrimEdge::Head,
+                    delta: v::dur(3.),
+                    ripple: false,
+                },
+                Command::TrimClip {
+                    item: second,
+                    edge: TrimEdge::Tail,
+                    delta: v::dur(-1.),
+                    ripple: false,
+                },
+            ],
+        };
+        let swept = v::sweep_strays(&b.document, trims, &[first, second]);
+        let routed = route(&b.document, swept, |_| false).unwrap();
+        b.apply(&routed);
+        assert!(v::item(&b.document, transition).is_none());
+        assert_eq!(v::item(&b.document, first).unwrap().start, v::tick(3.));
+        assert_eq!(v::item(&b.document, second).unwrap().len, v::len(3.));
     }
 
     #[test]
