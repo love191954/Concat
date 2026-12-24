@@ -501,6 +501,36 @@ fn selected_source_range_rejects_invalid_points_without_changing_project() {
 }
 
 #[test]
+fn batched_source_range_skips_hidden_tracks() {
+    let mut h = project();
+    let media = add_media(&mut h, video("scene.mp4", 10.0));
+    let hidden = lanes(&h)[0];
+    exec(
+        &mut h,
+        Command::SetTrackFlag {
+            lane: hidden,
+            flag: LaneFlag::Visible,
+            value: false,
+        },
+    );
+    let placed = exec(
+        &mut h,
+        Command::Batch {
+            commands: vec![Command::AddClipRangeAtFirstFree {
+                media,
+                start: secs(1.0),
+                source_in: secs(3.0),
+                source_out: secs(5.0),
+                lane: None,
+            }],
+        },
+    );
+    let clip = item(&h, created::<ItemId>(&placed));
+    assert_ne!(clip.lane, hidden);
+    assert!(m(&h).lanes.get(clip.lane).unwrap().visible);
+}
+
+#[test]
 fn unknown_duration_cannot_claim_a_source_boundary() {
     let mut h = project();
     let mut file = video("unprobed.mp4", 10.0);

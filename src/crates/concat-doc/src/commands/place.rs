@@ -151,9 +151,10 @@ impl Ed<'_> {
         start: Tick,
         len: TickLen,
     ) -> Result<LaneId, CommandError> {
-        let free = lanes(self.d, sequence)
-            .into_iter()
-            .find(|lane| is_free(self.d, *lane, start, len, &[]));
+        let free = lanes(self.d, sequence).into_iter().find(|lane| {
+            self.d.lanes.get(*lane).is_some_and(|track| track.visible)
+                && is_free(self.d, *lane, start, len, &[])
+        });
         match free {
             Some(lane) => Ok(lane),
             None => self.new_lane(sequence, Stack::Top),
