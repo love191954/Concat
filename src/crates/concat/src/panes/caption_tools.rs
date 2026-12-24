@@ -162,9 +162,7 @@ pub fn filler_spans(text: &str, active: &[String]) -> Vec<(usize, usize)> {
                 alone(&chars, at, needle.len())
             };
             if hit && fits && (at..at + needle.len()).all(|i| !taken[i]) {
-                for i in at..at + needle.len() {
-                    taken[i] = true;
-                }
+                taken[at..at + needle.len()].fill(true);
                 out.push((at, at + needle.len()));
                 at += needle.len();
             } else {
@@ -560,9 +558,7 @@ pub fn keywords(text: &str, context: &[String], most: usize) -> Vec<Pick> {
         if !stretch.iter().any(|c| c.is_alphanumeric()) {
             continue;
         }
-        for i in from..to {
-            taken[i] = true;
-        }
+        taken[from..to].fill(true);
         picks.push(Pick {
             from: from as u32,
             to: to as u32,
