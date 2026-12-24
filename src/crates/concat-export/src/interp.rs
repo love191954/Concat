@@ -219,6 +219,30 @@ fn pixel_format(ten_bit: bool) -> &'static str {
     if ten_bit { "yuv420p10le" } else { "yuv420p" }
 }
 
+// A ten-bit encoder alone is insufficient. FFmpeg can silently put an
+// 8-bit conversion on either side of minterpolate. Negotiate one real
+// frame without automatic conversions before processing any HDR footage.
+fn supports_deep_interpolation(ffmpeg: &Path, cancelled: &dyn Fn() -> bool) -> bool {
+    let mut probe = hidden_command(ffmpeg);
+    probe.args([
+        "-v",
+        "error",
+        "-noauto_conversion_filters",
+        "-f",
+        "lavfi",
+        "-i",
+        "nullsrc=s=64x64:r=24:d=1,format=yuv420p10le",
+        "-vf",
+        "minterpolate=fps=48,format=yuv420p10le",
+        "-frames:v",
+        "1",
+        "-f",
+        "null",
+        "-",
+    ]);
+    run(probe, "10-bit interpolation probe", cancelled).is_ok()
+}
+
 /// Stops a helper and everything it started.
 fn kill(child: &mut Child) {
     #[cfg(windows)]
@@ -383,11 +407,17 @@ fn by_ffmpeg(
     destination: &Path,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<(), String> {
-    let filter = format!(
+    let mut filter = format!(
         "minterpolate=fps={:.6}:mi_mode=mci:mc_mode=aobmc:me_mode=bidir:me=epzs:mb_size=16:vsbmc=1:scd=fdiff",
         plan.target_fps
     );
     let mut command = hidden_command(ffmpeg);
+    if plan.ten_bit {
+        // Convert chroma subsampling explicitly before the filter, keeping
+        // its input and output at the exact depth tested by the probe.
+        command.arg("-noauto_conversion_filters");
+        filter = format!("scale=iw:ih,format=yuv420p10le,{filter},format=yuv420p10le");
+    }
     command.args(["-y", "-hide_banner", "-loglevel", "error", "-ss"]);
     command.arg(format!("{:.6}", plan.seg_start));
     command.args(["-t", &format!("{:.6}", plan.seg_duration), "-i"]);
@@ -500,12 +530,33 @@ pub(crate) fn prepare(
     cancelled: &dyn Fn() -> bool,
 ) -> Result<Option<PathBuf>, String> {
     let mut folder: Option<PathBuf> = None;
+    let mut deep_interpolation = None;
     for (index, clip) in clips.iter_mut().enumerate() {
         if cancelled() {
             return Ok(folder);
         }
         let Some(plan) = plan(clip, rate) else {
             continue;
+        };
+        let ffmpeg = locate_ffmpeg();
+        if plan.ten_bit
+            && !*deep_interpolation
+                .get_or_insert_with(|| supports_deep_interpolation(&ffmpeg, cancelled))
+        {
+            log::warn!(
+                "clip {index}: no native 10-bit minterpolate, retaining original slow motion"
+            );
+            continue;
+        }
+        let Some(encoder) = pick_encoder(&ffmpeg, plan.ten_bit)? else {
+            if plan.ten_bit {
+                log::warn!("clip {index}: no 10-bit H.264 encoder, retaining original slow motion");
+                continue;
+            }
+            return Err(format!(
+                "frame interpolation: {} has no H.264 encoder (libx264, libopenh264 or h264_mf)",
+                ffmpeg.display()
+            ));
         };
         let folder = folder.get_or_insert_with(|| {
             let _ = std::fs::remove_dir_all(work);
@@ -519,27 +570,8 @@ pub(crate) fn prepare(
             ));
         }
         let destination = folder.join(format!("clip-{index}.mp4"));
-        let ffmpeg = locate_ffmpeg();
-        let Some(encoder) = pick_encoder(&ffmpeg, plan.ten_bit)? else {
-            if plan.ten_bit {
-                // Nothing here can hold the source's bits. An 8-bit
-                // stand-in would wash an HDR or 10-bit picture out, so the
-                // clip plays slow without interpolation instead - and says
-                // so, rather than quietly changing how it looks.
-                eprintln!(
-                    "frame interpolation: {} has no 10-bit H.264 encoder; clip {index} plays without interpolation",
-                    ffmpeg.display()
-                );
-                continue;
-            }
-            return Err(format!(
-                "frame interpolation: {} has no H.264 encoder (libx264, libopenh264 or h264_mf)",
-                ffmpeg.display()
-            ));
-        };
         let scratch = folder.join(format!("clip-{index}-frames"));
-        // RIFE reads and writes 8-bit PNG frames, so a ten-bit source goes
-        // through FFmpeg's own interpolation, which keeps its depth.
+        // RIFE reads and writes 8-bit PNG frames.
         let result = if plan.ten_bit {
             by_ffmpeg(&ffmpeg, &encoder, clip, &plan, &destination, cancelled)
         } else {
@@ -718,6 +750,7 @@ mod tests {
             .expect("preparing does not fail");
         match clips[0].video_path_override.as_deref() {
             Some(standin) => {
+                assert!(supports_deep_interpolation(&locate_ffmpeg(), &|| false));
                 let info = concat_media::probe(standin).expect("the stand-in probes");
                 let depth = info.video.expect("a video stream").bit_depth;
                 assert!(
@@ -732,9 +765,12 @@ mod tests {
                     .map(|list| list.iter().any(|encoder| encoder.ten_bit))
                     .unwrap_or(false);
                 assert!(
-                    !ten_bit,
-                    "a ten-bit encoder was there, so a stand-in was expected"
+                    !ten_bit || !supports_deep_interpolation(&locate_ffmpeg(), &|| false),
+                    "both filter and encoder support ten bits, so a stand-in was expected"
                 );
+                assert_eq!(clips[0].path, source.to_string_lossy());
+                assert_eq!(clips[0].speed, 0.5);
+                assert!(!folder.join("work").exists());
             }
         }
         let _ = std::fs::remove_dir_all(&folder);
