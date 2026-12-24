@@ -115,13 +115,10 @@ pub fn translate(ns: &str, id: &str, fallback: &str) -> String {
         let Some(section) = table.sections.get(name) else {
             continue;
         };
-        if !id.is_empty() {
-            if let Some(word) = section.get(id) {
-                return word.clone();
-            }
-        }
-        if !fallback.is_empty() {
-            if let Some(word) = section.get(fallback) {
+        for key in [id, fallback] {
+            if !key.is_empty()
+                && let Some(word) = section.get(key)
+            {
                 return word.clone();
             }
         }

@@ -6,19 +6,12 @@
 //! event loop and runs on the Studio's own session, the same path live mode
 //! uses, so every edit is one undoable step and the window refreshes at once.
 
-use std::{
-    cell::RefCell,
-    path::PathBuf,
-    rc::Rc,
-    sync::mpsc,
-    time::Duration,
-};
+use std::{cell::RefCell, path::PathBuf, rc::Rc, sync::mpsc, time::Duration};
 
 use concat_doc::{
-    Document,
+    Document, Tick,
     commands::{Command, CutSpan},
     model::{Content, ItemId, Model},
-    Tick,
 };
 use slint::{ComponentHandle, ModelRc, VecModel};
 
@@ -75,7 +68,9 @@ fn history_path() -> Option<PathBuf> {
 /// together; the human-readable `shown` list is rebuilt on load.
 fn save_history(history: &[serde_json::Value]) {
     let Some(path) = history_path() else { return };
-    let Ok(text) = serde_json::to_string(history) else { return };
+    let Ok(text) = serde_json::to_string(history) else {
+        return;
+    };
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
@@ -86,8 +81,12 @@ fn save_history(history: &[serde_json::Value]) {
 }
 
 fn load_history() -> Vec<serde_json::Value> {
-    let Some(path) = history_path() else { return Vec::new() };
-    let Ok(text) = std::fs::read_to_string(path) else { return Vec::new() };
+    let Some(path) = history_path() else {
+        return Vec::new();
+    };
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return Vec::new();
+    };
     serde_json::from_str::<Vec<serde_json::Value>>(&text).unwrap_or_default()
 }
 
@@ -285,10 +284,8 @@ fn confirm_on_ui(name: &str, arguments: &serde_json::Value) -> bool {
     if sent.is_err() {
         return false;
     }
-    match rx.recv_timeout(Duration::from_secs(600)) {
-        Ok(approved) => approved,
-        Err(_) => false,
-    }
+    rx.recv_timeout(Duration::from_secs(600))
+        .unwrap_or_default()
 }
 
 fn set_live_reply(text: String) {
@@ -313,8 +310,7 @@ fn run_tool(name: &str, arguments: &serde_json::Value) -> Result<serde_json::Val
         host::Shell::with(|shell, app| {
             let mut studio = shell.studio.borrow_mut();
             let result = execute_tool(&mut studio, &name, &arguments);
-            if result.is_ok() && is_mutating(&name)
-            {
+            if result.is_ok() && is_mutating(&name) {
                 studio.publish(&app, &shell.models);
                 STATE.with_borrow_mut(|state| state.can_undo = true);
                 app.global::<Copilot>().set_can_undo(true);
@@ -471,13 +467,9 @@ fn cinetic_render(arguments: &serde_json::Value) -> Result<serde_json::Value, St
     note_message(&format!("🎬 Cinetic 开始渲染：{}", plan.script.display()));
     // A project opened or closed since the render started is another one:
     // stop the render instead of paying for a clip nobody will place.
-    let rendered = cinetic::render_plan_clip(
-        &runtime,
-        &root,
-        &plan,
-        |_| {},
-        &|| epoch != host::project_epoch(),
-    )?;
+    let rendered = cinetic::render_plan_clip(&runtime, &root, &plan, |_| {}, &|| {
+        epoch != host::project_epoch()
+    })?;
     let (path, info) = (rendered.path, rendered.summary);
 
     let (tx, rx) = mpsc::channel();
@@ -519,12 +511,27 @@ fn cinetic_render(arguments: &serde_json::Value) -> Result<serde_json::Value, St
     }))
 }
 
-fn duck_audio(studio: &mut Studio, arguments: &serde_json::Value) -> Result<serde_json::Value, String> {
+fn duck_audio(
+    studio: &mut Studio,
+    arguments: &serde_json::Value,
+) -> Result<serde_json::Value, String> {
     let clip = parse_clip_id(arguments)?;
     studio.flush_commit();
-    let before = studio.session.as_ref().ok_or("当前没有打开的工程")?.document().clone();
+    let before = studio
+        .session
+        .as_ref()
+        .ok_or("当前没有打开的工程")?
+        .document()
+        .clone();
     studio.duck_audio(clip);
-    let changed = !Doc::ptr_eq(&before, &studio.session.as_ref().ok_or("当前没有打开的工程")?.document());
+    let changed = !Doc::ptr_eq(
+        &before,
+        &studio
+            .session
+            .as_ref()
+            .ok_or("当前没有打开的工程")?
+            .document(),
+    );
     Ok(serde_json::json!({ "ok": true, "changed": changed }))
 }
 
@@ -534,9 +541,21 @@ fn polish_captions(
 ) -> Result<serde_json::Value, String> {
     let clip = parse_clip_id(arguments)?;
     studio.flush_commit();
-    let before = studio.session.as_ref().ok_or("当前没有打开的工程")?.document().clone();
+    let before = studio
+        .session
+        .as_ref()
+        .ok_or("当前没有打开的工程")?
+        .document()
+        .clone();
     studio.polish_captions(clip);
-    let changed = !Doc::ptr_eq(&before, &studio.session.as_ref().ok_or("当前没有打开的工程")?.document());
+    let changed = !Doc::ptr_eq(
+        &before,
+        &studio
+            .session
+            .as_ref()
+            .ok_or("当前没有打开的工程")?
+            .document(),
+    );
     Ok(serde_json::json!({ "ok": true, "changed": changed }))
 }
 
@@ -552,13 +571,29 @@ fn auto_reframe(
     {
         "vertical" | "9:16" | "portrait" => ReframeAspect::Vertical,
         "square" | "1:1" => ReframeAspect::Square,
-        other => return Err(format!("不支持的画面比例：{other}，请用 vertical 或 square")),
+        other => {
+            return Err(format!(
+                "不支持的画面比例：{other}，请用 vertical 或 square"
+            ));
+        }
     };
     let clip = parse_clip_id(arguments)?;
     studio.flush_commit();
-    let before = studio.session.as_ref().ok_or("当前没有打开的工程")?.document().clone();
+    let before = studio
+        .session
+        .as_ref()
+        .ok_or("当前没有打开的工程")?
+        .document()
+        .clone();
     studio.auto_reframe(aspect, clip);
-    let changed = !Doc::ptr_eq(&before, &studio.session.as_ref().ok_or("当前没有打开的工程")?.document());
+    let changed = !Doc::ptr_eq(
+        &before,
+        &studio
+            .session
+            .as_ref()
+            .ok_or("当前没有打开的工程")?
+            .document(),
+    );
     Ok(serde_json::json!({ "ok": true, "changed": changed }))
 }
 
@@ -567,7 +602,8 @@ fn set_clip_matte(
     arguments: &serde_json::Value,
 ) -> Result<serde_json::Value, String> {
     use concat_doc::model::MatteMode;
-    let target = parse_clip_id(arguments)?.ok_or("set_clip_matte 需要 clipId（被遮罩的目标片段）")?;
+    let target =
+        parse_clip_id(arguments)?.ok_or("set_clip_matte 需要 clipId（被遮罩的目标片段）")?;
     let source_id = arguments
         .get("matteClipId")
         .and_then(|value| value.as_str())
@@ -588,14 +624,26 @@ fn set_clip_matte(
         other => return Err(format!("不支持的遮罩模式：{other}")),
     };
     studio.flush_commit();
-    let before = studio.session.as_ref().ok_or("当前没有打开的工程")?.document().clone();
+    let before = studio
+        .session
+        .as_ref()
+        .ok_or("当前没有打开的工程")?
+        .document()
+        .clone();
     let previous = std::mem::replace(
         &mut studio.selection,
         vec![target.to_string(), source.to_string()],
     );
     studio.set_matte_from_selection(target, mode);
     studio.selection = previous;
-    let changed = !Doc::ptr_eq(&before, &studio.session.as_ref().ok_or("当前没有打开的工程")?.document());
+    let changed = !Doc::ptr_eq(
+        &before,
+        &studio
+            .session
+            .as_ref()
+            .ok_or("当前没有打开的工程")?
+            .document(),
+    );
     Ok(serde_json::json!({ "ok": true, "changed": changed }))
 }
 
@@ -620,12 +668,24 @@ fn clip_trim_tool(
         .clamp(1, 240);
     let clip = parse_clip_id(arguments)?;
     studio.flush_commit();
-    let before = studio.session.as_ref().ok_or("当前没有打开的工程")?.document().clone();
+    let before = studio
+        .session
+        .as_ref()
+        .ok_or("当前没有打开的工程")?
+        .document()
+        .clone();
     let action = format!("{base}-{direction}");
     for _ in 0..frames {
         studio.trim_step(&action, clip);
     }
-    let changed = !Doc::ptr_eq(&before, &studio.session.as_ref().ok_or("当前没有打开的工程")?.document());
+    let changed = !Doc::ptr_eq(
+        &before,
+        &studio
+            .session
+            .as_ref()
+            .ok_or("当前没有打开的工程")?
+            .document(),
+    );
     if !changed {
         return Err(match base {
             "roll" => "滚动编辑没有生效：需要片段与相邻片段紧贴，并且有时间线空间".to_owned(),
@@ -769,14 +829,26 @@ fn cut_on_beats(
 ) -> Result<serde_json::Value, String> {
     let clip = parse_clip_id(arguments)?;
     studio.flush_commit();
-    let before = studio.session.as_ref().ok_or("当前没有打开的工程")?.document().clone();
+    let before = studio
+        .session
+        .as_ref()
+        .ok_or("当前没有打开的工程")?
+        .document()
+        .clone();
     let previous = studio.selection.clone();
     if let Some(id) = clip {
         studio.selection = vec![id.to_string()];
     }
     studio.cut_on_beats();
     studio.selection = previous;
-    let changed = !Doc::ptr_eq(&before, &studio.session.as_ref().ok_or("当前没有打开的工程")?.document());
+    let changed = !Doc::ptr_eq(
+        &before,
+        &studio
+            .session
+            .as_ref()
+            .ok_or("当前没有打开的工程")?
+            .document(),
+    );
     Ok(serde_json::json!({ "ok": true, "changed": changed }))
 }
 
@@ -819,7 +891,10 @@ fn project_summary(studio: &mut Studio) -> Result<serde_json::Value, String> {
     }))
 }
 
-fn apply_edit(studio: &mut Studio, arguments: &serde_json::Value) -> Result<serde_json::Value, String> {
+fn apply_edit(
+    studio: &mut Studio,
+    arguments: &serde_json::Value,
+) -> Result<serde_json::Value, String> {
     let raw = arguments
         .get("command")
         .ok_or_else(|| "apply_edit 缺少 command 参数".to_owned())?;
@@ -861,7 +936,10 @@ fn auto_cut_silence(
     let doc = session.document();
     let project = session.path().to_owned();
     let mut options = concat_host::autocut::Options::default();
-    if let Some(db) = arguments.get("thresholdDb").and_then(|value| value.as_f64()) {
+    if let Some(db) = arguments
+        .get("thresholdDb")
+        .and_then(|value| value.as_f64())
+    {
         options.threshold_db = db;
     }
     let report = concat_host::autocut::analyze(&doc, Some(project.as_str()), clip, options)?;
@@ -985,20 +1063,21 @@ pub(super) fn bind(app: &App) {
             let history = STATE.with_borrow(|state| state.history.clone());
             std::thread::spawn(move || {
                 let mut history = history;
-                let mut executor =
-                    |name: &str, arguments: &serde_json::Value| -> Result<serde_json::Value, String> {
-                        set_live_reply(String::new());
-                        if is_mutating(name) && !confirm_on_ui(name, arguments) {
-                            note_message(&format!("✋ 已拒绝 {name}：本轮未改动工程"));
-                            return Err("用户拒绝了此操作".to_owned());
-                        }
-                        let result = run_tool(name, arguments);
-                        match &result {
-                            Ok(value) => note_message(&format!("⚙ 已执行 {name}：{value}")),
-                            Err(why) => note_message(&format!("⚠ {name} 失败：{why}")),
-                        }
-                        result
-                    };
+                let mut executor = |name: &str,
+                                    arguments: &serde_json::Value|
+                 -> Result<serde_json::Value, String> {
+                    set_live_reply(String::new());
+                    if is_mutating(name) && !confirm_on_ui(name, arguments) {
+                        note_message(&format!("✋ 已拒绝 {name}：本轮未改动工程"));
+                        return Err("用户拒绝了此操作".to_owned());
+                    }
+                    let result = run_tool(name, arguments);
+                    match &result {
+                        Ok(value) => note_message(&format!("⚙ 已执行 {name}：{value}")),
+                        Err(why) => note_message(&format!("⚠ {name} 失败：{why}")),
+                    }
+                    result
+                };
                 let mut live = String::new();
                 let mut sent = 0usize;
                 let mut last_flush = std::time::Instant::now();
@@ -1018,7 +1097,6 @@ pub(super) fn bind(app: &App) {
                     &mut executor,
                     &mut on_delta,
                 );
-                drop(on_delta);
                 let _ = slint::invoke_from_event_loop(move || {
                     host::Shell::with(|_, app| {
                         let ui = app.global::<Copilot>();
@@ -1147,7 +1225,8 @@ mod tests {
                 "role": "assistant",
                 "tool_calls": [{ "id": "c", "type": "function", "function": { "name": "undo", "arguments": "{}" } }]
             }));
-            history.push(serde_json::json!({ "role": "tool", "tool_call_id": "c", "content": "{}" }));
+            history
+                .push(serde_json::json!({ "role": "tool", "tool_call_id": "c", "content": "{}" }));
         }
         trim_history(&mut history);
         assert!(history.len() <= 40, "{}", history.len());

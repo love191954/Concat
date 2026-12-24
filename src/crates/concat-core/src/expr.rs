@@ -239,7 +239,10 @@ pub fn compile(source: &str) -> Result<Expr, String> {
     };
     let node = parser.expression()?;
     if let Some(token) = tokens.get(parser.at) {
-        return Err(format!("unexpected {} after the expression", token.describe()));
+        return Err(format!(
+            "unexpected {} after the expression",
+            token.describe()
+        ));
     }
     Ok(Expr { node })
 }
@@ -313,7 +316,8 @@ fn lex(text: &str) -> Result<Vec<Token>, String> {
             i += 1;
             continue;
         }
-        if c.is_ascii_digit() || (c == '.' && chars.get(i + 1).is_some_and(|d| d.is_ascii_digit())) {
+        if c.is_ascii_digit() || (c == '.' && chars.get(i + 1).is_some_and(|d| d.is_ascii_digit()))
+        {
             let start = i;
             while i < chars.len() && (chars[i].is_ascii_digit() || chars[i] == '.') {
                 i += 1;
@@ -409,14 +413,14 @@ impl<'a> Parser<'a> {
     }
 
     fn take(&mut self, token: &Token) -> bool {
-        let same = match (self.peek(), token) {
-            (Some(Token::LParen), Token::LParen) => true,
-            (Some(Token::RParen), Token::RParen) => true,
-            (Some(Token::Comma), Token::Comma) => true,
-            (Some(Token::Question), Token::Question) => true,
-            (Some(Token::Colon), Token::Colon) => true,
-            _ => false,
-        };
+        let same = matches!(
+            (self.peek(), token),
+            (Some(Token::LParen), Token::LParen)
+                | (Some(Token::RParen), Token::RParen)
+                | (Some(Token::Comma), Token::Comma)
+                | (Some(Token::Question), Token::Question)
+                | (Some(Token::Colon), Token::Colon)
+        );
         if same {
             self.at += 1;
         }
@@ -488,11 +492,7 @@ impl<'a> Parser<'a> {
         let mut left = self.add()?;
         loop {
             let op = match self.peek() {
-                Some(Token::Op(op))
-                    if matches!(*op, "<" | "<=" | ">" | ">=" | "==" | "!=") =>
-                {
-                    *op
-                }
+                Some(Token::Op(op)) if matches!(*op, "<" | "<=" | ">" | ">=" | "==" | "!=") => *op,
                 _ => break,
             };
             self.at += 1;
@@ -731,7 +731,11 @@ fn evaluate(node: &Node, env: &Env, depth: usize) -> Result<f64, String> {
 fn hash(n: f64, seed: f64) -> f64 {
     let x = (n * 127.1 + seed * 311.7 + 0.5).sin() * 43758.5453;
     let frac = x - x.floor();
-    if frac.is_finite() { frac.clamp(0.0, 1.0) } else { 0.0 }
+    if frac.is_finite() {
+        frac.clamp(0.0, 1.0)
+    } else {
+        0.0
+    }
 }
 
 /// Smooth one-dimensional value noise in `[-1, 1]`, deterministic in `x`.
@@ -887,7 +891,10 @@ mod tests {
             "((((((((((((((((((((((((((((((((((1))))))))))))))))))))))))))))))))))",
             "1 @ 2",
         ] {
-            assert!(eval(bad, &env(0.0)).is_err(), "bad expression accepted: {bad}");
+            assert!(
+                eval(bad, &env(0.0)).is_err(),
+                "bad expression accepted: {bad}"
+            );
         }
     }
 }

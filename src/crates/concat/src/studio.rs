@@ -62,14 +62,14 @@ fn colour_of_showing(doc: &Doc) -> model::ColorSpace {
     })
 }
 
-pub(crate) mod auto_edit;
 pub(crate) mod analysis;
+pub(crate) mod auto_edit;
 mod backdrop;
 mod beats;
-pub(crate) mod trim_tools;
 mod caption_style;
 mod consolidate;
 mod crop;
+pub(crate) mod trim_tools;
 use consolidate::MergeJob;
 mod masking;
 mod masks;
@@ -524,7 +524,7 @@ pub enum Gesture {
         /// back to come down again, so the two never flicker between.
         lifted: bool,
         pointer: f32,
-        story: Option<Result<Command, &'static str>>,
+        story: Option<Result<Box<Command>, &'static str>>,
     },
     Trim {
         clip: String,
@@ -2142,9 +2142,13 @@ fn command_kind(command: &Command) -> &'static str {
         Command::ClearTextStyles { .. } => "Clear text styles",
         Command::SetTextBevel { bevel: Some(_), .. } => "Text bevel",
         Command::SetTextBevel { .. } => "Text bevel off",
-        Command::SetTextAnimator { animator: Some(_), .. } => "Text animation",
+        Command::SetTextAnimator {
+            animator: Some(_), ..
+        } => "Text animation",
         Command::SetTextAnimator { .. } => "Text animation off",
-        Command::SetClipExpression { source: Some(_), .. } => "Expression",
+        Command::SetClipExpression {
+            source: Some(_), ..
+        } => "Expression",
         Command::SetClipExpression { .. } => "Clear expression",
         Command::SetClipSpeed { .. } => "Speed",
         Command::SetClipTransform { .. } => "Transform",
@@ -2340,10 +2344,7 @@ fn command_words(command: &Command) -> String {
         }
         Command::RateStretch { delta, ripple, .. } => {
             let how = if *ripple { ", rippling" } else { "" };
-            format!(
-                "{kind} a clip by {:+.2} s{how}",
-                doc_view::dur_secs(*delta)
-            )
+            format!("{kind} a clip by {:+.2} s{how}", doc_view::dur_secs(*delta))
         }
         Command::SplitClips { items, at } => {
             if items.len() == 1 {

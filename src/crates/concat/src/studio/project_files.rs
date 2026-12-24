@@ -175,11 +175,7 @@ impl Studio {
                 // this project's own check follows below.
                 self.relink = Default::default();
                 self.unread_pending = None;
-                crate::host::next_project_epoch();
-                self.forget_art();
-                self.art_failed.clear();
-                self.art_stamp = None;
-                self.proxied.clear();
+                self.reset_project_preview();
                 self.echo = None;
                 self.dirty = false;
                 self.project_name = info.name.clone();
@@ -317,10 +313,8 @@ impl Studio {
             .session
             .as_ref()
             .map(|session| std::path::PathBuf::from(session.path()));
-        let missing = crate::panes::relink::missing_media(
-            self.committed(),
-            project_root.as_deref(),
-        );
+        let missing =
+            crate::panes::relink::missing_media(self.committed(), project_root.as_deref());
         let before: Vec<String> = self
             .relink
             .items
@@ -340,6 +334,18 @@ impl Studio {
         self.relink.open != was_open || before != after
     }
 
+    fn reset_project_preview(&mut self) {
+        crate::host::next_project_epoch();
+        // The old painter's completion is discarded with its project epoch.
+        // The next project must be free to paint, even at the same size.
+        self.titles_painting = false;
+        self.titles_tried = None;
+        self.forget_art();
+        self.art_failed.clear();
+        self.art_stamp = None;
+        self.proxied.clear();
+    }
+
     /// Clears all cached artwork and waveforms from the current project.
     pub fn clear_project_cache(&mut self) {
         let Some(path) = self
@@ -349,7 +355,14 @@ impl Studio {
         else {
             return;
         };
-        match concat_host::projects::clear_cache(&path) {
+        self.pause();
+        self.render_cache.stop();
+        self.render_cache_key = None;
+        self.flat = None;
+        self.host.monitor.forget_plan();
+        // Even a partially failed sweep can invalidate an adopted proxy.
+        self.proxied.clear();
+        match concat_host::projects::clear_cache_with_document(&path, Some(&self.document)) {
             Ok(count) => self.notify(&format!("Cleared {count} cache files"), false),
             Err(error) => self.notify(&format!("Cache clear failed: {error}"), true),
         }
@@ -460,11 +473,7 @@ impl Studio {
         self.refresh_document();
         // Whatever a worker still brings back for this project is dropped
         // at delivery; the sheets that were waiting on one stop waiting.
-        crate::host::next_project_epoch();
-        self.forget_art();
-        self.art_failed.clear();
-        self.art_stamp = None;
-        self.proxied.clear();
+        self.reset_project_preview();
         self.captions.running = false;
         self.captions.pace = Default::default();
         self.speech.running = false;

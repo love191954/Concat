@@ -13,10 +13,10 @@ use schemars::{JsonSchema, SchemaGenerator, generate::SchemaSettings};
 use serde_json::{Map, Value, json};
 
 use crate::message::{
-    API_VERSION, ApiError, AutocutReport, CaptionInfo, CaptionStyleInfo, CaptionsEdited, CineticInfo,
-    CineticRendered, ClipBounds, Done, EditPreviewInfo, ErrorCode, Event, JobStatus, McpConfigInfo,
-    ModelsInfo, PackageInfo, PeaksInfo, Picture, ProxyInfo, QaAudio, QaReport, Request, RoughcutReport,
-    SceneReport, ScopesReport, ShapeCard, Started, VersionInfo, Written,
+    API_VERSION, ApiError, AutocutReport, CaptionInfo, CaptionStyleInfo, CaptionsEdited,
+    CineticInfo, CineticRendered, ClipBounds, Done, EditPreviewInfo, ErrorCode, Event, JobStatus,
+    McpConfigInfo, ModelsInfo, PackageInfo, PeaksInfo, Picture, ProxyInfo, QaAudio, QaReport,
+    Request, RoughcutReport, SceneReport, ScopesReport, ShapeCard, Started, VersionInfo, Written,
 };
 
 /// Where the published document lives: the website (ConcatApp/website)

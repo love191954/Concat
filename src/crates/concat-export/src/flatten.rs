@@ -24,15 +24,17 @@ use concat_core::animate::{Ease as AnimEase, Key as AnimKey, MaskTracks, RidingM
 use concat_core::mask::{MaskMode as EngineMode, MaskShape as EngineShape, ShapeMask, StackedMask};
 use concat_core::motion::{Cycle, Looping, Motion as EngineMotion, Move as EngineMove, Moving};
 use concat_doc::model::{
-    Animated, Background, Blend, Content, Ease, Effect, Entry, ExprProperty, Item, ItemId, LaneId, Mask,
-    MaskMode, MaskShape, MaskSource, Media, MediaKind, Model, Motion, Picture, PropertyExpression,
-    SequenceId, Take, TimeMap,
+    Animated, Background, Blend, Content, Ease, Effect, Entry, ExprProperty, Item, ItemId, LaneId,
+    Mask, MaskMode, MaskShape, MaskSource, Media, MediaKind, Model, Motion, Picture,
+    PropertyExpression, SequenceId, Take, TimeMap,
 };
 use concat_doc::time::{Tick, TickDur, TickLen};
 use concat_effects::{AppliedFilter, ParamKey};
 
 use crate::chains::{audio_filter_chain, sound_chain};
-use crate::{ClipKind, ExportBackdrop, ExportClip, ExportKey, ExportMatte, ExportMatteMode, TransitionSpec};
+use crate::{
+    ClipKind, ExportBackdrop, ExportClip, ExportKey, ExportMatte, ExportMatteMode, TransitionSpec,
+};
 
 /// How many straight pieces a smooth stretch of a speed curve is drawn
 /// with: the speed on one is a parabola, and eight chords of it are within
@@ -234,7 +236,9 @@ fn flatten_sequence(
                         concat_doc::model::MatteMode::Luma => ExportMatteMode::Luma,
                         concat_doc::model::MatteMode::LumaInverted => ExportMatteMode::LumaInverted,
                         concat_doc::model::MatteMode::Alpha => ExportMatteMode::Alpha,
-                        concat_doc::model::MatteMode::AlphaInverted => ExportMatteMode::AlphaInverted,
+                        concat_doc::model::MatteMode::AlphaInverted => {
+                            ExportMatteMode::AlphaInverted
+                        }
                         concat_doc::model::MatteMode::Unknown(_) => ExportMatteMode::Luma,
                     },
                 });
@@ -286,7 +290,8 @@ fn flatten_nest(
     // The part of the compound clip's outer window `a..b` in the nested
     // sequence's own time.
     let from_content = item.offset + (a - item.start);
-    let Some(to_content) = from_content.checked_add((b - a).to_len().unwrap_or(TickLen::ONE)) else {
+    let Some(to_content) = from_content.checked_add((b - a).to_len().unwrap_or(TickLen::ONE))
+    else {
         return 0;
     };
     let (Some(child_from), Some(child_to)) = (
@@ -795,11 +800,7 @@ pub fn value_at(item: &Item, number: &Animated<f64>, share: f64) -> f64 {
             value: fallback,
             seed: expression_seed(&expression.property),
         };
-        let value = hold_expression(
-            &expression.property,
-            compiled.evaluate(&env),
-            fallback,
-        );
+        let value = hold_expression(&expression.property, compiled.evaluate(&env), fallback);
         return value;
     }
     if !number.is_keyed() {
@@ -1176,7 +1177,11 @@ mod tests {
         assert!((flat[1].start - 2.0).abs() < 1e-6);
         assert!((flat[0].duration - 2.0).abs() < 1e-6);
         assert_eq!(flat[0].track, flat[1].track);
-        assert_eq!(virtual_lanes(&document, sequence), 5, "four outer lanes plus one nested lane");
+        assert_eq!(
+            virtual_lanes(&document, sequence),
+            5,
+            "four outer lanes plus one nested lane"
+        );
 
         run(
             &mut document,
@@ -1188,7 +1193,10 @@ mod tests {
         );
         let hidden = clips(&document, sequence, None);
         assert_eq!(hidden.len(), 2);
-        assert!(hidden.iter().all(|clip| clip.hidden), "outer lane visibility reaches nested clips");
+        assert!(
+            hidden.iter().all(|clip| clip.hidden),
+            "outer lane visibility reaches nested clips"
+        );
         let _ = compound;
     }
 
@@ -1197,7 +1205,13 @@ mod tests {
         let mut document = Document::new();
         run(&mut document, Command::AddTimeline);
         let sequence = document.view.showing.expect("a timeline shows");
-        let lane = document.lanes.index().of(sequence).next().expect("a lane").0;
+        let lane = document
+            .lanes
+            .index()
+            .of(sequence)
+            .next()
+            .expect("a lane")
+            .0;
         let media: concat_doc::model::MediaId = run(
             &mut document,
             Command::AddMedia {

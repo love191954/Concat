@@ -78,6 +78,8 @@ pub fn clock(
         color_range: concat_media::ColorRange::Limited,
         hardware: false,
         threads: 0,
+        intra: false,
+        keyint: 0,
         software_only: true,
     };
     let fail =

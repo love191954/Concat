@@ -55,7 +55,7 @@ fn resting_start(wanted: Tick, free: Tick, seconds_per_pixel: f32, lifted: bool)
 
 impl Studio {
     /// Picks the whole group too when a right-click lands on a grouped clip, so
-/// group actions see every member.
+    /// group actions see every member.
     pub fn select_group_at(&mut self, id: &str) {
         let Some(clip) = self.clip(id).cloned() else {
             return;
@@ -280,13 +280,9 @@ impl Studio {
                 // pointer moves up or down; horizontal moves still work.
                 let committed = self.committed();
                 let fits = before.iter().zip(&wanted).all(|((_, item), lane)| {
-                    layout
-                        .iter()
-                        .find(|r| r.id == *lane)
-                        .is_some_and(|r| {
-                            *lane == item.lane
-                                || r.accepts(tracks::Role::of(kind_of(committed, item)))
-                        })
+                    layout.iter().find(|r| r.id == *lane).is_some_and(|r| {
+                        *lane == item.lane || r.accepts(tracks::Role::of(kind_of(committed, item)))
+                    })
                 });
                 let lands_on: Vec<LaneId> = if fits || before.len() < 2 {
                     wanted
@@ -357,7 +353,7 @@ impl Studio {
                         Ok(cmd) => self.preview_edit(cmd),
                         Err(_) => self.echo = Some(Doc::clone(&self.document)),
                     }
-                    pending = Some(plan);
+                    pending = Some(plan.map(Box::new));
                 } else {
                     // One clip pushed into a neighbour rests against it on the
                     // lane under the pointer, and is lifted to the lane above
@@ -513,7 +509,7 @@ impl Studio {
                 story: Some(plan), ..
             } => match plan {
                 Ok(cmd) => {
-                    self.apply(cmd);
+                    self.apply(*cmd);
                 }
                 Err("") => {}
                 Err(msg) => self.notify(msg, true),

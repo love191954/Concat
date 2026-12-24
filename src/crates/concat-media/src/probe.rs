@@ -271,7 +271,10 @@ fn bit_depth(stream: &ffmpeg::format::stream::Stream<'_>) -> u8 {
         });
     // A bitstream format has no depth to speak of; eight is what a writer
     // must assume rather than guess high.
-    u8::try_from(depth).ok().filter(|bits| *bits > 0).unwrap_or(8)
+    u8::try_from(depth)
+        .ok()
+        .filter(|bits| *bits > 0)
+        .unwrap_or(8)
 }
 
 /// Whether the stream's picture has an alpha channel; see

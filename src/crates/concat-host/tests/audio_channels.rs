@@ -249,8 +249,12 @@ fn assert_quiet(audio: &[f32], channel: usize, frequency: f64, label: &str) {
 /// The mono fold the timeline waveform is drawn from: FFmpeg's stereo-to-mono
 /// matrix is 1/sqrt(2) on each side.
 fn downmix_peak(audio: &[f32]) -> f32 {
+    // The waveform measures the steady section. Ignore AAC priming and
+    // startup transients in the exported signal as well.
     audio
         .chunks_exact(2)
+        .skip(RATE as usize / 4)
+        .take(RATE as usize / 2)
         .map(|frame| ((frame[0] + frame[1]) as f64 * std::f64::consts::FRAC_1_SQRT_2).abs() as f32)
         .fold(0.0f32, f32::max)
 }

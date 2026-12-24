@@ -689,7 +689,8 @@ impl CaptionsPane {
                 match_case,
                 whole_word,
             } => {
-                let count: usize = self.rows(studio)
+                let count: usize = self
+                    .rows(studio)
                     .iter()
                     .map(|row| {
                         concat_doc::commands::caption_matches(
@@ -999,7 +1000,12 @@ impl CaptionsPane {
                 text.push_str(&with);
                 text.extend(&chars[to..]);
                 if text.trim().is_empty() {
-                    edit_captions(studio, vec![CaptionEdit::Delete { items: vec![caption.0] }]);
+                    edit_captions(
+                        studio,
+                        vec![CaptionEdit::Delete {
+                            items: vec![caption.0],
+                        }],
+                    );
                 } else {
                     edit_captions(
                         studio,
@@ -1049,10 +1055,7 @@ impl CaptionsPane {
                 edit_captions(studio, edits);
                 let lane = self.source_lane(studio);
                 self.ensure_keyword_look(studio, lane);
-                studio.notify(
-                    &tf("captions.keywordsMarked", &[&count.to_string()]),
-                    false,
-                );
+                studio.notify(&tf("captions.keywordsMarked", &[&count.to_string()]), false);
             }
             CaptionsMsg::ListClearKeywords => {
                 let doc = studio.doc();
@@ -1140,12 +1143,11 @@ impl CaptionsPane {
                     }
                     removed += found;
                     if text.trim().is_empty() {
-                        edits.push(CaptionEdit::Delete { items: vec![row.id] });
-                    } else if text != row.text {
-                        edits.push(CaptionEdit::SetText {
-                            item: row.id,
-                            text,
+                        edits.push(CaptionEdit::Delete {
+                            items: vec![row.id],
                         });
+                    } else if text != row.text {
+                        edits.push(CaptionEdit::SetText { item: row.id, text });
                     }
                 }
                 if edits.is_empty() {
@@ -1180,8 +1182,8 @@ impl CaptionsPane {
                     return;
                 }
                 // A remote model needs its key; a local one does not.
-                let local = config.base_url.contains("localhost")
-                    || config.base_url.contains("127.0.0.1");
+                let local =
+                    config.base_url.contains("localhost") || config.base_url.contains("127.0.0.1");
                 if config.api_key.trim().is_empty() && !local {
                     let why = t("captions.translationNeedsCopilot");
                     self.translate_message = why.clone();
@@ -1292,19 +1294,15 @@ impl CaptionsPane {
                         cues.iter()
                             .max_by(|a, b| {
                                 let over = |cue: &srt::Cue| {
-                                    let (from, to) = (
-                                        cue.start.display_seconds(),
-                                        cue.end.display_seconds(),
-                                    );
+                                    let (from, to) =
+                                        (cue.start.display_seconds(), cue.end.display_seconds());
                                     (to.min(row.end) - from.max(row.start)).max(0.0)
                                 };
                                 over(a).total_cmp(&over(b))
                             })
                             .filter(|cue| {
-                                let (from, to) = (
-                                    cue.start.display_seconds(),
-                                    cue.end.display_seconds(),
-                                );
+                                let (from, to) =
+                                    (cue.start.display_seconds(), cue.end.display_seconds());
                                 to.min(row.end) - from.max(row.start) > 0.0
                             })
                     } else {
@@ -1403,11 +1401,7 @@ impl CaptionsPane {
             .of(sequence)
             .map(|(lane, _)| lane)
             .filter(|lane| *lane != source)
-            .filter(|lane| {
-                doc.lanes
-                    .get(*lane)
-                    .is_some_and(|l| l.captions.is_some())
-            })
+            .filter(|lane| doc.lanes.get(*lane).is_some_and(|l| l.captions.is_some()))
             .find(|lane| starts(*lane) == originals)
     }
 
@@ -1713,11 +1707,7 @@ impl CaptionsPane {
     /// inspector edits every selected caption as one batch, the way the
     /// caption list of Jianying does.
     fn sync_selection(&self, studio: &mut Studio) {
-        studio.selection = self
-            .list_selected
-            .iter()
-            .map(|id| id.to_string())
-            .collect();
+        studio.selection = self.list_selected.iter().map(|id| id.to_string()).collect();
     }
 
     /// The caption list's rows as the window draws them.

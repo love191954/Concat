@@ -201,7 +201,10 @@ mod tests {
     fn a_sentence_without_word_timings_is_one_line() {
         let rows = lines(vec![segment(0.5, 2.0, "第一句。")], 10.);
         assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0].text, "第一句", "punctuation is not part of the caption");
+        assert_eq!(
+            rows[0].text, "第一句",
+            "punctuation is not part of the caption"
+        );
         assert_eq!(rows[0].kind, Kind::Speech);
         assert_eq!((rows[0].start, rows[0].end), (0.5, 2.0));
         assert_eq!(rows[0].group, 0);
@@ -252,7 +255,11 @@ mod tests {
         let rows = lines(vec![segment(0.0, 0.6, "嗯")], 10.);
         assert_eq!(kinds(&rows), [Kind::Filler]);
         let speech = lines(vec![segment(0.0, 0.6, "我们")], 10.);
-        assert_eq!(kinds(&speech), [Kind::Speech], "「我们」 is a word, not a filler");
+        assert_eq!(
+            kinds(&speech),
+            [Kind::Speech],
+            "「我们」 is a word, not a filler"
+        );
     }
 
     #[test]
@@ -278,7 +285,11 @@ mod tests {
                 start: 1.0,
                 end: 2.0,
                 text: "我来了".into(),
-                words: vec![word("我", 0.0, 0.5), word("来", 0.5, 1.0), word("了", 1.0, 1.5)],
+                words: vec![
+                    word("我", 0.0, 0.5),
+                    word("来", 0.5, 1.0),
+                    word("了", 1.0, 1.5),
+                ],
             }],
             10.,
         );
@@ -318,7 +329,11 @@ mod tests {
         assert_eq!(texts(&rows), ["嗯", "我", "我", "停顿 0.80 秒", "来了"]);
         // Everything the sentence produced belongs to that sentence.
         assert!(rows.iter().all(|row| row.group == 0));
-        assert_eq!((rows[0].start, rows[0].end), (0.0, 0.2), "the filler is cut where it ends");
+        assert_eq!(
+            (rows[0].start, rows[0].end),
+            (0.0, 0.2),
+            "the filler is cut where it ends"
+        );
         assert_eq!((rows[4].start, rows[4].end), (1.6, 2.0));
     }
 

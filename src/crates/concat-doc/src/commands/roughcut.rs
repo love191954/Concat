@@ -11,10 +11,10 @@ use crate::model::{
     CaptionLook, Content, Item, ItemId, LaneId, LinkKind, Take, TimeMap, TimedWord, Title,
     tidy_words,
 };
-use crate::time::{Tick, TickDur, TICKS_PER_SECOND};
+use crate::time::{TICKS_PER_SECOND, Tick, TickDur};
 
 use super::heard::heard_at;
-use super::{CommandError, CutSpan, MIN_LEN, Ed, first_line, refuse};
+use super::{CommandError, CutSpan, Ed, MIN_LEN, first_line, refuse};
 
 struct OldWord {
     text: String,
@@ -66,7 +66,6 @@ fn split_at(ed: &mut Ed<'_>, id: ItemId, at: Tick) -> Result<Option<ItemId>, Com
     ed.split_one(id, at, MIN_LEN.dur())
 }
 
-
 /// The surviving video pieces of `target` on its lane, in timeline order.
 fn target_pieces(ed: &Ed<'_>, known: &[ItemId]) -> Vec<ItemId> {
     let mut ids: Vec<ItemId> = known
@@ -108,7 +107,11 @@ fn map_source(ed: &Ed<'_>, pieces: &[ItemId], source: f64) -> Option<(ItemId, Ti
 }
 
 impl Ed<'_> {
-    pub(crate) fn rough_cut(&mut self, target: ItemId, spans: &[CutSpan]) -> Result<(), CommandError> {
+    pub(crate) fn rough_cut(
+        &mut self,
+        target: ItemId,
+        spans: &[CutSpan],
+    ) -> Result<(), CommandError> {
         let clip = self.item(target)?;
         let Content::Media(cut) = &clip.content else {
             return refuse("Rough cut needs a clip that plays a file.");
@@ -214,7 +217,10 @@ impl Ed<'_> {
                 if title.words.is_empty() {
                     // Without word timing a partial rewrite would silently drop speech.
                     let end = item.start + item.len;
-                    if merged.iter().any(|&(a,b)| a < end && b > item.start && (a > item.start || b < end)) {
+                    if merged
+                        .iter()
+                        .any(|&(a, b)| a < end && b > item.start && (a > item.start || b < end))
+                    {
                         return refuse("切点穿过没有逐字时间的已有字幕，请先拆分或移除该条字幕");
                     }
                     if title.content.trim().is_empty() {
@@ -225,12 +231,9 @@ impl Ed<'_> {
                     else {
                         continue;
                     };
-                    let Some(to) = timeline_to_source(
-                        &clip,
-                        &cut.time,
-                        (item.start + item.len).get() as f64,
-                    )
-                    .and_then(source_tick)
+                    let Some(to) =
+                        timeline_to_source(&clip, &cut.time, (item.start + item.len).get() as f64)
+                            .and_then(source_tick)
                     else {
                         continue;
                     };
@@ -257,8 +260,8 @@ impl Ed<'_> {
                         else {
                             continue;
                         };
-                        let Some(src_to) = timeline_to_source(&clip, &cut.time, timeline_to)
-                            .and_then(source_tick)
+                        let Some(src_to) =
+                            timeline_to_source(&clip, &cut.time, timeline_to).and_then(source_tick)
                         else {
                             continue;
                         };
@@ -282,7 +285,7 @@ impl Ed<'_> {
                 }
             }
         }
-                // Hidden captions of the clip were cut away by an earlier edit; the
+        // Hidden captions of the clip were cut away by an earlier edit; the
         // rebuilt transcript replaces them rather than leaving stale words
         // behind in the clip.
         self.update(target, |item| item.unheard.clear())?;
@@ -346,11 +349,18 @@ impl Ed<'_> {
                 Ok((mid, tail))
             };
             let (video_mid, video_tail) = split(target)?;
-            let sounds = sound_ids.iter().copied().map(split).collect::<Result<Vec<_>, _>>()?;
+            let sounds = sound_ids
+                .iter()
+                .copied()
+                .map(split)
+                .collect::<Result<Vec<_>, _>>()?;
             for (mid, tail) in sounds {
                 if let (Some(sound), Some(to)) = (tail, video_tail) {
                     self.update(sound, |item| {
-                        item.link = Some(crate::model::Link { to, kind: LinkKind::SoundOf });
+                        item.link = Some(crate::model::Link {
+                            to,
+                            kind: LinkKind::SoundOf,
+                        });
                     })?;
                 }
                 self.take_out(mid)?;
@@ -374,7 +384,7 @@ impl Ed<'_> {
         }
 
         let pieces = target_pieces(self, &surviving);
-                if pieces.is_empty() {
+        if pieces.is_empty() {
             return refuse("The rough cut removed the whole clip.");
         }
 
@@ -402,7 +412,10 @@ impl Ed<'_> {
                 if let Some(piece_now) = current_piece
                     && piece_now != piece
                 {
-                    rebuilt_by_lane.entry(old.lane).or_default().append(&mut current);
+                    rebuilt_by_lane
+                        .entry(old.lane)
+                        .or_default()
+                        .append(&mut current);
                 }
                 current_piece = Some(piece);
                 let start_tick = Tick::new(start_tick.get().min(end_tick.get()));
@@ -437,7 +450,10 @@ impl Ed<'_> {
             while index < words.len() {
                 let piece = words[index].piece;
                 let mut end = index + 1;
-                while end < words.len() && words[end].piece == piece && words[end].cue == words[index].cue {
+                while end < words.len()
+                    && words[end].piece == piece
+                    && words[end].cue == words[index].cue
+                {
                     end += 1;
                 }
                 let group = &words[index..end];
@@ -487,18 +503,18 @@ impl Ed<'_> {
                 {
                     start = *prev;
                 }
-                let last = group
-                    .iter()
-                    .map(|w| w.end)
-                    .max()
-                    .unwrap_or(first_start);
+                let last = group.iter().map(|w| w.end).max().unwrap_or(first_start);
                 let end_tick = last.max(Tick::new(start.get() + 1));
                 let Some(len) = (end_tick - start).to_len() else {
                     continue;
                 };
                 let original = &old_caps[group[0].cue];
                 let look = CaptionLook::of(&original.title, original.offset_y);
-                let runs = if original.title.content == text { original.title.runs.clone() } else { vec![] };
+                let runs = if original.title.content == text {
+                    original.title.runs.clone()
+                } else {
+                    vec![]
+                };
                 let title = look.title_for(text.clone(), runs, times);
                 let mut item = Item::new(lane_id, start, len, Content::Title(title));
                 item.name = first_line(&text);

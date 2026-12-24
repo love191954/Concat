@@ -230,7 +230,9 @@ fn rough_cut_closes_the_hole_on_picture_detached_sound_and_captions_and_undoes_a
     // the following cue sits right after the closed hole.
     let caps = captions(&h, lane);
     assert_eq!(
-        caps.iter().map(|c| (c.start, c.end, c.text.as_str())).collect::<Vec<_>>(),
+        caps.iter()
+            .map(|c| (c.start, c.end, c.text.as_str()))
+            .collect::<Vec<_>>(),
         [(2.0, 2.8, "hello"), (3.0, 3.95, "world again")]
     );
     assert_eq!(caps[0].heard, Some(video_ids[0]));
@@ -298,7 +300,9 @@ fn rough_cut_splits_a_caption_that_crosses_a_removed_word() {
     };
     let caps = captions(&h, lane);
     assert_eq!(
-        caps.iter().map(|c| (c.start, c.end, c.text.as_str())).collect::<Vec<_>>(),
+        caps.iter()
+            .map(|c| (c.start, c.end, c.text.as_str()))
+            .collect::<Vec<_>>(),
         [(2.0, 2.8, "before"), (3.0, 3.8, "after")]
     );
     assert_eq!(caps[0].heard, Some(video_ids[0]));
@@ -392,12 +396,24 @@ fn sentence_cut_can_remove_both_edges() {
     let (mut h, _, clip) = project();
     let lane = item(&h, clip).lane;
     exec(&mut h, Command::DetachAudio { item: clip });
-    exec(&mut h, Command::RoughCut { item: clip, spans: vec![
-        CutSpan { from: secs(0.0), to: secs(2.0) },
-        CutSpan { from: secs(8.0), to: secs(10.0) },
-    ] });
+    exec(
+        &mut h,
+        Command::RoughCut {
+            item: clip,
+            spans: vec![
+                CutSpan {
+                    from: secs(0.0),
+                    to: secs(2.0),
+                },
+                CutSpan {
+                    from: secs(8.0),
+                    to: secs(10.0),
+                },
+            ],
+        },
+    );
     let (id, _, _) = m(&h).items.index().on_lane(lane).next().unwrap();
-    let piece = item(&h,id);
+    let piece = item(&h, id);
     assert_eq!(piece.start, secs(2.0));
     assert_eq!(piece.start + piece.len, secs(8.0));
     assert_eq!(piece.offset, secs(2.0));

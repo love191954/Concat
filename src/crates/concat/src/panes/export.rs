@@ -404,7 +404,7 @@ impl ExportPane {
     /// The short side a GIF is written at: the timeline's own when it is
     /// already small enough, else 480 pixels.
     fn gif_short(studio: &Studio) -> u32 {
-        Self::own_short(studio).min(GIF_SHORT_SIDE).max(2)
+        Self::own_short(studio).clamp(2, GIF_SHORT_SIDE)
     }
 
     /// The GIF's frame, along the project's aspect with even sides so its
@@ -574,10 +574,7 @@ impl ExportPane {
             ExportKind::Video => self.codec(studio).container(),
             other => other.extension(),
         };
-        let output = format!(
-            "{}/{name}.{extension}",
-            self.folder.trim_end_matches('/')
-        );
+        let output = format!("{}/{name}.{extension}", self.folder.trim_end_matches('/'));
         // A file already there is replaced once the person has said so:
         // the confirmation sheet asks, and its answer comes back as
         // `Overwrite`. Nothing is written until then; the engine renders
@@ -796,8 +793,7 @@ impl ExportPane {
             Ok(written) => {
                 self.phase = ExportPhase::Done;
                 self.progress = 1.0;
-                self.written_bytes =
-                    std::fs::metadata(&written).map_or(0, |meta| meta.len());
+                self.written_bytes = std::fs::metadata(&written).map_or(0, |meta| meta.len());
                 self.written = written;
                 studio.notify(&t("export.exportFinished"), false);
             }
@@ -812,12 +808,7 @@ impl ExportPane {
     /// Renders the sound only on a worker: the same flattened edit, mix and
     /// AAC encoder as a video's soundtrack, stopping after the audio stream
     /// is written to M4A.
-    fn spawn_audio(
-        &mut self,
-        studio: &mut Studio,
-        job: concat_host::jobs::Job,
-        spec: ExportSpec,
-    ) {
+    fn spawn_audio(&mut self, studio: &mut Studio, job: concat_host::jobs::Job, spec: ExportSpec) {
         let Some(session) = studio.session.as_ref() else {
             return;
         };
@@ -849,8 +840,7 @@ impl ExportPane {
                         studio.handle(Msg::Export(ExportMsg::Progress { fraction, stage }));
                     });
                 };
-                let request =
-                    export::request_for(&project, &project_dir, &spec, Vec::new());
+                let request = export::request_for(&project, &project_dir, &spec, Vec::new());
                 export::run_audio(&request, cancel, &mut report)
             },
             |studio, _, _, result| {
@@ -936,8 +926,7 @@ impl ExportPane {
                         return Err(Halt::Cancelled);
                     };
                     let titles = titles.into_iter().map(|title| title.clip).collect();
-                    let mut request =
-                        export::request_for(&project, &project_dir, &spec, titles);
+                    let mut request = export::request_for(&project, &project_dir, &spec, titles);
                     request.width = width;
                     request.height = height;
                     request.rate_num = GIF_RATE.0;
@@ -968,10 +957,12 @@ impl ExportPane {
                                 stage: "正在生成 GIF 动图".into(),
                             }));
                         });
-                        let converted =
-                            super::gif::convert(std::path::Path::new(&working_path), std::path::Path::new(&output))
-                                .map(|()| output.clone())
-                                .map_err(Halt::Failed);
+                        let converted = super::gif::convert(
+                            std::path::Path::new(&working_path),
+                            std::path::Path::new(&output),
+                        )
+                        .map(|()| output.clone())
+                        .map_err(Halt::Failed);
                         let _ = std::fs::remove_file(&working_path);
                         converted
                     }
@@ -1058,7 +1049,8 @@ impl ExportPane {
         let kind_hint: String = match kind {
             ExportKind::Video => String::new(),
             ExportKind::Audio => {
-                "仅导出时间线混音后的声音（M4A / AAC，48 kHz 立体声，192 kbps），不写入画面和文字。".into()
+                "仅导出时间线混音后的声音（M4A / AAC，48 kHz 立体声，192 kbps），不写入画面和文字。"
+                    .into()
             }
             ExportKind::Srt => {
                 if cue_count == 0 {
@@ -1174,9 +1166,7 @@ impl ExportPane {
             encoding: encoding_line.into(),
             size_chosen: match kind {
                 ExportKind::Video => bytes(self.size_bytes(studio)),
-                ExportKind::Audio => {
-                    bytes(AUDIO_BPS * studio.duration().max(1.0) / 8.0)
-                }
+                ExportKind::Audio => bytes(AUDIO_BPS * studio.duration().max(1.0) / 8.0),
                 _ => String::new(),
             }
             .into(),
@@ -1198,7 +1188,10 @@ impl ExportPane {
             // The average the file came to, sound and all, over its
             // length: what was written, to set beside what was asked.
             done_mbps: if self.written_bytes > 0 {
-                format!("{:.1}", self.written_bytes as f32 * 8.0 / studio.duration().max(0.001) / 1_000_000.0)
+                format!(
+                    "{:.1}",
+                    self.written_bytes as f32 * 8.0 / studio.duration().max(0.001) / 1_000_000.0
+                )
             } else {
                 String::new()
             }
@@ -1216,7 +1209,12 @@ impl ExportPane {
 /// upload rung for the frame, or the footage's own richness
 /// (`footage_bpp`, see [`footage_bpp`]) where that is more, up to twice
 /// the rung. Rounded to half a megabit.
-fn recommended_kbps((width, height): (u32, u32), fps: f32, factor: f32, footage_bpp: Option<f32>) -> u32 {
+fn recommended_kbps(
+    (width, height): (u32, u32),
+    fps: f32,
+    factor: f32,
+    footage_bpp: Option<f32>,
+) -> u32 {
     let rung = match width.min(height) {
         0..=480 => 2_500.0,
         481..=720 => 5_000.0,
@@ -1347,8 +1345,7 @@ fn write_export_text(output: &str, text: &str) -> Result<String, String> {
     if let Some(parent) = path.parent()
         && !parent.as_os_str().is_empty()
     {
-        std::fs::create_dir_all(parent)
-            .map_err(|error| format!("无法创建导出文件夹：{error}"))?;
+        std::fs::create_dir_all(parent).map_err(|error| format!("无法创建导出文件夹：{error}"))?;
     }
     std::fs::write(path, text.as_bytes()).map_err(|error| format!("写入失败：{error}"))?;
     Ok(output.to_owned())
@@ -1466,7 +1463,13 @@ mod tests {
         ];
         let txt = txt_text(&cues);
         assert_eq!(txt, "春天的第一场雨 我们沿着运河走\n春天的第一场雨\n");
-        assert_eq!(String::from_utf8(txt.into_bytes()).unwrap().matches('春').count(), 2);
+        assert_eq!(
+            String::from_utf8(txt.into_bytes())
+                .unwrap()
+                .matches('春')
+                .count(),
+            2
+        );
         let srt = crate::srt::write(&cues[..2]);
         assert!(srt.contains("00:00:01,000 --> 00:00:02,500"));
         assert!(srt.contains("春天的第一场雨"));

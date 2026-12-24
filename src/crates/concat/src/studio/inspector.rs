@@ -134,7 +134,7 @@ impl Studio {
         // project's fonts, and the echo below is not the project.
         if field == ClipTextField::FontFamily {
             self.ensure_font(value);
-            self.font_preference(value,false);
+            self.font_preference(value, false);
         }
         self.commit_targets = ids.clone();
         self.begin_echo();
@@ -510,49 +510,65 @@ fn set_motion(motion: &mut model::Motion, field: ClipField, value: f64) {
 
 /// One of the Text tab's numbers onto a title's look.
 impl Studio {
-/// Sets or clears one picture property's expression on the sole selected
-/// clip, from the inspector's expression editor. The note shown under the
-/// fields says whether it took.
-pub(crate) fn set_expression_note(&mut self, property: &str, source: &str) {
-    let property = match property {
-        "scale" => model::ExprProperty::Scale,
-        "offsetX" | "offset_x" => model::ExprProperty::OffsetX,
-        "offsetY" | "offset_y" => model::ExprProperty::OffsetY,
-        "rotation" => model::ExprProperty::Rotation,
-        "stretchX" | "stretch_x" => model::ExprProperty::StretchX,
-        "stretchY" | "stretch_y" => model::ExprProperty::StretchY,
-        "opacity" => model::ExprProperty::Opacity,
-        _ => {
-            self.expression_note = format!("未知属性：{property}");
+    /// Sets or clears one picture property's expression on the sole selected
+    /// clip, from the inspector's expression editor. The note shown under the
+    /// fields says whether it took.
+    pub(crate) fn set_expression_note(&mut self, property: &str, source: &str) {
+        let property = match property {
+            "scale" => model::ExprProperty::Scale,
+            "offsetX" | "offset_x" => model::ExprProperty::OffsetX,
+            "offsetY" | "offset_y" => model::ExprProperty::OffsetY,
+            "rotation" => model::ExprProperty::Rotation,
+            "stretchX" | "stretch_x" => model::ExprProperty::StretchX,
+            "stretchY" | "stretch_y" => model::ExprProperty::StretchY,
+            "opacity" => model::ExprProperty::Opacity,
+            _ => {
+                self.expression_note = format!("未知属性：{property}");
+                return;
+            }
+        };
+        let Some(id) = self.sole_selection() else {
+            self.expression_note = "请先选中一个画面片段".to_owned();
             return;
+        };
+        let Some(item) = doc_view::parse::<ItemId>(&id) else {
+            self.expression_note = "选中的片段无效".to_owned();
+            return;
+        };
+        let source = source.trim();
+        let source = (!source.is_empty()).then(|| source.to_owned());
+        match self.apply_remote(Command::SetClipExpression {
+            item,
+            property,
+            source,
+        }) {
+            Ok(_) => self.expression_note = "表达式已应用".to_owned(),
+            Err(error) => self.expression_note = format!("表达式错误：{error}"),
         }
-    };
-    let Some(id) = self.sole_selection() else {
-        self.expression_note = "请先选中一个画面片段".to_owned();
-        return;
-    };
-    let Some(item) = doc_view::parse::<ItemId>(&id) else {
-        self.expression_note = "选中的片段无效".to_owned();
-        return;
-    };
-    let source = source.trim();
-    let source = (!source.is_empty()).then(|| source.to_owned());
-    match self.apply_remote(Command::SetClipExpression {
-        item,
-        property,
-        source,
-    }) {
-        Ok(_) => self.expression_note = "表达式已应用".to_owned(),
-        Err(error) => self.expression_note = format!("表达式错误：{error}"),
     }
-}
 }
 
 pub(super) fn default_shadow() -> model::ShapeShadow {
-    model::ShapeShadow {color:model::Color{a:150,..model::Color::BLACK},angle:54.4623,distance:0.086023,blur:0.04}
+    model::ShapeShadow {
+        color: model::Color {
+            a: 150,
+            ..model::Color::BLACK
+        },
+        angle: 54.4623,
+        distance: 0.086023,
+        blur: 0.04,
+    }
 }
 pub(super) fn default_glow() -> model::ShapeShadow {
-    model::ShapeShadow {color:model::Color{a:204,..model::Color::WHITE},angle:0.,distance:0.,blur:0.14}
+    model::ShapeShadow {
+        color: model::Color {
+            a: 204,
+            ..model::Color::WHITE
+        },
+        angle: 0.,
+        distance: 0.,
+        blur: 0.14,
+    }
 }
 
 fn set_title(text: &mut Title, field: ClipField, value: f64) {
@@ -580,13 +596,35 @@ fn set_title(text: &mut Title, field: ClipField, value: f64) {
         }
         ClipField::StrokeWidth => text.stroke_width = value.clamp(0.0, 0.15),
         ClipField::Shadow => text.shadow = value != 0.0,
-        ClipField::ShadowOpacity => text.shadow_style.get_or_insert_with(default_shadow).color.a=(value.clamp(0.,1.)*255.).round() as u8,
-        ClipField::ShadowBlur => text.shadow_style.get_or_insert_with(default_shadow).blur=value.clamp(0.,0.5),
-        ClipField::ShadowAngle => text.shadow_style.get_or_insert_with(default_shadow).angle=value.clamp(0.,360.),
-        ClipField::ShadowDistance => text.shadow_style.get_or_insert_with(default_shadow).distance=value.clamp(0.,1.),
-        ClipField::GlowOn => {if value==0. {text.glow=None;} else {text.glow.get_or_insert_with(default_glow);}}
-        ClipField::GlowOpacity => text.glow.get_or_insert_with(default_glow).color.a=(value.clamp(0.,1.)*255.).round() as u8,
-        ClipField::GlowBlur => text.glow.get_or_insert_with(default_glow).blur=value.clamp(0.,0.5),
+        ClipField::ShadowOpacity => {
+            text.shadow_style.get_or_insert_with(default_shadow).color.a =
+                (value.clamp(0., 1.) * 255.).round() as u8
+        }
+        ClipField::ShadowBlur => {
+            text.shadow_style.get_or_insert_with(default_shadow).blur = value.clamp(0., 0.5)
+        }
+        ClipField::ShadowAngle => {
+            text.shadow_style.get_or_insert_with(default_shadow).angle = value.clamp(0., 360.)
+        }
+        ClipField::ShadowDistance => {
+            text.shadow_style
+                .get_or_insert_with(default_shadow)
+                .distance = value.clamp(0., 1.)
+        }
+        ClipField::GlowOn => {
+            if value == 0. {
+                text.glow = None;
+            } else {
+                text.glow.get_or_insert_with(default_glow);
+            }
+        }
+        ClipField::GlowOpacity => {
+            text.glow.get_or_insert_with(default_glow).color.a =
+                (value.clamp(0., 1.) * 255.).round() as u8
+        }
+        ClipField::GlowBlur => {
+            text.glow.get_or_insert_with(default_glow).blur = value.clamp(0., 0.5)
+        }
         ClipField::BevelOn => {
             if value == 0.0 {
                 text.bevel = None;
@@ -605,7 +643,9 @@ fn set_title(text: &mut Title, field: ClipField, value: f64) {
             if place == 0 {
                 text.animator = None;
             } else {
-                let held = text.animator.get_or_insert_with(model::TextAnimator::default);
+                let held = text
+                    .animator
+                    .get_or_insert_with(model::TextAnimator::default);
                 held.kind = match place {
                     1 => model::TextAnimKind::Typewriter,
                     2 => model::TextAnimKind::Pop,

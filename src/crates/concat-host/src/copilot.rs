@@ -433,10 +433,7 @@ pub fn chat(config: &Config, messages: &[Value], tools: &[Value]) -> Result<Valu
     if let Some(error) = parsed.pointer("/error/message").and_then(Value::as_str) {
         return Err(format!("模型接口报错：{error}"));
     }
-    Err(format!(
-        "模型回复缺少 choices[0].message：{}",
-        brief(&text)
-    ))
+    Err(format!("模型回复缺少 choices[0].message：{}", brief(&text)))
 }
 
 /// Like [`chat`], but with `"stream": true`: content deltas are handed to
@@ -539,9 +536,7 @@ pub fn chat_stream(
                 {
                     entry.1.push_str(name);
                 }
-                if let Some(arguments) = item
-                    .pointer("/function/arguments")
-                    .and_then(Value::as_str)
+                if let Some(arguments) = item.pointer("/function/arguments").and_then(Value::as_str)
                 {
                     entry.2.push_str(arguments);
                 }
@@ -563,10 +558,7 @@ pub fn chat_stream(
         if let Some(error) = parsed.pointer("/error/message").and_then(Value::as_str) {
             return Err(format!("模型接口报错：{error}"));
         }
-        return Err(format!(
-            "模型回复缺少 choices[0].message：{}",
-            brief(&raw)
-        ));
+        return Err(format!("模型回复缺少 choices[0].message：{}", brief(&raw)));
     }
     let mut message = json!({
         "role": "assistant",
@@ -597,7 +589,10 @@ pub fn chat_stream(
 
 fn describe(failure: Failure) -> String {
     let Failure {
-        error, cause, proxy, ..
+        error,
+        cause,
+        proxy,
+        ..
     } = failure;
     match error {
         ureq::Error::Status(code, response) => {
@@ -663,13 +658,17 @@ pub fn run_turn_streaming(
     run_loop(config, messages, executor, &mut ask, on_delta)
 }
 
+type ChatRequest<'a> = dyn FnMut(&Config, &[Value], &[Value]) -> Result<Value, String> + 'a;
+type StreamingChatRequest<'a> =
+    dyn FnMut(&Config, &[Value], &[Value], &mut dyn FnMut(&str)) -> Result<Value, String> + 'a;
+
 /// [`run_turn`] with the transport chosen by the caller: tests pass a fake
 /// `ask`, the window passes [`chat`].
 pub fn run_turn_with(
     config: &Config,
     messages: &mut Vec<Value>,
     executor: &mut dyn FnMut(&str, &Value) -> Result<Value, String>,
-    ask: &mut dyn FnMut(&Config, &[Value], &[Value]) -> Result<Value, String>,
+    ask: &mut ChatRequest<'_>,
 ) -> Result<String, String> {
     let mut adapter = |config: &Config,
                        messages: &[Value],
@@ -684,7 +683,7 @@ fn run_loop(
     config: &Config,
     messages: &mut Vec<Value>,
     executor: &mut dyn FnMut(&str, &Value) -> Result<Value, String>,
-    ask: &mut dyn FnMut(&Config, &[Value], &[Value], &mut dyn FnMut(&str)) -> Result<Value, String>,
+    ask: &mut StreamingChatRequest<'_>,
     on_delta: &mut dyn FnMut(&str),
 ) -> Result<String, String> {
     config.check()?;
@@ -790,7 +789,10 @@ mod tests {
             base_url: "https://api.example.com/v1/chat/completions".to_owned(),
             ..Config::default()
         };
-        assert_eq!(full.endpoint(), "https://api.example.com/v1/chat/completions");
+        assert_eq!(
+            full.endpoint(),
+            "https://api.example.com/v1/chat/completions"
+        );
     }
 
     #[test]
@@ -820,29 +822,29 @@ mod tests {
             json!({ "role": "user", "content": "把工程读一下" }),
         ];
         let mut rounds = 0;
-        let mut ask = |_: &Config, messages: &[Value], tools: &[Value]| -> Result<Value, String> {
-            assert!(!tools.is_empty());
-            rounds += 1;
-            if rounds == 1 {
-                Ok(json!({
-                    "role": "assistant",
-                    "content": null,
-                    "tool_calls": [{
-                        "id": "call_1",
-                        "type": "function",
-                        "function": { "name": "project_summary", "arguments": "{}" }
-                    }]
-                }))
-            } else {
-                assert!(
-                    messages
-                        .iter()
-                        .any(|message| message["role"] == "tool" && message["tool_call_id"] == "call_1"),
-                    "tool result must be fed back"
-                );
-                Ok(json!({ "role": "assistant", "content": "工程里有两个片段。" }))
-            }
-        };
+        let mut ask =
+            |_: &Config, messages: &[Value], tools: &[Value]| -> Result<Value, String> {
+                assert!(!tools.is_empty());
+                rounds += 1;
+                if rounds == 1 {
+                    Ok(json!({
+                        "role": "assistant",
+                        "content": null,
+                        "tool_calls": [{
+                            "id": "call_1",
+                            "type": "function",
+                            "function": { "name": "project_summary", "arguments": "{}" }
+                        }]
+                    }))
+                } else {
+                    assert!(
+                        messages.iter().any(|message| message["role"] == "tool"
+                            && message["tool_call_id"] == "call_1"),
+                        "tool result must be fed back"
+                    );
+                    Ok(json!({ "role": "assistant", "content": "工程里有两个片段。" }))
+                }
+            };
         let mut executed = Vec::new();
         let answer = run_turn_with(
             &config(),

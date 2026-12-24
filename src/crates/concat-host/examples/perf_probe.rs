@@ -78,10 +78,7 @@ fn main() -> Result<(), String> {
     );
     let first_cached = report.cached;
     let first_state = format!("{:?}", report.state);
-    while matches!(
-        report.state,
-        proxy::State::Queued | proxy::State::Building
-    ) {
+    while matches!(report.state, proxy::State::Queued | proxy::State::Building) {
         if prepare_start.elapsed() > Duration::from_secs(300) {
             return Err("proxy build timed out after 300 s".to_owned());
         }
@@ -129,15 +126,7 @@ fn main() -> Result<(), String> {
         frames_total,
         false,
     )?;
-    let proxy_play = playback(
-        &monitor,
-        &clips,
-        &settings,
-        fps,
-        length,
-        frames_total,
-        true,
-    )?;
+    let proxy_play = playback(&monitor, &clips, &settings, fps, length, frames_total, true)?;
 
     // 3. Scrub latency to fixed instants, original then proxy, through a
     // fresh monitor so the reader pool holds nothing playback cached.

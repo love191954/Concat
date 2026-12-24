@@ -54,10 +54,7 @@ impl Studio {
             || concat_text::SCRIPT_FALLBACK_FAMILIES
                 .iter()
                 .any(|name| same(name))
-            || self
-                .installed_fonts
-                .iter()
-                .any(|(name, _)| same(name))
+            || self.installed_fonts.iter().any(|(name, _)| same(name))
             || self.doc().fonts.iter().any(|font| same(&font.family))
         {
             return true;
@@ -175,10 +172,22 @@ impl Studio {
                     // the title's opacity.
                     ClipTextField::Color => text.color = model::Color { a: 255, ..colour },
                     ClipTextField::StrokeColor => text.stroke_color = colour,
-                    ClipTextField::ShadowColor => text.shadow_style.get_or_insert_with(inspector::default_shadow).color=colour,
-                    ClipTextField::GlowColor => text.glow.get_or_insert_with(inspector::default_glow).color=colour,
-                    ClipTextField::BevelHighlight => text.bevel.get_or_insert_with(model::Bevel::default).highlight = colour,
-                    ClipTextField::BevelShadow => text.bevel.get_or_insert_with(model::Bevel::default).shadow = colour,
+                    ClipTextField::ShadowColor => {
+                        text.shadow_style
+                            .get_or_insert_with(inspector::default_shadow)
+                            .color = colour
+                    }
+                    ClipTextField::GlowColor => {
+                        text.glow.get_or_insert_with(inspector::default_glow).color = colour
+                    }
+                    ClipTextField::BevelHighlight => {
+                        text.bevel
+                            .get_or_insert_with(model::Bevel::default)
+                            .highlight = colour
+                    }
+                    ClipTextField::BevelShadow => {
+                        text.bevel.get_or_insert_with(model::Bevel::default).shadow = colour
+                    }
                     // A plate seen through entirely is no plate.
                     ClipTextField::Background => text.plate = (colour.a > 0).then_some(colour),
                     _ => {}

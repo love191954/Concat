@@ -29,17 +29,17 @@ use std::num::NonZeroU32;
 
 use crate::id::TypedId;
 use crate::model::{
-    Animated, Background, BeatMarks, Bevel, Blend, BrushTool, CaptionLook, ChannelMix, ChannelSource,
-    Color, ColorRange, ColorSpace, Content, Cover, Crop, CutIn, Cutout, CutoutMode, Derived, Ease,
-    Effect, EffectId, Enhanced, Entry, ExprProperty, Extrude, Font, Frame, Gradient, GraphFault, Heard, HeldId,
-    Item, ItemId, Key, Lane, LaneId, LineHead, Link, LinkKind, Loop, Marker, MarkerId, Mask,
-    MaskId, MaskMode, MaskShape, MaskSource, Media, MediaCut, MediaId, MediaKind, MediaOrigin,
-    Motion, Move, Nest, OrderKey, Param, Picture, PropertyExpression, Raw, Residual, Matte, MatteMode, Sequence, SequenceId, ShapeKind,
-    ShapeShadow, ShapeStyle, Size, Sound, SoundStream, Speed, SpeedGraph, SpeedPoint, Stabilize,
-    Stroke, StrokeAlign, StrokeDash, Subject, Take, TextAlign, TextAnimKind, TextAnimator, TextCase,
-    TextGradient, TextRun, TextUnit,
-    TimeCurve, TimeMap, TimePoint, TimedWord, Title, VarietyOrder, VoiceKind, VoiceMix, WordLook,
-    WordLooks, WordMotion, WordMotionKind, WordVariety,
+    Animated, Background, BeatMarks, Bevel, Blend, BrushTool, CaptionLook, ChannelMix,
+    ChannelSource, Color, ColorRange, ColorSpace, Content, Cover, Crop, CutIn, Cutout, CutoutMode,
+    Derived, Ease, Effect, EffectId, Enhanced, Entry, ExprProperty, Extrude, Font, Frame, Gradient,
+    GraphFault, Heard, HeldId, Item, ItemId, Key, Lane, LaneId, LineHead, Link, LinkKind, Loop,
+    Marker, MarkerId, Mask, MaskId, MaskMode, MaskShape, MaskSource, Matte, MatteMode, Media,
+    MediaCut, MediaId, MediaKind, MediaOrigin, Motion, Move, Nest, OrderKey, Param, Picture,
+    PropertyExpression, Raw, Residual, Sequence, SequenceId, ShapeKind, ShapeShadow, ShapeStyle,
+    Size, Sound, SoundStream, Speed, SpeedGraph, SpeedPoint, Stabilize, Stroke, StrokeAlign,
+    StrokeDash, Subject, Take, TextAlign, TextAnimKind, TextAnimator, TextCase, TextGradient,
+    TextRun, TextUnit, TimeCurve, TimeMap, TimePoint, TimedWord, Title, VarietyOrder, VoiceKind,
+    VoiceMix, WordLook, WordLooks, WordMotion, WordMotionKind, WordVariety,
 };
 use crate::time::{Rate, Tick, TickDur, TickLen};
 
@@ -1124,10 +1124,7 @@ part!(Gradient {
     angle,
     radial
 });
-part!(TextGradient {
-    colors,
-    angle
-});
+part!(TextGradient { colors, angle });
 part!(Extrude {
     color,
     depth,
@@ -1149,10 +1146,7 @@ part!(TextAnimator {
     range_start,
     range_end
 });
-part!(PropertyExpression {
-    property,
-    source
-});
+part!(PropertyExpression { property, source });
 part!(ShapeShadow {
     color,
     angle,

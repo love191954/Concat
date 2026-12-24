@@ -21,19 +21,27 @@ pub struct WaveBand {
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Report {
+    /// Width of the measured frame.
     pub width: u32,
+    /// Height of the measured frame.
     pub height: u32,
-    /// Luma percentiles and mean, on a 0..=255 scale.
+    /// Lowest luma in the frame, on a 0..=255 scale.
     pub luma_min: u8,
+    /// Highest luma in the frame.
     pub luma_max: u8,
+    /// Mean luma in the frame.
     pub luma_mean: f64,
+    /// Fifth-percentile luma.
     pub luma_p05: u8,
+    /// Median luma.
     pub luma_p50: u8,
+    /// Ninety-fifth-percentile luma.
     pub luma_p95: u8,
     /// Mean saturation (0 = grey, 1 = fully saturated).
     pub saturation_mean: f64,
-    /// Share of pixels at or above 250 luma / at or below 5 luma, 0..=1.
+    /// Share of pixels at or above 250 luma, 0..=1.
     pub highlights_clipped: f64,
+    /// Share of pixels at or below 5 luma, 0..=1.
     pub shadows_clipped: f64,
     /// 64 bins, each scaled to its own peak (0..=1).
     pub histogram: Vec<f64>,

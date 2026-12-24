@@ -47,8 +47,7 @@ impl Settings {
         }
         let ok_fps = match self.fps.split_once('/') {
             Some((num, den)) => {
-                num.parse::<u32>().is_ok_and(|n| n > 0)
-                    && den.parse::<u32>().is_ok_and(|d| d > 0)
+                num.parse::<u32>().is_ok_and(|n| n > 0) && den.parse::<u32>().is_ok_and(|d| d > 0)
             }
             None => self.fps.parse::<u32>().is_ok_and(|n| n > 0),
         };
@@ -120,8 +119,7 @@ fn render(root: &Path, s: &Settings) -> Result<MediaSummary, String> {
         let err = String::from_utf8_lossy(&out.stderr);
         log::warn!("lottie: {err} {}", String::from_utf8_lossy(&out.stdout));
         return Err(
-            "Lottie 渲染失败，请检查文件是否有效、Edge/Chrome 与剩余磁盘空间，详情见日志"
-                .into(),
+            "Lottie 渲染失败，请检查文件是否有效、Edge/Chrome 与剩余磁盘空间，详情见日志".into(),
         );
     }
     fs::create_dir_all(&target).map_err(io)?;

@@ -679,9 +679,15 @@ mod tests {
             .unwrap();
         let audio = v::item(&b.document, sound).unwrap();
         for (mode, expected) in [(Placement::Auto, 5.), (Placement::Insert, 8.)] {
-            let cmd = placement(&b.document, audio.lane, Tick::ZERO, vec![src], mode, false, |_| {
-                false
-            })
+            let cmd = placement(
+                &b.document,
+                audio.lane,
+                Tick::ZERO,
+                vec![src],
+                mode,
+                false,
+                |_| false,
+            )
             .unwrap();
             let (after, _) = made(&b.document, &cmd).unwrap();
             let old = v::item(&after, sound).unwrap();
@@ -932,9 +938,15 @@ mod tests {
             s.undo().unwrap();
         }
         for mode in [Placement::Insert, Placement::Overwrite] {
-            let cmd = placement(&s.document(), lane, v::tick(4.), vec![ids[1]], mode, false, |_| {
-                false
-            })
+            let cmd = placement(
+                &s.document(),
+                lane,
+                v::tick(4.),
+                vec![ids[1]],
+                mode,
+                false,
+                |_| false,
+            )
             .unwrap();
             s.apply(&cmd).unwrap();
             let edited = spans(&s.document(), lane);
@@ -983,7 +995,11 @@ mod tests {
         assert_eq!(magnet(d, l, v::tick(11.)), v::tick(10.));
         assert_eq!(magnet(d, l, v::tick(6.)), v::tick(6.));
         assert_eq!(magnet(d, l, v::tick(35.)), v::tick(22.));
-        assert!(placement(d, l, v::tick(2.), vec![m], Placement::Insert, false, |x| x == l).is_err());
+        assert!(
+            placement(d, l, v::tick(2.), vec![m], Placement::Insert, false, |x| x
+                == l)
+            .is_err()
+        );
         assert!(close_gaps(d, |x| x == l).is_err());
         let (after, _) = made(d, &close_gaps(d, |x| x == other).unwrap()).unwrap();
         assert_eq!(spans(&after, l)[1].0, 10.);

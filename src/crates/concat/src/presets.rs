@@ -326,10 +326,7 @@ impl PresetStyle {
             opacity: self.opacity.unwrap_or(1.0).clamp(0.0, 1.0),
             stroke_width: self.stroke_width.unwrap_or(0.0).max(0.0),
             stroke_color: colour(self.stroke_color, base.stroke_color),
-            stroke2_color: self
-                .stroke2_color
-                .as_deref()
-                .and_then(doc_view::parse_hex),
+            stroke2_color: self.stroke2_color.as_deref().and_then(doc_view::parse_hex),
             stroke2_width: self.stroke2_width.unwrap_or(0.0).max(0.0),
             gradient: self.gradient.and_then(|gradient| {
                 let colors: Vec<Color> = gradient
@@ -357,7 +354,15 @@ impl PresetStyle {
                 || self.shadow_distance.is_some()
                 || self.shadow_blur.is_some())
             .then(|| ShapeShadow {
-                color: colour(self.shadow_color, Color { r: 0, g: 0, b: 0, a: 150 }),
+                color: colour(
+                    self.shadow_color,
+                    Color {
+                        r: 0,
+                        g: 0,
+                        b: 0,
+                        a: 150,
+                    },
+                ),
                 angle: self.shadow_angle.unwrap_or(90.0),
                 distance: self.shadow_distance.unwrap_or(0.05).clamp(0.0, 1.0),
                 blur: self.shadow_blur.unwrap_or(0.04).clamp(0.0, 0.5),
@@ -517,12 +522,7 @@ pub fn resolve_font(
     preset: &TextPreset,
     available: impl Fn(&str) -> bool,
 ) -> (String, Option<String>) {
-    let primary = preset
-        .style
-        .font_family
-        .trim()
-        .trim_matches('"')
-        .to_owned();
+    let primary = preset.style.font_family.trim().trim_matches('"').to_owned();
     if primary.is_empty() || available(&primary) {
         return (primary, None);
     }
@@ -806,13 +806,21 @@ mod tests {
                 "{}",
                 preset.id
             );
-            assert!(preset.language.eq_ignore_ascii_case("Chinese"), "{}", preset.id);
+            assert!(
+                preset.language.eq_ignore_ascii_case("Chinese"),
+                "{}",
+                preset.id
+            );
             assert!(
                 preset.style.max_width > 0.0 || preset.style.plate.is_some(),
                 "{} has no wrap width",
                 preset.id
             );
-            assert!(preset.style.max_width <= 0.9, "{} wraps too wide", preset.id);
+            assert!(
+                preset.style.max_width <= 0.9,
+                "{} wraps too wide",
+                preset.id
+            );
             assert!(
                 preset.fallback_font.is_some(),
                 "{} has no fallback font",
@@ -869,13 +877,16 @@ mod tests {
         let only_noto = |family: &str| family == "Noto Sans CJK SC";
         let (family, note) = resolve_font(&preset, only_noto);
         assert_eq!(family, "Noto Sans CJK SC");
-        assert!(note.as_deref().is_some_and(|msg| msg.contains("No Such Font On Earth")));
-        assert_eq!(resolve_font(&preset, |_| true), ("No Such Font On Earth".into(), None));
+        assert!(
+            note.as_deref()
+                .is_some_and(|msg| msg.contains("No Such Font On Earth"))
+        );
+        assert_eq!(
+            resolve_font(&preset, |_| true),
+            ("No Such Font On Earth".into(), None)
+        );
         let mut no_fallback = preset;
         no_fallback.fallback_font = None;
-        assert_eq!(
-            resolve_font(&no_fallback, only_noto).0,
-            "Noto Sans CJK SC"
-        );
+        assert_eq!(resolve_font(&no_fallback, only_noto).0, "Noto Sans CJK SC");
     }
 }

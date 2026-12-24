@@ -435,9 +435,7 @@ fn preview(
 /// Python/Skia scenes to a preview PNG or a complete MP4.
 fn cinetic(command: CineticCommand) -> Result<(), Box<dyn Error>> {
     use concat_host::cinetic::{self, OutputKind};
-    let runtime = cinetic::Runtime::detect().map_err(|error| -> Box<dyn Error> {
-        error.into()
-    })?;
+    let runtime = cinetic::Runtime::detect().map_err(|error| -> Box<dyn Error> { error.into() })?;
     match command {
         CineticCommand::Info => {
             println!("root       {}", runtime.root.display());
@@ -559,9 +557,7 @@ fn absolute_output(path: &Path) -> PathBuf {
     if path.is_absolute() {
         path.to_path_buf()
     } else {
-        std::env::current_dir()
-            .unwrap_or_default()
-            .join(path)
+        std::env::current_dir().unwrap_or_default().join(path)
     }
 }
 

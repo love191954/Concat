@@ -113,8 +113,7 @@ pub fn size_for(width: u32, height: u32) -> (u32, u32) {
     let (width, height) = (width.max(2), height.max(2));
     let long = width.max(height);
     let target = (long / DIVISOR)
-        .max(SHORTEST_LONG_SIDE)
-        .min(LONGEST_LONG_SIDE)
+        .clamp(SHORTEST_LONG_SIDE, LONGEST_LONG_SIDE)
         .min(long);
     let scale = f64::from(target) / f64::from(long);
     let side = |px: u32| (((f64::from(px) * scale).round() as u32) & !1).max(2);
@@ -197,6 +196,8 @@ pub fn ensure(
     let Some(target) = path_for(project, media, range, hdr) else {
         return false;
     };
+    let access = crate::projects::cache_access(project);
+    let _using_cache = access.read().unwrap_or_else(|e| e.into_inner());
     let pool = crate::scheduler().pool();
     if target.is_file() {
         if pool.proxy_of(Path::new(media)).as_deref() != Some(target.as_path()) {
@@ -224,7 +225,9 @@ pub fn ensure(
     let size = size_for(width, height);
     let priority = priority_for(width, height);
     set_progress(&target, &source, Some(0.0));
+    let worker_access = std::sync::Arc::clone(&access);
     crate::scheduler().submit(priority, move || {
+        let _using_cache = worker_access.read().unwrap_or_else(|e| e.into_inner());
         let written = write(&source, &target, size, range);
         set_progress(&target, &source, None);
         match written {
@@ -428,6 +431,8 @@ fn set_progress(target: &Path, media: &str, done: Option<f32>) {
 /// written under are both registered while it is.
 /// Returns how many files went.
 pub fn sweep(project: &Path, keep: &HashSet<PathBuf>) -> usize {
+    let access = crate::projects::cache_access(project);
+    let _using_cache = access.read().unwrap_or_else(|e| e.into_inner());
     let dir = project.join("cache").join("proxy");
     let Ok(entries) = std::fs::read_dir(&dir) else {
         return 0;
@@ -484,15 +489,15 @@ pub fn write(
             // through left a file it will never finish: the copy is
             // started again on the CPU's encoder rather than dropped.
             log::warn!("{source}: {detail}; writing the proxy again on the software encoder");
-            write_once(source, target, (width, height), range, true).map_err(|stopped| {
-                match stopped {
+            write_once(source, target, (width, height), range, true).map_err(
+                |stopped| match stopped {
                     Stopped::Said(reason) => reason,
                     Stopped::Stalled(detail) => format!(
                         "the hardware encoder stopped taking frames part way through, and the \
                          software encoder the copy went on with failed too: {detail}"
                     ),
-                }
-            })
+                },
+            )
         }
     }
 }

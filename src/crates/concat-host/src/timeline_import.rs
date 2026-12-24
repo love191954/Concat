@@ -49,12 +49,8 @@ pub fn read(
 ) -> Result<TimelineImport, String> {
     let file = resolve_document(source)?;
     let reading = concat_doc::save::pending(&file).unwrap_or_else(|| file.clone());
-    let bytes = std::fs::read(&reading).map_err(|error| {
-        format!(
-            "Could not read {} for import: {error}",
-            reading.display()
-        )
-    })?;
+    let bytes = std::fs::read(&reading)
+        .map_err(|error| format!("Could not read {} for import: {error}", reading.display()))?;
     let opened = concat_doc::file::read(&bytes)
         .map_err(|refused| format!("Could not read the draft to import: {refused}"))?;
     let document = &opened.document;
@@ -97,7 +93,8 @@ pub fn read_for(
     let own = crate::session::document_path(Path::new(destination));
     if same_existing(&own, &file) {
         return Err(
-            "That is the project's own draft; choose a different project to import from.".to_owned(),
+            "That is the project's own draft; choose a different project to import from."
+                .to_owned(),
         );
     }
     read(source, timeline, name)
@@ -116,8 +113,13 @@ mod tests {
         std::fs::create_dir_all(&folder).unwrap();
         let error = read(&folder.to_string_lossy(), None, None).expect_err("no document");
         assert!(error.contains("project.concat"), "{error}");
-        let error = read_for(&folder.to_string_lossy(), &folder.to_string_lossy(), None, None)
-            .expect_err("missing document");
+        let error = read_for(
+            &folder.to_string_lossy(),
+            &folder.to_string_lossy(),
+            None,
+            None,
+        )
+        .expect_err("missing document");
         assert!(error.contains("project.concat"), "{error}");
     }
 
@@ -148,7 +150,11 @@ mod tests {
         let mut document = concat_doc::Document::<Model>::new();
         let (after, applied) = made(&document, &Command::AddTimeline).unwrap();
         document = after;
-        let sequence = applied.created.expect("a timeline").typed::<SequenceId>().unwrap();
+        let sequence = applied
+            .created
+            .expect("a timeline")
+            .typed::<SequenceId>()
+            .unwrap();
         let media = Media {
             path: "/missing/same-name.mp4".into(),
             name: "same-name.mp4".into(),
@@ -188,7 +194,7 @@ mod tests {
         .expect("reads");
         assert_eq!(imported.items.len(), 1);
         assert_eq!(std::fs::read(&file).unwrap(), before);
-        assert!(!concat_doc::save::pending(&file).is_some());
+        assert!(concat_doc::save::pending(&file).is_none());
     }
 
     #[test]
@@ -231,8 +237,16 @@ mod tests {
         )
         .expect("reads the waiting save");
         assert_eq!(imported.name, "Waiting save");
-        assert_eq!(std::fs::read(&file).unwrap(), main_before, "the main file is untouched");
-        assert_eq!(std::fs::read(&waiting).unwrap(), waiting_bytes, "the waiting save is not adopted");
+        assert_eq!(
+            std::fs::read(&file).unwrap(),
+            main_before,
+            "the main file is untouched"
+        );
+        assert_eq!(
+            std::fs::read(&waiting).unwrap(),
+            waiting_bytes,
+            "the waiting save is not adopted"
+        );
     }
 
     #[test]
@@ -249,13 +263,25 @@ mod tests {
         let lane: LaneId = draft.mint().unwrap();
         draft
             .sequences
-            .insert(outer, Sequence::new("Outer", concat_doc::model::Frame::hd()))
+            .insert(
+                outer,
+                Sequence::new("Outer", concat_doc::model::Frame::hd()),
+            )
             .unwrap();
         draft
             .sequences
-            .insert(inner, Sequence::new("Inner", concat_doc::model::Frame::hd()))
+            .insert(
+                inner,
+                Sequence::new("Inner", concat_doc::model::Frame::hd()),
+            )
             .unwrap();
-        draft.lanes.insert(lane, concat_doc::model::Lane::new(outer, OrderKey::middle())).unwrap();
+        draft
+            .lanes
+            .insert(
+                lane,
+                concat_doc::model::Lane::new(outer, OrderKey::middle()),
+            )
+            .unwrap();
         draft.view.showing = Some(outer);
         draft.view.tabs = vec![outer, inner];
         let item: ItemId = draft.mint().unwrap();
@@ -267,7 +293,10 @@ mod tests {
                     lane,
                     concat_doc::Tick::ZERO,
                     TickLen::new(concat_doc::TICKS_PER_SECOND).unwrap(),
-                    Content::Nest(Nest { sequence: inner, time: TimeMap::default() }),
+                    Content::Nest(Nest {
+                        sequence: inner,
+                        time: TimeMap::default(),
+                    }),
                 ),
             )
             .unwrap();

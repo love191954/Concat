@@ -99,8 +99,15 @@ impl Studio {
             "fit" | "fill" => self.frame_selected(action == "fill"),
             // Verbs that live on the clip menu: one clip, unless grouping
             // takes everything selected.
-            "enhance" | "lock" | "duck-audio" | "auto-reframe-vertical" | "auto-reframe-square"
-            | "polish-captions" | "voice-keep" | "voice-remove" | "open-compound" => {
+            "enhance"
+            | "lock"
+            | "duck-audio"
+            | "auto-reframe-vertical"
+            | "auto-reframe-square"
+            | "polish-captions"
+            | "voice-keep"
+            | "voice-remove"
+            | "open-compound" => {
                 if let Some(id) = self.sole_selection() {
                     self.clip_action(&id, action);
                 }
@@ -319,8 +326,7 @@ impl Studio {
                 if items.len() < 2 {
                     self.notify("请先选择至少两个素材再组合", false);
                 } else if items.iter().any(|id| {
-                    doc_view::item(self.doc(), *id)
-                        .is_some_and(|c| self.lane_locked(c.lane))
+                    doc_view::item(self.doc(), *id).is_some_and(|c| self.lane_locked(c.lane))
                 }) {
                     self.notify("锁定轨道上的素材不能组合", true);
                 } else {
@@ -333,8 +339,7 @@ impl Studio {
                     items.push(item_id);
                 }
                 if items.iter().any(|id| {
-                    doc_view::item(self.doc(), *id)
-                        .is_some_and(|c| self.lane_locked(c.lane))
+                    doc_view::item(self.doc(), *id).is_some_and(|c| self.lane_locked(c.lane))
                 }) {
                     self.notify("锁定轨道上的素材不能解组", true);
                 } else {
@@ -347,10 +352,10 @@ impl Studio {
                     items.push(item_id);
                 }
                 let doc = self.doc();
-                if items.iter().any(|id| {
-                    doc_view::item(doc, *id)
-                        .is_some_and(|c| self.lane_locked(c.lane))
-                }) {
+                if items
+                    .iter()
+                    .any(|id| doc_view::item(doc, *id).is_some_and(|c| self.lane_locked(c.lane)))
+                {
                     self.notify("锁定轨道上的素材不能新建复合片段", true);
                     return;
                 }
@@ -369,9 +374,9 @@ impl Studio {
                 let Some(len) = (end - at).to_len() else {
                     return;
                 };
-                let preferred = items.iter().find_map(|id| {
-                    doc_view::item(doc, *id).map(|c| c.lane)
-                });
+                let preferred = items
+                    .iter()
+                    .find_map(|id| doc_view::item(doc, *id).map(|c| c.lane));
                 let layout = self.layout();
                 let target = layout
                     .iter()
@@ -437,9 +442,7 @@ impl Studio {
                 self.auto_reframe(super::auto_edit::ReframeAspect::Square, Some(item_id))
             }
             "polish-captions" => self.polish_captions(Some(item_id)),
-            "matte-use-selected" => {
-                self.set_matte_from_selection(item_id, model::MatteMode::Luma)
-            }
+            "matte-use-selected" => self.set_matte_from_selection(item_id, model::MatteMode::Luma),
             "matte-use-inverted" => {
                 self.set_matte_from_selection(item_id, model::MatteMode::LumaInverted)
             }

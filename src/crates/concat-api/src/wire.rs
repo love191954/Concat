@@ -1122,8 +1122,18 @@ impl TextStyle {
                 angle: e.angle,
             }),
             shadow: title.shadow,
-            shadow_style: title.shadow_style.as_ref().map(|s| ShapeShadow{color:hex(s.color),angle:s.angle,distance:s.distance,blur:s.blur}),
-            glow: title.glow.as_ref().map(|s| ShapeShadow{color:hex(s.color),angle:s.angle,distance:s.distance,blur:s.blur}),
+            shadow_style: title.shadow_style.as_ref().map(|s| ShapeShadow {
+                color: hex(s.color),
+                angle: s.angle,
+                distance: s.distance,
+                blur: s.blur,
+            }),
+            glow: title.glow.as_ref().map(|s| ShapeShadow {
+                color: hex(s.color),
+                angle: s.angle,
+                distance: s.distance,
+                blur: s.blur,
+            }),
             background: title.plate.map(hex).unwrap_or_default(),
             background_padding_x: title.plate_padding_x,
             background_padding_y: title.plate_padding_y,
@@ -1234,8 +1244,30 @@ impl TextStyle {
                 })
                 .transpose()?,
             shadow: self.shadow,
-            shadow_style: self.shadow_style.as_ref().map(|s| -> Result<m::ShapeShadow,String> { Ok(m::ShapeShadow{color:colour(&s.color)?,angle:s.angle,distance:s.distance,blur:s.blur}) }).transpose()?,
-            glow: self.glow.as_ref().map(|s| -> Result<m::ShapeShadow,String> { Ok(m::ShapeShadow{color:colour(&s.color)?,angle:s.angle,distance:s.distance,blur:s.blur}) }).transpose()?,
+            shadow_style: self
+                .shadow_style
+                .as_ref()
+                .map(|s| -> Result<m::ShapeShadow, String> {
+                    Ok(m::ShapeShadow {
+                        color: colour(&s.color)?,
+                        angle: s.angle,
+                        distance: s.distance,
+                        blur: s.blur,
+                    })
+                })
+                .transpose()?,
+            glow: self
+                .glow
+                .as_ref()
+                .map(|s| -> Result<m::ShapeShadow, String> {
+                    Ok(m::ShapeShadow {
+                        color: colour(&s.color)?,
+                        angle: s.angle,
+                        distance: s.distance,
+                        blur: s.blur,
+                    })
+                })
+                .transpose()?,
             bevel: None,
             animator: None,
             plate: colour_or_none(&self.background)?,
@@ -1956,7 +1988,7 @@ impl Matte {
     fn doc(&self) -> Result<m::Matte, String> {
         Ok(m::Matte {
             source: id(&self.source)?,
-            mode: match self.mode.clone() {
+            mode: match self.mode {
                 MatteMode::Luma => m::MatteMode::Luma,
                 MatteMode::LumaInverted => m::MatteMode::LumaInverted,
                 MatteMode::Alpha => m::MatteMode::Alpha,

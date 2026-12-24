@@ -159,10 +159,7 @@ mod tests {
     fn version_and_smoke_take_no_arguments() {
         assert_eq!(parse_strs(&["--version"]).unwrap(), Launch::Version);
         assert_eq!(parse_strs(&["--schema"]).unwrap(), Launch::Schema);
-        assert_eq!(
-            parse_strs(&["--mcp-config"]).unwrap(),
-            Launch::McpConfig
-        );
+        assert_eq!(parse_strs(&["--mcp-config"]).unwrap(), Launch::McpConfig);
         assert_eq!(
             parse_strs(&[WORKER, "export"]).unwrap(),
             Launch::Worker("export".into())

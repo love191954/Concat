@@ -1798,6 +1798,28 @@ impl ReaderPool {
         Ok(opened)
     }
 
+    /// Release files in a single project's cache before a manual sweep.
+    /// Other projects in the same process share this pool.
+    pub fn forget_under(&self, directory: &Path) {
+        if let Ok(mut readers) = self.readers.lock() {
+            readers
+                .warm
+                .retain(|warm| !warm.key.0.starts_with(directory));
+        }
+        if let Ok(mut facts) = self.facts.lock() {
+            facts.retain(|path, _| !path.starts_with(directory));
+        }
+        if let Ok(mut sources) = self.sources.lock() {
+            sources.drop_where(|key| key.path.starts_with(directory));
+        }
+        if let Ok(mut treated) = self.treated.lock() {
+            treated.drop_where(|key| key.source.path.starts_with(directory));
+        }
+        if let Ok(mut proxies) = self.proxies.lock() {
+            proxies.retain(|_, path| !path.starts_with(directory));
+        }
+    }
+
     /// Drops every warm reader, cached frame and adopted proxy - for when
     /// the media set changes wholesale, like closing a project.
     pub fn clear(&self) {
@@ -1825,6 +1847,19 @@ impl ReaderPool {
 pub(crate) mod tests {
     use super::*;
     use crate::encode::{EncodeOptions, Encoder, FrameSink};
+
+    #[test]
+    fn forgetting_one_cache_preserves_other_projects_proxies() {
+        let pool = ReaderPool::new(1024, 1);
+        let first = Path::new("a.mov");
+        let second = Path::new("b.mov");
+        let other = PathBuf::from("other/cache/proxy/b.mp4");
+        pool.adopt_proxy(first, PathBuf::from("project/cache/proxy/a.mp4"));
+        pool.adopt_proxy(second, other.clone());
+        pool.forget_under(Path::new("project/cache"));
+        assert_eq!(pool.proxy_of(first), None);
+        assert_eq!(pool.proxy_of(second), Some(other));
+    }
 
     #[test]
     fn the_access_policy_rolls_forward_and_seeks_backward() {

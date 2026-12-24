@@ -262,13 +262,7 @@ impl Studio {
                 let Some(map) = doc_view::time_map(clip) else {
                     return none;
                 };
-                placed_curve(
-                    beats,
-                    map,
-                    doc_view::start_s(clip),
-                    clip.offset,
-                    clip.len,
-                )
+                placed_curve(beats, map, doc_view::start_s(clip), clip.offset, clip.len)
             }
             Some(_) => return none,
         };
@@ -416,11 +410,8 @@ impl Studio {
         let end = start + length;
         let mut shares: Vec<f64> = doc_view::items(self.doc())
             .into_iter()
-            .filter(|(other, other_clip)| {
-                other.to_string() != id && !other_clip.sound.muted
-            })
+            .filter(|(other, other_clip)| other.to_string() != id && !other_clip.sound.muted)
             .flat_map(|(_, other_clip)| self.clip_beats(other_clip).0)
-            .into_iter()
             .map(|(time, _)| time)
             .filter(|time| (start..=end).contains(time))
             .map(|time| (time - start) / length)
@@ -497,9 +488,8 @@ fn content_for_source(
     end: concat_doc::Tick,
     source: f64,
 ) -> Option<concat_doc::Tick> {
-    let source_at = |tick| {
-        doc_view::source_at(map, concat_doc::Tick::new(tick)).map(doc_view::secs)
-    };
+    let source_at =
+        |tick| doc_view::source_at(map, concat_doc::Tick::new(tick)).map(doc_view::secs);
     let (mut left, mut right) = (offset.get(), end.get());
     if right <= left {
         return None;

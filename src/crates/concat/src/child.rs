@@ -85,13 +85,14 @@ mod tests {
 
     #[test]
     fn a_helper_is_named_for_this_platform() {
-        assert_eq!(
-            exe("node"),
-            if cfg!(windows) { "node.exe" } else { "node" }
-        );
+        assert_eq!(exe("node"), if cfg!(windows) { "node.exe" } else { "node" });
         assert_eq!(
             exe("python"),
-            if cfg!(windows) { "python.exe" } else { "python" }
+            if cfg!(windows) {
+                "python.exe"
+            } else {
+                "python"
+            }
         );
     }
 

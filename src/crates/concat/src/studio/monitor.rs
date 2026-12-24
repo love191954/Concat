@@ -43,7 +43,8 @@ impl Studio {
         // frames of an unchanged document and handed over by pointer, so
         // playback and scrubbing neither flatten nor plan again. A gesture
         // in flight - the echo - is not the document, and flattens fresh.
-        let cached = self.echo.is_none() && self.speech_preview.is_none()
+        let cached = self.echo.is_none()
+            && self.speech_preview.is_none()
             && self
                 .flat
                 .as_ref()
@@ -233,10 +234,7 @@ impl Studio {
             let percent = (report.progress * 100.0).round() as u32;
             crate::i18n::tf("previewPane.renderBuilding", &[&percent])
         } else {
-            crate::i18n::tf(
-                "previewPane.renderReady",
-                &[&report.ready, &report.total],
-            )
+            crate::i18n::tf("previewPane.renderReady", &[&report.ready, &report.total])
         };
         editor.set_render_status(text.into());
     }
@@ -258,8 +256,7 @@ impl Studio {
         {
             return None;
         }
-        self.render_cache
-            .hit(time, preview_width, preview_height)
+        self.render_cache.hit(time, preview_width, preview_height)
     }
 
     /// The finished chunk after the one covering `time`, when it is ready:

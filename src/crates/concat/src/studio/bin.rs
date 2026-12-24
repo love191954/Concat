@@ -117,14 +117,7 @@ impl Studio {
                 self.missing_art(&id.to_string(), &item.kind, item.has_sound)
                     .any()
             })
-            .map(|(id, item)| {
-                want_of(
-                    id,
-                    item,
-                    None,
-                    concat_media::peaks::WaveChannel::Mix,
-                )
-            })
+            .map(|(id, item)| want_of(id, item, None, concat_media::peaks::WaveChannel::Mix))
             .collect();
         // The other streams and channel views clips have chosen, once each,
         // on every timeline.

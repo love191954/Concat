@@ -11,9 +11,10 @@ use concat_doc::commands::{
 };
 use concat_doc::model::{
     Background, BeatMarks, CaptionLook, Color, ColorRange, Content, Cover, Crop, Cutout,
-    CutoutMode, Ease, Effect, EffectId, Frame, Item, ItemId, LaneId, LinkKind, Mask, MaskId, Matte, MatteMode, Media,
-    MediaId, MediaKind, Model, Motion, Move, SequenceId, ShapeStyle, Size, SpeedGraph, SpeedPoint,
-    Stabilize, Stroke, Subject, Take, TimeCurve, TimeMap, Title, VoiceKind, VoiceMix,
+    CutoutMode, Ease, Effect, EffectId, Frame, Item, ItemId, LaneId, LinkKind, Mask, MaskId, Matte,
+    MatteMode, Media, MediaId, MediaKind, Model, Motion, Move, SequenceId, ShapeStyle, Size,
+    SpeedGraph, SpeedPoint, Stabilize, Stroke, Subject, Take, TimeCurve, TimeMap, Title, VoiceKind,
+    VoiceMix,
 };
 use concat_doc::{
     Budget, Document, Entry as Step, History, Origin, TICKS_PER_SECOND, Tick, TickDur, TickLen,
@@ -864,8 +865,10 @@ fn a_caption_keeps_its_timed_words_through_an_edit_and_a_restyle() {
 fn a_restyle_moves_no_caption_and_a_look_is_told_by_the_look_alone() {
     use concat_doc::model::TimedWord;
     let mut h = project();
-    let mut look = CaptionLook::default();
-    look.offset_y = 0.35;
+    let look = CaptionLook {
+        offset_y: 0.35,
+        ..CaptionLook::default()
+    };
     let cue = |start: f64, words: &str| Cue {
         start: secs(start),
         len: len(1.0),
@@ -2813,20 +2816,29 @@ fn make_compound_moves_clips_into_a_sub_timeline() {
     let child = nest.sequence;
     assert_ne!(child, parent);
     assert!(m(&h).sequences.contains(child));
-    assert!(m(&h).view.tabs.contains(&child), "sub-timeline opens as a tab");
+    assert!(
+        m(&h).view.tabs.contains(&child),
+        "sub-timeline opens as a tab"
+    );
     assert_eq!(m(&h).sequences.get(child).unwrap().name, "镜头 1");
     assert!(!m(&h).items.contains(a) && !m(&h).items.contains(b));
-    assert_eq!(m(&h).items.len(), 3, "two in the sub-timeline, one compound");
+    assert_eq!(
+        m(&h).items.len(),
+        3,
+        "two in the sub-timeline, one compound"
+    );
     let _ = lane;
-    let child_lanes: Vec<LaneId> = m(&h)
-        .lanes
-        .index()
-        .of(child)
-        .map(|(id, _)| id)
-        .collect();
+    let child_lanes: Vec<LaneId> = m(&h).lanes.index().of(child).map(|(id, _)| id).collect();
     let mut starts: Vec<Tick> = child_lanes
         .iter()
-        .flat_map(|lane| m(&h).items.index().on_lane(*lane).map(|(_, start, _)| start).collect::<Vec<_>>())
+        .flat_map(|lane| {
+            m(&h)
+                .items
+                .index()
+                .on_lane(*lane)
+                .map(|(_, start, _)| start)
+                .collect::<Vec<_>>()
+        })
         .collect();
     starts.sort();
     assert_eq!(starts, vec![Tick::ZERO, secs(2.0)], "relative times kept");
@@ -2850,7 +2862,10 @@ fn expand_track_spreads_clips_onto_lanes_above() {
     let ia = order.iter().position(|l| *l == la).unwrap();
     let ib = order.iter().position(|l| *l == lb).unwrap();
     assert!(ib > ia, "new lane sits above the original");
-    assert_eq!((item(&h, a).start, item(&h, b).start), (Tick::ZERO, secs(2.0)));
+    assert_eq!(
+        (item(&h, a).start, item(&h, b).start),
+        (Tick::ZERO, secs(2.0))
+    );
 }
 
 #[test]
@@ -2871,28 +2886,34 @@ fn track_matte_sets_takes_back_and_refuses_bad_sources() {
     );
     let set = item(&h, target).matte.expect("matte is stored");
     assert_eq!((set.source, set.mode), (mask, MatteMode::Luma));
-    assert!(try_exec(
-        &mut h,
-        Command::SetClipMatte {
-            item: mask,
-            matte: Some(Matte {
-                source: mask,
-                mode: MatteMode::Alpha,
-            }),
-        }
-    )
-    .is_err(), "a clip cannot be its own matte");
-    assert!(try_exec(
-        &mut h,
-        Command::SetClipMatte {
-            item: mask,
-            matte: Some(Matte {
-                source: target,
-                mode: MatteMode::Alpha,
-            }),
-        }
-    )
-    .is_err(), "a matte source cannot carry a matte itself");
+    assert!(
+        try_exec(
+            &mut h,
+            Command::SetClipMatte {
+                item: mask,
+                matte: Some(Matte {
+                    source: mask,
+                    mode: MatteMode::Alpha,
+                }),
+            }
+        )
+        .is_err(),
+        "a clip cannot be its own matte"
+    );
+    assert!(
+        try_exec(
+            &mut h,
+            Command::SetClipMatte {
+                item: mask,
+                matte: Some(Matte {
+                    source: target,
+                    mode: MatteMode::Alpha,
+                }),
+            }
+        )
+        .is_err(),
+        "a matte source cannot carry a matte itself"
+    );
     exec(
         &mut h,
         Command::SetClipMatte {

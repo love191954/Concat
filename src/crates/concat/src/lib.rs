@@ -31,29 +31,29 @@ mod ui {
     slint::include_modules!();
 }
 
+mod ae_templates;
 mod batch_volume;
 mod child;
 mod chips;
-mod data_i18n;
+mod cinetic_bank;
 mod copilot;
+mod data_i18n;
 mod director;
-mod multicam;
 mod doc_view;
 mod dock;
 mod fonts;
 mod format;
-mod ae_templates;
-mod cinetic_bank;
 mod gpu;
 mod grading;
 mod host;
 mod i18n;
 mod keymap;
-mod meters;
 mod live;
 mod lottie_bank;
+mod meters;
 mod motion_bank;
 mod motion_tiles;
+mod multicam;
 mod platform;
 mod rough;
 mod speech_cut;
@@ -920,7 +920,7 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
                 Shell::with(|shell, app| {
                     let began = std::time::Instant::now();
                     {
-                        let mut $state = shell.studio.borrow_mut();
+                        let $state = &mut *shell.studio.borrow_mut();
                         #[allow(clippy::redundant_closure_call)]
                         (|| $body)();
                     }
@@ -1084,7 +1084,7 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     }));
     editor.on_dock_add(on_window!(|state, kind: PaneKind| {
         state.expand_dock_pane(kind);
-        add_pane(&mut state, kind);
+        add_pane(state, kind);
         state.speech_from_dock();
         state.remember_layout_soon();
     }));
@@ -1092,7 +1092,7 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     // the timeline, and a third would squeeze both.
     editor.on_key_mark_opened(on_dock!(|state| {
         if !state.compact && !state.dock.contains(PaneKind::Keyframes) {
-            add_pane(&mut state, PaneKind::Keyframes);
+            add_pane(state, PaneKind::Keyframes);
         }
     }));
     editor.on_dock_remove(on_window!(|state, seat: i32| {
@@ -1473,9 +1473,11 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
             state.track_flags(row, visible, muted, locked);
         }
     ));
-    editor.on_track_sized(on_window!(|state, row: i32, size: TrackSize, height: f32| {
-        state.set_lane_size(row, size, height);
-    }));
+    editor.on_track_sized(on_window!(
+        |state, row: i32, size: TrackSize, height: f32| {
+            state.set_lane_size(row, size, height);
+        }
+    ));
     editor.on_track_removed(on_window!(|state, row: i32| {
         state.ask_remove_track(row);
     }));
@@ -1666,38 +1668,41 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
         }));
     }
     // The expression editor: apply one formula to the selected picture clip.
-    app.global::<Expressions>().on_apply(on_window!(|state, property: SharedString, source: SharedString| {
-        state.set_expression_note(property.as_str(), source.as_str());
-    }));
+    app.global::<Expressions>().on_apply(on_window!(
+        |state, property: SharedString, source: SharedString| {
+            state.set_expression_note(property.as_str(), source.as_str());
+        }
+    ));
     // The colour scopes: read the composited frame at the playhead on the
     // spot (320×180, quick) and hand the panel its paths and summary.
     {
-        app.global::<ColorTools>().on_read_scopes(on_window!(|state| {
-            match state.read_scopes(None) {
-                Ok(report) => {
-                    let (histogram, waveform, vectorscope) =
-                        crate::studio::analysis::scope_paths(&report);
-                    let summary = crate::studio::analysis::scopes_summary(&report);
-                    crate::host::Shell::with(|_, app| {
-                        let tools = app.global::<ColorTools>();
-                        tools.set_histogram_path(histogram.into());
-                        tools.set_waveform_path(waveform.into());
-                        tools.set_vectorscope_path(vectorscope.into());
-                        tools.set_summary(summary.into());
-                        tools.set_message("".into());
-                        tools.set_has_scopes(true);
-                    });
+        app.global::<ColorTools>()
+            .on_read_scopes(on_window!(|state| {
+                match state.read_scopes(None) {
+                    Ok(report) => {
+                        let (histogram, waveform, vectorscope) =
+                            crate::studio::analysis::scope_paths(&report);
+                        let summary = crate::studio::analysis::scopes_summary(&report);
+                        crate::host::Shell::with(|_, app| {
+                            let tools = app.global::<ColorTools>();
+                            tools.set_histogram_path(histogram.into());
+                            tools.set_waveform_path(waveform.into());
+                            tools.set_vectorscope_path(vectorscope.into());
+                            tools.set_summary(summary.into());
+                            tools.set_message("".into());
+                            tools.set_has_scopes(true);
+                        });
+                    }
+                    Err(error) => {
+                        let message = format!("无法读取示波器：{error}");
+                        crate::host::Shell::with(|_, app| {
+                            let tools = app.global::<ColorTools>();
+                            tools.set_has_scopes(false);
+                            tools.set_message(message.into());
+                        });
+                    }
                 }
-                Err(error) => {
-                    let message = format!("无法读取示波器：{error}");
-                    crate::host::Shell::with(|_, app| {
-                        let tools = app.global::<ColorTools>();
-                        tools.set_has_scopes(false);
-                        tools.set_message(message.into());
-                    });
-                }
-            }
-        }));
+            }));
     }
     // The loudness meter: FFmpeg's `loudnorm` on the selected sound clip's
     // source window is blocking, so it runs on a worker and posts the line
@@ -1947,15 +1952,19 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     app.global::<FontSearch>()
         .on_query_changed(on_window!(|state, text: SharedString| {
             state.font_query = text.to_string();
-            if text.is_empty() { state.refresh_font_order(); }
+            if text.is_empty() {
+                state.refresh_font_order();
+            }
         }));
-    app.global::<FontSearch>().on_choose_category(on_window!(|state, tab: i32| {
-        state.font_index.tab = tab.clamp(0, 3);
-        state.refresh_font_order();
-    }));
-    app.global::<FontSearch>().on_star(on_window!(|state, family: SharedString| {
-        state.font_preference(family.as_str(), true);
-    }));
+    app.global::<FontSearch>()
+        .on_choose_category(on_window!(|state, tab: i32| {
+            state.font_index.tab = tab.clamp(0, 3);
+            state.refresh_font_order();
+        }));
+    app.global::<FontSearch>()
+        .on_star(on_window!(|state, family: SharedString| {
+            state.font_preference(family.as_str(), true);
+        }));
     {
         use crate::panes::captions::CaptionsMsg as M;
         let list = app.global::<crate::ui::CaptionList>();
@@ -2028,7 +2037,10 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
         list.on_clear_selection(on_window!(|state| {
             state.handle(Msg::Captions(M::ListClearSelection));
         }));
-        list.on_retime(on_window!(|state, id: SharedString, start: f32, end: f32| {
+        list.on_retime(on_window!(|state,
+                                   id: SharedString,
+                                   start: f32,
+                                   end: f32| {
             if let Ok(item) = id.parse() {
                 state.handle(Msg::Captions(M::ListRetime {
                     item,
@@ -3195,10 +3207,8 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
                             state.save_layout_snapshot();
                             state.notify(&i18n::t("studio.layoutSaved"), false);
                         }
-                        "restore-layout" => {
-                            if state.restore_layout_snapshot() {
-                                state.notify(&i18n::t("studio.layoutRestored"), false);
-                            }
+                        "restore-layout" if state.restore_layout_snapshot() => {
+                            state.notify(&i18n::t("studio.layoutRestored"), false);
                         }
                         "reset-layout" => {
                             state.reset_layout();

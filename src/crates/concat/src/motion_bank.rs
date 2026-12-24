@@ -326,8 +326,16 @@ mod tests {
 
     #[test]
     fn stats_accept_percent_values_with_up_to_three_rows() {
-        assert!(sample(10, "数据", "转化率:38%,复购率:62%").validate().is_ok());
-        assert!(sample(10, "数据", "转化率:38%,复购率:62%,好评率:99%").validate().is_ok());
+        assert!(
+            sample(10, "数据", "转化率:38%,复购率:62%")
+                .validate()
+                .is_ok()
+        );
+        assert!(
+            sample(10, "数据", "转化率:38%,复购率:62%,好评率:99%")
+                .validate()
+                .is_ok()
+        );
         assert!(sample(10, "数据", "完播:0.42").validate().is_ok());
     }
 }

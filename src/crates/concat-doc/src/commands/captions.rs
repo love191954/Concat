@@ -243,8 +243,20 @@ fn is_natural_break(c: char) -> bool {
     c.is_whitespace()
         || matches!(
             c,
-            '，' | '。' | '！' | '？' | '；' | '：' | '、' | '…' | '—'
-                | ',' | '.' | '!' | '?' | ';' | ':'
+            '，' | '。'
+                | '！'
+                | '？'
+                | '；'
+                | '：'
+                | '、'
+                | '…'
+                | '—'
+                | ','
+                | '.'
+                | '!'
+                | '?'
+                | ';'
+                | ':'
         )
 }
 
@@ -498,7 +510,12 @@ impl Ed<'_> {
         Ok(())
     }
 
-    fn retime_caption(&mut self, id: ItemId, start: Tick, len: TickLen) -> Result<(), CommandError> {
+    fn retime_caption(
+        &mut self,
+        id: ItemId,
+        start: Tick,
+        len: TickLen,
+    ) -> Result<(), CommandError> {
         let (item, _) = caption(self, id)?;
         if start < Tick::ZERO {
             return refuse("A caption cannot start before zero.");
@@ -572,10 +589,9 @@ impl Ed<'_> {
                 break;
             };
             let clip = item.heard.map(|heard| heard.clip);
-            for (piece, text, words) in [
-                (rest, head_text, head_words),
-                (tail, tail_text, tail_words),
-            ] {
+            for (piece, text, words) in
+                [(rest, head_text, head_words), (tail, tail_text, tail_words)]
+            {
                 self.update(piece, |item| {
                     item.name = first_line(&text);
                     if let Content::Title(title) = &mut item.content {
@@ -661,7 +677,8 @@ impl Ed<'_> {
             }
             held = true;
             let span = f64::from((word.to - word.from).max(1));
-            let at = |at: u32| word.start + (word.end - word.start) * f64::from(at - word.from) / span;
+            let at =
+                |at: u32| word.start + (word.end - word.start) * f64::from(at - word.from) / span;
             let rest = word.keyword && !on;
             let (lo, hi) = (word.from.max(from), word.to.min(to));
             if word.from < lo {

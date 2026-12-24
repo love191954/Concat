@@ -135,15 +135,10 @@ impl SoundsPane {
         // there from the first frame, and no request is made for it.
         let mut pack = sounds::bank::installed();
         pack.sounds.extend(sounds::bank::saved(dirs));
-        let catalogue = Some(pack);
         SoundsPane {
             library: Library::open(dirs),
-            concat: if catalogue.is_some() {
-                ConcatState::Ready
-            } else {
-                ConcatState::Idle
-            },
-            catalogue: catalogue.unwrap_or_default(),
+            concat: ConcatState::Ready,
+            catalogue: pack,
             dirs: Some(dirs.clone()),
             ..SoundsPane::default()
         }

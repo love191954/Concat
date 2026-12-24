@@ -7,13 +7,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::id::TypedId;
-use crate::model::{
-    Content, Item, ItemId, LaneId, Nest, Sequence, SequenceId, TimeMap,
-};
+use crate::model::{Content, Item, ItemId, LaneId, Nest, Sequence, SequenceId, TimeMap};
 use crate::time::Tick;
 
-use super::place::{is_free, lanes, Stack};
-use super::{refuse, CommandError, Ed};
+use super::place::{Stack, is_free, lanes};
+use super::{CommandError, Ed, refuse};
 
 impl Ed<'_> {
     /// The existing items named, each once, in the order given.
@@ -126,7 +124,9 @@ impl Ed<'_> {
                     .d
                     .sequences
                     .iter()
-                    .filter_map(|(_, s)| s.name.strip_prefix("复合片段 ")?.trim().parse::<u64>().ok())
+                    .filter_map(|(_, s)| {
+                        s.name.strip_prefix("复合片段 ")?.trim().parse::<u64>().ok()
+                    })
                     .max()
                     .unwrap_or(0);
                 format!("复合片段 {}", highest.saturating_add(1))
@@ -193,16 +193,14 @@ impl Ed<'_> {
         // ties reaching outside it are let go.
         let id_map: BTreeMap<ItemId, ItemId> = copies.iter().copied().collect();
         for (old_id, new_id) in &copies {
-            let link = self
-                .d
-                .items
-                .get(*old_id)
-                .and_then(|item| item.link.clone());
-            if let Some(mut link) = link {
-                if let Some(target) = id_map.get(&link.to) {
-                    link.to = *target;
-                    self.d.items.update(*new_id, |item| item.link = Some(link))?;
-                }
+            let link = self.d.items.get(*old_id).and_then(|item| item.link.clone());
+            if let Some(mut link) = link
+                && let Some(target) = id_map.get(&link.to)
+            {
+                link.to = *target;
+                self.d
+                    .items
+                    .update(*new_id, |item| item.link = Some(link))?;
             }
         }
 
@@ -288,4 +286,3 @@ impl Ed<'_> {
         Ok(())
     }
 }
-

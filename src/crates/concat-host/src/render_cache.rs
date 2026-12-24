@@ -33,8 +33,8 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use concat_core::frame::Frame;
 use concat_core::FrameRate;
+use concat_core::frame::Frame;
 use concat_doc::model::Frame as DocumentSettings;
 use concat_export::{ClipKind, ColorSpace, ExportClip};
 use concat_media::FrameSink;
@@ -76,9 +76,7 @@ fn last_activity() -> &'static AtomicU64 {
 /// Marks activity from the monitor, so the background render pauses while
 /// playback or a scrub is using the machine.
 pub fn note_activity() {
-    let millis = since_epoch()
-        .as_millis()
-        .min(u128::from(u64::MAX)) as u64;
+    let millis = since_epoch().as_millis().min(u128::from(u64::MAX)) as u64;
     last_activity().store(millis, Ordering::Relaxed);
 }
 
@@ -119,8 +117,9 @@ pub struct Hit {
     pub clips: Arc<Vec<ExportClip>>,
     /// Which chunk this is, by index.
     pub segment: u32,
-    /// Where the chunk starts and ends on the timeline, in seconds.
+    /// When the chunk starts on the timeline, in seconds.
     pub start: f64,
+    /// When the chunk ends on the timeline, in seconds.
     pub end: f64,
 }
 
@@ -140,8 +139,9 @@ pub struct Job {
     pub fps: f64,
     /// How long the timeline is, in seconds.
     pub duration: f64,
-    /// The frame the chunks are drawn to.
+    /// Width of each rendered frame, in pixels.
     pub cache_width: u32,
+    /// Height of each rendered frame, in pixels.
     pub cache_height: u32,
     /// The colour space the chunks are written in.
     pub color_space: ColorSpace,
@@ -340,7 +340,12 @@ impl RenderCache {
 
 /// Which chunk covers `time`, when this document's chunks are the right
 /// size for the preview.
-fn segment_at(current: &Current, time: f64, preview_width: u32, preview_height: u32) -> Option<u32> {
+fn segment_at(
+    current: &Current,
+    time: f64,
+    preview_width: u32,
+    preview_height: u32,
+) -> Option<u32> {
     if current.id == 0
         || current.fps <= 0.0
         || preview_width > current.cache_width
@@ -474,7 +479,16 @@ fn render_job(shared: &Shared, want: &Want) {
         if !still_current(shared, id) {
             return;
         }
-        match build_chunk(shared, id, job, *segment, *key, seg_frames, total_frames, &monitor) {
+        match build_chunk(
+            shared,
+            id,
+            job,
+            *segment,
+            *key,
+            seg_frames,
+            total_frames,
+            &monitor,
+        ) {
             Ok(()) => {
                 let clips = cached_clips(job, *key, *segment, seg_frames, total_frames);
                 mark_ready(shared, id, *segment, clips);
@@ -522,6 +536,11 @@ fn build_chunk(
     total_frames: u32,
     monitor: &Monitor,
 ) -> Result<(), String> {
+    let access = crate::projects::cache_access(&job.project);
+    let _using_cache = access.read().unwrap_or_else(|e| e.into_inner());
+    if !still_current(shared, id) {
+        return Err("cancelled".to_owned());
+    }
     let start_frame = segment * seg_frames;
     let end_frame = (start_frame + seg_frames).min(total_frames);
     if end_frame <= start_frame {
@@ -529,7 +548,8 @@ fn build_chunk(
     }
     let target = chunk_path(&job.project, key, segment);
     if let Some(folder) = target.parent() {
-        std::fs::create_dir_all(folder).map_err(|error| format!("{}: {error}", folder.display()))?;
+        std::fs::create_dir_all(folder)
+            .map_err(|error| format!("{}: {error}", folder.display()))?;
     }
     let partial = target.with_extension("part.mp4");
     let _ = std::fs::remove_file(&partial);
@@ -618,11 +638,14 @@ fn build_chunk(
         return Err(format!("finish: {error}"));
     }
     drop(encoder);
+    if !still_current(shared, id) {
+        let _ = std::fs::remove_file(&partial);
+        return Err("cancelled".to_owned());
+    }
     if target.exists() {
         let _ = std::fs::remove_file(&target);
     }
-    std::fs::rename(&partial, &target)
-        .map_err(|error| format!("{}: {error}", target.display()))?;
+    std::fs::rename(&partial, &target).map_err(|error| format!("{}: {error}", target.display()))?;
     if let Ok(mut current) = shared.current.lock()
         && current.id == id
     {
@@ -684,6 +707,8 @@ fn mark_failed(shared: &Shared, id: u64, segment: u32) {
 /// Removes half-written chunks and, once the folder is over budget, the
 /// oldest files not in `keep`.
 pub fn sweep(project: &Path, keep: &HashSet<PathBuf>) {
+    let access = crate::projects::cache_access(project);
+    let _using_cache = access.read().unwrap_or_else(|e| e.into_inner());
     let dir = project.join("cache").join("render");
     let Ok(entries) = std::fs::read_dir(&dir) else {
         return;
@@ -695,7 +720,10 @@ pub fn sweep(project: &Path, keep: &HashSet<PathBuf>) {
         if !path.is_file() {
             continue;
         }
-        let name = path.file_name().and_then(|name| name.to_str()).unwrap_or("");
+        let name = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("");
         if name.ends_with(".part.mp4") {
             let _ = std::fs::remove_file(&path);
             continue;
@@ -741,12 +769,7 @@ pub fn cache_size_for(width: u32, height: u32) -> (u32, u32) {
 
 /// The segment indices covering the stretches that carry something too
 /// heavy to expect in real time from the live compositor.
-pub fn segments_for(
-    clips: &[ExportClip],
-    duration: f64,
-    fps: f64,
-    seg_frames: u32,
-) -> Vec<u32> {
+pub fn segments_for(clips: &[ExportClip], duration: f64, fps: f64, seg_frames: u32) -> Vec<u32> {
     if duration <= 0.0 || fps <= 0.0 || seg_frames == 0 {
         return Vec::new();
     }
@@ -858,8 +881,8 @@ pub fn chunk_keys(
             continue;
         }
         let first = ((start * job.fps).floor() as u32).min(total_frames - 1) / seg_frames;
-        let last = (((end * job.fps) - 1e-6).floor().max(0.0) as u32).min(total_frames - 1)
-            / seg_frames;
+        let last =
+            (((end * job.fps) - 1e-6).floor().max(0.0) as u32).min(total_frames - 1) / seg_frames;
         if !(first..=last).any(|segment| wanted.contains(&segment)) {
             continue;
         }
@@ -963,9 +986,7 @@ mod tests {
 
     /// The keys of the chunks `segments` names, by segment.
     fn keys(job: &Job, segments: &[u32]) -> HashMap<u32, u64> {
-        chunk_keys(job, segments, 60, 120)
-            .into_iter()
-            .collect()
+        chunk_keys(job, segments, 60, 120).into_iter().collect()
     }
 
     #[test]

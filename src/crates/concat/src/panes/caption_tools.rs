@@ -18,7 +18,9 @@ use serde_json::{Value, json};
 /// The sounds that hold a sentence together while it is being thought
 /// of. One character each, and taken out wherever they stand: they are
 /// almost never part of a word.
-pub const INTERJECTIONS: &[char] = &['嗯', '呃', '额', '啊', '哦', '唔', '咦', '唉', '哎', '诶', '欸'];
+pub const INTERJECTIONS: &[char] = &[
+    '嗯', '呃', '额', '啊', '哦', '唔', '咦', '唉', '哎', '诶', '欸',
+];
 
 /// Fillers of more than one character, which are only taken out where
 /// they stand alone between stops: 「那个，我们今天讲三点」 loses its
@@ -160,9 +162,7 @@ pub fn filler_spans(text: &str, active: &[String]) -> Vec<(usize, usize)> {
                 alone(&chars, at, needle.len())
             };
             if hit && fits && (at..at + needle.len()).all(|i| !taken[i]) {
-                for i in at..at + needle.len() {
-                    taken[i] = true;
-                }
+                taken[at..at + needle.len()].fill(true);
                 out.push((at, at + needle.len()));
                 at += needle.len();
             } else {
@@ -259,10 +259,69 @@ pub struct Pick {
 
 /// What a number is counted in, where one follows it.
 const UNITS: &[&str] = &[
-    "%", "％", "℃", "元", "万", "亿", "倍", "个", "次", "年", "月", "日", "天", "小时", "分钟", "秒",
-    "米", "公里", "公斤", "克", "斤", "两", "位", "名", "家", "款", "件", "条", "张", "页", "度", "折",
-    "人", "台", "辆", "平米", "平方米", "岁", "场", "集", "课", "分", "块", "毛", "角", "处", "座",
-    "项", "套", "栋", "间", "户", "种", "类", "批", "届", "期", "轮", "支", "艘", "架", "群", "组",
+    "%",
+    "％",
+    "℃",
+    "元",
+    "万",
+    "亿",
+    "倍",
+    "个",
+    "次",
+    "年",
+    "月",
+    "日",
+    "天",
+    "小时",
+    "分钟",
+    "秒",
+    "米",
+    "公里",
+    "公斤",
+    "克",
+    "斤",
+    "两",
+    "位",
+    "名",
+    "家",
+    "款",
+    "件",
+    "条",
+    "张",
+    "页",
+    "度",
+    "折",
+    "人",
+    "台",
+    "辆",
+    "平米",
+    "平方米",
+    "岁",
+    "场",
+    "集",
+    "课",
+    "分",
+    "块",
+    "毛",
+    "角",
+    "处",
+    "座",
+    "项",
+    "套",
+    "栋",
+    "间",
+    "户",
+    "种",
+    "类",
+    "批",
+    "届",
+    "期",
+    "轮",
+    "支",
+    "艘",
+    "架",
+    "群",
+    "组",
 ];
 
 /// What a Chinese numeral is counted in, where the count is worth
@@ -293,7 +352,20 @@ const SIGNALS: &[&str] = &[
 fn is_cn_numeral(c: char) -> bool {
     matches!(
         c,
-        '一' | '二' | '三' | '四' | '五' | '六' | '七' | '八' | '九' | '十' | '百' | '千' | '万' | '亿' | '两'
+        '一' | '二'
+            | '三'
+            | '四'
+            | '五'
+            | '六'
+            | '七'
+            | '八'
+            | '九'
+            | '十'
+            | '百'
+            | '千'
+            | '万'
+            | '亿'
+            | '两'
     )
 }
 
@@ -486,9 +558,7 @@ pub fn keywords(text: &str, context: &[String], most: usize) -> Vec<Pick> {
         if !stretch.iter().any(|c| c.is_alphanumeric()) {
             continue;
         }
-        for i in from..to {
-            taken[i] = true;
-        }
+        taken[from..to].fill(true);
         picks.push(Pick {
             from: from as u32,
             to: to as u32,
@@ -670,8 +740,14 @@ mod tests {
 
     #[test]
     fn an_interjection_goes_wherever_it_stands() {
-        assert_eq!(strip("嗯，我觉得可以", &active()), ("我觉得可以".to_owned(), 1));
-        assert_eq!(strip("我嗯觉得可以", &active()), ("我觉得可以".to_owned(), 1));
+        assert_eq!(
+            strip("嗯，我觉得可以", &active()),
+            ("我觉得可以".to_owned(), 1)
+        );
+        assert_eq!(
+            strip("我嗯觉得可以", &active()),
+            ("我觉得可以".to_owned(), 1)
+        );
     }
 
     #[test]
@@ -691,12 +767,18 @@ mod tests {
     fn a_switched_off_filler_is_left_alone() {
         let off = vec!["那个".to_owned()];
         let on = active_fillers(&off);
-        assert_eq!(strip("那个，我们今天讲三点", &on), ("那个，我们今天讲三点".to_owned(), 0));
+        assert_eq!(
+            strip("那个，我们今天讲三点", &on),
+            ("那个，我们今天讲三点".to_owned(), 0)
+        );
     }
 
     #[test]
     fn english_fillers_are_whole_words() {
-        assert_eq!(strip("um, this is it", &active()), ("this is it".to_owned(), 1));
+        assert_eq!(
+            strip("um, this is it", &active()),
+            ("this is it".to_owned(), 1)
+        );
         assert_eq!(strip("umbrella", &active()), ("umbrella".to_owned(), 0));
     }
 
@@ -743,10 +825,7 @@ mod tests {
             answers("```json\n[\"one\", \"two\"]\n```", 2).unwrap(),
             ["one", "two"]
         );
-        assert_eq!(
-            answers("1. one\n2. two", 2).unwrap(),
-            ["one", "two"]
-        );
+        assert_eq!(answers("1. one\n2. two", 2).unwrap(), ["one", "two"]);
         assert!(answers("one", 2).is_err());
     }
 }
