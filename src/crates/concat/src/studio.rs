@@ -2086,6 +2086,7 @@ fn command_kind(command: &Command) -> &'static str {
         Command::Batch { .. } => "Several edits",
         Command::AddClip { .. }
         | Command::AddClipAtFirstFree { .. }
+        | Command::AddClipRangeAtFirstFree { .. }
         | Command::AddSoundClips { .. }
         | Command::AddClipsInSequence { .. } => "Add to timeline",
         Command::AddTextClip { .. } => "Add text",
@@ -2294,6 +2295,7 @@ fn command_words(command: &Command) -> String {
             format!("{kind} at {:.2} s{how}", secs(start))
         }
         Command::AddClipAtFirstFree { start, .. }
+        | Command::AddClipRangeAtFirstFree { start, .. }
         | Command::AddTextClip { start, .. }
         | Command::AddShapeClip { start, .. } => format!("{kind} at {:.2} s", secs(start)),
         Command::AddSoundClips { media, start, .. }
