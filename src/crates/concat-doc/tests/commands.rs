@@ -468,6 +468,7 @@ fn selected_source_range_lands_as_one_undoable_clip() {
             start: secs(2.0),
             source_in: secs(3.0),
             source_out: secs(5.5),
+            lane: None,
         },
     );
     let cut = item(&h, created::<ItemId>(&applied));
@@ -490,12 +491,36 @@ fn selected_source_range_rejects_invalid_points_without_changing_project() {
                     start: secs(0.0),
                     source_in: secs(source_in),
                     source_out: secs(source_out),
+                    lane: None,
                 }
             )
             .is_err()
         );
         assert_eq!(h.current().tables(), before.tables());
     }
+}
+
+#[test]
+fn unknown_duration_cannot_claim_a_source_boundary() {
+    let mut h = project();
+    let mut file = video("unprobed.mp4", 10.0);
+    file.length = None;
+    let media = add_media(&mut h, file);
+    let before = h.current().clone();
+    assert!(
+        try_exec(
+            &mut h,
+            Command::AddClipRangeAtFirstFree {
+                media,
+                start: Tick::ZERO,
+                source_in: Tick::ZERO,
+                source_out: secs(2.0),
+                lane: None,
+            }
+        )
+        .is_err()
+    );
+    assert_eq!(h.current().tables(), before.tables());
 }
 
 #[test]
@@ -511,6 +536,7 @@ fn selected_source_range_can_fit_a_gap_when_whole_file_cannot() {
             start: secs(10.0),
             source_in: secs(4.0),
             source_out: secs(6.0),
+            lane: None,
         },
     ));
     assert_eq!(item(&h, added).lane, item(&h, first).lane);

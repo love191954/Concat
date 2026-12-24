@@ -312,13 +312,18 @@ impl Studio {
             return;
         }
         let start = doc_view::tick(f64::from(self.playhead.max(0.0)));
-        self.close_source();
-        self.apply(Command::AddClipRangeAtFirstFree {
-            media,
-            start,
-            source_in,
-            source_out,
-        });
+        if self
+            .apply(Command::AddClipRangeAtFirstFree {
+                media,
+                start,
+                source_in,
+                source_out,
+                lane: None,
+            })
+            .is_some()
+        {
+            self.close_source();
+        }
     }
 
     /// What the window shows of the source: the chip, the card's line, the

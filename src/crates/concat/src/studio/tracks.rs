@@ -343,6 +343,19 @@ fn route_with(
         Command::AddClipAtFirstFree { media, start } => {
             (media_role(*media), *start, length(*media))
         }
+        Command::AddClipRangeAtFirstFree {
+            media,
+            start,
+            source_in,
+            source_out,
+            lane: None,
+        } => {
+            let len = source_out
+                .checked_since(*source_in)
+                .and_then(concat_doc::TickDur::to_len)
+                .ok_or("素材入出点无效")?;
+            (media_role(*media), *start, len)
+        }
         Command::AddClipsInSequence {
             media,
             lane: None,
@@ -456,6 +469,7 @@ fn route_with(
             .ok_or("无法定位新轨道")?
     };
     match &mut cmd {
+        Command::AddClipRangeAtFirstFree { lane: target, .. } => *target = Some(lane),
         Command::AddClipAtFirstFree { media, .. } => {
             cmd = Command::AddClip {
                 media: *media,
@@ -808,6 +822,29 @@ mod tests {
         b.add_clip(video, picture, 0.);
         assert_eq!(main_lane(&b.document), Some(picture));
     }
+    #[test]
+    fn source_range_routing_respects_locked_and_audio_lanes() {
+        let mut b = Bench::new();
+        let main = b.main_lane();
+        let audio = b.add_media("music.wav", model::MediaKind::Audio, 10.);
+        let range = Command::AddClipRangeAtFirstFree {
+            media: audio,
+            start: v::tick(1.),
+            source_in: v::tick(3.),
+            source_out: v::tick(5.),
+            lane: None,
+        };
+        let cmd = route(&b.document, range, |id| id == main).unwrap();
+        let created: ItemId = b.apply(&cmd).created.unwrap().typed().unwrap();
+        let clip = v::item(&b.document, created).unwrap();
+        assert_ne!(clip.lane, main);
+        assert_eq!(clip.offset, v::tick(3.));
+        assert_eq!(
+            clip.len,
+            concat_doc::TickLen::new(2 * concat_doc::TICKS_PER_SECOND).unwrap()
+        );
+    }
+
     #[test]
     fn detaching_from_overlay_preserves_empty_main_and_locked_audio() {
         let mut b = Bench::new();

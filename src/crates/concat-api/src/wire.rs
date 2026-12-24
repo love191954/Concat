@@ -3007,6 +3007,7 @@ pub fn to_doc(model: &Model, command: &Command) -> Result<doc::Command, String> 
             start: floored(start, "start")?,
             source_in: place(finite(*source_in, "sourceIn")?, "sourceIn")?,
             source_out: place(finite(*source_out, "sourceOut")?, "sourceOut")?,
+            lane: None,
         },
         W::AddClipsInSequence {
             media_ids,
@@ -3692,6 +3693,7 @@ mod tests {
                 start: Tick::from_display_seconds(10.0).unwrap(),
                 source_in: Tick::from_display_seconds(1.25).unwrap(),
                 source_out: Tick::from_display_seconds(3.5).unwrap(),
+                lane: None,
             }
         );
         let json = serde_json::to_value(command).expect("writes");

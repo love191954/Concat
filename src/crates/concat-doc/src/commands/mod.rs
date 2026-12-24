@@ -423,6 +423,8 @@ pub enum Command {
         source_in: Tick,
         /// First source tick excluded.
         source_out: Tick,
+        /// Chosen lane, or the first free lane in a headless edit.
+        lane: Option<LaneId>,
     },
     /// Place only the sound of each file, without a picture or reattachment link.
     AddSoundClips {
@@ -1429,8 +1431,10 @@ impl Ed<'_> {
                 start,
                 source_in,
                 source_out,
+                lane,
             } => {
-                let id = self.add_clip_range_first_free(*media, *start, *source_in, *source_out)?;
+                let id =
+                    self.add_clip_range_first_free(*media, *start, *source_in, *source_out, *lane)?;
                 self.created_item(id);
                 Ok(())
             }

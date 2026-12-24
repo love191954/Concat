@@ -130,9 +130,18 @@ impl Ed<'_> {
         start: Tick,
         source_in: Tick,
         source_out: Tick,
+        lane: Option<LaneId>,
     ) -> Result<ItemId, CommandError> {
         let file = self.media(media)?;
-        let duration = length_of(&file);
+        let duration = match (&file.kind, file.length) {
+            (MediaKind::Video | MediaKind::Audio, None) => {
+                return refuse(
+                    "The source duration is unknown; reimport the file before selecting a range.",
+                );
+            }
+            (_, Some(length)) => length,
+            _ => STILL_LEN,
+        };
         let Some(span) = source_out
             .checked_since(source_in)
             .and_then(TickDur::to_len)
@@ -144,7 +153,15 @@ impl Ed<'_> {
         }
         let sequence = self.showing()?;
         let start = floor_zero(start);
-        let lane = self.first_free(sequence, start, span)?;
+        let lane = match lane {
+            Some(lane) => {
+                if self.sequence_of(lane)? != sequence || !is_free(self.d, lane, start, span, &[]) {
+                    return refuse("The selected track is not free for this source range.");
+                }
+                lane
+            }
+            None => self.first_free(sequence, start, span)?,
+        };
         let mut item = self.cut(media, lane, start)?;
         item.offset = source_in;
         item.len = span;
