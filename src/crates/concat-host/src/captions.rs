@@ -351,7 +351,108 @@ const TICKS: i64 = concat_doc::TICKS_PER_SECOND;
 mod tests {
     use super::*;
     use crate::test_doc::Doc;
+    use concat_doc::commands::CaptionEdit;
     use concat_doc::model::{Color, Content, LaneId};
+
+    /// A stretch of a long Mandarin word, which whitespace does not part,
+    /// is marked as a keyword of its own: the word is cut into the parts
+    /// before it and inside it, their times shared out by character, and
+    /// the caption's words are left as they were read.
+    #[test]
+    fn a_stretch_inside_a_long_word_becomes_a_keyword_word_of_its_own() {
+        let mut doc = Doc::new();
+        let heard = Heard {
+            start: 0.0,
+            end: 1.0,
+            text: "扬州炒饭扬州包子".to_owned(),
+            words: vec![HeardWord {
+                start: 0.0,
+                end: 1.0,
+                text: "扬州炒饭扬州包子".to_owned(),
+                keyword: false,
+            }],
+        };
+        let cues = heard_cues(&[heard], None, 0.0, 1.0);
+        let command = place_captions(cues, (CAPTION_OFFSETS[0], CAPTION_SIZES[1]), None)
+            .expect("words to place");
+        let lane: LaneId = doc
+            .apply(command)
+            .created
+            .expect("the lane")
+            .typed()
+            .expect("a lane");
+        let item = doc
+            .model()
+            .items
+            .index()
+            .on_lane(lane)
+            .next()
+            .map(|(id, _, _)| id)
+            .expect("a caption");
+        doc.apply(Command::EditCaptions {
+            edits: vec![CaptionEdit::SetKeywordRange {
+                item,
+                from: 4,
+                to: 8,
+                on: true,
+            }],
+        });
+        let title = match &doc.model().items.get(item).expect("the caption").content {
+            Content::Title(title) => title.clone(),
+            _ => panic!("a title"),
+        };
+        assert_eq!(title.content, "扬州炒饭扬州包子", "the words are left alone");
+        let words: Vec<(u32, u32, bool, f64, f64)> = title
+            .words
+            .iter()
+            .map(|w| (w.from, w.to, w.keyword, w.start, w.end))
+            .collect();
+        assert_eq!(words.len(), 2, "cut in two: {words:?}");
+        assert_eq!((words[0].0, words[0].1, words[0].2), (0, 4, false));
+        assert_eq!((words[1].0, words[1].1, words[1].2), (4, 8, true));
+        assert!((words[0].4 - 0.5).abs() < 1e-6, "times shared by character");
+        assert!((words[1].3 - 0.5).abs() < 1e-6, "times shared by character");
+    }
+
+    /// A stretch no timed word holds - a caption placed by hand - is given
+    /// a time of its own, as far into the caption as it is into its text.
+    #[test]
+    fn a_stretch_of_a_caption_with_no_timed_words_is_given_a_time() {
+        let mut doc = Doc::new();
+        let cues = heard_cues(&[heard(0.0, 2.0, "扬州炒饭扬州包子")], None, 0.0, 1.0);
+        let command = place_captions(cues, (CAPTION_OFFSETS[0], CAPTION_SIZES[1]), None)
+            .expect("words to place");
+        let lane: LaneId = doc
+            .apply(command)
+            .created
+            .expect("the lane")
+            .typed()
+            .expect("a lane");
+        let item = doc
+            .model()
+            .items
+            .index()
+            .on_lane(lane)
+            .next()
+            .map(|(id, _, _)| id)
+            .expect("a caption");
+        doc.apply(Command::EditCaptions {
+            edits: vec![CaptionEdit::SetKeywordRange {
+                item,
+                from: 0,
+                to: 4,
+                on: true,
+            }],
+        });
+        let title = match &doc.model().items.get(item).expect("the caption").content {
+            Content::Title(title) => title.clone(),
+            _ => panic!("a title"),
+        };
+        assert_eq!(title.words.len(), 1);
+        let word = title.words[0];
+        assert_eq!((word.from, word.to, word.keyword), (0, 4, true));
+        assert!(word.end >= word.start);
+    }
 
     fn heard(start: f64, end: f64, text: &str) -> Heard {
         Heard {

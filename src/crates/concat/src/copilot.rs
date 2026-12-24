@@ -143,6 +143,37 @@ fn load_config(ui: &Copilot) {
     ui.set_api_key(key.into());
 }
 
+/// The Copilot settings as they stand: what the panel saved, with the
+/// environment's for whatever it left empty. For the features that reach
+/// for the model without the panel being open, such as translating
+/// captions.
+pub fn stored_config() -> concat_host::copilot::Config {
+    let env = concat_host::copilot::Config::from_env();
+    let stored: Option<Stored> = config_path()
+        .and_then(|path| std::fs::read_to_string(path).ok())
+        .and_then(|text| serde_json::from_str(&text).ok());
+    let Some(stored) = stored else {
+        return env;
+    };
+    concat_host::copilot::Config {
+        base_url: if stored.base_url.trim().is_empty() {
+            env.base_url
+        } else {
+            stored.base_url
+        },
+        api_key: if stored.api_key.is_empty() {
+            env.api_key
+        } else {
+            stored.api_key
+        },
+        model: if stored.model.trim().is_empty() {
+            env.model
+        } else {
+            stored.model
+        },
+    }
+}
+
 fn save_config(ui: &Copilot) -> Result<(), String> {
     let path = config_path().ok_or_else(|| "找不到配置目录".to_owned())?;
     if let Some(parent) = path.parent() {

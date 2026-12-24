@@ -666,6 +666,16 @@ export component DialogSection inherits VerticalLayout {
     /// sibling heading follows takes the short top inset here too, so the
     /// gap under its control matches the one over it.
     in property <length> foot: 14px;
+    /// The room the body may take, when the caller knows the pane it sits
+    /// in: the body stops there and a child with a stretch gives way, so a
+    /// list that would stand taller than the pane does not push its own
+    /// rows under the fold. Zero leaves the body to its own content.
+    in property <length> body-max-height: 0px;
+    /// What this section takes above its body — the header band, and the
+    /// hairline that sets it off from the group before it — for a caller
+    /// that has to fit a pane and so must count it.
+    out property <length> chrome-height: head-band.height
+        + (root.first ? 0px : (root.ruled ? 1px : 6px));
     /// The paragraph that would otherwise sit under the controls, moved to
     /// a question mark beside the title: read on hover, out of the way
     /// otherwise.
@@ -704,7 +714,7 @@ export component DialogSection inherits VerticalLayout {
     // header's leftover height plus the body's top padding, and the two
     // together were reading as a break between groups rather than as a title
     // sitting on the thing it names.
-    Rectangle {
+    head-band := Rectangle {
         height: 30px;
         background: !root.collapsible ? Colors.transparent
             : head.has-hover ? Theme.field
@@ -824,7 +834,7 @@ export component DialogSection inherits VerticalLayout {
     // clip is what hides it. It also leaves the height as the thing to animate
     // the day this grows a transition.
     Rectangle {
-        height: root.open ? body.preferred-height : 0px;
+        height: root.open ? body.height : 0px;
         clip: true;
 
         // A 14px inset on three sides, matching the sheet's own gutter, and
@@ -835,7 +845,11 @@ export component DialogSection inherits VerticalLayout {
             x: 0;
             y: 0;
             width: parent.width;
-            height: self.preferred-height;
+            // Held to the room the caller has, when it says so: a child
+            // with a stretch is what gives way.
+            height: root.body-max-height > 0px
+                ? Math.min(self.preferred-height, root.body-max-height)
+                : self.preferred-height;
             padding: 14px;
             padding-top: 4px;
             padding-bottom: root.foot;
