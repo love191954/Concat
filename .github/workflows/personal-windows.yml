@@ -241,7 +241,7 @@ jobs:
         $ErrorActionPreference = "Stop"
         $dir = "$PWD\stage\Concat-$env:VERSION-windows-x86_64\motion"
         New-Item -ItemType Directory -Force $dir | Out-Null
-        foreach ($file in 'package.json','package-lock.json','overlay.html','motion.mjs','README.md') {
+        foreach ($file in 'package.json','package-lock.json','overlay.html','motion.mjs','lottie.mjs','lottie.html','lottie.min.js','README.md') {
           Copy-Item -LiteralPath "tools\motion\$file" -Destination $dir
         }
         Push-Location $dir
@@ -285,6 +285,16 @@ jobs:
         if ($LASTEXITCODE) { throw "Multicam runtime failed" }
         & "$env:RUNNER_TEMP\test env\Scripts\python.exe" -B -X utf8 -m unittest discover -s tools/multicam
         if ($LASTEXITCODE) { throw "Multicam tests failed" }
+    - name: Bundle and test the rough cut planner
+      shell: pwsh
+      env:
+        VERSION: ${{ steps.version.outputs.version }}
+      run: |
+        $base = "stage\Concat-$env:VERSION-windows-x86_64"
+        New-Item -ItemType Directory -Force "$base\ai-editor" | Out-Null
+        Copy-Item tools\ai-editor\planner.py, tools\ai-editor\transfer.py "$base\ai-editor"
+        & "$base\speech-zh\python\python.exe" -B -X utf8 -m unittest discover -s tools/ai-editor
+        if ($LASTEXITCODE) { throw "Rough cut planner tests failed" }
     - name: Installers (Windows)
       if: matrix.platform == 'windows'
       shell: pwsh
@@ -316,13 +326,32 @@ jobs:
         New-Item -ItemType Directory -Force dist | Out-Null
         Copy-Item "stage\$name-setup.exe" "dist\Concat-Personal-Setup.exe"
         Set-Content -NoNewline -Encoding ascii -Path dist/version.txt -Value $env:VERSION
+    - name: Verify the installed personal edition
+      shell: pwsh
+      env:
+        VERSION: ${{ steps.version.outputs.version }}
+      run: |
+        $dir = "$env:RUNNER_TEMP\ConcatPersonal"
+        $install = Start-Process -Wait -PassThru dist\Concat-Personal-Setup.exe -ArgumentList @(
+          '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/NOICONS', "/DIR=`"$dir`""
+        )
+        if ($install.ExitCode -ne 0) { throw "Setup failed with $($install.ExitCode)" }
+        foreach ($file in 'speech-zh\worker.py','speech-zh\python\python.exe','motion\lottie.mjs','ai-editor\planner.py','multicam\desk.py') {
+          if (!(Test-Path "$dir\$file")) { throw "Missing installed file $file" }
+        }
+        $version = & "$dir\concat.exe" --version | Out-String
+        if ($LASTEXITCODE -ne 0 -or $version.Trim() -ne "concat $env:VERSION") { throw "Unexpected installed version: $version" }
     - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
       with:
         name: personal-windows
         path: dist/
         if-no-files-found: error
         retention-days: 7
-    if: github.repository == 'love191954/Concat' && (github.ref == 'refs/heads/feat/kanvis-director' || (github.ref == 'refs/heads/feat/multicam-0.8.0' && github.event_name == 'workflow_dispatch'))
+    if: >-
+      github.repository == 'love191954/Concat' &&
+      (github.ref == 'refs/heads/feat/kanvis-director' ||
+       (github.event_name == 'workflow_dispatch' &&
+        (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat/multicam-0.8.0')))
   publish:
     if: github.ref == 'refs/heads/feat/kanvis-director'
     runs-on: ubuntu-latest
