@@ -281,7 +281,7 @@ impl Studio {
         let mut rules = Self::builtin_caption_rules();
         rules.extend(self.personal_caption_rules());
         // Longest first so a longer phrase wins over its own substring.
-        rules.sort_by(|a, b| b.0.chars().count().cmp(&a.0.chars().count()));
+        rules.sort_by_key(|rule| std::cmp::Reverse(rule.0.chars().count()));
         let mut edits = Vec::new();
         for (find, with) in &rules {
             edits.push(CaptionEdit::Replace {

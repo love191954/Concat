@@ -917,7 +917,7 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
                 Shell::with(|shell, app| {
                     let began = std::time::Instant::now();
                     {
-                        let mut $state = shell.studio.borrow_mut();
+                        let $state = &mut *shell.studio.borrow_mut();
                         #[allow(clippy::redundant_closure_call)]
                         (|| $body)();
                     }
@@ -1081,7 +1081,7 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     }));
     editor.on_dock_add(on_window!(|state, kind: PaneKind| {
         state.expand_dock_pane(kind);
-        add_pane(&mut state, kind);
+        add_pane(state, kind);
         state.speech_from_dock();
         state.remember_layout_soon();
     }));
@@ -1089,7 +1089,7 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     // the timeline, and a third would squeeze both.
     editor.on_key_mark_opened(on_dock!(|state| {
         if !state.compact && !state.dock.contains(PaneKind::Keyframes) {
-            add_pane(&mut state, PaneKind::Keyframes);
+            add_pane(state, PaneKind::Keyframes);
         }
     }));
     editor.on_dock_remove(on_window!(|state, seat: i32| {
@@ -3126,10 +3126,8 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
                             state.save_layout_snapshot();
                             state.notify(&i18n::t("studio.layoutSaved"), false);
                         }
-                        "restore-layout" => {
-                            if state.restore_layout_snapshot() {
-                                state.notify(&i18n::t("studio.layoutRestored"), false);
-                            }
+                        "restore-layout" if state.restore_layout_snapshot() => {
+                            state.notify(&i18n::t("studio.layoutRestored"), false);
                         }
                         "reset-layout" => {
                             state.reset_layout();

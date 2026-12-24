@@ -625,13 +625,15 @@ mod tests {
     /// would clear the flags again and the new project would never draw.
     #[test]
     fn a_project_that_opens_or_closes_forgets_the_frames_in_flight() {
-        let mut pane = MonitorPane::default();
-        pane.busy = true;
-        pane.wanted = true;
-        pane.refining = true;
-        pane.inexact = true;
-        pane.moved = Some((1.0, std::time::Instant::now()));
-        pane.asked = Some(std::time::Instant::now());
+        let mut pane = MonitorPane {
+            busy: true,
+            wanted: true,
+            refining: true,
+            inexact: true,
+            moved: Some((1.0, std::time::Instant::now())),
+            asked: Some(std::time::Instant::now()),
+            ..MonitorPane::default()
+        };
         pane.cadence.count(0, std::time::Duration::from_millis(10));
         pane.quality.insert("timeline-1".to_owned(), 2);
 

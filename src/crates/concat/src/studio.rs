@@ -524,7 +524,7 @@ pub enum Gesture {
         /// back to come down again, so the two never flicker between.
         lifted: bool,
         pointer: f32,
-        story: Option<Result<Command, &'static str>>,
+        story: Option<Result<Box<Command>, &'static str>>,
     },
     Trim {
         clip: String,

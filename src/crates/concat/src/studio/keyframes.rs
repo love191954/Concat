@@ -138,25 +138,25 @@ fn speed_curve_points_are_ruler_keys_and_move_without_moving_the_ends() {
         Studio::key_places(&clip),
         curve
             .iter()
-            .map(|point| speed_point_tick(&graph, point.at))
+            .map(|point| speed_point_tick(graph, point.at))
             .collect::<Vec<_>>()
     );
     // Points a trim leaves outside the clip's window are not ruler keys.
     let mut trimmed = clip.clone();
-    let offset = speed_point_tick(&graph, 0.35);
-    let end = speed_point_tick(&graph, 0.8);
+    let offset = speed_point_tick(graph, 0.35);
+    let end = speed_point_tick(graph, 0.8);
     trimmed.offset = offset;
     trimmed.len = concat_doc::TickLen::new((end - offset).get()).expect("a positive window");
     assert_eq!(
         Studio::key_places(&trimmed),
-        vec![speed_point_tick(&graph, 0.5)]
+        vec![speed_point_tick(graph, 0.5)]
     );
     // Dragging the point at half the curve to three fifths moves only
     // that inner point.
     let moved = moved_speed_points(
         &clip,
-        speed_point_tick(&graph, 0.5),
-        speed_point_tick(&graph, 0.6),
+        speed_point_tick(graph, 0.5),
+        speed_point_tick(graph, 0.6),
     )
     .expect("an inner point moved");
     assert_eq!(moved[0], curve[0]);
@@ -166,8 +166,8 @@ fn speed_curve_points_are_ruler_keys_and_move_without_moving_the_ends() {
     // It cannot cross its neighbour: held a hair before the end instead.
     let held = moved_speed_points(
         &clip,
-        speed_point_tick(&graph, 0.2),
-        speed_point_tick(&graph, 0.9),
+        speed_point_tick(graph, 0.2),
+        speed_point_tick(graph, 0.9),
     )
     .expect("pulled up to its neighbour");
     assert!((held[1].at + speed_ramp::GAP - 0.5).abs() < 1e-9);
@@ -175,16 +175,16 @@ fn speed_curve_points_are_ruler_keys_and_move_without_moving_the_ends() {
     assert!(
         moved_speed_points(
             &clip,
-            speed_point_tick(&graph, 0.0),
-            speed_point_tick(&graph, 0.1),
+            speed_point_tick(graph, 0.0),
+            speed_point_tick(graph, 0.1),
         )
         .is_none()
     );
     assert!(
         moved_speed_points(
             &clip,
-            speed_point_tick(&graph, 0.9),
-            speed_point_tick(&graph, 0.8),
+            speed_point_tick(graph, 0.9),
+            speed_point_tick(graph, 0.8),
         )
         .is_none()
     );

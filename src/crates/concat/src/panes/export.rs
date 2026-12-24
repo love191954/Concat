@@ -404,7 +404,7 @@ impl ExportPane {
     /// The short side a GIF is written at: the timeline's own when it is
     /// already small enough, else 480 pixels.
     fn gif_short(studio: &Studio) -> u32 {
-        Self::own_short(studio).min(GIF_SHORT_SIDE).max(2)
+        Self::own_short(studio).clamp(2, GIF_SHORT_SIDE)
     }
 
     /// The GIF's frame, along the project's aspect with even sides so its

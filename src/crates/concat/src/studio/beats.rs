@@ -412,7 +412,6 @@ impl Studio {
             .into_iter()
             .filter(|(other, other_clip)| other.to_string() != id && !other_clip.sound.muted)
             .flat_map(|(_, other_clip)| self.clip_beats(other_clip).0)
-            .into_iter()
             .map(|(time, _)| time)
             .filter(|time| (start..=end).contains(time))
             .map(|time| (time - start) / length)

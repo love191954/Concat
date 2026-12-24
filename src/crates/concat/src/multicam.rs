@@ -99,12 +99,13 @@ fn meta(studio: &crate::studio::Studio) -> Option<Meta> {
         .map(|d| d.as_secs())
         .unwrap_or(0);
     let key = file.to_string_lossy().into_owned();
-    if let Ok(cache) = CACHE.lock() {
-        if let Some((path, seen_stamp, seen_len, data)) = cache.as_ref() {
-            if path == &key && *seen_stamp == stamp && *seen_len == len {
-                return data.clone();
-            }
-        }
+    if let Ok(cache) = CACHE.lock()
+        && let Some((path, seen_stamp, seen_len, data)) = cache.as_ref()
+        && path == &key
+        && *seen_stamp == stamp
+        && *seen_len == len
+    {
+        return data.clone();
     }
     let data = std::fs::read_to_string(&file)
         .ok()
@@ -188,7 +189,7 @@ pub fn publish(studio: &crate::studio::Studio, app: &App) {
     } else {
         clear_folded();
     }
-    if ui.get_expanded() != !folded {
+    if ui.get_expanded() == folded {
         ui.set_expanded(!folded);
     }
     let angle = if studio.selection.len() == 1 {

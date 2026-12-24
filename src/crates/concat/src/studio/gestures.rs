@@ -353,7 +353,7 @@ impl Studio {
                         Ok(cmd) => self.preview_edit(cmd),
                         Err(_) => self.echo = Some(Doc::clone(&self.document)),
                     }
-                    pending = Some(plan);
+                    pending = Some(plan.map(Box::new));
                 } else {
                     // One clip pushed into a neighbour rests against it on the
                     // lane under the pointer, and is lifted to the lane above
@@ -509,7 +509,7 @@ impl Studio {
                 story: Some(plan), ..
             } => match plan {
                 Ok(cmd) => {
-                    self.apply(cmd);
+                    self.apply(*cmd);
                 }
                 Err("") => {}
                 Err(msg) => self.notify(msg, true),

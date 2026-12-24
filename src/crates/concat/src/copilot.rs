@@ -253,10 +253,8 @@ fn confirm_on_ui(name: &str, arguments: &serde_json::Value) -> bool {
     if sent.is_err() {
         return false;
     }
-    match rx.recv_timeout(Duration::from_secs(600)) {
-        Ok(approved) => approved,
-        Err(_) => false,
-    }
+    rx.recv_timeout(Duration::from_secs(600))
+        .unwrap_or_default()
 }
 
 fn set_live_reply(text: String) {
@@ -1068,7 +1066,6 @@ pub(super) fn bind(app: &App) {
                     &mut executor,
                     &mut on_delta,
                 );
-                drop(on_delta);
                 let _ = slint::invoke_from_event_loop(move || {
                     host::Shell::with(|_, app| {
                         let ui = app.global::<Copilot>();

@@ -144,7 +144,7 @@ fn scan() -> Vec<Entry> {
         let Ok(meta) = serde_json::from_str::<Meta>(&text) else {
             continue;
         };
-        if !(meta.seconds.is_finite() && meta.seconds > 0.0) || !dir.join(&meta.decor).is_file() {
+        if !(meta.seconds.is_finite() && meta.seconds > 0.0 && dir.join(&meta.decor).is_file()) {
             continue;
         }
         let _ = &meta.id;
@@ -274,24 +274,26 @@ fn place(studio: &mut Studio, entry: &Entry, caption: &str) -> Result<(), String
     else {
         return Err("无法新增字幕轨".into());
     };
-    let mut title = Title::default();
-    title.content = caption.trim().to_owned();
-    title.font_family = if meta.font_family.trim().is_empty() {
-        default_font()
-    } else {
-        meta.font_family.trim().to_owned()
+    let title = Title {
+        content: caption.trim().to_owned(),
+        font_family: if meta.font_family.trim().is_empty() {
+            default_font()
+        } else {
+            meta.font_family.trim().to_owned()
+        },
+        font_size: meta.font_size.clamp(0.005, 1.0),
+        font_weight: meta.font_weight.clamp(100.0, 900.0),
+        italic: meta.italic,
+        color: doc_view::parse_hex(&meta.color).unwrap_or(Color::WHITE),
+        tracking: meta.tracking,
+        shadow: meta.shadow,
+        stroke_width: meta.stroke_width.max(0.0),
+        stroke_color: doc_view::parse_hex(&meta.stroke_color).unwrap_or(Color::BLACK),
+        align: TextAlign::Center,
+        case: TextCase::Original,
+        max_width: 0.86,
+        ..Title::default()
     };
-    title.font_size = meta.font_size.clamp(0.005, 1.0);
-    title.font_weight = meta.font_weight.clamp(100.0, 900.0);
-    title.italic = meta.italic;
-    title.color = doc_view::parse_hex(&meta.color).unwrap_or(Color::WHITE);
-    title.tracking = meta.tracking;
-    title.shadow = meta.shadow;
-    title.stroke_width = meta.stroke_width.max(0.0);
-    title.stroke_color = doc_view::parse_hex(&meta.stroke_color).unwrap_or(Color::BLACK);
-    title.align = TextAlign::Center;
-    title.case = TextCase::Original;
-    title.max_width = 0.86;
     let Some(id) = studio.apply_making(Command::AddTextClip {
         start,
         len: Some(len),
