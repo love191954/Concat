@@ -256,21 +256,6 @@ fn pick(rows: &[Row], role: Role, ok: impl Fn(LaneId) -> bool) -> Option<LaneId>
         .map(|r| r.id)
 }
 
-fn needs_staged_route(command: &Command) -> bool {
-    match command {
-        Command::Batch { commands } => commands.iter().any(needs_staged_route),
-        Command::AddClipAtFirstFree { .. }
-        | Command::AddClipRangeAtFirstFree { lane: None, .. }
-        | Command::AddClipsInSequence { lane: None, .. }
-        | Command::AddTextClip { lane: None, .. }
-        | Command::AddShapeClip { lane: None, .. }
-        | Command::AddTransitionClip { lane: None, .. }
-        | Command::AddLayerClip { lane: None, .. }
-        | Command::PlaceCaptions { lane: None, .. } => true,
-        _ => false,
-    }
-}
-
 // Plan the lane creation and first clip together, so a single undo removes both.
 fn route(
     d: &Document<Doc>,
@@ -292,8 +277,8 @@ fn route_with(
         let mut routed = Vec::with_capacity(count);
         let mut pending = Vec::new();
         for (index, command) in commands.into_iter().enumerate() {
-            if !pending.is_empty() && needs_staged_route(&command) {
-                return Err("批量编辑尚未完成前一项，无法自动放置素材");
+            if !pending.is_empty() && !matches!(&command, Command::RemoveClips { .. }) {
+                return Err("批量编辑尚未完成前一项，无法继续放置素材");
             }
             let command = route_with(&staged, command, &locked, mix_media)?;
             pending.push(command.clone());
@@ -985,6 +970,50 @@ mod tests {
         b.apply(&routed);
         assert!(v::item(&b.document, transition).is_none());
         assert_eq!(v::item(&b.document, clip).unwrap().start, v::tick(10.));
+    }
+
+    #[test]
+    fn routing_refuses_placement_before_transition_cleanup() {
+        let mut b = Bench::new();
+        let main = b.main_lane();
+        let video = b.add_media("scene.mp4", model::MediaKind::Video, 4.);
+        let audio = b.add_media("music.wav", model::MediaKind::Audio, 4.);
+        let clip = b.add_clip(video, main, 0.);
+        let overlay = b.lane(0);
+        b.apply(&Command::AddTransitionClip {
+            start: v::tick(1.),
+            len: Some(v::len(1.)),
+            package: "concat.cross-fade".into(),
+            name: "Fade".into(),
+            lane: Some(overlay),
+        });
+        let destination = v::lanes(&b.document)
+            .into_iter()
+            .find(|lane| {
+                *lane != main && *lane != overlay && v::on_lane(&b.document, *lane).next().is_none()
+            })
+            .unwrap();
+        let move_clip = Command::MoveClips {
+            moves: vec![ClipMove {
+                item: clip,
+                start: v::tick(10.),
+                lane: Some(destination),
+            }],
+        };
+        let swept = v::sweep_strays(&b.document, move_clip, &[clip]);
+        let Command::Batch { mut commands } = swept else {
+            panic!("a stranded transition needs cleanup");
+        };
+        commands.insert(
+            1,
+            Command::AddClip {
+                media: audio,
+                lane: destination,
+                start: v::tick(0.),
+                ripple: false,
+            },
+        );
+        assert!(route(&b.document, Command::Batch { commands }, |_| false).is_err());
     }
 
     #[test]
