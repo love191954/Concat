@@ -693,7 +693,18 @@ mod tests {
         assert_eq!(reply["result"]["apiVersion"], concat_api::API_VERSION);
         assert_eq!(
             reply["result"]["capabilities"],
-            serde_json::json!(["events", "captions", "models", "speech", "json-rpc"]),
+            serde_json::json!([
+                "events",
+                "captions",
+                "models",
+                "speech",
+                "proxy",
+                "qa",
+                "draft-preview",
+                "mcp-config",
+                "cinetic",
+                "json-rpc"
+            ]),
             "the transport listening is named"
         );
         let refused = client
