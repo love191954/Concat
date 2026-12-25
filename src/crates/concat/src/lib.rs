@@ -715,6 +715,7 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
         let list = app.global::<crate::ui::CaptionList>();
         list.set_rows(ModelRc::from(models.caption_rows.clone()));
         list.set_keywords(ModelRc::from(models.caption_keywords.clone()));
+        list.set_keyword_looks(ModelRc::from(models.caption_keyword_looks.clone()));
         list.set_fillers(ModelRc::from(models.caption_fillers.clone()));
         list.set_languages(ModelRc::from(models.caption_translate_languages.clone()));
     }
@@ -1396,6 +1397,14 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     editor.on_linkage_changed(on_window!(|state, on: bool| {
         state.handle(Msg::Timeline(TimelineMsg::LinkageChanged(on)));
     }));
+    editor.on_linkage_kind_changed(on_window!(|state, kind: i32, on: bool| {
+        if let Ok(kind) = usize::try_from(kind) {
+            state.handle(Msg::Timeline(TimelineMsg::LinkageKindChanged { kind, on }));
+        }
+    }));
+    editor.on_linkage_all_changed(on_window!(|state, on: bool| {
+        state.handle(Msg::Timeline(TimelineMsg::LinkageAllChanged(on)));
+    }));
     editor.on_free_layers_changed(on_window!(|state, on: bool| {
         state.handle(Msg::Timeline(TimelineMsg::FreeLayersChanged(on)));
     }));
@@ -1451,8 +1460,12 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     editor.on_key_mark_moved(on_lanes!(|state, from: f32, to: f32| {
         state.move_keys_at(from, to);
     }));
-    editor.on_scrubbed(on_lanes!(|state, seconds: f32| {
-        state.scrub(seconds);
+    editor.on_scrubbed(on_lanes!(|state, seconds: f32, pick: bool| {
+        if pick {
+            state.scrub_picking(seconds);
+        } else {
+            state.scrub(seconds);
+        }
     }));
     editor.on_scrolled(on_lanes!(|state, seconds: f32| {
         state.handle(Msg::Timeline(TimelineMsg::Scrolled(seconds)));
@@ -2007,9 +2020,35 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
                 }));
             }
         ));
-        list.on_split(on_window!(|state, row: i32, caret: i32| {
-            if let (Ok(index), Ok(caret)) = (usize::try_from(row), usize::try_from(caret)) {
-                state.handle(Msg::Captions(M::ListSplit { index, caret }));
+        list.on_split(on_window!(
+            |state, row: i32, caret: i32, text: SharedString| {
+                if let (Ok(index), Ok(caret)) = (usize::try_from(row), usize::try_from(caret)) {
+                    state.handle(Msg::Captions(M::ListSplit {
+                        index,
+                        caret,
+                        text: text.to_string(),
+                    }));
+                }
+            }
+        ));
+        list.on_join_prev(on_window!(
+            |state, row: i32, text: SharedString| {
+                if let Ok(index) = usize::try_from(row) {
+                    state.handle(Msg::Captions(M::ListJoinPrev {
+                        index,
+                        text: text.to_string(),
+                    }));
+                }
+            }
+        ));
+        list.on_add_after(on_window!(|state, row: i32| {
+            if let Ok(index) = usize::try_from(row) {
+                state.handle(Msg::Captions(M::ListAdd { index }));
+            }
+        }));
+        list.on_delete_row(on_window!(|state, row: i32| {
+            if let Ok(index) = usize::try_from(row) {
+                state.handle(Msg::Captions(M::ListDeleteRow { index }));
             }
         }));
         list.on_merge(on_window!(|state, caret_row: i32| {
@@ -2105,6 +2144,31 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
         list.on_keyword_jump(on_window!(|state, row: i32| {
             if let Ok(row) = usize::try_from(row) {
                 state.handle(Msg::Captions(M::ListKeywordJump(row)));
+            }
+        }));
+        list.on_keyword_mark(on_window!(|state, words: SharedString| {
+            state.handle(Msg::Captions(M::ListKeywordMark(words.to_string())));
+        }));
+        list.on_keyword_custom_changed(on_window!(
+            |state,
+             color: SharedString,
+             plate: SharedString,
+             scale: f32,
+             bold: bool| {
+                state.handle(Msg::Captions(M::ListKeywordCustom {
+                    color: color.to_string(),
+                    plate: plate.to_string(),
+                    scale: f64::from(scale),
+                    bold,
+                }));
+            }
+        ));
+        list.on_keyword_save_look(on_window!(|state, name: SharedString| {
+            state.handle(Msg::Captions(M::ListKeywordSaveLook(name.to_string())));
+        }));
+        list.on_keyword_remove_look(on_window!(|state, index: i32| {
+            if let Ok(index) = usize::try_from(index) {
+                state.handle(Msg::Captions(M::ListKeywordRemoveLook(index)));
             }
         }));
         list.on_fillers_detect(on_window!(|state| {

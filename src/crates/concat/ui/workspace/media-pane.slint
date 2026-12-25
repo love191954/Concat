@@ -26,6 +26,7 @@ import { ContextMenu, MenuItemData } from "../primitives/context-menu.slint";
 import { SourcePreview } from "source-preview.slint";
 import { Sounds, SoundList, VoiceList } from "audio-page.slint";
 import { CaptionsForm, CaptionsSheetData } from "../dialogs/captions.slint";
+import { Button } from "../primitives/modal.slint";
 
 export { SourcePreview }
 
@@ -2208,6 +2209,12 @@ export component MediaPane inherits Rectangle {
                         }
                         if root.text-open: CategoryRow {
                             height: 24px;
+                            label: I18n.t("captions.toolsEntry");
+                            current: false;
+                            clicked => { root.tab = 9; }
+                        }
+                        if root.text-open: CategoryRow {
+                            height: 24px;
                             label: I18n.t("mediaPane.styles");
                             current: root.text-category == 0;
                             clicked => { root.text-category = 0; }
@@ -2491,6 +2498,21 @@ export component MediaPane inherits Rectangle {
                 x: root.sidebar + 1px;
                 width: Math.max(0px, parent.width - root.sidebar - 1px);
                 height: parent.height;
+
+                // On the Text page too: the subtitle tools (find and
+                // replace, keywords, fillers, bilingual) are one press away
+                // from wherever the writing happens.
+                if root.tab == 1: HorizontalLayout {
+                    padding-left: 8px;
+                    padding-right: 8px;
+                    padding-top: 8px;
+                    Button {
+                        label: I18n.t("captions.toolsEntryLong");
+                        glyph: Glyph.captions;
+                        block: true;
+                        clicked => { root.tab = 9; }
+                    }
+                }
 
                 if (root.tab == 0 && root.personal-open) || (root.tab == 1 && root.text-category == 3): PersonalPanel {}
                 if root.tab == 0 && !root.personal-open: HorizontalLayout {

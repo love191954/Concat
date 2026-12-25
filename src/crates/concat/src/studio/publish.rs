@@ -683,6 +683,13 @@ impl Studio {
         editor.set_placement_mode(self.placement_index());
         editor.set_magnetic(self.prefs.magnetic());
         editor.set_linkage(doc_view::sequence(doc).is_some_and(|sequence| sequence.linkage));
+        let kinds = self.prefs.linkage_kinds;
+        editor.set_linkage_captions(kinds.captions);
+        editor.set_linkage_titles(kinds.titles);
+        editor.set_linkage_pip(kinds.pip);
+        editor.set_linkage_shapes(kinds.shapes);
+        editor.set_linkage_effects(kinds.effects);
+        editor.set_linkage_audio(kinds.audio);
         editor.set_free_layers(self.prefs.free_layers);
         editor.set_mix_media(self.prefs.mix_media);
         editor.set_trim_follow(self.prefs.trim_follow);

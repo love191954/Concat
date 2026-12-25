@@ -44,8 +44,9 @@ use crate::i18n::{t, tf};
 use crate::panes::Msg;
 use crate::panes::pace::{Pace, Stage, Timings};
 use crate::panes::settings::installed;
+use crate::prefs::{KeywordLookPref, Preferences, SavedKeywordLook};
 use crate::studio::Studio;
-use crate::ui::{CaptionRowData, CaptionsSheetData, FillerChip, KeywordChip};
+use crate::ui::{CaptionRowData, CaptionsSheetData, FillerChip, KeywordChip, KeywordLookSwatch};
 
 /// A rough speaking rate, for a script's timing and the speech sheet's
 /// estimate.
@@ -97,6 +98,83 @@ pub fn keyword_look(index: usize) -> WordLook {
     }
 }
 
+/// The look index the panel's custom keyword look sits at, after the six
+/// built-ins [`keyword_look`] numbers.
+pub const CUSTOM_KEYWORD_LOOK: usize = 6;
+/// Where the keyword looks saved by name start in the panel's list.
+pub const SAVED_KEYWORD_LOOK_BASE: usize = 7;
+
+impl KeywordLookPref {
+    /// The look a marked keyword is drawn in.
+    fn to_word_look(&self) -> WordLook {
+        WordLook {
+            color: doc_view::parse_hex(&self.color),
+            plate: doc_view::parse_hex(&self.plate),
+            scale: (self.scale > 1.001).then_some(self.scale),
+            font_weight: self.bold.then_some(800.0),
+            ..WordLook::default()
+        }
+    }
+}
+
+/// The look the panel's look `index` wears: the six built-ins as
+/// [`keyword_look`] numbers them, [`CUSTOM_KEYWORD_LOOK`] the custom one
+/// and [`SAVED_KEYWORD_LOOK_BASE`] and up the ones saved by name, oldest
+/// first.
+pub fn keyword_look_at(prefs: &Preferences, index: usize) -> WordLook {
+    match index {
+        CUSTOM_KEYWORD_LOOK => prefs.keyword_look_custom.to_word_look(),
+        n if n >= SAVED_KEYWORD_LOOK_BASE => prefs
+            .keyword_look_saved
+            .get(n - SAVED_KEYWORD_LOOK_BASE)
+            .map(|saved| saved.look.to_word_look())
+            .unwrap_or_else(|| keyword_look(n)),
+        n => keyword_look(n),
+    }
+}
+
+/// One keyword look as the panel's swatch draws it.
+fn keyword_swatch(look: &WordLook, name: &str) -> KeywordLookSwatch {
+    let ink = look
+        .color
+        .map(doc_view::to_slint)
+        .unwrap_or_else(|| doc_view::to_slint(Color::rgb(0xff, 0xd6, 0x0a)));
+    let plate = look
+        .plate
+        .map(doc_view::to_slint)
+        .unwrap_or_else(|| slint::Color::from_argb_u8(0, 0, 0, 0));
+    KeywordLookSwatch {
+        ink,
+        plate,
+        plain: false,
+        heavy: look.font_weight.is_some_and(|weight| weight >= 600.0),
+        big: look.scale.is_some_and(|scale| scale > 1.01),
+        saved: !name.is_empty(),
+        name: name.into(),
+    }
+}
+
+/// Where `word` sits in `text` as character offsets, non-overlapping, with
+/// ASCII case folded so a typed English word matches however it was said.
+fn char_matches(text: &str, word: &str) -> Vec<(usize, usize)> {
+    let hay: Vec<char> = text.chars().map(|c| c.to_ascii_lowercase()).collect();
+    let needle: Vec<char> = word.chars().map(|c| c.to_ascii_lowercase()).collect();
+    if needle.is_empty() || needle.len() > hay.len() {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    let mut at = 0;
+    while at + needle.len() <= hay.len() {
+        if hay[at..at + needle.len()] == needle[..] {
+            out.push((at, at + needle.len()));
+            at += needle.len();
+        } else {
+            at += 1;
+        }
+    }
+    out
+}
+
 /// The byte offset of the character `chars` along `text`, which is where
 /// a text field's caret and selection are counted from.
 fn byte_at(text: &str, chars: usize) -> i32 {
@@ -121,11 +199,28 @@ pub struct CaptionTools {
     /// The row last brought into view, and how many times one was.
     pub reveal_row: i32,
     pub reveal_revision: i32,
+    /// The row the caret is to be put in after a split, a join or a new
+    /// caption, where in its bytes, whether its words are all selected to
+    /// type over, and how many times the list was asked.
+    pub focus_row: i32,
+    pub focus_caret: i32,
+    pub focus_select_all: bool,
+    pub focus_revision: i32,
     /// The keywords marked, each with how many of it there are and the
     /// first row it is in.
     pub keywords: Vec<KeywordChip>,
-    /// Which of [`keyword_look`]'s looks the captions' lane wears.
+    /// Which look the captions' lane wears: the six built-ins, the custom
+    /// one or one saved by name; see [`keyword_look_at`].
     pub keyword_look: i32,
+    /// The keyword looks the panel offers, as its swatches draw them: the
+    /// six built-ins, the custom one and the ones saved by name.
+    pub keyword_looks: Vec<KeywordLookSwatch>,
+    /// The custom look being edited: its fill and plate as `#rrggbb`
+    /// (empty plate for none), the size and whether the word is bold.
+    pub keyword_custom_color: slint::SharedString,
+    pub keyword_custom_plate: slint::SharedString,
+    pub keyword_custom_scale: f32,
+    pub keyword_custom_bold: bool,
     /// The fillers found, each with how many of it there are and whether
     /// it is to be taken out.
     pub fillers: Vec<FillerChip>,
@@ -214,13 +309,36 @@ pub enum CaptionsMsg {
         /// Only whole words.
         whole_word: bool,
     },
-    /// The row holding the caret cut in two before the word the caret is
-    /// in, the caret a byte offset into its words.
+    /// The row holding the caret cut in two at the caret, the caret a
+    /// byte offset into its words; `text` is what the row's field holds,
+    /// typed but not yet committed. A caret at the end puts a new caption
+    /// after the row.
     ListSplit {
         /// The row.
         index: usize,
         /// The caret.
         caret: usize,
+        /// The row's words as its field holds them.
+        text: String,
+    },
+    /// The row at `index` joined onto the caption before it on its lane,
+    /// the row's field text taken up first; the caret ends where the
+    /// second caption's words start.
+    ListJoinPrev {
+        /// The row.
+        index: usize,
+        /// The row's words as its field holds them.
+        text: String,
+    },
+    /// A new caption put after the row at `index`, on the same lane.
+    ListAdd {
+        /// The row.
+        index: usize,
+    },
+    /// The caption at the row taken away.
+    ListDeleteRow {
+        /// The row.
+        index: usize,
     },
     /// The selected captions joined, or the one holding the caret with the
     /// next.
@@ -306,10 +424,26 @@ pub enum CaptionsMsg {
     ListAutoKeywords,
     /// Every keyword unmarked.
     ListClearKeywords,
-    /// The keyword look picked: which of the looks it is.
+    /// The keyword look picked: which of the panel's looks it is.
     ListKeywordLook(usize),
     /// A keyword's row brought into view and chosen.
     ListKeywordJump(usize),
+    /// Words typed in the manual keyword field marked everywhere they are
+    /// said in the captions the list shows; several may come at once, apart
+    /// by spaces, 、 or commas.
+    ListKeywordMark(String),
+    /// The custom keyword look edited: its fill and plate as `#rrggbb`
+    /// (empty plate for none), its size and whether the word is bold.
+    ListKeywordCustom {
+        color: String,
+        plate: String,
+        scale: f64,
+        bold: bool,
+    },
+    /// The custom keyword look saved by this name for next time.
+    ListKeywordSaveLook(String),
+    /// A saved keyword look taken off the list.
+    ListKeywordRemoveLook(usize),
     /// The fillers said in the captions looked for.
     ListFillersDetect,
     /// One filler switched off, or back on.
@@ -460,6 +594,12 @@ pub struct CaptionsPane {
     /// keyword's row, or a caption the tools went to.
     reveal_row: i32,
     reveal_revision: i32,
+    /// The row the caret is to be put in after a split, a join or a new
+    /// caption; -1 for none.
+    focus_row: i32,
+    focus_caret: i32,
+    focus_select_all: bool,
+    focus_revision: i32,
     /// The fillers found in the captions the list shows, each with how
     /// many of it there are, and those switched off.
     fillers: Vec<(String, usize)>,
@@ -508,6 +648,9 @@ impl CaptionsPane {
             }
             CaptionsMsg::Close => self.open = false,
             CaptionsMsg::Shown(shown) => {
+                if shown {
+                    self.restore_keyword_look(studio);
+                }
                 // First shown with nothing asked for yet: the panel as the
                 // tray's button would set it up, without the sheet.
                 if shown
@@ -715,18 +858,23 @@ impl CaptionsPane {
                 );
                 studio.notify(&tf("captions.replacedCount", &[&count]), false);
             }
-            CaptionsMsg::ListSplit { index, caret } => {
-                if let Some(row) = self.rows(studio).into_iter().nth(index)
-                    && let Some(word) = word_at(&row.text, caret)
-                    && word > 0
-                {
-                    edit_captions(
-                        studio,
-                        vec![CaptionEdit::Split {
-                            item: row.id,
-                            at_word: word,
-                        }],
-                    );
+            CaptionsMsg::ListSplit { index, caret, text } => {
+                self.split_row(studio, index, caret, text);
+            }
+            CaptionsMsg::ListJoinPrev { index, text } => {
+                self.join_row_prev(studio, index, text);
+            }
+            CaptionsMsg::ListAdd { index } => {
+                self.add_caption_after(studio, index);
+            }
+            CaptionsMsg::ListDeleteRow { index } => {
+                let rows = self.rows(studio);
+                if let Some(row) = rows.get(index) {
+                    let id = row.id;
+                    edit_captions(studio, vec![CaptionEdit::Delete { items: vec![id] }]);
+                    self.list_selected.retain(|other| *other != id);
+                    self.sync_selection(studio);
+                    studio.notify(&t("captions.deletedCaption"), false);
                 }
             }
             CaptionsMsg::ListMerge { caret_row } => {
@@ -1081,25 +1229,14 @@ impl CaptionsPane {
                 }
             }
             CaptionsMsg::ListKeywordLook(index) => {
-                let Some(lane) = self.source_lane(studio) else {
+                if index > CUSTOM_KEYWORD_LOOK + studio.prefs.keyword_look_saved.len() {
                     return;
-                };
-                let Some(mut look) = studio
-                    .doc()
-                    .lanes
-                    .get(lane)
-                    .and_then(|lane| lane.captions.clone())
-                else {
-                    return;
-                };
-                let mut looks = look.title.word_looks.clone().unwrap_or_default();
-                looks.keyword = keyword_look(index);
-                look.title.word_looks = Some(looks);
+                }
+                let look = keyword_look_at(&studio.prefs, index);
                 self.keyword_look = index;
-                studio.apply(Command::SetCaptionLook {
-                    lane,
-                    look: Some(look),
-                });
+                studio.prefs.keyword_look = Some(index);
+                studio.prefs.save(&studio.host.dirs);
+                self.apply_keyword_look(studio, &look);
             }
             CaptionsMsg::ListKeywordJump(index) => {
                 if let Some(caption) = self
@@ -1114,6 +1251,118 @@ impl CaptionsPane {
                     studio.seek(caption.1 as f32);
                     self.sync_selection(studio);
                 }
+            }
+            CaptionsMsg::ListKeywordMark(words) => {
+                let words: Vec<String> = words
+                    .split(['、', ',', '，', ';', '；', ' ', '　', '/'])
+                    .map(str::trim)
+                    .filter(|word| !word.is_empty())
+                    .map(str::to_owned)
+                    .collect();
+                if words.is_empty() {
+                    return;
+                }
+                let rows = self.rows(studio);
+                let mut edits = Vec::new();
+                let mut missed: Vec<String> = Vec::new();
+                for word in &words {
+                    let mut found = false;
+                    for row in &rows {
+                        for (from, to) in char_matches(&row.text, word) {
+                            found = true;
+                            edits.push(CaptionEdit::SetKeywordRange {
+                                item: row.id,
+                                from: from as u32,
+                                to: to as u32,
+                                on: true,
+                            });
+                        }
+                    }
+                    if !found {
+                        missed.push(word.clone());
+                    }
+                }
+                if edits.is_empty() {
+                    let what = missed.first().cloned().unwrap_or_default();
+                    studio.notify(&tf("captions.manualKeywordNotFound", &[&what]), false);
+                    return;
+                }
+                let count = edits.len();
+                edit_captions(studio, edits);
+                let lane = self.source_lane(studio);
+                self.ensure_keyword_look(studio, lane);
+                studio.notify(
+                    &tf("captions.manualKeywordMarked", &[&count.to_string()]),
+                    false,
+                );
+            }
+            CaptionsMsg::ListKeywordCustom {
+                color,
+                plate,
+                scale,
+                bold,
+            } => {
+                let look = KeywordLookPref {
+                    color: color.trim().to_owned(),
+                    plate: plate.trim().to_owned(),
+                    scale: scale.clamp(0.8, 2.0),
+                    bold,
+                };
+                let word = look.to_word_look();
+                studio.prefs.keyword_look_custom = look;
+                studio.prefs.keyword_look = Some(CUSTOM_KEYWORD_LOOK);
+                studio.prefs.save(&studio.host.dirs);
+                self.keyword_look = CUSTOM_KEYWORD_LOOK;
+                self.apply_keyword_look(studio, &word);
+            }
+            CaptionsMsg::ListKeywordSaveLook(name) => {
+                let name = name.trim();
+                let name = if name.is_empty() {
+                    t("captions.keywordStyleDefaultName")
+                } else {
+                    name.to_owned()
+                };
+                let saved = SavedKeywordLook {
+                    name: name.clone(),
+                    look: studio.prefs.keyword_look_custom.clone(),
+                };
+                if let Some(existing) = studio
+                    .prefs
+                    .keyword_look_saved
+                    .iter_mut()
+                    .find(|one| one.name == name)
+                {
+                    *existing = saved;
+                } else {
+                    studio.prefs.keyword_look_saved.push(saved);
+                }
+                let index = CUSTOM_KEYWORD_LOOK + studio.prefs.keyword_look_saved.len();
+                studio.prefs.keyword_look = Some(index);
+                studio.prefs.save(&studio.host.dirs);
+                self.keyword_look = index;
+                studio.notify(&tf("captions.keywordStyleSaved", &[&name]), false);
+            }
+            CaptionsMsg::ListKeywordRemoveLook(index) => {
+                if index >= studio.prefs.keyword_look_saved.len() {
+                    return;
+                }
+                studio.prefs.keyword_look_saved.remove(index);
+                let removed = SAVED_KEYWORD_LOOK_BASE + index;
+                let left = studio.prefs.keyword_look_saved.len();
+                self.keyword_look = match self.keyword_look {
+                    at if at == removed => 0,
+                    at if at > removed && at >= SAVED_KEYWORD_LOOK_BASE => at - 1,
+                    at if at >= SAVED_KEYWORD_LOOK_BASE
+                        && at - SAVED_KEYWORD_LOOK_BASE >= left =>
+                    {
+                        0
+                    }
+                    at => at,
+                };
+                studio.prefs.keyword_look = Some(self.keyword_look);
+                studio.prefs.save(&studio.host.dirs);
+                let look = keyword_look_at(&studio.prefs, self.keyword_look);
+                self.apply_keyword_look(studio, &look);
             }
             CaptionsMsg::ListFillersDetect => {
                 self.recount_fillers(studio);
@@ -1511,12 +1760,65 @@ impl CaptionsPane {
             return;
         }
         let mut looks = look.title.word_looks.clone().unwrap_or_default();
-        looks.keyword = keyword_look(self.keyword_look);
+        looks.keyword = keyword_look_at(&studio.prefs, self.keyword_look);
         look.title.word_looks = Some(looks);
         studio.apply(Command::SetCaptionLook {
             lane,
             look: Some(look),
         });
+    }
+
+    /// The captions' lane given `word` as the look its marked keywords
+    /// wear; nothing when the list shows no captions lane.
+    fn apply_keyword_look(&self, studio: &mut Studio, word: &WordLook) {
+        let Some(lane) = self.source_lane(studio) else {
+            return;
+        };
+        let Some(mut look) = studio
+            .doc()
+            .lanes
+            .get(lane)
+            .and_then(|lane| lane.captions.clone())
+        else {
+            return;
+        };
+        let mut looks = look.title.word_looks.clone().unwrap_or_default();
+        looks.keyword = word.clone();
+        look.title.word_looks = Some(looks);
+        studio.apply(Command::SetCaptionLook {
+            lane,
+            look: Some(look),
+        });
+    }
+
+    /// The keyword look the panel picked last, as the settings kept it;
+    /// a look the list no longer has is the first built-in.
+    fn restore_keyword_look(&mut self, studio: &Studio) {
+        let top = CUSTOM_KEYWORD_LOOK + studio.prefs.keyword_look_saved.len();
+        self.keyword_look = studio
+            .prefs
+            .keyword_look
+            .filter(|&index| index <= top)
+            .unwrap_or(0);
+    }
+
+    /// The keyword looks the panel offers: the six built-ins, the custom
+    /// one and the ones saved by name.
+    fn keyword_looks(&self, studio: &Studio) -> Vec<KeywordLookSwatch> {
+        let mut out = Vec::new();
+        for index in 0..=5 {
+            let mut one = keyword_swatch(&keyword_look(index), "");
+            one.plain = index == 5;
+            out.push(one);
+        }
+        out.push(keyword_swatch(
+            &studio.prefs.keyword_look_custom.to_word_look(),
+            "",
+        ));
+        for saved in &studio.prefs.keyword_look_saved {
+            out.push(keyword_swatch(&saved.look.to_word_look(), &saved.name));
+        }
+        out
     }
 
     /// The look the translations take: the originals' lane look, a little
@@ -1643,8 +1945,17 @@ impl CaptionsPane {
             find_revision: self.find_revision,
             reveal_row: self.reveal_row,
             reveal_revision: self.reveal_revision,
+            focus_row: self.focus_row,
+            focus_caret: self.focus_caret,
+            focus_select_all: self.focus_select_all,
+            focus_revision: self.focus_revision,
             keywords: self.keyword_chips(studio),
             keyword_look: self.keyword_look as i32,
+            keyword_looks: self.keyword_looks(studio),
+            keyword_custom_color: studio.prefs.keyword_look_custom.color.as_str().into(),
+            keyword_custom_plate: studio.prefs.keyword_look_custom.plate.as_str().into(),
+            keyword_custom_scale: studio.prefs.keyword_look_custom.scale as f32,
+            keyword_custom_bold: studio.prefs.keyword_look_custom.bold,
             fillers: self
                 .fillers
                 .iter()
@@ -1708,6 +2019,189 @@ impl CaptionsPane {
     /// caption list of Jianying does.
     fn sync_selection(&self, studio: &mut Studio) {
         studio.selection = self.list_selected.iter().map(|id| id.to_string()).collect();
+    }
+
+    /// Puts the caret in `row` at the byte `caret`, all of its words
+    /// selected when `select_all` is set, so typing goes on there.
+    fn focus_in(&mut self, row: usize, caret: i32, select_all: bool) {
+        self.focus_row = row as i32;
+        self.focus_caret = caret;
+        self.focus_select_all = select_all;
+        self.focus_revision += 1;
+    }
+
+    /// The row's field text taken up and the row cut in two at the caret:
+    /// the second part becomes a new caption after it, and the caret moves
+    /// to the new caption's first character. A caret at the end of the
+    /// words puts a new caption after the row instead.
+    fn split_row(&mut self, studio: &mut Studio, index: usize, caret: usize, text: String) {
+        if text.trim().is_empty() {
+            return;
+        }
+        let rows = self.rows(studio);
+        let Some(row) = rows.get(index) else {
+            return;
+        };
+        let id = row.id;
+        let old = row.text.clone();
+        let at = text
+            .char_indices()
+            .take_while(|(byte, _)| *byte < caret)
+            .count() as u32;
+        let total = text.chars().count() as u32;
+        let mut edits = Vec::new();
+        if text != old {
+            edits.push(CaptionEdit::SetText { item: id, text });
+        }
+        if at == 0 {
+            if !edits.is_empty() {
+                edit_captions(studio, edits);
+            }
+            return;
+        }
+        if at >= total {
+            if !edits.is_empty() {
+                edit_captions(studio, edits);
+            }
+            self.add_caption_after(studio, index);
+            return;
+        }
+        edits.push(CaptionEdit::SplitAt {
+            item: id,
+            at_char: at,
+        });
+        let tail = studio
+            .apply(Command::EditCaptions { edits })
+            .and_then(|any| any.typed::<ItemId>());
+        let Some(tail) = tail else {
+            return;
+        };
+        let rows = self.rows(studio);
+        if let Some(index) = rows.iter().position(|row| row.id == tail) {
+            self.list_selected = vec![tail];
+            self.list_anchor = Some(index);
+            self.sync_selection(studio);
+            self.focus_in(index, 0, false);
+        }
+    }
+
+    /// The row joined onto the caption before it on the same lane: the
+    /// row's field text is taken up first, and the caret ends where that
+    /// second caption's words begin in the joined caption.
+    fn join_row_prev(&mut self, studio: &mut Studio, index: usize, text: String) {
+        let rows = self.rows(studio);
+        let Some(row) = rows.get(index) else {
+            return;
+        };
+        let Some(prev) = rows[..index]
+            .iter()
+            .rev()
+            .find(|other| other.lane == row.lane)
+        else {
+            return;
+        };
+        let (prev_id, row_id) = (prev.id, row.id);
+        let old = row.text.clone();
+        let second_text = if !text.trim().is_empty() && text != old {
+            text.clone()
+        } else {
+            old.clone()
+        };
+        let mut edits = Vec::new();
+        if !text.trim().is_empty() && text != old {
+            edits.push(CaptionEdit::SetText {
+                item: row_id,
+                text,
+            });
+        }
+        edits.push(CaptionEdit::Merge { item: prev_id });
+        edit_captions(studio, edits);
+        let rows = self.rows(studio);
+        if let Some(index) = rows.iter().position(|other| other.id == prev_id) {
+            let merged = &rows[index].text;
+            // The second caption's words come last in the joined text.
+            let second_chars = second_text.trim_start().chars().count();
+            let lead = merged.chars().count().saturating_sub(second_chars);
+            let caret = byte_at(merged, lead);
+            self.list_selected = vec![prev_id];
+            self.list_anchor = Some(index);
+            self.sync_selection(studio);
+            self.focus_in(index, caret, false);
+        }
+    }
+
+    /// A new caption put after the row at `index`, on the same lane: in
+    /// the free gap after it when one is wide enough, at the end of the
+    /// lane otherwise; its words are selected so typing replaces them.
+    fn add_caption_after(&mut self, studio: &mut Studio, index: usize) {
+        let rows = self.rows(studio);
+        let Some(row) = rows.get(index).cloned() else {
+            return;
+        };
+        if studio.lane_locked(row.lane) {
+            studio.notify(&t("captions.laneLocked"), true);
+            return;
+        }
+        let next_start = rows
+            .iter()
+            .filter(|other| other.lane == row.lane && other.id != row.id && other.start > row.end + 0.05)
+            .map(|other| other.start)
+            .fold(f64::INFINITY, f64::min);
+        let (start, len) = if next_start.is_finite() && next_start - row.end >= 0.4 {
+            (row.end, (next_start - row.end).min(1.5))
+        } else {
+            let last = rows
+                .iter()
+                .filter(|other| other.lane == row.lane)
+                .map(|other| other.end)
+                .fold(row.end, f64::max);
+            (last, 1.5)
+        };
+        let Some(at) = concat_doc::Tick::from_display_seconds(start) else {
+            return;
+        };
+        let Some(len) = concat_doc::Tick::from_display_seconds(len)
+            .and_then(|t| concat_doc::TickLen::try_from(t.get()).ok())
+        else {
+            return;
+        };
+        let look = studio
+            .doc()
+            .lanes
+            .get(row.lane)
+            .and_then(|lane| lane.captions.clone())
+            .unwrap_or_else(|| {
+                let (base, scale) = caption_base(studio);
+                let placed = self.look();
+                concat_host::captions::caption_look((placed.0, placed.1 * scale), base.as_ref())
+            });
+        let cue = Cue {
+            start: at,
+            len,
+            words: t("captions.newCaption"),
+            times: Vec::new(),
+            heard: None,
+        };
+        let created = studio
+            .apply(Command::PlaceCaptions {
+                cues: vec![cue],
+                look,
+                lane: Some(row.lane),
+            })
+            .and_then(|any| any.typed::<ItemId>());
+        let rows = self.rows(studio);
+        let at = created
+            .and_then(|id| rows.iter().position(|other| other.id == id))
+            .or_else(|| rows.iter().rposition(|other| other.lane == row.lane));
+        if let Some(index) = at {
+            let id = rows[index].id;
+            self.list_selected = vec![id];
+            self.list_anchor = Some(index);
+            self.sync_selection(studio);
+            studio.seek(rows[index].start as f32);
+            self.focus_in(index, 0, true);
+        }
+        studio.notify(&t("captions.addedOne"), false);
     }
 
     /// The caption list's rows as the window draws them.
@@ -1902,6 +2396,10 @@ impl CaptionsPane {
                 .filter(|code| language_row(Some(code)) > 0),
             timings: std::mem::take(&mut self.timings),
             shown: self.shown,
+            focus_row: self.focus_row,
+            focus_caret: self.focus_caret,
+            focus_select_all: self.focus_select_all,
+            focus_revision: self.focus_revision,
             ..CaptionsPane::default()
         };
     }

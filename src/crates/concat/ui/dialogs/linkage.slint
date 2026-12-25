@@ -1,0 +1,167 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Jareer Abdullah and Concat contributors
+
+import { I18n } from "../i18n.slint";
+import { Theme } from "../theme/theme.slint";
+import { Glyph, Icon } from "../icons.slint";
+import { Button, Modal } from "../primitives/modal.slint";
+import { Check } from "../inspector/controls.slint";
+import { Editor } from "../editor.slint";
+
+/// One kind of clip that can follow the main track, as a check tile.
+component LinkageTile inherits Rectangle {
+    in property <string> label;
+    in property <bool> checked;
+    in property <Glyph> glyph;
+    callback toggled(checked: bool);
+
+    height: 36px;
+    border-radius: Theme.r;
+    background: root.checked ? Theme.accent-soft : Theme.field;
+    border-width: 1px;
+    border-color: root.checked ? Theme.accent : Theme.line;
+
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 8px;
+
+        VerticalLayout {
+            alignment: center;
+            Icon {
+                glyph: root.glyph;
+                size: 15px;
+                tint: root.checked ? Theme.fg : Theme.fg-muted;
+            }
+        }
+        Text {
+            text: root.label;
+            color: Theme.fg;
+            font-size: Theme.fs-sm;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: 1;
+        }
+        VerticalLayout {
+            alignment: center;
+            Check {
+                checked: root.checked;
+                toggled(on) => { root.toggled(on); }
+            }
+        }
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.toggled(!root.checked); }
+    }
+}
+
+/// 联动设置: which kinds of clips on other lanes follow the main track
+/// while linkage is on. A main-track move, delete or Q/W cut carries the
+/// kinds ticked here; the toolbar's linkage button is the master switch.
+export component LinkageDialog inherits Modal {
+    open: Editor.linkage-open;
+    title: I18n.t("linkage.title");
+    glyph: Glyph.link;
+    surface-width: 420px;
+
+    closed => { Editor.linkage-open = false; }
+
+    property <int> count: (Editor.linkage-captions ? 1 : 0)
+        + (Editor.linkage-titles ? 1 : 0)
+        + (Editor.linkage-pip ? 1 : 0)
+        + (Editor.linkage-shapes ? 1 : 0)
+        + (Editor.linkage-effects ? 1 : 0)
+        + (Editor.linkage-audio ? 1 : 0);
+
+    VerticalLayout {
+        padding-left: Theme.pad;
+        padding-right: Theme.pad;
+        padding-top: 4px;
+        padding-bottom: Theme.pad;
+        spacing: 10px;
+
+        Text {
+            text: I18n.t("linkage.hint");
+            color: Theme.fg-muted;
+            font-size: Theme.fs-sm;
+            wrap: word-wrap;
+        }
+
+        HorizontalLayout {
+            spacing: 8px;
+            LinkageTile {
+                horizontal-stretch: 1;
+                label: I18n.t("linkage.captions");
+                glyph: Glyph.captions;
+                checked: Editor.linkage-captions;
+                toggled(on) => { Editor.linkage-kind-changed(0, on); }
+            }
+            LinkageTile {
+                horizontal-stretch: 1;
+                label: I18n.t("linkage.titles");
+                glyph: Glyph.text-mark;
+                checked: Editor.linkage-titles;
+                toggled(on) => { Editor.linkage-kind-changed(1, on); }
+            }
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            LinkageTile {
+                horizontal-stretch: 1;
+                label: I18n.t("linkage.pip");
+                glyph: Glyph.image;
+                checked: Editor.linkage-pip;
+                toggled(on) => { Editor.linkage-kind-changed(2, on); }
+            }
+            LinkageTile {
+                horizontal-stretch: 1;
+                label: I18n.t("linkage.shapes");
+                glyph: Glyph.shapes;
+                checked: Editor.linkage-shapes;
+                toggled(on) => { Editor.linkage-kind-changed(3, on); }
+            }
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            LinkageTile {
+                horizontal-stretch: 1;
+                label: I18n.t("linkage.effects");
+                glyph: Glyph.sparkle;
+                checked: Editor.linkage-effects;
+                toggled(on) => { Editor.linkage-kind-changed(4, on); }
+            }
+            LinkageTile {
+                horizontal-stretch: 1;
+                label: I18n.t("linkage.audio");
+                glyph: Glyph.volume;
+                checked: Editor.linkage-audio;
+                toggled(on) => { Editor.linkage-kind-changed(5, on); }
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: start;
+            Button {
+                label: I18n.t("linkage.selectAll");
+                ghost: true;
+                enabled: root.count < 6;
+                clicked => { Editor.linkage-all-changed(true); }
+            }
+            Button {
+                label: I18n.t("linkage.selectNone");
+                ghost: true;
+                enabled: root.count > 0;
+                clicked => { Editor.linkage-all-changed(false); }
+            }
+            Rectangle { horizontal-stretch: 1; }
+            Button {
+                label: I18n.t("linkage.done");
+                primary: true;
+                clicked => { Editor.linkage-open = false; }
+            }
+        }
+    }
+}

@@ -2250,9 +2250,14 @@ impl Studio {
             // translation stands.
             let tools = self.captions.tools(self);
             sync(&models.caption_keywords, tools.keywords.clone());
+            sync(&models.caption_keyword_looks, tools.keyword_looks.clone());
             sync(&models.caption_fillers, tools.fillers.clone());
             sync(&models.caption_translate_languages, tools.languages.clone());
             let list = app.global::<crate::ui::CaptionList>();
+            list.set_keyword_custom_color(tools.keyword_custom_color.clone());
+            list.set_keyword_custom_plate(tools.keyword_custom_plate.clone());
+            list.set_keyword_custom_scale(tools.keyword_custom_scale);
+            list.set_keyword_custom_bold(tools.keyword_custom_bold);
             if list.get_match_count() != tools.match_count {
                 list.set_match_count(tools.match_count);
             }
@@ -2276,6 +2281,18 @@ impl Studio {
             }
             if list.get_reveal_revision() != tools.reveal_revision {
                 list.set_reveal_revision(tools.reveal_revision);
+            }
+            if list.get_focus_row() != tools.focus_row {
+                list.set_focus_row(tools.focus_row);
+            }
+            if list.get_focus_caret() != tools.focus_caret {
+                list.set_focus_caret(tools.focus_caret);
+            }
+            if list.get_focus_select_all() != tools.focus_select_all {
+                list.set_focus_select_all(tools.focus_select_all);
+            }
+            if list.get_focus_revision() != tools.focus_revision {
+                list.set_focus_revision(tools.focus_revision);
             }
             if list.get_keyword_look() != tools.keyword_look {
                 list.set_keyword_look(tools.keyword_look);

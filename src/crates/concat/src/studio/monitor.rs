@@ -480,6 +480,50 @@ impl Studio {
         self.seek(seconds);
     }
 
+    /// A scrub from the timecode ruler: the playhead goes to `seconds` and
+    /// the picture under it is picked, so a press of Q or W cuts where the
+    /// person is looking without a click on the clip first.
+    pub fn scrub_picking(&mut self, seconds: f32) {
+        self.scrub(seconds);
+        self.pick_at_playhead();
+    }
+
+    /// Picks the picture clip under the playhead: the main lane's first,
+    /// else the topmost overlay lane's, among those not locked. Captions,
+    /// sound and the layer kinds are left to their own selection. Nothing
+    /// picture-like under the playhead leaves the selection as it was.
+    pub fn pick_at_playhead(&mut self) {
+        let at = doc_view::tick(f64::from(self.playhead));
+        let layout = self.layout();
+        let pick = [true, false].into_iter().find_map(|main_only| {
+            layout
+                .iter()
+                .filter(|row| !main_only || row.main)
+                .find_map(|row| {
+                    if self.lane_locked(row.id) {
+                        return None;
+                    }
+                    doc_view::on_lane(self.doc(), row.id)
+                        .find(|(_, item)| {
+                            matches!(
+                                doc_view::kind(self.doc(), item),
+                                doc_view::Kind::Video | doc_view::Kind::Image
+                            ) && item.start <= at
+                                && at < doc_view::end(item)
+                        })
+                        .map(|(id, _)| id.to_string())
+                })
+        });
+        let Some(id) = pick else { return };
+        if self.selection.iter().any(|held| held == &id) {
+            return;
+        }
+        self.flush_commit();
+        self.end_audition();
+        self.transition_selected = None;
+        self.select_group_at(&id);
+    }
+
     // ── the preview axis ──
 
     /// The instant the monitor shows: the pointer's while it crosses the

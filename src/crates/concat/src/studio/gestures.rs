@@ -339,7 +339,7 @@ impl Studio {
                     let plan = if self.row_track(row).is_some_and(|l| self.lane_locked(l)) {
                         Err("目标轨道已锁定")
                     } else {
-                        placement::storyboard(
+                        placement::storyboard_kinds(
                             &self.document,
                             main,
                             target,
@@ -347,6 +347,7 @@ impl Studio {
                             f64::from(*pointer + seconds),
                             self.prefs.magnetic,
                             |l| self.lane_locked(l),
+                            &self.prefs.linkage_kinds,
                         )
                     };
                     match &plan {

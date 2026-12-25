@@ -41,6 +41,43 @@ fn magnet(d: &Doc, lane: LaneId, at: Tick) -> Tick {
     edge
 }
 
+/// Whether `item` on another lane follows the main track under the
+/// 联动设置 kinds: captions, titles, picture overlays (画中画), shapes,
+/// effects and adjustments, and sound. Detached sound (a clip's own sound
+/// set apart) keeps its own tie and never rides along here.
+pub(super) fn linkage_follows(
+    doc: &Doc,
+    item: &Item,
+    main: LaneId,
+    kinds: &crate::prefs::LinkageKinds,
+) -> bool {
+    if item.lane == main {
+        return false;
+    }
+    if item
+        .link
+        .as_ref()
+        .is_some_and(|link| link.kind == model::LinkKind::SoundOf)
+    {
+        return false;
+    }
+    match v::kind(doc, item) {
+        Kind::Text => {
+            let caption = v::lane(doc, item.lane).is_some_and(|lane| lane.captions.is_some());
+            if caption {
+                kinds.captions
+            } else {
+                kinds.titles
+            }
+        }
+        Kind::Video | Kind::Image => kinds.pip,
+        Kind::Shape => kinds.shapes,
+        Kind::Layer => kinds.effects,
+        Kind::Audio | Kind::SoundLayer => kinds.audio,
+        Kind::Transition | Kind::Other => false,
+    }
+}
+
 fn protected(before: &Doc, after: &Doc, locked: impl Fn(LaneId) -> bool) -> bool {
     v::lanes(before)
         .into_iter()
@@ -53,10 +90,35 @@ pub(super) fn storyboard(
     d: &Document<Doc>,
     main: LaneId,
     target: LaneId,
+    moves: Vec<ClipMove>,
+    pointer: f64,
+    magnetic: bool,
+    locked: impl Fn(LaneId) -> bool,
+) -> Plan {
+    storyboard_kinds(
+        d,
+        main,
+        target,
+        moves,
+        pointer,
+        magnetic,
+        locked,
+        &crate::prefs::LinkageKinds::default(),
+    )
+}
+
+/// `storyboard` with the 联动设置 kinds: only clips of the kinds switched
+/// on follow the main track.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn storyboard_kinds(
+    d: &Document<Doc>,
+    main: LaneId,
+    target: LaneId,
     mut moves: Vec<ClipMove>,
     pointer: f64,
     magnetic: bool,
     locked: impl Fn(LaneId) -> bool,
+    kinds: &crate::prefs::LinkageKinds,
 ) -> Plan {
     if locked(target) {
         return Err(LOCKED);
@@ -114,6 +176,7 @@ pub(super) fn storyboard(
                     || c.link
                         .as_ref()
                         .is_some_and(|link| link.kind == model::LinkKind::SoundOf)
+                    || !linkage_follows(d, c, main, kinds)
                 {
                     continue;
                 }
@@ -237,6 +300,29 @@ fn placement(
     mix: bool,
     locked: impl Fn(LaneId) -> bool,
 ) -> Plan {
+    placement_kinds(
+        d,
+        lane,
+        at,
+        media,
+        mode,
+        mix,
+        locked,
+        &crate::prefs::LinkageKinds::default(),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn placement_kinds(
+    d: &Document<Doc>,
+    lane: LaneId,
+    at: Tick,
+    media: Vec<MediaId>,
+    mode: Placement,
+    mix: bool,
+    locked: impl Fn(LaneId) -> bool,
+    kinds: &crate::prefs::LinkageKinds,
+) -> Plan {
     if locked(lane) {
         return Err(LOCKED);
     }
@@ -335,11 +421,16 @@ fn placement(
             });
         }
     } else {
-        let linked =
-            tracks::main_lane(d) == Some(lane) && v::sequence(d).is_some_and(|s| s.linkage);
+        let linked = tracks::main_lane(d) == Some(lane) && v::sequence(d).is_some_and(|s| s.linkage);
+        let main = tracks::main_lane(d);
         let mut moves = vec![];
         for (item, c) in v::items(&trial) {
-            if c.start >= at && (c.lane == lane || (linked && !locked(c.lane))) {
+            if c.start >= at
+                && (c.lane == lane
+                    || (linked
+                        && !locked(c.lane)
+                        && main.is_none_or(|m| linkage_follows(d, c, m, kinds))))
+            {
                 let start = c.start.checked_add(end - at).ok_or(CONFLICT)?;
                 start.checked_add(c.len.dur()).ok_or(CONFLICT)?;
                 moves.push(ClipMove {
@@ -393,6 +484,16 @@ fn placement(
 }
 
 fn close_gaps(d: &Document<Doc>, locked: impl Fn(LaneId) -> bool) -> Plan {
+    close_gaps_kinds(d, locked, &crate::prefs::LinkageKinds::default())
+}
+
+/// `close_gaps` with the 联动设置 kinds: only lanes whose clips are of a
+/// linked kind ride along when the gaps close.
+fn close_gaps_kinds(
+    d: &Document<Doc>,
+    locked: impl Fn(LaneId) -> bool,
+    kinds: &crate::prefs::LinkageKinds,
+) -> Plan {
     let main = tracks::main_lane(d).ok_or(CONFLICT)?;
     if locked(main) {
         return Err(LOCKED);
@@ -417,6 +518,11 @@ fn close_gaps(d: &Document<Doc>, locked: impl Fn(LaneId) -> bool) -> Plan {
         let mut shift = TickDur::ZERO;
         let mut remaining = gaps.iter().peekable();
         for (item, c) in v::on_lane(d, lane) {
+            // Under linkage, a lane follows only through clips of a linked
+            // kind: an audio lane left out of 联动设置 stays put.
+            if lane != main && !linkage_follows(d, c, main, kinds) {
+                continue;
+            }
             while let Some(&&(left, right)) = remaining.peek() {
                 if right > c.start {
                     break;
@@ -457,7 +563,7 @@ impl Studio {
     }
     pub fn close_main_gaps(&mut self) {
         self.flush_commit();
-        match close_gaps(&self.document, |l| self.lane_locked(l)) {
+        match close_gaps_kinds(&self.document, |l| self.lane_locked(l), &self.prefs.linkage_kinds) {
             Ok(cmd) => {
                 self.apply(cmd);
             }
@@ -483,7 +589,7 @@ impl Studio {
     ) -> Option<String> {
         self.flush_commit();
         let point = self.drop_point(lane, at);
-        match placement(
+        match placement_kinds(
             &self.document,
             lane,
             point,
@@ -491,6 +597,7 @@ impl Studio {
             self.placement,
             self.prefs.mix_media,
             |l| self.lane_locked(l),
+            &self.prefs.linkage_kinds,
         ) {
             Ok(cmd) => self.apply_making(cmd),
             Err(message) => {

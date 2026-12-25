@@ -36,6 +36,17 @@ pub enum CaptionEdit {
         /// The word the second part starts with; not the first.
         at_word: usize,
     },
+    /// A caption cut in two at a character: the second part takes the
+    /// characters from `at_char` on and starts where that character is
+    /// said, or as far into the caption as it is into its text. Works for
+    /// a caption that is one long run of characters, as Mandarin is.
+    SplitAt {
+        /// The caption.
+        item: ItemId,
+        /// The character the second part starts with; after the first and
+        /// before the end.
+        at_char: u32,
+    },
     /// A caption joined with the next on its lane, which goes: the one
     /// caption runs from the first's start to the second's end, its words
     /// both's with a space between.
@@ -238,6 +249,33 @@ fn word_time(item: &Item, title: &Title, span: (u32, u32)) -> f64 {
     seconds(item.offset - Tick::ZERO) + seconds(item.len.dur()) * f64::from(span.0) / chars
 }
 
+/// Where the character `at` of a caption is said: the start of the timed
+/// word holding it (worked out by character within that word), or as far
+/// into the caption as the character is into its text.
+fn char_time(item: &Item, title: &Title, at: u32) -> f64 {
+    for word in &title.words {
+        if word.from == at {
+            return word.start;
+        }
+        if word.from < at && at < word.to {
+            let span = f64::from((word.to - word.from).max(1));
+            return word.start + (word.end - word.start) * f64::from(at - word.from) / span;
+        }
+    }
+    let chars = title.content.chars().count().max(1) as f64;
+    seconds(item.offset - Tick::ZERO) + seconds(item.len.dur()) * f64::from(at) / chars
+}
+
+/// Whether two captions joined need a space between them: only where the
+/// last character of the first and the first of the second are Latin
+/// letters or digits. CJK runs join solid, as Jianying joins them.
+fn needs_space(before: &str, after: &str) -> bool {
+    match (before.chars().last(), after.chars().next()) {
+        (Some(a), Some(b)) => a.is_ascii_alphanumeric() && b.is_ascii_alphanumeric(),
+        _ => false,
+    }
+}
+
 /// A character after which a subtitle reads naturally as broken.
 fn is_natural_break(c: char) -> bool {
     c.is_whitespace()
@@ -306,6 +344,7 @@ impl Ed<'_> {
             match edit {
                 CaptionEdit::SetText { item, text } => self.set_caption_text(*item, text)?,
                 CaptionEdit::Split { item, at_word } => self.split_caption(*item, *at_word)?,
+                CaptionEdit::SplitAt { item, at_char } => self.split_caption_at(*item, *at_char)?,
                 CaptionEdit::Merge { item } => self.merge_caption(*item)?,
                 CaptionEdit::Shift { items, by } => self.shift_captions(items, *by)?,
                 CaptionEdit::Retime { item, start, len } => {
@@ -367,36 +406,99 @@ impl Ed<'_> {
             return refuse("A caption is split before one of its words after the first.");
         };
         let said = word_time(&item, &title, (cut, 0));
+        self.split_caption_at_seconds(id, cut, said)
+    }
+
+    /// A caption cut at character `cut`: the second part starts where
+    /// that character is said, falling back on the share of the text when
+    /// no timed word puts it inside the caption.
+    fn split_caption_at(&mut self, id: ItemId, cut: u32) -> Result<(), CommandError> {
+        let (item, title) = caption(self, id)?;
+        let chars = title.content.chars().count() as u32;
+        if cut == 0 || cut >= chars {
+            return refuse("A caption is split inside its words.");
+        }
+        let dur = seconds(item.len.dur());
+        let share = dur * f64::from(cut) / f64::from(chars);
+        let said = char_time(&item, &title, cut);
+        let said = if said > 0.0 && said < dur { said } else { share };
+        self.split_caption_at_seconds(id, cut, said)
+    }
+
+    fn split_caption_at_seconds(
+        &mut self,
+        id: ItemId,
+        cut: u32,
+        said: f64,
+    ) -> Result<(), CommandError> {
+        let (item, title) = caption(self, id)?;
         let zero = item.start - (item.offset - Tick::ZERO);
         let Some(at) = Tick::from_display_seconds(zero.display_seconds() + said) else {
             return refuse("That word is said past the end of time.");
         };
+        let chars: Vec<char> = title.content.chars().collect();
+        if cut == 0 || cut as usize >= chars.len() {
+            return refuse("A caption is split inside its words.");
+        }
+        let raw_head: String = chars[..cut as usize].iter().collect();
+        let raw_tail: String = chars[cut as usize..].iter().collect();
+        let head_text = raw_head.trim_end().to_owned();
+        let tail_text = raw_tail.trim_start().to_owned();
+        if head_text.is_empty() || tail_text.is_empty() {
+            return refuse("A caption is split inside its words.");
+        }
+        let tail_start = cut + raw_tail.chars().take_while(|c| c.is_whitespace()).count() as u32;
+        let head_chars = head_text.chars().count() as u32;
+        let mut head_words: Vec<TimedWord> = Vec::new();
+        let mut tail_words: Vec<TimedWord> = Vec::new();
+        for word in &title.words {
+            if word.to <= cut {
+                let to = word.to.min(head_chars);
+                if word.from < to {
+                    head_words.push(TimedWord { to, ..*word });
+                }
+            } else if word.from >= tail_start {
+                tail_words.push(TimedWord {
+                    from: word.from - tail_start,
+                    to: word.to - tail_start,
+                    ..*word
+                });
+            } else {
+                // The cut falls inside the word: its times are shared out
+                // by character over the parts left on either side.
+                let span = f64::from((word.to - word.from).max(1));
+                let time_at = |at: u32| {
+                    word.start + (word.end - word.start) * f64::from(at - word.from) / span
+                };
+                if word.from < cut {
+                    let to = cut.min(word.to).min(head_chars);
+                    if word.from < to {
+                        head_words.push(TimedWord {
+                            from: word.from,
+                            to,
+                            start: word.start,
+                            end: time_at(to),
+                            keyword: word.keyword,
+                        });
+                    }
+                }
+                if word.to > tail_start {
+                    tail_words.push(TimedWord {
+                        from: 0,
+                        to: word.to - tail_start,
+                        start: time_at(tail_start.max(word.from)),
+                        end: word.end,
+                        keyword: word.keyword,
+                    });
+                }
+            }
+        }
         let Some(tail) = self.split_one(id, at, TickDur::ZERO)? else {
             return refuse("That word is said outside the caption.");
         };
-        let chars: Vec<char> = title.content.chars().collect();
-        let head_text: String = chars[..cut as usize].iter().collect();
-        let tail_text: String = chars[cut as usize..].iter().collect();
-        let (head_text, tail_text) = (head_text.trim_end().to_owned(), tail_text);
-        let head_words: Vec<TimedWord> = title
-            .words
-            .iter()
-            .filter(|w| w.to <= head_text.chars().count() as u32)
-            .copied()
-            .collect();
-        let tail_words: Vec<TimedWord> = title
-            .words
-            .iter()
-            .filter(|w| w.from >= cut)
-            .map(|w| TimedWord {
-                from: w.from - cut,
-                to: w.to - cut,
-                ..*w
-            })
-            .collect();
         let clip = item.heard.map(|heard| heard.clip);
-        for (id, text, words) in [(id, head_text, head_words), (tail, tail_text, tail_words)] {
-            self.update(id, |item| {
+        for (piece, text, words) in [(id, head_text, head_words), (tail, tail_text, tail_words)] {
+            self.update(piece, |item| {
                 item.name = first_line(&text);
                 if let Content::Title(title) = &mut item.content {
                     title.content = text;
@@ -404,7 +506,7 @@ impl Ed<'_> {
                     title.words = words;
                 }
             })?;
-            self.hear_again(id, clip)?;
+            self.hear_again(piece, clip)?;
         }
         self.out.created = Some(tail.any());
         Ok(())
@@ -447,10 +549,16 @@ impl Ed<'_> {
         let Some(end) = second.end() else {
             return refuse("That caption ends past the end of time.");
         };
-        let joined = format!("{} {}", title.content.trim_end(), then.content.trim_start());
-        let lead = title.content.trim_end().chars().count() as u32 + 1;
-        let trimmed =
-            then.content.chars().count() as u32 - then.content.trim_start().chars().count() as u32;
+        let head = title.content.trim_end();
+        let tail = then.content.trim_start();
+        let space = needs_space(head, tail);
+        let joined = if space {
+            format!("{head} {tail}")
+        } else {
+            format!("{head}{tail}")
+        };
+        let lead = head.chars().count() as u32 + u32::from(space);
+        let trimmed = then.content.chars().count() as u32 - tail.chars().count() as u32;
         // The second's words, timed from the first's content zero.
         let zero = |item: &Item| item.start - (item.offset - Tick::ZERO);
         let gap = seconds(zero(&second) - zero(&first));
@@ -797,7 +905,7 @@ impl Ed<'_> {
 
 #[cfg(test)]
 mod tests {
-    use super::{caption_matches, marked_words_for};
+    use super::{caption_matches, marked_words_for, needs_space};
     use crate::model::TimedWord;
 
     fn word(from: u32, to: u32, start: f64, keyword: bool) -> TimedWord {
@@ -835,6 +943,15 @@ mod tests {
         assert_eq!(marked("那个，扬州有各类文博场馆150处。"), [(12, 16)]);
         // The marked stretch is written over: what is left of it is marked.
         assert_eq!(marked("那个，扬州有各类文博场馆很多处。"), [(14, 15)]);
+    }
+
+    #[test]
+    fn joined_captions_take_a_space_only_between_latin_words() {
+        assert!(needs_space("Hello", "world"));
+        assert!(needs_space("part 1", "2nd part"));
+        assert!(!needs_space("你好", "世界"));
+        assert!(!needs_space("说完了", "接下来"));
+        assert!(!needs_space("end", "完"));
     }
 
     #[test]

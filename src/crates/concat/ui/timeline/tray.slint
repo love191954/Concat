@@ -521,6 +521,14 @@ export component TimelineTray inherits Rectangle {
             checked: root.linkage;
             clicked => { root.linkage-changed(!root.linkage); }
         }
+        // The arrow beside it: 联动设置, the kinds that follow.
+        if root.shows(15): TrayButton {
+            glyph: Glyph.chevron-down;
+            label: I18n.t("linkage.settings");
+            icon-size: 12px;
+            width: 16px;
+            clicked => { Editor.linkage-open = true; }
+        }
         // Free layer order: the panel lists tracks as the document stacks
         // them, and the track menu can move one up or down the stack.
         if root.shows(16): TrayButton {

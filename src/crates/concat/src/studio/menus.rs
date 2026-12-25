@@ -68,6 +68,109 @@ pub(super) fn delete_to_playhead(
 /// An effect as a copy holds it: its keys moved by `shift` onto the
 /// copy's content time. It is given a new id by the edit it goes in, so
 /// a tie to one of the source's masks cannot follow it and is let go.
+/// What follows a Delete Left / Delete Right on the main track, for the
+/// lanes the 联动设置 lets follow: each linked clip that the removed span
+/// `[a, b]` runs through loses the part inside it - a clip wholly inside
+/// is taken out, one that runs past either edge is trimmed there - and
+/// with a rippling cut what is left of the clips after the span lines up
+/// with the main track again. A clip that spans the whole span on both
+/// sides is left as it is, rather than losing a side nobody asked about.
+pub(super) fn linkage_after_cut(
+    doc: &Doc,
+    targets: &[ItemId],
+    at: Tick,
+    side: PlayheadSide,
+    ripple: bool,
+    main: LaneId,
+    kinds: &crate::prefs::LinkageKinds,
+) -> Vec<Command> {
+    if !kinds.any() {
+        return Vec::new();
+    }
+    let mut spans: Vec<(Tick, Tick)> = targets
+        .iter()
+        .filter_map(|id| doc_view::item(doc, *id))
+        .filter(|item| item.lane == main && cuts(item, at))
+        .map(|item| match side {
+            PlayheadSide::Left => (item.start, at),
+            PlayheadSide::Right => (at, doc_view::end(item)),
+        })
+        .collect();
+    spans.sort_by_key(|(a, b)| (*a, *b));
+    if spans.is_empty() {
+        return Vec::new();
+    }
+    let candidates: Vec<(ItemId, &Item)> = doc_view::items(doc)
+        .into_iter()
+        .filter(|(id, item)| {
+            !targets.contains(id) && super::placement::linkage_follows(doc, item, main, kinds)
+        })
+        .collect();
+    let mut commands = Vec::new();
+    let mut moves = Vec::new();
+    let mut handled: Vec<ItemId> = Vec::new();
+    for (a, b) in spans {
+        let span = b - a;
+        for (id, item) in &candidates {
+            if handled.contains(id) {
+                continue;
+            }
+            let s = item.start;
+            let e = doc_view::end(item);
+            if s >= b {
+                if ripple {
+                    moves.push(ClipMove {
+                        item: *id,
+                        start: s - span,
+                        lane: None,
+                    });
+                }
+                handled.push(*id);
+            } else if e <= a {
+                // Before the span; nothing of it is taken.
+                continue;
+            } else if s >= a && e <= b {
+                commands.push(Command::RemoveClips {
+                    items: vec![*id],
+                    ripple: false,
+                });
+                handled.push(*id);
+            } else if s >= a && e > b {
+                // Its head is in the span: trimmed back to b, and with a
+                // rippling cut moved up to where the span began.
+                commands.push(Command::TrimClip {
+                    item: *id,
+                    edge: TrimEdge::Head,
+                    delta: b - s,
+                    ripple: false,
+                });
+                if ripple {
+                    moves.push(ClipMove {
+                        item: *id,
+                        start: a,
+                        lane: None,
+                    });
+                }
+                handled.push(*id);
+            } else if s < a && e <= b {
+                // Its tail is in the span: trimmed back to a.
+                commands.push(Command::TrimClip {
+                    item: *id,
+                    edge: TrimEdge::Tail,
+                    delta: a - e,
+                    ripple: false,
+                });
+                handled.push(*id);
+            }
+            // s < a && e > b: spans the whole cut; left alone.
+        }
+    }
+    if !moves.is_empty() {
+        commands.push(Command::MoveClips { moves });
+    }
+    commands
+}
+
 pub(super) fn shifted_effect(effect: &model::Effect, shift: TickDur) -> model::Effect {
     let mut effect = effect.clone();
     effect.mask = None;
@@ -458,6 +561,30 @@ impl Studio {
         };
         self.flush_commit();
         let command = doc_view::sweep_strays(&self.document, command, &typed);
+        // The lanes 联动设置 lets follow: with linkage on, the same cut
+        // lands on the captions and the other linked kinds as one step.
+        let extra = match tracks::main_lane(self.doc()) {
+            Some(main) if doc_view::sequence(self.doc()).is_some_and(|s| s.linkage) => {
+                linkage_after_cut(
+                    self.doc(),
+                    &typed,
+                    at,
+                    side,
+                    self.prefs.magnetic(),
+                    main,
+                    &self.prefs.linkage_kinds,
+                )
+            }
+            _ => Vec::new(),
+        };
+        let command = if extra.is_empty() {
+            command
+        } else {
+            let mut commands = Vec::with_capacity(extra.len() + 1);
+            commands.push(command);
+            commands.extend(extra);
+            Command::Batch { commands }
+        };
         self.apply(command);
         if side == PlayheadSide::Left {
             let start = ids
@@ -1191,6 +1318,59 @@ mod tests {
         assert_eq!(
             bench.doc().items.get(clip).unwrap().start,
             doc_view::tick(10.0)
+        );
+    }
+
+    #[test]
+    fn a_q_cut_takes_the_linked_title_with_it_and_leaves_the_rest() {
+        let mut bench = Bench::new();
+        let main = bench.main_lane();
+        let media = bench.add_media("a.mov", MediaKind::Video, 6.0);
+        let clip = bench.add_clip(media, main, 0.0);
+        let inside = bench
+            .apply(&Command::AddTextClip {
+                start: doc_view::tick(0.5),
+                len: Some(doc_view::len(1.0)),
+                lane: None,
+                above: false,
+                offset_y: None,
+                title: None,
+            })
+            .created
+            .and_then(|id| id.typed::<ItemId>())
+            .expect("a title");
+        let after = bench
+            .apply(&Command::AddTextClip {
+                start: doc_view::tick(4.0),
+                len: Some(doc_view::len(1.0)),
+                lane: None,
+                above: false,
+                offset_y: None,
+                title: None,
+            })
+            .created
+            .and_then(|id| id.typed::<ItemId>())
+            .expect("a second title");
+        let at = doc_view::tick(2.0);
+        let kinds = crate::prefs::LinkageKinds::default();
+        let commands = linkage_after_cut(bench.doc(), &[clip], at, PlayheadSide::Left, true, main, &kinds);
+        // The title inside [0, 2] is taken out; the one after it moves left
+        // by the span the cut removed.
+        assert!(commands.iter().any(|c| matches!(
+            c,
+            Command::RemoveClips { items, .. } if items == &vec![inside]
+        )));
+        let moved = commands.iter().find_map(|c| match c {
+            Command::MoveClips { moves } => moves.iter().find(|m| m.item == after),
+            _ => None,
+        });
+        assert_eq!(moved.map(|m| m.start), Some(doc_view::tick(2.0)));
+        // With 文字 switched off in 联动设置, nothing follows.
+        let mut quiet = kinds;
+        quiet.titles = false;
+        assert!(
+            linkage_after_cut(bench.doc(), &[clip], at, PlayheadSide::Left, true, main, &quiet)
+                .is_empty()
         );
     }
 }

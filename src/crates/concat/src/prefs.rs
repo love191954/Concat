@@ -139,6 +139,74 @@ pub struct TitleLookRun {
     pub stroke_color: Option<String>,
 }
 
+/// A keyword look being edited or kept: what a marked keyword is drawn
+/// with, in the caption list's keyword panel. Colours are `#rrggbb`;
+/// an empty plate is none.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct KeywordLookPref {
+    pub color: String,
+    pub plate: String,
+    /// Size as a multiple of the caption's, 1.0 for the same.
+    pub scale: f64,
+    /// Heavy weight (800) on the marked word.
+    pub bold: bool,
+}
+
+impl Default for KeywordLookPref {
+    fn default() -> KeywordLookPref {
+        KeywordLookPref {
+            color: "#ffd60a".into(),
+            plate: String::new(),
+            scale: 1.0,
+            bold: true,
+        }
+    }
+}
+
+/// A keyword look kept by name from the caption list's keyword panel.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct SavedKeywordLook {
+    pub name: String,
+    pub look: KeywordLookPref,
+}
+
+/// Which kinds of clips on other lanes follow the main track when the
+/// timeline's linkage is on, as Jianying's 联动设置 offers: the main
+/// track's clips move, delete and Q/W cuts carry them along. All kinds
+/// are on until switched off here.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct LinkageKinds {
+    pub captions: bool,
+    pub titles: bool,
+    pub pip: bool,
+    pub shapes: bool,
+    pub effects: bool,
+    pub audio: bool,
+}
+
+impl Default for LinkageKinds {
+    fn default() -> LinkageKinds {
+        LinkageKinds {
+            captions: true,
+            titles: true,
+            pip: true,
+            shapes: true,
+            effects: true,
+            audio: true,
+        }
+    }
+}
+
+impl LinkageKinds {
+    /// Whether at least one kind follows; all off is linkage off.
+    pub fn any(&self) -> bool {
+        self.captions || self.titles || self.pip || self.shapes || self.effects || self.audio
+    }
+}
+
 impl Default for TitleLook {
     fn default() -> TitleLook {
         TitleLook::from_title(&Title::default())
@@ -449,6 +517,18 @@ pub struct Preferences {
     /// The caption style captions are set in, by id; `None` and a style no
     /// longer installed are Classic.
     pub caption_look: Option<String>,
+    /// The keyword look the captions list's keyword panel picked last: the
+    /// built-in looks are 0 to 5, 6 is the custom one and 7 and up are the
+    /// saved ones, in the order they were saved.
+    pub keyword_look: Option<usize>,
+    /// The custom keyword look being edited in that panel: the fill, the
+    /// plate behind the word, the size and the weight.
+    pub keyword_look_custom: KeywordLookPref,
+    /// Keyword looks saved by name from that panel, oldest first.
+    pub keyword_look_saved: Vec<SavedKeywordLook>,
+    /// The kinds of clips on other lanes that follow the main track while
+    /// the timeline's linkage is on.
+    pub linkage_kinds: LinkageKinds,
     /// The chosen speech model id.
     pub tts_model: Option<String>,
     /// The chosen voice id.

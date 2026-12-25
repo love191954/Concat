@@ -402,6 +402,16 @@ export global Editor {
     /// Linkage: the other lanes follow an edit that closes up or opens
     /// the main one. The active timeline's, which Rust owns.
     in-out property <bool> linkage: true;
+    /// 联动设置: which kinds of clips on other lanes follow the main track
+    /// while linkage is on. Remembered preferences, which Rust owns.
+    in-out property <bool> linkage-captions: true;
+    in-out property <bool> linkage-titles: true;
+    in-out property <bool> linkage-pip: true;
+    in-out property <bool> linkage-shapes: true;
+    in-out property <bool> linkage-effects: true;
+    in-out property <bool> linkage-audio: true;
+    /// The 联动设置 dialog is up.
+    in-out property <bool> linkage-open: false;
     /// Free layer order: the timeline lists tracks in their real stack
     /// order and each track's menu can move it up or down. A remembered
     /// preference, which Rust owns.
@@ -496,6 +506,11 @@ export global Editor {
     callback playhead-snap-changed(on: bool);
     callback magnetic-changed(on: bool);
     callback linkage-changed(on: bool);
+    /// One of 联动设置's kinds switched on or off (0 captions, 1 titles,
+    /// 2 picture overlays, 3 shapes, 4 effects, 5 sound).
+    callback linkage-kind-changed(kind: int, on: bool);
+    /// All of 联动设置's kinds switched at once.
+    callback linkage-all-changed(on: bool);
     callback free-layers-changed(on: bool);
     callback mix-media-changed(on: bool);
     callback pan-changed(on: bool);
@@ -572,7 +587,9 @@ export global Editor {
     /// The lanes are this wide on screen now, in logical pixels: what
     /// decides which clips are worth publishing.
     callback lanes-resized(width: float);
-    callback scrubbed(seconds: float);
+    /// The playhead went to `seconds`; `pick` says the ruler moved it, so
+    /// the picture under the playhead is picked to cut with Q and W.
+    callback scrubbed(seconds: float, pick: bool);
     /// A ruler diamond was dragged: every key at `from` moves to `to`.
     callback key-mark-moved(from: float, to: float);
     /// A ruler diamond was clicked: the Keyframes pane comes up if it is

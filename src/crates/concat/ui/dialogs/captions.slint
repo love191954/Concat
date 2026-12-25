@@ -6,6 +6,7 @@ import { I18n } from "../i18n.slint";
 import { Theme } from "../theme/theme.slint";
 import { Glyph, Icon } from "../icons.slint";
 import { Button, CopyChip, DialogRow, DialogSection, Field, Modal, Progress } from "../primitives/modal.slint";
+import { Tip } from "../primitives/tooltip.slint";
 import { NumberField } from "../primitives/number-field.slint";
 import { SegmentedControl } from "../primitives/segmented-control.slint";
 import { Select } from "../primitives/select.slint";
@@ -205,6 +206,20 @@ export struct FillerChip {
     on: bool,
 }
 
+/// One keyword look as the caption list's keyword panel draws its swatch:
+/// the ink the word wears, the plate behind it, and whether it is plain
+/// (the caption's own look), heavy or larger. `saved` marks a look the
+/// person saved by name.
+export struct KeywordLookSwatch {
+    ink: color,
+    plate: color,
+    plain: bool,
+    heavy: bool,
+    big: bool,
+    saved: bool,
+    name: string,
+}
+
 /// The caption list: every caption of the timeline showing, edited in
 /// place. A global, as the style search is, so the Library page and the
 /// phone's sheet read one list without it being handed down through
@@ -254,9 +269,25 @@ export global CaptionList {
     /// The row last brought into view, and how many times one was.
     in property <int> reveal-row: -1;
     in property <int> reveal-revision: 0;
+    /// The row the caret is to be put in after a split, a join or a new
+    /// caption, where in its bytes, whether all its words are selected to
+    /// type over, and how many times it was asked.
+    in property <int> focus-row: -1;
+    in property <int> focus-caret: 0;
+    in property <bool> focus-select-all: false;
+    in property <int> focus-revision: 0;
     /// The keywords marked, and which of the looks they are drawn in.
     in property <[KeywordChip]> keywords;
     in property <int> keyword-look: 0;
+    /// The looks the keyword panel offers, as its swatches draw them: the
+    /// six built-ins, the custom one and those saved by name.
+    in property <[KeywordLookSwatch]> keyword-looks;
+    /// The custom look being edited: its fill and plate as "#rrggbb"
+    /// (empty for none), the size and whether the word is bold.
+    in property <string> keyword-custom-color: "#ffd60a";
+    in property <string> keyword-custom-plate: "";
+    in property <float> keyword-custom-scale: 1.0;
+    in property <bool> keyword-custom-bold: true;
     /// The fillers found, how many of the switched-on ones there are, and
     /// in how many captions.
     in property <[FillerChip]> fillers;
@@ -287,8 +318,17 @@ export global CaptionList {
     callback find-step(find: string, match-case: bool, whole-word: bool, backwards: bool);
     /// The match the bar is on replaced.
     callback replace-one(find: string, with: string, match-case: bool, whole-word: bool);
-    /// The row holding the caret cut before the word the caret is in.
-    callback split(row: int, caret: int);
+    /// The row holding the caret cut in two at the caret before the character
+    /// it is in, `text` being what the row's field holds; a caret at the
+    /// end puts a new caption after the row.
+    callback split(row: int, caret: int, text: string);
+    /// The row joined onto the caption before it on its lane, `text`
+    /// being what the row's field holds.
+    callback join-prev(row: int, text: string);
+    /// A new caption put after the row.
+    callback add-after(row: int);
+    /// The caption at the row taken away.
+    callback delete-row(row: int);
     /// The rows selected joined, or the one holding the caret with the
     /// next.
     callback merge(caret-row: int);
@@ -316,6 +356,16 @@ export global CaptionList {
     callback keyword-look-picked(index: int);
     /// The row a keyword was first said in.
     callback keyword-jump(row: int);
+    /// Words typed in the manual field marked wherever they are said;
+    /// several may come at once, apart by spaces or 、.
+    callback keyword-mark(words: string);
+    /// The custom look edited: its fill and plate as "#rrggbb", the size
+    /// and whether it is bold.
+    callback keyword-custom-changed(color: string, plate: string, scale: float, bold: bool);
+    /// The custom look saved by this name for next time.
+    callback keyword-save-look(name: string);
+    /// A saved look taken off the list, by its place among the saved ones.
+    callback keyword-remove-look(index: int);
     /// The fillers of the captions looked for.
     callback fillers-detect();
     /// A filler switched off, or on again, by its place in the list.
@@ -473,20 +523,12 @@ component CaptionChip inherits Rectangle {
 }
 
 /// One of the looks a keyword can be drawn in, as a swatch: the word in
-/// the ink and on the plate it will wear. The looks are the Rust side's,
-/// in its order: gold and bold, red and bold, ink on gold, ink on gold
-/// and larger, blue and bold, and the caption's own.
+/// the ink and on the plate it will wear, from the Rust side's list. A
+/// look the person saved by name wears a tiny dot in the corner.
 component CaptionLookChip inherits Rectangle {
-    in property <int> look;
+    in property <KeywordLookSwatch> swatch;
     in property <bool> picked;
     callback clicked();
-
-    property <color> ink: root.look == 0 ? #ffd60a
-        : root.look == 1 ? #ff453a
-        : root.look == 4 ? #0a84ff
-        : root.look == 5 ? Theme.fg
-        : #111111;
-    property <color> plate: root.look == 2 || root.look == 3 ? #ffd60a : Colors.transparent;
 
     width: 34px;
     height: 24px;
@@ -501,24 +543,79 @@ component CaptionLookChip inherits Rectangle {
         width: parent.width - 10px;
         height: parent.height - 8px;
         border-radius: 3px;
-        background: root.plate;
+        background: root.swatch.plate;
 
         Text {
             width: parent.width;
             height: parent.height;
             text: "字";
-            color: root.ink;
-            font-size: root.look == 3 ? Theme.fs : Theme.fs-sm;
-            font-weight: root.look == 5 ? 400 : 700;
+            color: root.swatch.plain ? Theme.fg : root.swatch.ink;
+            font-size: root.swatch.big ? Theme.fs : Theme.fs-sm;
+            font-weight: root.swatch.heavy ? 800 : 400;
             horizontal-alignment: center;
             vertical-alignment: center;
         }
+    }
+
+    if root.swatch.saved: Rectangle {
+        x: parent.width - 7px;
+        y: 2px;
+        width: 5px;
+        height: 5px;
+        border-radius: 3px;
+        background: Theme.accent;
     }
 
     touch := TouchArea {
         mouse-cursor: pointer;
         clicked => { root.clicked(); }
     }
+
+    if root.swatch.name != "": Tip { text: root.swatch.name; active: touch.has-hover; }
+}
+
+/// A dot of one colour, for picking the custom keyword look's fill or
+/// plate; the picked one wears an accent ring.
+component CaptionColorDot inherits Rectangle {
+    in property <color> dot;
+    in property <bool> picked;
+    in property <string> label;
+    /// No colour at all: a crossed dot, for the plate with nothing behind
+    /// the word.
+    in property <bool> hollow;
+    callback clicked();
+
+    width: 22px;
+    height: 22px;
+    border-radius: 11px;
+    background: Theme.field;
+    border-width: root.picked ? 2px : 1px;
+    border-color: root.picked ? Theme.accent : Theme.line;
+
+    if !root.hollow: Rectangle {
+        x: 3px;
+        y: 3px;
+        width: parent.width - 6px;
+        height: parent.height - 6px;
+        border-radius: 9px;
+        background: root.dot;
+    }
+    if root.hollow: Text {
+        width: parent.width;
+        height: parent.height;
+        text: "∅";
+        color: Theme.fg-muted;
+        font-size: Theme.fs-xs;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+
+    if root.label != "": Tip { text: root.label; active: touch.has-hover; }
 }
 
 /// One row: where the caption starts, and its words to edit. The row last
@@ -533,6 +630,10 @@ component CaptionListRow inherits Rectangle {
     property <bool> lit: touch.has-hover;
     /// Whether this row took the find bar's match last.
     property <bool> took-match: false;
+    /// Set when a key press here hands the row to the list (a split, a join,
+    /// a new caption): the focus leaving then is the list's doing, and the
+    /// words already given to it, so leaving must not write them back.
+    property <bool> handed: false;
     /// The find bar's steps, as the list counts them.
     property <int> find-revision: CaptionList.find-revision;
     /// The keyword steps, as the list counts them.
@@ -595,6 +696,42 @@ component CaptionListRow inherits Rectangle {
         if (CaptionList.reveal-row == root.index) {
             root.reveal-requested(root.y, root.height);
             settle-reveal.restart();
+        }
+    }
+
+    // The caret was asked into this row after a split, a join or a new
+    // caption: put it where the list says, once the row has its text.
+    function take-focus() {
+        if (CaptionList.focus-row == root.index) {
+            words.focus();
+            if (CaptionList.focus-select-all) {
+                words.select-all();
+            } else {
+                words.set-selection-offsets(CaptionList.focus-caret, CaptionList.focus-caret);
+            }
+            root.reveal-requested(root.y, root.height);
+        }
+    }
+
+    property <int> focus-step: CaptionList.focus-revision;
+    changed focus-step => {
+        if (CaptionList.focus-row == root.index) {
+            settle-focus.restart();
+        }
+    }
+
+    init => {
+        if (CaptionList.focus-row == root.index) {
+            settle-focus.start();
+        }
+    }
+
+    settle-focus := Timer {
+        interval: 30ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            root.take-focus();
         }
     }
 
@@ -662,10 +799,16 @@ component CaptionListRow inherits Rectangle {
                         CaptionList.caret = self.cursor-position-byte-offset;
                         root.tell-selection();
                         CaptionList.row-focused(root.index);
+                    } else if (root.handed) {
+                        // The list took the words: show what the caption
+                        // holds now (the first half of a split).
+                        root.handed = false;
+                        self.text = root.caption.text;
                     } else if (self.text != root.caption.text) {
                         CaptionList.text-committed(root.caption.id, self.text);
                     }
                 }
+                changed text => { root.handed = false; }
                 changed cursor-position-byte-offset => {
                     if (self.has-focus) {
                         CaptionList.caret = self.cursor-position-byte-offset;
@@ -673,6 +816,44 @@ component CaptionListRow inherits Rectangle {
                     root.tell-selection();
                 }
                 changed anchor-position-byte-offset => { root.tell-selection(); }
+                // Jianying's subtitle list: Enter cuts the caption in two
+                // at the caret, the tail a new caption after it (a caret at
+                // the end starts a new caption below); Backspace at the
+                // very start joins this caption onto the one before it.
+                key-pressed(event) => {
+                    if (event.text == Key.Return || event.text == "\n") {
+                        if (self.text != "") {
+                            root.handed = true;
+                            CaptionList.split(root.index, self.cursor-position-byte-offset, self.text);
+                        }
+                        return EventResult.accept;
+                    }
+                    if (event.text == Key.Backspace && self.cursor-position-byte-offset == 0 && self.anchor-position-byte-offset == 0) {
+                        if (root.index > 0 && self.text != "") {
+                            root.handed = true;
+                            CaptionList.join-prev(root.index, self.text);
+                        }
+                        return EventResult.accept;
+                    }
+                    return EventResult.reject;
+                }
+            }
+
+            Button {
+                label: I18n.t("captions.addCaption");
+                glyph: Glyph.plus;
+                ghost: true;
+                square: true;
+                clicked => { CaptionList.add-after(root.index); }
+            }
+
+            Button {
+                label: I18n.t("captions.deleteCaption");
+                glyph: Glyph.trash;
+                ghost: true;
+                square: true;
+                danger: true;
+                clicked => { CaptionList.delete-row(root.index); }
             }
         }
 
@@ -709,8 +890,20 @@ export component CaptionListSection inherits DialogSection {
     property <int> language: 0;
     /// The translation goes over the words, not under them.
     property <bool> above: false;
-    /// The looks a keyword can wear, as the swatches show them.
-    property <[int]> looks: [0, 1, 2, 3, 4, 5];
+    /// The word typed in the manual keyword field, not yet marked.
+    property <string> manual-word: "";
+    /// The custom keyword look editor is open.
+    property <bool> custom-open: false;
+    /// The name typed for the keyword look about to be saved.
+    property <string> look-name: "";
+    /// The look picked is one saved by name (index 7 and up).
+    property <bool> saved-picked: CaptionList.keyword-look >= 7;
+    /// The fills and plates the custom look editor offers, as "#rrggbb"
+    /// beside the colour each is drawn in.
+    property <[string]> ink-colors: ["#ffd60a", "#ff453a", "#ff9f0a", "#30d158", "#0a84ff", "#bf5af2", "#ffffff", "#111111"];
+    property <[color]> ink-dots: [#ffd60a, #ff453a, #ff9f0a, #30d158, #0a84ff, #bf5af2, #ffffff, #111111];
+    property <[string]> plate-colors: ["", "#ffd60a", "#ff453a", "#30d158", "#0a84ff", "#ffffff", "#111111"];
+    property <[color]> plate-dots: [Colors.transparent, #ffd60a, #ff453a, #30d158, #0a84ff, #ffffff, #111111];
     /// The height of the pane this section sits in, when it is told. The
     /// body stops there and the list gives way, so that a row brought to
     /// the list's foot is never left under the pane's fold: with a tool
@@ -879,6 +1072,27 @@ export component CaptionListSection inherits DialogSection {
             }
         }
 
+        // Manual: a word of one's own (several, apart by 、 or spaces),
+        // marked wherever the captions say it.
+        HorizontalLayout {
+            spacing: 6px;
+            alignment: start;
+            Field {
+                value: root.manual-word;
+                placeholder: I18n.t("captions.manualKeywordPlaceholder");
+                edited(text) => { root.manual-word = text; }
+            }
+            Button {
+                label: I18n.t("captions.manualKeyword");
+                glyph: Glyph.text-mark;
+                enabled: root.manual-word != "" && CaptionList.rows.length > 0;
+                clicked => {
+                    CaptionList.keyword-mark(root.manual-word);
+                    root.manual-word = "";
+                }
+            }
+        }
+
         HorizontalLayout {
             spacing: 6px;
             alignment: start;
@@ -888,10 +1102,151 @@ export component CaptionListSection inherits DialogSection {
                 font-size: Theme.fs-sm;
                 vertical-alignment: center;
             }
-            for look[index] in root.looks: CaptionLookChip {
-                look: look;
-                picked: CaptionList.keyword-look == look;
-                clicked => { CaptionList.keyword-look-picked(look); }
+            Rectangle { horizontal-stretch: 1; }
+            Button {
+                label: I18n.t("captions.keywordCustom");
+                glyph: Glyph.settings;
+                ghost: !root.custom-open;
+                clicked => { root.custom-open = !root.custom-open; }
+            }
+        }
+
+        // The looks: the built-ins, the custom one, those saved by name.
+        if CaptionList.keyword-looks.length > 0: look-grid := Rectangle {
+            horizontal-stretch: 1;
+            property <length> gap: 6px;
+            property <int> columns: Math.max(4, Math.floor((self.width + self.gap) / (36px + self.gap)));
+            property <int> rows: Math.ceil(CaptionList.keyword-looks.length / self.columns);
+            height: self.rows * (24px + self.gap) - self.gap;
+            property <length> col-w: (self.width - (self.columns - 1) * self.gap) / self.columns;
+
+            for swatch[index] in CaptionList.keyword-looks: CaptionLookChip {
+                x: Math.mod(index, look-grid.columns) * (look-grid.col-w + look-grid.gap);
+                y: Math.floor(index / look-grid.columns) * (24px + look-grid.gap);
+                width: Math.min(34px, look-grid.col-w);
+                swatch: swatch;
+                picked: CaptionList.keyword-look == index;
+                clicked => {
+                    if (index == 6) { root.custom-open = true; }
+                    CaptionList.keyword-look-picked(index);
+                }
+            }
+        }
+
+        // The custom look: fill, plate, size and weight, then the name it
+        // is saved under for next time.
+        if root.custom-open: Rectangle {
+            background: Theme.field;
+            border-radius: Theme.r;
+            horizontal-stretch: 1;
+
+            VerticalLayout {
+                padding: 8px;
+                spacing: 6px;
+
+                HorizontalLayout {
+                    spacing: 4px;
+                    Text {
+                        text: I18n.t("captions.keywordColor");
+                        color: Theme.fg-muted;
+                        font-size: Theme.fs-sm;
+                        vertical-alignment: center;
+                        width: 52px;
+                    }
+                    for dot[index] in root.ink-colors: CaptionColorDot {
+                        dot: root.ink-dots[index];
+                        picked: CaptionList.keyword-custom-color == dot;
+                        clicked => {
+                            CaptionList.keyword-custom-changed(dot, CaptionList.keyword-custom-plate, CaptionList.keyword-custom-scale, CaptionList.keyword-custom-bold);
+                        }
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: 4px;
+                    Text {
+                        text: I18n.t("captions.keywordPlate");
+                        color: Theme.fg-muted;
+                        font-size: Theme.fs-sm;
+                        vertical-alignment: center;
+                        width: 52px;
+                    }
+                    for dot[index] in root.plate-colors: CaptionColorDot {
+                        dot: root.plate-dots[index];
+                        hollow: dot == "";
+                        label: dot == "" ? I18n.t("captions.keywordPlateNone") : "";
+                        picked: CaptionList.keyword-custom-plate == dot;
+                        clicked => {
+                            CaptionList.keyword-custom-changed(CaptionList.keyword-custom-color, dot, CaptionList.keyword-custom-scale, CaptionList.keyword-custom-bold);
+                        }
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: 6px;
+                    alignment: start;
+                    Text {
+                        text: I18n.t("captions.keywordSize");
+                        color: Theme.fg-muted;
+                        font-size: Theme.fs-sm;
+                        vertical-alignment: center;
+                        width: 52px;
+                    }
+                    Button {
+                        label: "100%";
+                        ghost: CaptionList.keyword-custom-scale < 1.07;
+                        clicked => {
+                            CaptionList.keyword-custom-changed(CaptionList.keyword-custom-color, CaptionList.keyword-custom-plate, 1.0, CaptionList.keyword-custom-bold);
+                        }
+                    }
+                    Button {
+                        label: "115%";
+                        ghost: CaptionList.keyword-custom-scale < 1.07 || CaptionList.keyword-custom-scale > 1.22;
+                        clicked => {
+                            CaptionList.keyword-custom-changed(CaptionList.keyword-custom-color, CaptionList.keyword-custom-plate, 1.15, CaptionList.keyword-custom-bold);
+                        }
+                    }
+                    Button {
+                        label: "130%";
+                        ghost: CaptionList.keyword-custom-scale <= 1.22;
+                        clicked => {
+                            CaptionList.keyword-custom-changed(CaptionList.keyword-custom-color, CaptionList.keyword-custom-plate, 1.3, CaptionList.keyword-custom-bold);
+                        }
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                    Button {
+                        label: I18n.t("captions.keywordBold");
+                        ghost: !CaptionList.keyword-custom-bold;
+                        clicked => {
+                            CaptionList.keyword-custom-changed(CaptionList.keyword-custom-color, CaptionList.keyword-custom-plate, CaptionList.keyword-custom-scale, !CaptionList.keyword-custom-bold);
+                        }
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: 6px;
+                    alignment: start;
+                    Field {
+                        value: root.look-name;
+                        placeholder: I18n.t("captions.keywordStyleName");
+                        edited(text) => { root.look-name = text; }
+                    }
+                    Button {
+                        label: I18n.t("captions.keywordSaveStyle");
+                        glyph: Glyph.plus;
+                        clicked => {
+                            CaptionList.keyword-save-look(root.look-name);
+                            root.look-name = "";
+                        }
+                    }
+                    if root.saved-picked: Button {
+                        label: I18n.t("captions.keywordStyleDelete");
+                        glyph: Glyph.trash;
+                        ghost: true;
+                        square: true;
+                        clicked => { CaptionList.keyword-remove-look(CaptionList.keyword-look - 7); }
+                    }
+                }
             }
         }
 
@@ -1162,7 +1517,11 @@ export component CaptionListSection inherits DialogSection {
             glyph: Glyph.split;
             ghost: true;
             enabled: CaptionList.caret-row >= 0;
-            clicked => { CaptionList.split(CaptionList.caret-row, CaptionList.caret); }
+            clicked => {
+                if (CaptionList.caret-row >= 0 && CaptionList.caret-row < CaptionList.rows.length) {
+                    CaptionList.split(CaptionList.caret-row, CaptionList.caret, CaptionList.rows[CaptionList.caret-row].text);
+                }
+            }
         }
         Button {
             label: I18n.t("captions.mergeWithNext");

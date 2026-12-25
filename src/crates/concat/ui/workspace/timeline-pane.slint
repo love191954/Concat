@@ -155,7 +155,7 @@ export component TimelinePane inherits Rectangle {
     in-out property <length> track-scroll: -1px;
     in property <int> main-track-row: -1;
 
-    callback scrubbed(seconds: float);
+    callback scrubbed(seconds: float, pick: bool);
     callback key-mark-moved(from: float, to: float);
     callback key-mark-opened();
     /// A press on an empty stretch of lane; see Editor.blur.
@@ -705,7 +705,7 @@ export component TimelinePane inherits Rectangle {
                 click-moves-playhead: root.click-moves-playhead;
                 preview-axis: root.preview-axis;
 
-                scrubbed(seconds) => { root.scrubbed(seconds); }
+                scrubbed(seconds, pick) => { root.scrubbed(seconds, pick); }
                 split-requested => { root.split(); }
                 key-mark-moved(from, to) => { root.key-mark-moved(from, to); }
                 key-mark-opened => { root.key-mark-opened(); }

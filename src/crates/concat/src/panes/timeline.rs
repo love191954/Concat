@@ -88,6 +88,11 @@ pub enum TimelineMsg {
     MagneticToggled,
     /// Linkage on or off for the active timeline: an edit, undone as one.
     LinkageChanged(bool),
+    /// One of 联动设置's kinds switched on or off: 0 captions, 1 titles,
+    /// 2 picture overlays, 3 shapes, 4 effects, 5 sound. Remembered.
+    LinkageKindChanged { kind: usize, on: bool },
+    /// All of 联动设置's kinds switched on or off at once.
+    LinkageAllChanged(bool),
     /// Free layer order from the tray: tracks list in stack order and can
     /// move up or down. A remembered preference.
     FreeLayersChanged(bool),
@@ -172,6 +177,30 @@ impl TimelinePane {
                 if let Some(sequence) = crate::doc_view::showing(studio.doc()) {
                     studio.apply(Command::SetTimelineLinkage { sequence, on });
                 }
+            }
+            TimelineMsg::LinkageKindChanged { kind, on } => {
+                let kinds = &mut studio.prefs.linkage_kinds;
+                match kind {
+                    0 => kinds.captions = on,
+                    1 => kinds.titles = on,
+                    2 => kinds.pip = on,
+                    3 => kinds.shapes = on,
+                    4 => kinds.effects = on,
+                    5 => kinds.audio = on,
+                    _ => {}
+                }
+                studio.prefs.save(&studio.host.dirs);
+            }
+            TimelineMsg::LinkageAllChanged(on) => {
+                studio.prefs.linkage_kinds = crate::prefs::LinkageKinds {
+                    captions: on,
+                    titles: on,
+                    pip: on,
+                    shapes: on,
+                    effects: on,
+                    audio: on,
+                };
+                studio.prefs.save(&studio.host.dirs);
             }
             TimelineMsg::MagneticToggled => {
                 let on = !studio.prefs.magnetic();

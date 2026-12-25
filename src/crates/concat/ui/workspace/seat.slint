@@ -544,9 +544,9 @@ export component Seat inherits Rectangle {
             floor-pressed => { Editor.blur(); }
             key-mark-moved(from, to) => { Editor.key-mark-moved(from, to); }
             key-mark-opened => { Editor.key-mark-opened(); }
-            scrubbed(seconds) => {
+            scrubbed(seconds, pick) => {
                 Editor.blur();
-                Editor.scrubbed(seconds);
+                Editor.scrubbed(seconds, pick);
             }
             clip-pressed(id, additive, edge, pointer) => {
                 Editor.blur();
