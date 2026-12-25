@@ -2218,6 +2218,18 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     app.global::<SourcePreview>().on_closed(on_window!(|state| {
         state.close_source();
     }));
+    app.global::<SourcePreview>()
+        .on_mark_in(on_window!(|state| {
+            state.mark_source_in();
+        }));
+    app.global::<SourcePreview>()
+        .on_mark_out(on_window!(|state| {
+            state.mark_source_out();
+        }));
+    app.global::<SourcePreview>()
+        .on_place_range(on_window!(|state| {
+            state.add_source_range();
+        }));
 
     // ── the library's Audio page ──
     {

@@ -2134,6 +2134,17 @@ pub enum Command {
         media_id: String,
         start: f64,
     },
+    /// Add one source span to the lowest lane free for its duration, as one undo step.
+    AddClipRangeAtFirstFree {
+        /// A media id returned by media_import or project_get.
+        media_id: String,
+        /// Where the span begins on the timeline, in seconds.
+        start: f64,
+        /// First source second included; nonnegative.
+        source_in: f64,
+        /// First source second excluded; must be after sourceIn and within the media.
+        source_out: f64,
+    },
     AddClipsInSequence {
         media_ids: Vec<String>,
         start: f64,
@@ -2986,6 +2997,18 @@ pub fn to_doc(model: &Model, command: &Command) -> Result<doc::Command, String> 
             media: id(media_id)?,
             start: floored(start, "start")?,
         },
+        W::AddClipRangeAtFirstFree {
+            media_id,
+            start,
+            source_in,
+            source_out,
+        } => D::AddClipRangeAtFirstFree {
+            media: id(media_id)?,
+            start: floored(start, "start")?,
+            source_in: place(finite(*source_in, "sourceIn")?, "sourceIn")?,
+            source_out: place(finite(*source_out, "sourceOut")?, "sourceOut")?,
+            lane: None,
+        },
         W::AddClipsInSequence {
             media_ids,
             start,
@@ -3650,6 +3673,48 @@ mod tests {
         assert_eq!(patch.crop, Some(None));
         let patch: ClipPatch = serde_json::from_value(serde_json::json!({})).expect("reads");
         assert_eq!(patch.crop, None);
+    }
+
+    #[test]
+    fn source_range_command_uses_shared_edit_contract() {
+        let command: Command = serde_json::from_value(serde_json::json!({
+            "op": "addClipRangeAtFirstFree",
+            "mediaId": "m1",
+            "start": 10.0,
+            "sourceIn": 1.25,
+            "sourceOut": 3.5
+        }))
+        .expect("reads");
+        let document = concat_doc::Document::<Model>::new();
+        assert_eq!(
+            to_doc(&document, &command).expect("converts"),
+            concat_doc::commands::Command::AddClipRangeAtFirstFree {
+                media: "m1".parse().expect("id"),
+                start: Tick::from_display_seconds(10.0).unwrap(),
+                source_in: Tick::from_display_seconds(1.25).unwrap(),
+                source_out: Tick::from_display_seconds(3.5).unwrap(),
+                lane: None,
+            }
+        );
+        let json = serde_json::to_value(command).expect("writes");
+        assert_eq!(json["sourceIn"], 1.25);
+        assert_eq!(json["sourceOut"], 3.5);
+    }
+
+    #[test]
+    fn invalid_source_range_time_is_refused_by_wire() {
+        let document = concat_doc::Document::<Model>::new();
+        let command = Command::AddClipRangeAtFirstFree {
+            media_id: "m1".to_owned(),
+            start: 0.0,
+            source_in: f64::NAN,
+            source_out: 2.0,
+        };
+        assert!(
+            to_doc(&document, &command)
+                .unwrap_err()
+                .contains("sourceIn")
+        );
     }
 
     #[test]

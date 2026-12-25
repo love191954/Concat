@@ -899,7 +899,13 @@ export component PreviewPane inherits Rectangle {
     /// A library file shown instead of the timeline, by name; empty when
     /// the monitor is the timeline's.
     in property <string> source-name;
+    in property <float> source-in;
+    in property <float> source-out;
+    in property <bool> source-can-place;
     callback source-closed();
+    callback source-mark-in();
+    callback source-mark-out();
+    callback source-place-range();
     /// The decoded frame. Drawn fitted to the stage when there is one.
     in property <image> frame;
     /// The frame lets something show through; see `Editor.see-through`.
@@ -1365,7 +1371,23 @@ export component PreviewPane inherits Rectangle {
                         font-size: Theme.fs-sm;
                         vertical-alignment: center;
                         overflow: elide;
-                        max-width: stage.width - 60px;
+                        max-width: stage.width - 168px;
+                    }
+                    IconButton {
+                        text: "I";
+                        label: I18n.t("captions.start") + " · " + Fmt.frames-timecode(root.source-in, root.frame-rate);
+                        clicked => { root.source-mark-in(); }
+                    }
+                    IconButton {
+                        text: "O";
+                        label: I18n.t("captions.end") + " · " + Fmt.frames-timecode(root.source-out, root.frame-rate);
+                        clicked => { root.source-mark-out(); }
+                    }
+                    IconButton {
+                        glyph: Glyph.plus;
+                        label: I18n.t("studio.addAtPlayhead");
+                        enabled: root.source-can-place;
+                        clicked => { root.source-place-range(); }
                     }
                     VerticalLayout {
                         alignment: center;

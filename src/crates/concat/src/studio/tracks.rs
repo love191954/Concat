@@ -267,10 +267,50 @@ fn route(
 
 fn route_with(
     d: &Document<Doc>,
-    mut cmd: Command,
+    cmd: Command,
     locked: impl Fn(LaneId) -> bool,
     mix_media: bool,
 ) -> Result<Command, &'static str> {
+    route_with_locked(d, cmd, &locked, mix_media)
+}
+
+fn route_with_locked(
+    d: &Document<Doc>,
+    mut cmd: Command,
+    locked: &dyn Fn(LaneId) -> bool,
+    mix_media: bool,
+) -> Result<Command, &'static str> {
+    if let Command::Batch { commands } = cmd {
+        let mut staged = d.clone();
+        let count = commands.len();
+        let mut routed = Vec::with_capacity(count);
+        let mut pending = Vec::new();
+        for (index, command) in commands.into_iter().enumerate() {
+            if !pending.is_empty()
+                && !matches!(
+                    &command,
+                    Command::RemoveClips { .. } | Command::TrimClip { .. }
+                )
+            {
+                return Err("批量编辑尚未完成前一项，无法继续放置素材");
+            }
+            let command = route_with_locked(&staged, command, locked, mix_media)?;
+            pending.push(command.clone());
+            routed.push(command);
+            if index + 1 < count {
+                if let Ok((after, _)) = made(
+                    &staged,
+                    &Command::Batch {
+                        commands: pending.clone(),
+                    },
+                ) {
+                    staged = after;
+                    pending.clear();
+                }
+            }
+        }
+        return Ok(Command::Batch { commands: routed });
+    }
     let media_role = |id| {
         if v::media(d, id).is_some_and(|m| m.kind == model::MediaKind::Audio) {
             Audio
@@ -342,6 +382,19 @@ fn route_with(
     let (role, start, len) = match &cmd {
         Command::AddClipAtFirstFree { media, start } => {
             (media_role(*media), *start, length(*media))
+        }
+        Command::AddClipRangeAtFirstFree {
+            media,
+            start,
+            source_in,
+            source_out,
+            lane: None,
+        } => {
+            let len = source_out
+                .checked_since(*source_in)
+                .and_then(concat_doc::TickDur::to_len)
+                .ok_or("素材入出点无效")?;
+            (media_role(*media), *start, len)
         }
         Command::AddClipsInSequence {
             media,
@@ -442,7 +495,9 @@ fn route_with(
     };
     let mut create = None;
     let lane = if let Some(id) = pick(&layout, role, |id| {
-        !locked(id) && v::is_free(d, id, start, len, &[])
+        !locked(id)
+            && v::lane(d, id).is_some_and(|lane| lane.visible)
+            && v::is_free(d, id, start, len, &[])
     }) {
         id
     } else {
@@ -456,6 +511,7 @@ fn route_with(
             .ok_or("无法定位新轨道")?
     };
     match &mut cmd {
+        Command::AddClipRangeAtFirstFree { lane: target, .. } => *target = Some(lane),
         Command::AddClipAtFirstFree { media, .. } => {
             cmd = Command::AddClip {
                 media: *media,
@@ -808,6 +864,239 @@ mod tests {
         b.add_clip(video, picture, 0.);
         assert_eq!(main_lane(&b.document), Some(picture));
     }
+    #[test]
+    fn automatic_placement_avoids_hidden_main_lane() {
+        let mut b = Bench::new();
+        let main = b.main_lane();
+        let media = b.add_media("scene.mp4", model::MediaKind::Video, 10.);
+        b.apply(&Command::SetTrackFlag {
+            lane: main,
+            flag: concat_doc::commands::LaneFlag::Visible,
+            value: false,
+        });
+        for cmd in [
+            Command::AddClipAtFirstFree {
+                media,
+                start: v::tick(1.),
+            },
+            Command::AddClipRangeAtFirstFree {
+                media,
+                start: v::tick(4.),
+                source_in: v::tick(2.),
+                source_out: v::tick(3.),
+                lane: None,
+            },
+        ] {
+            let routed = route(&b.document, cmd, |_| false).unwrap();
+            let clip: ItemId = b.apply(&routed).created.unwrap().typed().unwrap();
+            let lane = v::item(&b.document, clip).unwrap().lane;
+            assert_ne!(lane, main);
+            assert!(v::lane(&b.document, lane).unwrap().visible);
+        }
+    }
+
+    #[test]
+    fn batch_auto_placement_uses_visible_unlocked_lanes_and_staged_edits() {
+        let mut b = Bench::new();
+        let main = b.main_lane();
+        let media = b.add_media("scene.mp4", model::MediaKind::Video, 10.);
+        b.apply(&Command::SetTrackFlag {
+            lane: main,
+            flag: concat_doc::commands::LaneFlag::Visible,
+            value: false,
+        });
+        let before = b.document.clone();
+        let batch = Command::Batch {
+            commands: vec![
+                Command::AddClipAtFirstFree {
+                    media,
+                    start: v::tick(1.),
+                },
+                Command::Batch {
+                    commands: vec![Command::AddClipRangeAtFirstFree {
+                        media,
+                        start: v::tick(1.),
+                        source_in: v::tick(2.),
+                        source_out: v::tick(4.),
+                        lane: None,
+                    }],
+                },
+            ],
+        };
+        let routed = route(&b.document, batch, |_| false).unwrap();
+        let (after, _) = made(&b.document, &routed).unwrap();
+        let placed = v::items(&after);
+        assert_eq!(placed.len(), 2);
+        assert_ne!(placed[0].1.lane, placed[1].1.lane);
+        for (_, clip) in placed {
+            assert_ne!(clip.lane, main);
+            assert!(v::lane(&after, clip.lane).unwrap().visible);
+        }
+        let range = Command::Batch {
+            commands: vec![Command::AddClipRangeAtFirstFree {
+                media,
+                start: v::tick(1.),
+                source_in: v::tick(2.),
+                source_out: v::tick(4.),
+                lane: None,
+            }],
+        };
+        let unblocked = route(&before, range.clone(), |_| false).unwrap();
+        let (without_lock, _) = made(&before, &unblocked).unwrap();
+        let locked = v::items(&without_lock)[0].1.lane;
+        let routed = route(&before, range, |id| id == locked).unwrap();
+        let (after_locked, _) = made(&before, &routed).unwrap();
+        assert!(
+            v::items(&after_locked)
+                .iter()
+                .all(|(_, clip)| clip.lane != locked)
+        );
+    }
+
+    #[test]
+    fn routing_preserves_transition_cleanup_in_one_batch() {
+        let mut b = Bench::new();
+        let lane = b.main_lane();
+        let media = b.add_media("scene.mp4", model::MediaKind::Video, 4.);
+        let clip = b.add_clip(media, lane, 0.);
+        let over = b.lane(0);
+        let transition: ItemId = b
+            .apply(&Command::AddTransitionClip {
+                start: v::tick(1.),
+                len: Some(v::len(1.)),
+                package: "concat.cross-fade".into(),
+                name: "Fade".into(),
+                lane: Some(over),
+            })
+            .created
+            .unwrap()
+            .typed()
+            .unwrap();
+        let move_clip = Command::MoveClips {
+            moves: vec![ClipMove {
+                item: clip,
+                start: v::tick(10.),
+                lane: None,
+            }],
+        };
+        let swept = v::sweep_strays(&b.document, move_clip, &[clip]);
+        let routed = route(&b.document, swept, |_| false).unwrap();
+        b.apply(&routed);
+        assert!(v::item(&b.document, transition).is_none());
+        assert_eq!(v::item(&b.document, clip).unwrap().start, v::tick(10.));
+    }
+
+    #[test]
+    fn routing_preserves_multi_trim_transition_cleanup() {
+        let mut b = Bench::new();
+        let main = b.main_lane();
+        let media = b.add_media("scene.mp4", model::MediaKind::Video, 4.);
+        let first = b.add_clip(media, main, 0.);
+        let second = b.add_clip(media, main, 6.);
+        let overlay = b.lane(0);
+        let transition: ItemId = b
+            .apply(&Command::AddTransitionClip {
+                start: v::tick(1.),
+                len: Some(v::len(1.)),
+                package: "concat.cross-fade".into(),
+                name: "Fade".into(),
+                lane: Some(overlay),
+            })
+            .created
+            .unwrap()
+            .typed()
+            .unwrap();
+        let trims = Command::Batch {
+            commands: vec![
+                Command::TrimClip {
+                    item: first,
+                    edge: TrimEdge::Head,
+                    delta: v::dur(3.),
+                    ripple: false,
+                },
+                Command::TrimClip {
+                    item: second,
+                    edge: TrimEdge::Tail,
+                    delta: v::dur(-1.),
+                    ripple: false,
+                },
+            ],
+        };
+        let swept = v::sweep_strays(&b.document, trims, &[first, second]);
+        let routed = route(&b.document, swept, |_| false).unwrap();
+        b.apply(&routed);
+        assert!(v::item(&b.document, transition).is_none());
+        assert_eq!(v::item(&b.document, first).unwrap().start, v::tick(3.));
+        assert_eq!(v::item(&b.document, second).unwrap().len, v::len(3.));
+    }
+
+    #[test]
+    fn routing_refuses_placement_before_transition_cleanup() {
+        let mut b = Bench::new();
+        let main = b.main_lane();
+        let video = b.add_media("scene.mp4", model::MediaKind::Video, 4.);
+        let audio = b.add_media("music.wav", model::MediaKind::Audio, 4.);
+        let clip = b.add_clip(video, main, 0.);
+        let overlay = b.lane(0);
+        b.apply(&Command::AddTransitionClip {
+            start: v::tick(1.),
+            len: Some(v::len(1.)),
+            package: "concat.cross-fade".into(),
+            name: "Fade".into(),
+            lane: Some(overlay),
+        });
+        let destination = v::lanes(&b.document)
+            .into_iter()
+            .find(|lane| {
+                *lane != main && *lane != overlay && v::on_lane(&b.document, *lane).next().is_none()
+            })
+            .unwrap();
+        let move_clip = Command::MoveClips {
+            moves: vec![ClipMove {
+                item: clip,
+                start: v::tick(10.),
+                lane: Some(destination),
+            }],
+        };
+        let swept = v::sweep_strays(&b.document, move_clip, &[clip]);
+        let Command::Batch { mut commands } = swept else {
+            panic!("a stranded transition needs cleanup");
+        };
+        commands.insert(
+            1,
+            Command::AddClip {
+                media: audio,
+                lane: destination,
+                start: v::tick(0.),
+                ripple: false,
+            },
+        );
+        assert!(route(&b.document, Command::Batch { commands }, |_| false).is_err());
+    }
+
+    #[test]
+    fn source_range_routing_respects_locked_and_audio_lanes() {
+        let mut b = Bench::new();
+        let main = b.main_lane();
+        let audio = b.add_media("music.wav", model::MediaKind::Audio, 10.);
+        let range = Command::AddClipRangeAtFirstFree {
+            media: audio,
+            start: v::tick(1.),
+            source_in: v::tick(3.),
+            source_out: v::tick(5.),
+            lane: None,
+        };
+        let cmd = route(&b.document, range, |id| id == main).unwrap();
+        let created: ItemId = b.apply(&cmd).created.unwrap().typed().unwrap();
+        let clip = v::item(&b.document, created).unwrap();
+        assert_ne!(clip.lane, main);
+        assert_eq!(clip.offset, v::tick(3.));
+        assert_eq!(
+            clip.len,
+            concat_doc::TickLen::new(2 * concat_doc::TICKS_PER_SECOND).unwrap()
+        );
+    }
+
     #[test]
     fn detaching_from_overlay_preserves_empty_main_and_locked_audio() {
         let mut b = Bench::new();

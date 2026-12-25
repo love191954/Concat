@@ -458,6 +458,92 @@ fn fill_slot_keeps_the_id_and_resets_the_in_point() {
 // ----- Placing -----
 
 #[test]
+fn selected_source_range_lands_as_one_undoable_clip() {
+    let mut h = project();
+    let media = add_media(&mut h, video("scene.mp4", 10.0));
+    let applied = exec(
+        &mut h,
+        Command::AddClipRangeAtFirstFree {
+            media,
+            start: secs(2.0),
+            source_in: secs(3.0),
+            source_out: secs(5.5),
+            lane: None,
+        },
+    );
+    let cut = item(&h, created::<ItemId>(&applied));
+    assert_eq!(cut.start, secs(2.0));
+    assert_eq!(cut.offset, secs(3.0));
+    assert_eq!(cut.len, len(2.5));
+}
+
+#[test]
+fn selected_source_range_rejects_invalid_points_without_changing_project() {
+    let mut h = project();
+    let media = add_media(&mut h, video("scene.mp4", 10.0));
+    let before = h.current().clone();
+    for (source_in, source_out) in [(5.0, 5.0), (5.0, 4.0), (-1.0, 1.0), (9.0, 11.0)] {
+        assert!(
+            try_exec(
+                &mut h,
+                Command::AddClipRangeAtFirstFree {
+                    media,
+                    start: secs(0.0),
+                    source_in: secs(source_in),
+                    source_out: secs(source_out),
+                    lane: None,
+                }
+            )
+            .is_err()
+        );
+        assert_eq!(h.current().tables(), before.tables());
+    }
+}
+
+#[test]
+fn unknown_duration_cannot_claim_a_source_boundary() {
+    let mut h = project();
+    let mut file = video("unprobed.mp4", 10.0);
+    file.length = None;
+    let media = add_media(&mut h, file);
+    let before = h.current().clone();
+    assert!(
+        try_exec(
+            &mut h,
+            Command::AddClipRangeAtFirstFree {
+                media,
+                start: Tick::ZERO,
+                source_in: Tick::ZERO,
+                source_out: secs(2.0),
+                lane: None,
+            }
+        )
+        .is_err()
+    );
+    assert_eq!(h.current().tables(), before.tables());
+}
+
+#[test]
+fn selected_source_range_can_fit_a_gap_when_whole_file_cannot() {
+    let mut h = project();
+    let media = add_media(&mut h, video("scene.mp4", 10.0));
+    let first = clip_at(&mut h, media, 0.0);
+    let second = clip_at(&mut h, media, 12.0);
+    let added = created::<ItemId>(&exec(
+        &mut h,
+        Command::AddClipRangeAtFirstFree {
+            media,
+            start: secs(10.0),
+            source_in: secs(4.0),
+            source_out: secs(6.0),
+            lane: None,
+        },
+    ));
+    assert_eq!(item(&h, added).lane, item(&h, first).lane);
+    assert_eq!(item(&h, added).lane, item(&h, second).lane);
+}
+
+#[test]
 fn add_clip_at_first_free_takes_the_lowest_free_lane() {
     let mut h = project();
     let a = add_media(&mut h, video("a", 2.0));

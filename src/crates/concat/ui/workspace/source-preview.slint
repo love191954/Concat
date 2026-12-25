@@ -13,6 +13,12 @@ export global SourcePreview {
     in property <string> card;
     in property <float> time;
     in property <float> duration;
+    in property <float> in-point;
+    in property <float> out-point;
+    in property <bool> can-place;
+    callback mark-in();
+    callback mark-out();
+    callback place-range();
     in property <float> progress;
     in property <bool> playing;
     /// The monitor's chip was closed: the timeline has it back.
