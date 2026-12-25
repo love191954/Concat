@@ -311,6 +311,13 @@ pub struct Listed {
     /// Whoosh, Impact, Riser, Ambience or Music.
     #[serde(default)]
     pub category: String,
+    /// The shelf inside the category, when the manifest names one: the
+    /// built-in music library's own categories. Empty for everything else.
+    #[serde(default)]
+    pub subcategory: String,
+    /// Beats per minute, when the manifest knows them.
+    #[serde(default)]
+    pub bpm: u32,
     /// The file's name in the repository's `audio/` folder.
     pub file: String,
     /// Seconds.
@@ -331,25 +338,34 @@ pub struct Listed {
     /// Lowercase hex: what the download must match.
     #[serde(default)]
     pub sha256: String,
-    /// Openverse preview URL, empty for offline sounds.
+    /// Online preview URL (Freesound or Free Music Archive), empty for offline sounds.
     #[serde(default)]
     pub preview: String,
 }
 
 impl Listed {
     /// Whether the entry can be offered: a plain file name, an id of the
-    /// shape the cache keys on, a digest to check against, and CC0.
+    /// shape the cache keys on, and a licence this app will stand behind.
+    /// Shipped sounds must be CC0 with a digest to check; online entries
+    /// are the ones the search engines produced and are checked by
+    /// [`bank::known_online`].
     pub fn is_offered(&self) -> bool {
         let license = self.license.to_ascii_uppercase();
-        !self.id.is_empty()
+        let shaped = !self.id.is_empty()
             && self
                 .id
                 .chars()
                 .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
-            && is_plain_name(&self.file)
+            && is_plain_name(&self.file);
+        if !shaped {
+            return false;
+        }
+        if self.id.starts_with("online-") {
+            return bank::known_online(self);
+        }
+        (license == "CC0" || license == "CC0-1.0")
             && self.sha256.len() == 64
             && self.sha256.chars().all(|c| c.is_ascii_hexdigit())
-            && (license == "CC0" || license == "CC0-1.0")
     }
 }
 
@@ -432,6 +448,14 @@ pub fn cached_file(dirs: &AppDirs, sound: &Listed) -> PathBuf {
         .id
         .strip_prefix("online-")
         .filter(|id| id.bytes().all(|b| b.is_ascii_digit()))
+    {
+        return cache_dir(dirs).join(format!("online-{id}.mp3"));
+    }
+    // The music archive's results keep the engine's own name in the id.
+    if let Some(id) = sound
+        .id
+        .strip_prefix("online-")
+        .filter(|id| id.starts_with("fma-"))
     {
         return cache_dir(dirs).join(format!("online-{id}.mp3"));
     }

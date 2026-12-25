@@ -880,6 +880,9 @@ pub struct Models {
     pub sounds_mine: Rc<VecModel<crate::ui::SoundCardData>>,
     pub voices_saved: Rc<VecModel<crate::ui::VoiceCardData>>,
     pub sounds_concat: Rc<VecModel<crate::ui::SoundCardData>>,
+    /// The built-in music library's side shelf: its categories and counts.
+    pub music_categories: Rc<VecModel<SharedString>>,
+    pub music_counts: Rc<VecModel<i32>>,
     pub voices_builtin: Rc<VecModel<crate::ui::VoiceCardData>>,
     pub voice_styles: Rc<VecModel<crate::ui::VoiceCardData>>,
     pub transcribers: Rc<VecModel<ModelData>>,
@@ -977,6 +980,8 @@ impl Models {
             sounds_mine: Rc::new(VecModel::default()),
             voices_saved: Rc::new(VecModel::default()),
             sounds_concat: Rc::new(VecModel::default()),
+            music_categories: Rc::new(VecModel::default()),
+            music_counts: Rc::new(VecModel::default()),
             voices_builtin: Rc::new(VecModel::default()),
             voice_styles: Rc::new(VecModel::default()),
             transcribers: Rc::new(VecModel::default()),

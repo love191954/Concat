@@ -1785,6 +1785,7 @@ export component MediaPane inherits Rectangle {
     /// Concat's own sounds, off the page until their list is published (#60).
     property <int> audio-category: 1;
     property <bool> sounds-open: true;
+    property <bool> music-open: true;
     property <bool> voices-open: true;
     /// How far left the page strip can be pushed: nothing, while its chips
     /// fit. See `strip`.
@@ -2168,6 +2169,36 @@ export component MediaPane inherits Rectangle {
                                 clicked => {
                                     root.audio-category = 1;
                                     Sounds.concat-category-changed(i);
+                                }
+                            }
+                        }
+                        // The built-in music library: one row per shelf, so a
+                        // track is found by what it is for rather than by name.
+                        CategoryHeading {
+                            height: 26px;
+                            title: "内置音乐库";
+                            open: root.music-open;
+                            toggled => { root.music-open = !root.music-open; }
+                        }
+                        if root.music-open: CategoryRow {
+                            height: 24px;
+                            label: "全部内置音乐";
+                            current: root.audio-category == 1 && Sounds.concat-category == 9;
+                            clicked => {
+                                root.audio-category = 1;
+                                Sounds.concat-category-changed(9);
+                            }
+                        }
+                        if root.music-open: VerticalLayout {
+                            spacing: 1px;
+                            for shelf[i] in Sounds.music-categories: CategoryRow {
+                                height: 24px;
+                                label: shelf;
+                                count: Sounds.music-counts[i];
+                                current: root.audio-category == 1 && Sounds.concat-category == 20 + i;
+                                clicked => {
+                                    root.audio-category = 1;
+                                    Sounds.music-category-changed(i);
                                 }
                             }
                         }
@@ -2659,24 +2690,33 @@ export component MediaPane inherits Rectangle {
                     SearchField {
                         height: 28px;
                         text <=> Sounds.bank-text;
-                        placeholder: "搜索本类 · 钢琴、掌声、转场…";
+                        placeholder: "搜索音乐 / 音效 · 输入即搜";
                         edited(q) => { Sounds.filter-bank(q); }
                     }
                     ImportButton {
-                        label: "联网搜索 CC0 · Openverse";
+                        label: "立即联网搜索 · Freesound / FMA";
                         busy: Sounds.concat-state == 1;
-                        busy-label: "正在搜索…";
+                        busy-label: "正在联网搜索…";
                         clicked => { Sounds.search-bank(Sounds.bank-text); }
                     }
                     Text {
-                        text: Sounds.concat-category >= 7 ? "Freesound · CC0 预览音频，试听后自动缓存。"
-                            : "离线可用 · 点击试听，双击或拖入时间线";
+                        text: Sounds.concat-category >= 7
+                            ? "在线曲库：Freesound（CC0）与 Free Music Archive（可商用），点一下即下载试听并缓存。"
+                            : "内置音乐库与离线音效即时匹配；联网结果自动补充在列表末尾，点一下即下载试听并缓存。";
+                        color: Theme.fg-muted;
+                        font-size: Theme.fs-prose;
+                        wrap: word-wrap;
+                    }
+                    if Sounds.concat-state == 1: Text {
+                        text: "正在联网搜索 Freesound · Free Music Archive …";
                         color: Theme.fg-muted;
                         font-size: Theme.fs-prose;
                         wrap: word-wrap;
                     }
                     if Sounds.concat.length == 0 && Sounds.concat-state != 1: Text {
-                        text: Sounds.concat-category == 8 ? "暂无网络结果，试试英文关键词或更短的词。" : "本类暂无匹配，请换个关键词或选择全部离线。";
+                        text: Sounds.concat-category == 8
+                            ? "暂无网络结果，试试「钢琴」「古风」「卡点」等关键词。"
+                            : "本类暂无匹配，换个关键词试试，或直接点上方联网搜索。";
                         color: Theme.fg-muted;
                         font-size: Theme.fs-prose;
                         wrap: word-wrap;

@@ -18,10 +18,10 @@
 //! payload, `sound:<card>:<name>`, carries any shelf's sound.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use concat_core::Halt;
 use concat_doc::commands::Command;
@@ -44,6 +44,36 @@ const CONCAT: &str = "concat-";
 pub const CATEGORIES: [&str; 8] = [
     "Music", "Whoosh", "Impact", "Riser", "Ambience", "Foley", "Saved", "Online",
 ];
+
+/// The built-in music library's shelves, as the library names them. The
+/// sidebar lists them in this order; a sound picks its shelf by its
+/// `subcategory`, so the names have to match the catalogue's.
+pub const MUSIC_SHELVES: [&str; 16] = [
+    "热门卡点",
+    "Vlog 日常",
+    "美食",
+    "旅行风景",
+    "运动健身",
+    "情感治愈",
+    "搞怪综艺",
+    "国风古风",
+    "科技商务",
+    "二次元游戏",
+    "悬疑紧张",
+    "节日喜庆",
+    "萌宠亲子",
+    "时尚美妆",
+    "助眠轻音乐",
+    "口播解说",
+];
+
+/// The category number of the first music shelf; the rows before it are
+/// [`CATEGORIES`].
+const MUSIC_BASE: usize = 20;
+
+/// How long typing settles before the online search goes out, so a word
+/// typed letter by letter costs one request.
+const SEARCH_DELAY_MS: u64 = 420;
 
 /// Where the Concat shelf stands.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -73,7 +103,9 @@ pub enum Then {
 pub enum SoundsMsg {
     Filter(String),
     Search(String),
-    Results(Result<Vec<sounds::Listed>, String>),
+    /// An online search finished; the number marks which one, so an answer
+    /// to a query already typed past is dropped.
+    Results(u64, Result<Vec<sounds::Listed>, String>),
     /// Files picked, or dropped while the page was up.
     Import(Vec<PathBuf>),
     /// The import's worker is done copying and reading.
@@ -93,6 +125,9 @@ pub enum SoundsMsg {
     ConcatLoaded(Result<Option<Catalogue>, String>),
     /// A category of the Concat shelf picked: 0 All, then [`CATEGORIES`].
     ConcatCategory(i32),
+    /// One of the built-in music library's shelves picked (index into
+    /// [`MUSIC_SHELVES`]).
+    MusicCategory(usize),
     /// A Concat sound's download, how far.
     Fetching(String, f32),
     /// A Concat sound's download is done.
@@ -114,8 +149,14 @@ pub struct SoundsPane {
     /// shelf stands.
     pub catalogue: Catalogue,
     pub concat: ConcatState,
-    /// The category shown: 0 All, then a row of [`CATEGORIES`].
+    /// The category shown: 0 All, then a row of [`CATEGORIES`], then the
+    /// music shelves from [`MUSIC_BASE`].
     pub category: usize,
+    /// Bumped whenever the query changes; a worker sleeps on it and gives
+    /// up before asking the network when a newer keystroke came in.
+    search_gen: Arc<AtomicU64>,
+    /// The number of the search whose answer is still wanted.
+    search_seq: u64,
     /// Downloads running, by card: how far, and what to do once in.
     fetching: HashMap<String, (f32, Then)>,
     /// Stops the downloads when the window goes.
@@ -153,29 +194,25 @@ impl SoundsPane {
                 if self.category == 8 {
                     self.category = 0;
                 }
+                self.start_search(q, SEARCH_DELAY_MS);
             }
             SoundsMsg::Search(q) => {
-                if self.concat == ConcatState::Loading {
-                    return;
-                }
                 if q.trim().is_empty() {
-                    studio.notify("请先输入关键词，例如钢琴或掌声", true);
+                    studio.notify("请先输入关键词，例如钢琴、古风、转场", true);
                     return;
                 }
-                self.category = 8;
-                self.concat = ConcatState::Loading;
-                self.results.clear();
-                crate::host::spawn_long(
-                    move || sounds::bank::search(&q),
-                    |studio, _, _, result| {
-                        studio.handle(Msg::Sounds(SoundsMsg::Results(result)));
-                    },
-                );
+                self.start_search(q, 0);
             }
-            SoundsMsg::Results(result) => {
+            SoundsMsg::Results(seq, result) => {
+                if seq != self.search_seq {
+                    return;
+                }
                 self.concat = ConcatState::Ready;
                 match result {
-                    Err(e) => studio.notify(&e, true),
+                    Err(e) => {
+                        self.results.clear();
+                        studio.notify(&e, true);
+                    }
                     Ok(rows) => {
                         self.catalogue.sounds.retain(|s| {
                             s.category != "Online"
@@ -185,6 +222,7 @@ impl SoundsPane {
                                     .as_ref()
                                     .is_some_and(|d| sounds::cached_file(d, s).is_file())
                         });
+                        self.results.clear();
                         for row in rows {
                             self.results.push(row.id.clone());
                             if self.catalogue.get(&row.id).is_none() {
@@ -240,7 +278,10 @@ impl SoundsPane {
                 }
             },
             SoundsMsg::ConcatCategory(index) => {
-                self.category = (index.max(0) as usize).min(CATEGORIES.len());
+                self.category = (index.max(0) as usize).min(9);
+            }
+            SoundsMsg::MusicCategory(index) => {
+                self.category = MUSIC_BASE + index.min(MUSIC_SHELVES.len().saturating_sub(1));
             }
             SoundsMsg::Fetching(card, done) => {
                 if let Some((progress, _)) = self.fetching.get_mut(&card) {
@@ -412,64 +453,178 @@ impl SoundsPane {
         );
     }
 
-    /// The Concat shelf's rows, narrowed to the category picked.
+    /// Starts an online search for what was typed, after `delay_ms` of quiet.
+    /// Typing settles the query first; a superseded search stops before it
+    /// touches the network. Clearing the box drops the online rows too.
+    fn start_search(&mut self, q: String, delay_ms: u64) {
+        let seq = self.search_gen.fetch_add(1, Ordering::SeqCst) + 1;
+        self.search_seq = seq;
+        let query = q.trim().to_string();
+        if query.is_empty() {
+            self.results.clear();
+            if self.concat == ConcatState::Loading {
+                self.concat = ConcatState::Ready;
+            }
+            return;
+        }
+        self.concat = ConcatState::Loading;
+        let generation = Arc::clone(&self.search_gen);
+        crate::host::spawn_long(
+            move || {
+                let step = std::time::Duration::from_millis(40);
+                let mut left = delay_ms;
+                while left > 0 {
+                    std::thread::sleep(step);
+                    left = left.saturating_sub(40);
+                    if generation.load(Ordering::SeqCst) != seq {
+                        return Ok(Vec::new());
+                    }
+                }
+                sounds::bank::search(&query)
+            },
+            move |studio, _, _, result| {
+                studio.handle(Msg::Sounds(SoundsMsg::Results(seq, result)));
+            },
+        );
+    }
+
+    /// The built-in music library's shelves, in the sidebar's order.
+    pub fn music_categories(&self) -> Vec<SharedString> {
+        MUSIC_SHELVES
+            .iter()
+            .map(|name| SharedString::from(*name))
+            .collect()
+    }
+
+    /// How many sounds sit on each of those shelves.
+    pub fn music_counts(&self) -> Vec<i32> {
+        MUSIC_SHELVES
+            .iter()
+            .map(|name| {
+                self.catalogue
+                    .sounds
+                    .iter()
+                    .filter(|s| {
+                        s.category.eq_ignore_ascii_case("music") && s.subcategory == *name
+                    })
+                    .count() as i32
+            })
+            .collect()
+    }
+
+    /// The Concat shelf's rows, narrowed to the category or music shelf
+    /// picked, with the online search's fresh results appended so a search
+    /// answers in one list, whether or not anything local matched.
     pub fn concat_rows(&self) -> Vec<SoundCardData> {
-        let category = self
+        let shelf = self
             .category
-            .checked_sub(1)
-            .and_then(|row| CATEGORIES.get(row));
+            .checked_sub(MUSIC_BASE)
+            .and_then(|index| MUSIC_SHELVES.get(index))
+            .map(|name| name.to_lowercase());
+        let category = if self.category >= MUSIC_BASE {
+            None
+        } else {
+            self.category
+                .checked_sub(1)
+                .and_then(|row| CATEGORIES.get(row))
+        };
+        let online_only = self.category == 8;
+        let saved_only = self.category == 7;
+        // Shelf 9 is the built-in music library on its own, without the
+        // older offline Music pack.
+        let builtin_only = self.category == 9;
         let Some(dirs) = self.dirs.as_ref() else {
             return Vec::new();
         };
-        self.catalogue
-            .sounds
-            .iter()
-            .filter(|sound| {
-                if self.category == 8 {
-                    return self.results.contains(&sound.id);
+        let card = |sound: &sounds::Listed| -> SoundCardData {
+            let id = format!("{CONCAT}{}", sound.id);
+            let progress = self.fetching.get(&id).map_or(-1.0, |(done, _)| *done);
+            let detail = if !sound.subcategory.is_empty() {
+                if sound.bpm > 0 {
+                    format!("{} · {} BPM", sound.subcategory, sound.bpm)
+                } else {
+                    sound.subcategory.clone()
                 }
-                let online = sound.category == "Online";
-                if self.category == 7 {
-                    if !online || !sounds::cached_file(dirs, sound).is_file() {
-                        return false;
-                    }
-                } else if online
-                    || !category.is_none_or(|wanted| sound.category.eq_ignore_ascii_case(wanted))
+            } else if sound.category == "Online" {
+                format!(
+                    "{} · {} · {}",
+                    online_source(sound),
+                    sound.license,
+                    sound.author
+                )
+            } else {
+                format!(
+                    "{} · {} · {}",
+                    category_label(&sound.category),
+                    sound.license,
+                    sound.author
+                )
+            };
+            SoundCardData {
+                ready: sounds::cached_file(dirs, sound).is_file(),
+                id: id.into(),
+                name: sound.name.as_str().into(),
+                duration: sound.duration as f32,
+                wave: SharedString::new(),
+                detail: detail.into(),
+                removable: false,
+                progress,
+            }
+        };
+        let matches = |sound: &sounds::Listed| {
+            self.query.is_empty()
+                || format!(
+                    "{} {} {} {} {} {}",
+                    sound.name,
+                    sound.author,
+                    sound.category,
+                    sound.subcategory,
+                    category_label(&sound.category),
+                    sound.bpm
+                )
+                .to_lowercase()
+                .contains(&self.query)
+        };
+        let mut rows = Vec::new();
+        let mut seen = HashSet::new();
+        for sound in &self.catalogue.sounds {
+            let online = sound.category == "Online";
+            let include = if online_only {
+                self.results.contains(&sound.id)
+            } else if saved_only {
+                online && sounds::cached_file(dirs, sound).is_file()
+            } else if online {
+                // Online rows are appended below, once the local ones are in,
+                // so a search reads local first and web second.
+                false
+            } else if let Some(wanted) = shelf.as_deref() {
+                sound.category.eq_ignore_ascii_case("music")
+                    && sound.subcategory.to_lowercase() == wanted
+                    && matches(sound)
+            } else if builtin_only {
+                sound.category.eq_ignore_ascii_case("music")
+                    && !sound.subcategory.is_empty()
+                    && matches(sound)
+            } else {
+                category.is_none_or(|wanted| sound.category.eq_ignore_ascii_case(wanted))
+                    && matches(sound)
+            };
+            if include {
+                seen.insert(sound.id.clone());
+                rows.push(card(sound));
+            }
+        }
+        if !online_only && !saved_only && !self.results.is_empty() {
+            for sound in &self.catalogue.sounds {
+                if sound.category == "Online"
+                    && self.results.contains(&sound.id)
+                    && !seen.contains(&sound.id)
                 {
-                    return false;
+                    rows.push(card(sound));
                 }
-                self.query.is_empty()
-                    || format!(
-                        "{} {} {} {}",
-                        sound.name,
-                        sound.author,
-                        sound.category,
-                        category_label(&sound.category)
-                    )
-                    .to_lowercase()
-                    .contains(&self.query)
-            })
-            .map(|sound| {
-                let card = format!("{CONCAT}{}", sound.id);
-                let progress = self.fetching.get(&card).map_or(-1.0, |(done, _)| *done);
-                SoundCardData {
-                    ready: sounds::cached_file(dirs, sound).is_file(),
-                    id: card.into(),
-                    name: sound.name.as_str().into(),
-                    duration: sound.duration as f32,
-                    wave: SharedString::new(),
-                    detail: format!(
-                        "{} · {} · {}",
-                        category_label(&sound.category),
-                        sound.license,
-                        sound.author
-                    )
-                    .into(),
-                    removable: false,
-                    progress,
-                }
-            })
-            .collect()
+            }
+        }
+        rows
     }
 
     /// The Mine shelf's cards.
@@ -506,11 +661,21 @@ impl SoundsPane {
     }
 }
 
+/// Which online engine a result came from, as the cards name it. Rows
+/// cached under the earlier search carry a bare number and were Freesound's.
+fn online_source(sound: &sounds::Listed) -> &'static str {
+    if sound.id.starts_with("online-fma-") {
+        "Free Music Archive"
+    } else {
+        "Freesound CC0"
+    }
+}
+
 /// A category as the interface says it: one of the five in its language,
 /// or the manifest's own word.
 pub fn category_label(category: &str) -> String {
     match category.to_ascii_lowercase().as_str() {
-        "online" => "Freesound".into(),
+        "online" => "在线搜索".into(),
         "foley" => "现场拟音".into(),
         "whoosh" => "转场".into(),
         "impact" => t("sounds.catImpact"),

@@ -2413,6 +2413,8 @@ impl Studio {
         // The Audio page.
         sync(&models.sounds_mine, self.sounds.mine());
         sync(&models.sounds_concat, self.sounds.concat_rows());
+        sync(&models.music_categories, self.sounds.music_categories());
+        sync(&models.music_counts, self.sounds.music_counts());
         {
             use crate::panes::sounds::ConcatState;
             let page = app.global::<crate::ui::Sounds>();

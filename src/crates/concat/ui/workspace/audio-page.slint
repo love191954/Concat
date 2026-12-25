@@ -84,6 +84,11 @@ export global Sounds {
     callback filter-bank(string);
     callback search-bank(string);
     callback concat-category-changed(index: int);
+    /// The built-in music library's shelves, in the order the Audio page's
+    /// sidebar lists them, how many sounds each holds, and a shelf picked.
+    in property <[string]> music-categories;
+    in property <[int]> music-counts;
+    callback music-category-changed(index: int);
 
     /// The Import button: the system's picker, for sound files.
     callback import();
