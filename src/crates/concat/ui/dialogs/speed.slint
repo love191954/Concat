@@ -29,8 +29,10 @@ export component SpeedDialog inherits Modal {
             bare: true;
             show-pitch: true;
             selected: Editor.selected-clip;
+            ripple: Editor.magnetic;
             set(field, value) => { Editor.clip-set(field, value); }
             commit => { Editor.clip-commit(); }
+            ripple-changed(on) => { Editor.magnetic-changed(on); }
         }
     }
 

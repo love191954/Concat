@@ -17,7 +17,7 @@ import { DockDivider, DockFold, DockSide, SeatBox } from "dock.slint";
 import { PaneKind } from "workspace/pane-switcher.slint";
 import { MenuItemData } from "primitives/context-menu.slint";
 import {
-    ClipData, ClipField, ClipTextField, DropData, SelectedClipData, SelectedTransitionData,
+    ClipData, ClipField, ClipTextField, DropData, SearchHitData, SelectedClipData, SelectedTransitionData,
     StageGuideData, StageItemData, TimelineTabData, TimelineTool, TrackData,
     TrackSize,
 } from "timeline/model.slint";
@@ -301,6 +301,11 @@ export global Editor {
     /// The engine's composited frame at the playhead, or an empty image
     /// while one is on its way. Set from Rust; see `Studio::request_preview`.
     in-out property <image> preview-frame;
+    /// Trim compare: the frames either side of the cut nearest the playhead,
+    /// drawn over the monitor while paused on a cut.
+    in-out property <image> trim-compare-left;
+    in-out property <image> trim-compare-right;
+    in-out property <bool> trim-compare;
     /// The timeline's canvas lets something show through (#456): the
     /// monitor draws a checker under the frame, so what is clear reads as
     /// clear rather than as the stage's black.
@@ -567,6 +572,17 @@ export global Editor {
     callback captions-export-srt();
     in-out property <bool> speech-open;
     in-out property <bool> speed-open;
+    /// A live readout while a rate-stretch drag is in flight: the pace and
+    /// length the clip will land on, e.g. "1.50x · 3.20s". Empty otherwise.
+    in-out property <string> rate-tip;
+    /// The smart search: media names, timeline clips and captions/titles
+    /// searched together in one box, opened on Ctrl+F.
+    in-out property <bool> search-open;
+    in-out property <string> search-query;
+    in property <[SearchHitData]> search-hits;
+    callback search-changed(query: string);
+    callback search-picked(id: string, seconds: float);
+    callback search-closed();
     in-out property <bool> voiceover-open;
     /// The microphone while the voiceover panel is open, as positions
     /// along a meter, `0..1`: the peak (beside the tray's button too) and
@@ -595,7 +611,7 @@ export global Editor {
     /// A ruler diamond was clicked: the Keyframes pane comes up if it is
     /// not in the workspace (#490).
     callback key-mark-opened();
-    callback clip-pressed(id: string, additive: bool, edge: int, pointer: float);
+    callback clip-pressed(id: string, additive: bool, edge: int, pointer: float, stretch: bool);
     /// Save Video Frame As, from the picture's right-click menu: the
     /// frame at the playhead, at the output's size, as a PNG.
     callback save-frame();

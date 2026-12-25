@@ -160,7 +160,7 @@ export component TimelinePane inherits Rectangle {
     callback key-mark-opened();
     /// A press on an empty stretch of lane; see Editor.blur.
     callback floor-pressed();
-    callback clip-pressed(id: string, additive: bool, edge: int, pointer: float);
+    callback clip-pressed(id: string, additive: bool, edge: int, pointer: float, stretch: bool);
     callback clip-split(id: string, seconds: float);
     callback clip-volume(id: string, gain: float);
     callback clip-fade(id: string, out: bool, seconds: float);
@@ -712,7 +712,7 @@ export component TimelinePane inherits Rectangle {
                 hovered(seconds) => { root.hovered(seconds); }
                 hover-ended => { root.hover-ended(); }
                 floor-pressed => { root.floor-pressed(); }
-                clip-pressed(id, additive, edge, pointer) => { root.clip-pressed(id, additive, edge, pointer); }
+                clip-pressed(id, additive, edge, pointer, stretch) => { root.clip-pressed(id, additive, edge, pointer, stretch); }
                 clip-split(id, seconds) => { root.clip-split(id, seconds); }
                 clip-volume(id, gain) => { root.clip-volume(id, gain); }
                 clip-fade(id, out, seconds) => { root.clip-fade(id, out, seconds); }
@@ -747,6 +747,27 @@ export component TimelinePane inherits Rectangle {
                 // reported as it changes, and once at first layout.
                 changed width => { root.lanes-resized(self.width / 1px); }
                 init => { root.lanes-resized(self.width / 1px); }
+            }
+
+            // While a clip edge is dragged to rate-stretch it, the pace and
+            // length it would land on ride a pill over the lanes, so the
+            // stretch reads before letting go.
+            if Editor.rate-tip != "": Rectangle {
+                x: lanes.x + 12px;
+                y: 8px;
+                height: 26px;
+                width: rate-tip-text.preferred-width + 22px;
+                border-radius: Theme.r-xs;
+                background: Theme.accent;
+
+                rate-tip-text := Text {
+                    x: 11px;
+                    text: Editor.rate-tip;
+                    font-size: Theme.fs-sm;
+                    font-weight: 600;
+                    color: Theme.on-accent;
+                    vertical-alignment: center;
+                }
             }
 
             // Across the bottom of the lanes: where the view is along the

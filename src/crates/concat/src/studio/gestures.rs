@@ -53,6 +53,42 @@ fn resting_start(wanted: Tick, free: Tick, seconds_per_pixel: f32, lifted: bool)
     (away <= reach).then_some(free)
 }
 
+/// A pace as the drag readout writes it: "1x", "1.5x", "0.25x".
+fn rate_label(speed: f64) -> String {
+    let text = format!("{:.2}", speed.abs());
+    format!("{}x", text.trim_end_matches('0').trim_end_matches('.'))
+}
+
+/// How far a leading-edge rate stretch moves the head: positive drags it
+/// right (shorter and faster), negative left (longer and slower), keeping
+/// the tail at `start + len`. Stops at the previous clip's end, the
+/// shortest allowed length and the engine's pace range.
+fn head_stretch_shift(
+    speed: f64,
+    start: f64,
+    len: f64,
+    at: f64,
+    previous_end: f64,
+    floor: f64,
+) -> f64 {
+    let mut new_start = at.max(previous_end);
+    let max_start = start + len - floor;
+    if new_start > max_start {
+        new_start = max_start.max(previous_end);
+    }
+    let mut new_len = (len - (new_start - start)).max(floor);
+    // Keep the pace inside the engine's range, as RateStretch does.
+    let ratio = speed * len / new_len.max(1e-6);
+    if ratio > crate::speed_ramp::MAX_SPEED {
+        new_len = speed * len / crate::speed_ramp::MAX_SPEED;
+    } else if ratio < crate::speed_ramp::MIN_SPEED {
+        new_len = speed * len / crate::speed_ramp::MIN_SPEED;
+    }
+    let low = previous_end - start;
+    let high = (len - floor).max(low);
+    (len - new_len).clamp(low, high)
+}
+
 impl Studio {
     /// Picks the whole group too when a right-click lands on a grouped clip, so
     /// group actions see every member.
@@ -83,7 +119,14 @@ impl Studio {
 
     /// A press resolves the selection before anything moves, so a drag that
     /// starts on an already-selected clip carries the whole set.
-    pub fn clip_pressed(&mut self, id: &str, additive: bool, edge: i32, pointer: f32) {
+    pub fn clip_pressed(
+        &mut self,
+        id: &str,
+        additive: bool,
+        edge: i32,
+        pointer: f32,
+        stretch: bool,
+    ) {
         let Some(clip) = self.clip(id).cloned() else {
             return;
         };
@@ -159,6 +202,29 @@ impl Studio {
         // trims them all at that end, as far as the pressed one goes: it
         // used to move the selection instead (#965).
         if edge >= 0 {
+            // Alt (Option) + drag on an edge rate-stretches the clip: its
+            // length and constant pace change together, keeping the same
+            // source window, so the clip can be fitted to a slot by hand.
+            // Only a linear clip can be re-paced; a curve is the Speed
+            // panel's to change.
+            if stretch {
+                let edge = if edge == 0 { Edge::Start } else { Edge::End };
+                if doc_view::constant_speed(&clip).is_none() {
+                    self.notify("该片段不支持拖拽变速：仅线性变速的视频/音频片段可拉伸", true);
+                    return;
+                }
+                self.gesture = Gesture::Trim {
+                    clip: id.to_owned(),
+                    edge,
+                    start: doc_view::start_s(&clip) as f32,
+                    duration: doc_view::len_s(&clip) as f32,
+                    started: false,
+                    with: Vec::new(),
+                    stretch: true,
+                    stretch_plan: None,
+                };
+                return;
+            }
             let with = if self.selection.iter().any(|held| held == id) {
                 self.selection
                     .iter()
@@ -179,6 +245,8 @@ impl Studio {
                 duration: doc_view::len_s(&clip) as f32,
                 started: false,
                 with,
+                stretch: false,
+                stretch_plan: None,
             };
             return;
         }
@@ -219,6 +287,75 @@ impl Studio {
         let shown = doc_view::preview(&self.document, command)
             .unwrap_or_else(|| Doc::clone(&self.document));
         self.echo = Some(shown);
+    }
+
+    /// The rate-stretch edit for one clip edge dragged to `at` seconds on
+    /// the timeline.
+    ///
+    /// The tail stretches in place through `Command::RateStretch`, as the
+    /// stretch keys do. The head keeps the tail anchored: the same stretch
+    /// is followed in one batch by moving the head and pulling back what
+    /// the stretch pushed along, so the pointer drags the edge it holds.
+    fn rate_stretch_plan(&self, id: ItemId, edge: Edge, at: f64) -> Option<Command> {
+        let item = doc_view::item(self.doc(), id)?.clone();
+        let speed = doc_view::constant_speed(&item)?.display().abs();
+        let start = doc_view::start_s(&item);
+        let len = doc_view::len_s(&item);
+        let floor = doc_view::len_secs(concat_doc::commands::MIN_LEN.min(item.len)).max(1e-4);
+        if edge == Edge::End {
+            return Some(Command::RateStretch {
+                item: id,
+                delta: doc_view::dur(at - (start + len)),
+                ripple: self.prefs.magnetic,
+            });
+        }
+
+        // Leading edge: the head follows the pointer, the tail stays put.
+        // It cannot pass the clip before it or the start of the timeline.
+        let previous_end = doc_view::on_lane(self.doc(), item.lane)
+            .filter(|(other, clip)| *other != id && clip.start + clip.len <= item.start)
+            .map(|(_, clip)| doc_view::end_s(clip))
+            .fold(0.0_f64, f64::max);
+        let shift = head_stretch_shift(speed, start, len, at, previous_end, floor);
+        let delta = doc_view::dur(-shift);
+        if delta == TickDur::ZERO {
+            return None;
+        }
+        let old_end = item.start + item.len;
+        let shift_dur = doc_view::dur(shift);
+        // What the stretch pushes right when it grows into a neighbour; the
+        // move puts those clips back where they stood, so only the head
+        // travels.
+        let following: Vec<_> = doc_view::on_lane(self.doc(), item.lane)
+            .filter(|(other, clip)| *other != id && clip.start >= old_end)
+            .map(|(other, clip)| (other, clip.start))
+            .collect();
+        let blocked = delta > TickDur::ZERO
+            && following.iter().any(|(_, start)| *start < old_end + delta);
+        let mut moves = vec![ClipMove {
+            item: id,
+            start: item.start + shift_dur,
+            lane: None,
+        }];
+        if blocked {
+            for (other, other_start) in following {
+                moves.push(ClipMove {
+                    item: other,
+                    start: other_start + shift_dur,
+                    lane: None,
+                });
+            }
+        }
+        Some(Command::Batch {
+            commands: vec![
+                Command::RateStretch {
+                    item: id,
+                    delta,
+                    ripple: false,
+                },
+                Command::MoveClips { moves },
+            ],
+        })
     }
 
     /// The pointer moved: the echo follows it.
@@ -403,6 +540,7 @@ impl Studio {
                 start,
                 duration,
                 with,
+                stretch,
                 ..
             } => {
                 let (id, edge) = (clip.clone(), *edge);
@@ -412,6 +550,34 @@ impl Studio {
                     self.gesture = gesture;
                     return;
                 };
+                if *stretch {
+                    let at = if edge == Edge::Start {
+                        self.snapped(start + seconds, threshold, &id)
+                    } else {
+                        self.snapped(start + duration + seconds, threshold, &id)
+                    };
+                    let planned = self.rate_stretch_plan(item, edge, f64::from(at));
+                    if let Some(command) = &planned {
+                        self.preview_edit(command);
+                        if let Some(after) =
+                            self.echo.as_ref().and_then(|doc| doc_view::item(doc, item))
+                        {
+                            let shown = rate_label(doc_view::speed(after));
+                            let len = doc_view::len_s(after);
+                            self.rate_tip = format!("{shown} · {len:.2}s");
+                        }
+                    } else {
+                        // Back where the drag started: the preview returns
+                        // to the committed clip and no stretch will land.
+                        self.echo = Some(Doc::clone(&self.document));
+                        self.rate_tip.clear();
+                    }
+                    self.gesture = gesture;
+                    if let Gesture::Trim { stretch_plan, .. } = &mut self.gesture {
+                        *stretch_plan = planned;
+                    }
+                    return;
+                }
                 // The trim the release will make, previewed by the same
                 // rules: it stops at the neighbours, at the ends of the
                 // footage and at the shortest clip, and a magnetic one
@@ -499,6 +665,7 @@ impl Studio {
     /// The pointer let go: the whole gesture becomes one command.
     pub fn clip_released(&mut self, cancelled: bool) {
         let gesture = std::mem::replace(&mut self.gesture, Gesture::None);
+        self.rate_tip.clear();
         let Some(echo) = self.echo.take() else {
             return;
         };
@@ -541,8 +708,23 @@ impl Studio {
                 }
             }
             Gesture::Trim {
-                clip, edge, with, ..
+                clip,
+                edge,
+                with,
+                stretch,
+                stretch_plan,
+                ..
             } => {
+                if stretch {
+                    // The stretch was previewed on the echo move by move;
+                    // release lands exactly the last plan as one command.
+                    if !cancelled
+                        && let Some(command) = stretch_plan
+                    {
+                        self.apply(command);
+                    }
+                    return;
+                }
                 // Each clip's own trim, read off the echo: the pressed one
                 // and the rest of the selection went as far as each could.
                 let trims: Vec<(ItemId, TickDur)> = std::iter::once(&clip)
@@ -625,7 +807,7 @@ impl Studio {
 
 #[cfg(test)]
 mod tests {
-    use super::{in_dead_zone, resting_start, shifted_starts};
+    use super::{head_stretch_shift, in_dead_zone, rate_label, resting_start, shifted_starts};
 
     /// #943, #961: at 0.01 s a pixel, a clip pushed 10 px into its
     /// neighbour rests against it; 30 px in, it is lifted; once lifted it
@@ -648,6 +830,38 @@ mod tests {
         assert!(in_dead_zone(3.0 * spp, -3.0, spp));
         assert!(!in_dead_zone(4.0 * spp, 0.0, spp));
         assert!(!in_dead_zone(0.0, 4.0, spp));
+    }
+
+    /// Leading-edge rate stretch: the head follows the pointer, the tail
+    /// stays, and the pace = speed * old length / new length. It stops at
+    /// the previous clip, the shortest length and the 1/16x..16x range.
+    #[test]
+    fn a_leading_edge_stretch_keeps_the_tail_and_clamps() {
+        // A 10 s clip at 1x from 5 to 15, floor 0.1 s.
+        assert!((head_stretch_shift(1.0, 5.0, 10.0, 7.0, 0.0, 0.1) - 2.0).abs() < 1e-9);
+        assert!((head_stretch_shift(1.0, 5.0, 10.0, 4.0, 0.0, 0.1) + 1.0).abs() < 1e-9);
+        // A previous clip ending at 4.5 s blocks the head going past it.
+        assert!((head_stretch_shift(1.0, 5.0, 10.0, 2.0, 4.5, 0.1) + 0.5).abs() < 1e-9);
+        // Shortest allowed: 9.9 s right (a clip already at 1/16x can still
+        // shrink to its floor without leaving the pace range).
+        assert!((head_stretch_shift(0.0625, 5.0, 10.0, 50.0, 0.0, 0.1) - 9.9).abs() < 1e-9);
+        // 16x: the new length cannot be under 10 / 16 s.
+        let fast = head_stretch_shift(1.0, 5.0, 10.0, 50.0, 0.0, 0.05);
+        assert!((fast - (10.0 - 10.0 / 16.0)).abs() < 1e-9);
+        // 1/16x: the new length cannot be over 160 s.
+        let slow = head_stretch_shift(1.0, 200.0, 10.0, 0.0, 0.0, 0.1);
+        assert!((slow + 150.0).abs() < 1e-9);
+        // Already at 2x: the same drag gives twice the pace.
+        let shift = head_stretch_shift(2.0, 5.0, 10.0, 10.0, 0.0, 0.1);
+        assert!(((2.0 * 10.0 / (10.0 - shift)) - 4.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_rate_readout_drops_trailing_zeroes() {
+        assert_eq!(rate_label(1.0), "1x");
+        assert_eq!(rate_label(1.5), "1.5x");
+        assert_eq!(rate_label(0.25), "0.25x");
+        assert_eq!(rate_label(-2.0), "2x");
     }
 
     #[test]

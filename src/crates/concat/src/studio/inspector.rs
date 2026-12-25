@@ -25,7 +25,7 @@ impl Studio {
         let mut ids = if text_style_field(field)
             || matches!(
                 field,
-                ClipField::OffsetX | ClipField::OffsetY | ClipField::Scale
+                ClipField::OffsetX | ClipField::OffsetY | ClipField::Scale | ClipField::Rotation
             ) {
             self.style_targets()
         } else {
@@ -363,6 +363,8 @@ fn set_field(clip: &mut Item, kind: Kind, field: ClipField, value: f64, at: Tick
         }
         ClipField::PreservePitch => clip.sound.keep_pitch = value != 0.0,
         ClipField::FrameInterp => clip.picture.frame_interp = value != 0.0,
+        ClipField::MotionBlur => set_motion_blur(clip, value != 0.0),
+        ClipField::ShutterAngle => set_shutter_angle(clip, value),
         ClipField::FlipH => clip.picture.flip_h = value != 0.0,
         ClipField::FlipV => clip.picture.flip_v = value != 0.0,
         ClipField::Blend => {
@@ -546,6 +548,59 @@ impl Studio {
             Err(error) => self.expression_note = format!("表达式错误：{error}"),
         }
     }
+}
+
+/// The built-in directional blur used as speed motion blur. The shutter
+    /// angle 0-360° maps linearly onto its streak length 2-60 px, so a wider
+    /// shutter leaves a longer streak as in a real camera.
+const MOTION_BLUR: &str = "concat.motion-blur";
+
+pub(super) fn motion_blur_state(clip: &model::Item) -> (bool, f32) {
+    clip.effects
+        .iter()
+        .filter_map(model::Entry::known)
+        .find(|effect| effect.package == MOTION_BLUR)
+        .map_or((false, 180.0), |effect| {
+            let length = doc_view::param_or(effect, "length", 18.0).clamp(2.0, 60.0);
+            (effect.enabled, (length / 60.0 * 360.0) as f32)
+        })
+}
+
+fn set_motion_blur(clip: &mut model::Item, on: bool) {
+    if let Some(effect) = clip
+        .effects
+        .iter_mut()
+        .filter_map(model::Entry::known_mut)
+        .find(|effect| effect.package == MOTION_BLUR)
+    {
+        effect.enabled = on;
+        return;
+    }
+    if !on {
+        return;
+    }
+    let mut effect = doc_view::new_effect(MOTION_BLUR);
+    doc_view::set_param(&mut effect, "length", 30.0);
+    doc_view::set_param(&mut effect, "angle", 0.0);
+    clip.effects.push(model::Entry::Known(effect));
+}
+
+fn set_shutter_angle(clip: &mut model::Item, degrees: f64) {
+    let length = (degrees.clamp(0.0, 360.0) / 360.0 * 60.0).clamp(2.0, 60.0);
+    if let Some(effect) = clip
+        .effects
+        .iter_mut()
+        .filter_map(model::Entry::known_mut)
+        .find(|effect| effect.package == MOTION_BLUR)
+    {
+        effect.enabled = true;
+        doc_view::set_param(effect, "length", length);
+        return;
+    }
+    let mut effect = doc_view::new_effect(MOTION_BLUR);
+    doc_view::set_param(&mut effect, "length", length);
+    doc_view::set_param(&mut effect, "angle", 0.0);
+    clip.effects.push(model::Entry::Known(effect));
 }
 
 pub(super) fn default_shadow() -> model::ShapeShadow {

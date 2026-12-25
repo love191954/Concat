@@ -15,6 +15,7 @@ import { Button, Progress } from "../primitives/modal.slint";
 import { SegmentedControl } from "../primitives/segmented-control.slint";
 import { MotionPicker, MotionTiles } from "motion-picker.slint";
 import { Select } from "../primitives/select.slint";
+import { NumberField } from "../primitives/number-field.slint";
 import { SpeedGraph, SpeedRamp } from "speed-ramp.slint";
 import {
     Check,
@@ -1378,6 +1379,37 @@ export component BackgroundRows inherits VerticalLayout {
     }
 }
 
+/// One preset pace in the Speed panel: one click sets the clip's constant
+/// rate, and its timeline length follows from the same source window.
+component RateChip inherits Rectangle {
+    in property <string> label;
+    in property <bool> active;
+    callback clicked();
+
+    height: 26px;
+    min-width: 44px;
+    horizontal-stretch: 1;
+    border-radius: Theme.r-xs;
+    background: root.active ? Theme.accent
+        : touch.has-hover ? Theme.field-hover : Theme.field;
+    border-width: 1px;
+    border-color: root.active ? Theme.accent : Theme.line;
+
+    Text {
+        text: root.label;
+        font-size: Theme.fs-sm;
+        font-weight: root.active ? 600 : 400;
+        color: root.active ? Theme.on-accent : Theme.fg;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
 /// Speed: one rate for the whole clip, or a curve - speed that changes over
 /// the clip, shaped on a graph or picked from a preset (see
 /// speed-ramp.slint). Whether the sound's pitch follows is the Audio tab's.
@@ -1393,19 +1425,36 @@ export component SpeedPanel inherits VerticalLayout {
     /// on a picture's Transform, where its rate is set and its sound rides
     /// along, the two belong together.
     in property <bool> show-pitch;
+    /// Whether a speed change ripples the clips after it on the lane; the
+    /// magnetic timeline's own setting, surfaced beside the rate so the
+    /// choice can be made where the speed is.
+    in property <bool> ripple: true;
 
     callback set(field: ClipField, value: float);
     callback commit();
+    callback ripple-changed(on: bool);
 
     property <bool> speed-open: true;
     property <float> speed;
+    /// The clip's running time when typed as a target instead of a rate:
+    /// the source span divided by the pace, in seconds.
+    property <float> target-seconds;
+    property <bool> setting-target: false;
     function seed() {
         root.speed = root.selected.speed;
         root.fastest = SpeedRamp.peak-speed;
         root.slowest = SpeedRamp.trough-speed;
+        root.target-seconds = Math.max(0.05, root.selected.duration * root.selected.speed);
     }
     init => { root.seed(); }
     changed selected => { root.seed(); }
+    /// A rate change keeps the target box showing the duration that rate
+    /// lands on, without writing back as a second edit.
+    changed speed => {
+        if !root.setting-target {
+            root.target-seconds = Math.max(0.05, root.selected.duration * root.speed);
+        }
+    }
 
     // Rust's word on the mode and the preset.
     property <bool> curved: SpeedRamp.has-curve;
@@ -1419,6 +1468,13 @@ export component SpeedPanel inherits VerticalLayout {
     property <float> slowest-truth: SpeedRamp.trough-speed;
     changed fastest-truth => { root.fastest = root.fastest-truth; }
     changed slowest-truth => { root.slowest = root.slowest-truth; }
+
+    // The paces people reach for, in two even rows: one click sets the
+    // clip's constant rate, as typing it into the field does.
+    property <[string]> preset-labels-a: ["0.25x", "0.5x", "0.75x", "1x", "1.25x", "1.5x"];
+    property <[float]> preset-values-a: [0.25, 0.5, 0.75, 1.0, 1.25, 1.5];
+    property <[string]> preset-labels-b: ["2x", "3x", "4x", "6x", "8x", "16x"];
+    property <[float]> preset-values-b: [2.0, 3.0, 4.0, 6.0, 8.0, 16.0];
 
     Section {
         first: root.first || root.bare;
@@ -1457,6 +1513,46 @@ export component SpeedPanel inherits VerticalLayout {
                     changed(index) => {
                         SpeedRamp.toggle-curve(index == 1);
                         root.commit();
+                    }
+                }
+            }
+
+            // Preset paces, one tap each: the common rates without
+            // dragging the slider or typing into the number field. Only
+            // for a constant pace; a curve is shaped below and on the graph.
+            if !root.curved: VerticalLayout {
+                padding-left: Theme.pad;
+                padding-right: Theme.pad;
+                padding-top: 4px;
+                spacing: 4px;
+
+                Text {
+                    text: I18n.t("speedRamp.presets");
+                    font-size: Theme.fs-sm;
+                    color: Theme.fg-muted;
+                }
+                HorizontalLayout {
+                    spacing: 4px;
+                    for label[index] in root.preset-labels-a: RateChip {
+                        label: label;
+                        active: Math.abs(root.speed - root.preset-values-a[index]) < 0.005;
+                        clicked => {
+                            root.speed = root.preset-values-a[index];
+                            root.set(ClipField.speed, root.preset-values-a[index]);
+                            root.commit();
+                        }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 4px;
+                    for label[index] in root.preset-labels-b: RateChip {
+                        label: label;
+                        active: Math.abs(root.speed - root.preset-values-b[index]) < 0.005;
+                        clicked => {
+                            root.speed = root.preset-values-b[index];
+                            root.set(ClipField.speed, root.preset-values-b[index]);
+                            root.commit();
+                        }
                     }
                 }
             }
@@ -1567,6 +1663,41 @@ export component SpeedPanel inherits VerticalLayout {
                 changed(v) => { root.set(ClipField.speed, v); root.commit(); }
             }
 
+            // Set the running time instead of the multiplier, as FCP's
+            // Custom Speed does: the source span is held, so the rate is
+            // whatever makes the clip last this many seconds on the lane.
+            if !root.curved: Row {
+                label: I18n.t("speedRamp.targetDuration");
+                NumberField {
+                    value: root.target-seconds;
+                    minimum: 0.05;
+                    maximum: 36000;
+                    step: 0.1;
+                    precision: 2;
+                    unit: "s";
+                    changed(v) => {
+                        if v <= 0 {
+                            return;
+                        }
+                        let content = root.selected.duration * root.speed;
+                        let rate = Math.clamp(content / v, 0.0625, 16);
+                        root.setting-target = true;
+                        root.speed = rate;
+                        root.setting-target = false;
+                        // Show where the clamped rate actually lands.
+                        root.target-seconds = Math.max(0.05, content / rate);
+                        root.set(ClipField.speed, rate);
+                        root.commit();
+                    }
+                }
+            }
+
+            SwitchRow {
+                label: I18n.t("speedRamp.ripple");
+                checked: root.ripple;
+                toggled(on) => { root.ripple-changed(on); }
+            }
+
             if root.show-pitch: SwitchRow {
                 label: I18n.t("clipInspector.changePitchWithSpeed");
                 checked: !root.selected.preserve-pitch;
@@ -1582,6 +1713,42 @@ export component SpeedPanel inherits VerticalLayout {
                 toggled(on) => {
                     root.set(ClipField.frame-interp, on ? 1 : 0);
                     root.commit();
+                }
+            }
+
+            // 变速运动模糊：给重定时片段套上方向性运动模糊，并用快门角度
+            // 控制拖影长度，和上面的 AI 补帧搭配，让慢动作/快放更自然。
+            if root.show-pitch && root.selected.kind == ClipKind.video: SwitchRow {
+                label: I18n.t("speedRamp.motionBlur");
+                checked: root.selected.motion-blur;
+                toggled(on) => {
+                    root.set(ClipField.motion-blur, on ? 1 : 0);
+                    root.commit();
+                }
+            }
+            if root.show-pitch && root.selected.kind == ClipKind.video && root.selected.motion-blur: Param {
+                label: I18n.t("speedRamp.shutterAngle");
+                value: root.selected.shutter-angle;
+                minimum: 0;
+                maximum: 360;
+                step: 5;
+                default-value: 180;
+                unit: "°";
+                changed(v) => {
+                    root.set(ClipField.shutter-angle, v);
+                    root.commit();
+                }
+            }
+
+            if root.bare: VerticalLayout {
+                padding-left: Theme.pad;
+                padding-right: Theme.pad;
+                padding-top: 4px;
+                Text {
+                    text: I18n.t("speedRamp.dragHint");
+                    font-size: Theme.fs-sm;
+                    color: Theme.fg-dim;
+                    wrap: word-wrap;
                 }
             }
         }
@@ -1609,10 +1776,12 @@ export component VideoPanel inherits VerticalLayout {
     /// at the bottom of the tab: where a clip sits, how big and how fast
     /// are what a cut is set up with first. A still has no rate.
     in property <bool> with-speed;
+    in property <bool> ripple: true;
 
     callback set(field: ClipField, value: float);
     /// A control gesture finished: the accumulated change becomes one command.
     callback commit();
+    callback ripple-changed(on: bool);
     callback chain-add(id: string);
     callback chain-remove(index: int);
     callback chain-set-param(index: int, key: string, value: float);
@@ -1885,8 +2054,10 @@ export component VideoPanel inherits VerticalLayout {
                 bare: true;
                 show-pitch: true;
                 selected: root.selected;
+                ripple: root.ripple;
                 set(field, value) => { root.set(field, value); }
                 commit => { root.commit(); }
+                ripple-changed(on) => { root.ripple-changed(on); }
             }
         }
     }
@@ -3117,9 +3288,11 @@ export component AudioPanel inherits VerticalLayout {
     /// The rate goes in Playback beside the fades: a sound clip's, whose
     /// rate has no other home. A picture's sound rides its picture's.
     in property <bool> with-speed;
+    in property <bool> ripple: true;
 
     callback set(field: ClipField, value: float);
     callback commit();
+    callback ripple-changed(on: bool);
 
     /// A fade longer than half the clip would overlap the other one.
     property <float> fade-limit: Math.max(0.1, Math.min(10, root.selected.duration / 2));
@@ -3353,8 +3526,10 @@ export component AudioPanel inherits VerticalLayout {
             if root.with-speed: SpeedPanel {
                 bare: true;
                 selected: root.selected;
+                ripple: root.ripple;
                 set(field, value) => { root.set(field, value); }
                 commit => { root.commit(); }
+                ripple-changed(on) => { root.ripple-changed(on); }
             }
         }
     }

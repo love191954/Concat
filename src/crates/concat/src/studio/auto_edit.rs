@@ -278,6 +278,9 @@ impl Studio {
         let Some(sequence) = sequence else {
             return;
         };
+        // A batch AI pass keeps a local draft first, so one key can put the
+        // captions back as they were.
+        self.save_snapshot(false);
         let mut rules = Self::builtin_caption_rules();
         rules.extend(self.personal_caption_rules());
         // Longest first so a longer phrase wins over its own substring.
@@ -369,6 +372,7 @@ impl Studio {
         let Some(seq) = doc_view::sequence(&doc) else {
             return;
         };
+        self.save_snapshot(false);
         let old_frame = seq.frame.clone();
         let (tw, th) = aspect.size();
         let mut targets: Vec<ItemId> = self

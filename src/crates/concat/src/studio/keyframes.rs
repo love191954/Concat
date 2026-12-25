@@ -1414,6 +1414,7 @@ impl Studio {
         let bevel = text.bevel.clone().unwrap_or_default();
         let anim = text.animator.clone();
         let enhanced = cut.and_then(|cut| cut.enhanced.as_ref());
+        let (motion_blur, shutter_angle) = inspector::motion_blur_state(clip);
         SelectedClipData {
             present: true,
             batch: targets.len() as i32,
@@ -1464,6 +1465,8 @@ impl Studio {
             speed: doc_view::speed(clip) as f32,
             preserve_pitch: clip.sound.keep_pitch,
             frame_interp: picture.frame_interp,
+            motion_blur,
+            shutter_angle,
             channel_source: match clip.sound.channel_mix.source {
                 model::ChannelSource::Stereo | model::ChannelSource::Unknown(_) => 0,
                 model::ChannelSource::Left => 1,
@@ -2544,6 +2547,13 @@ impl Studio {
                 Glyph::Plus,
                 &keymap::label(&self.prefs, "duplicate"),
                 !locked,
+            ),
+            action(
+                "swap-clips",
+                t("shortcuts.swapClips"),
+                Glyph::None,
+                &keymap::label(&self.prefs, "swap-clips"),
+                self.selection.len() == 2 && !locked,
             ),
             action(
                 "paste",

@@ -1,0 +1,146 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Jareer Abdullah and Concat contributors
+
+import { I18n } from "../i18n.slint";
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "../theme/theme.slint";
+import { Glyph } from "../icons.slint";
+import { Modal } from "../primitives/modal.slint";
+import { SearchField } from "../inspector/controls.slint";
+import { Editor } from "../editor.slint";
+
+/// One box that searches the media bin, the timeline's clips and every
+/// caption or title word. Opened with Ctrl+F; clicking a timeline hit
+/// selects it and parks the playhead on its first frame, clicking a media
+/// hit reveals it in the bin and previews it.
+export component SmartSearchDialog inherits Modal {
+    open: Editor.search-open;
+    title: I18n.t("search.title");
+    glyph: Glyph.search;
+    surface-width: 600px;
+    surface-height: 520px;
+
+    closed => {
+        Editor.search-open = false;
+        Editor.search-closed();
+    }
+
+    changed open => {
+        if self.open {
+            search.focus();
+        }
+    }
+
+    VerticalLayout {
+        padding-left: Theme.pad;
+        padding-right: Theme.pad;
+        padding-top: 10px;
+        padding-bottom: Theme.pad;
+        spacing: 10px;
+
+        search := SearchField {
+            text <=> Editor.search-query;
+            placeholder: I18n.t("search.placeholder");
+            edited(text) => { Editor.search-changed(text); }
+        }
+
+        if Editor.search-query == "": Text {
+            text: I18n.t("search.hint");
+            color: Theme.fg-muted;
+            font-size: Theme.fs;
+            wrap: word-wrap;
+        }
+
+        if Editor.search-query != "" && Editor.search-hits.length == 0: Text {
+            text: I18n.t("search.noResults");
+            color: Theme.fg-muted;
+            font-size: Theme.fs;
+        }
+
+        if Editor.search-query != "" && Editor.search-hits.length > 0: VerticalLayout {
+            spacing: 6px;
+
+            Text {
+                text: I18n.t("search.results");
+                color: Theme.fg-dim;
+                font-size: Theme.fs-sm;
+            }
+
+            ScrollView {
+                height: 360px;
+
+                VerticalLayout {
+                    spacing: 2px;
+
+                    for hit in Editor.search-hits: Rectangle {
+                        height: 54px;
+                        border-radius: Theme.r-sm;
+                        background: pick.has-hover ? Theme.field-hover : Colors.transparent;
+
+                        HorizontalLayout {
+                            padding-left: 8px;
+                            padding-right: 8px;
+                            spacing: 10px;
+                            alignment: center;
+
+                            Rectangle {
+                                width: 46px;
+                                height: 20px;
+                                border-radius: Theme.r-xs;
+                                background: Theme.accent-soft;
+
+                                Text {
+                                    text: hit.kind == "caption" ? I18n.t("search.kindCaption")
+                                        : hit.kind == "text" ? I18n.t("search.kindText")
+                                        : hit.kind == "media" ? I18n.t("search.kindMedia")
+                                        : I18n.t("search.kindClip");
+                                    color: Theme.accent;
+                                    font-size: Theme.fs-xs;
+                                    font-weight: Theme.weight-title;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                            }
+
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                alignment: center;
+                                spacing: 2px;
+
+                                Text {
+                                    text: hit.label;
+                                    color: Theme.fg;
+                                    font-size: Theme.fs;
+                                    overflow: elide;
+                                }
+
+                                Text {
+                                    text: hit.snippet;
+                                    color: Theme.fg-muted;
+                                    font-size: Theme.fs-sm;
+                                    overflow: elide;
+                                }
+                            }
+
+                            if hit.kind != "media": Text {
+                                text: hit.time;
+                                color: Theme.fg-dim;
+                                font-family: Theme.font-technical;
+                                font-size: Theme.fs-sm;
+                                vertical-alignment: center;
+                            }
+                        }
+
+                        pick := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => {
+                                Editor.search-picked(hit.id, hit.seconds);
+                                Editor.search-open = false;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

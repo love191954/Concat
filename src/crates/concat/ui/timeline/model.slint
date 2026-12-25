@@ -125,6 +125,10 @@ export struct ClipData {
     fade-out: float,
     /// linear gain, 1 being unity — the drawn waveform follows it
     volume: float,
+    /// The clip's playback pace, as a multiplier of real time, and the same
+    /// written short (e.g. "1.5x") for the speed handle on a selected clip.
+    speed: float,
+    speed-label: string,
     /// a title's words, for the body of a text clip
     text-body: string,
     /// The audio envelope as SVG path commands in a 1x1 viewbox, or empty.
@@ -150,6 +154,23 @@ export struct ClipData {
     strip: StripData,
 }
 
+
+/// One row of the smart search: a match in the media bin, on a clip, or in
+/// a caption/title's words.
+export struct SearchHitData {
+    /// The clip id for a timeline match, or "media:<id>" for a bin item.
+    id: string,
+    /// "caption", "text", "clip" or "media".
+    kind: string,
+    /// The matched words or media name.
+    label: string,
+    /// Where the match lives: the media name, or the caption's lane.
+    snippet: string,
+    /// The hit's start as a timecode, e.g. "00:12".
+    time: string,
+    /// The hit's start in seconds, for the playhead.
+    seconds: float,
+}
 
 /// What a drag from the library will leave on the timeline if it is released
 /// where the pointer is now.
@@ -183,7 +204,7 @@ export enum TextAlignment { left, center, right }
 /// one per control.
 export enum ClipField {
     scale, offset-x, offset-y, rotation, stretch-x, stretch-y, opacity,
-    volume, speed, preserve-pitch, frame-interp, fade-in, fade-out,
+    volume, speed, preserve-pitch, frame-interp, motion-blur, shutter-angle, fade-in, fade-out,
     flip-h, flip-v, blend, crop-left, crop-top, crop-right, crop-bottom,
     font-size, font-weight, italic, underline, strikethrough, text-case, text-opacity, align,
     stroke-width, shadow, glow-on, shadow-opacity, shadow-blur, shadow-distance, shadow-angle, glow-opacity, glow-blur, line-height, tracking, text-width, text-height,
@@ -469,6 +490,10 @@ export struct SelectedClipData {
     preserve-pitch: bool,
     /// AI frame interpolation for slow-motion stretches.
     frame-interp: bool,
+    /// Speed motion blur: the directional blur effect switched on for a
+    /// retimed clip, and its shutter angle in degrees (0-360).
+    motion-blur: bool,
+    shutter-angle: float,
     // the picture's edges and colour
     flip-h: bool,
     flip-v: bool,

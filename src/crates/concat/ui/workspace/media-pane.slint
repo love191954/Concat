@@ -1695,6 +1695,8 @@ export component MediaPane inherits Rectangle {
     callback captions-export-srt();
 
     callback import-media();
+    /// The bin's search button asks the editor to open smart search.
+    callback search-requested();
     callback filter-changed(filter: MediaFilter);
     /// The sort dropdown beside the import button picked a new order.
     callback sort-changed(index: int);
@@ -2561,6 +2563,13 @@ export component MediaPane inherits Rectangle {
                         horizontal-stretch: 0;
                         busy: root.importing;
                         clicked => { root.import-media(); }
+                    }
+                    Button {
+                        height: Theme.h;
+                        horizontal-stretch: 0;
+                        glyph: Glyph.search;
+                        label: I18n.t("search.title");
+                        clicked => { root.search-requested(); }
                     }
                     Rectangle { horizontal-stretch: 1; }
                     // Sort, and sort only: narrowing the bin by kind is the

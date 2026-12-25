@@ -77,6 +77,17 @@ pub const ACTIONS: &[Action] = &[
         id: "select-all",
         defaults: &["ctrl+a"],
     },
+    // Every caption at once: the caption list's Select All on the keyboard,
+    // so batch position, rotation, scale and style are one press away.
+    Action {
+        id: "select-captions",
+        defaults: &["ctrl+alt+a"],
+    },
+    // One box for the media bin, timeline clips and caption words.
+    Action {
+        id: "smart-search",
+        defaults: &["ctrl+f"],
+    },
     Action {
         id: "deselect",
         defaults: &["ctrl+shift+a"],
@@ -102,6 +113,22 @@ pub const ACTIONS: &[Action] = &[
     Action {
         id: "duplicate",
         defaults: &["ctrl+d"],
+    },
+    // Two clips on one lane trade places, keeping their looks and timing
+    // relative to the cut.
+    Action {
+        id: "swap-clips",
+        defaults: &["alt+s"],
+    },
+    // Local draft snapshots: a copy kept beside the project that one key
+    // puts back.
+    Action {
+        id: "save-snapshot",
+        defaults: &["ctrl+alt+shift+s"],
+    },
+    Action {
+        id: "restore-snapshot",
+        defaults: &["ctrl+alt+shift+z"],
     },
     // One clip's settings onto others: the chords other editors give it.
     Action {
@@ -178,6 +205,13 @@ pub const ACTIONS: &[Action] = &[
     Action {
         id: "stretch-longer",
         defaults: &["ctrl+alt+."],
+    },
+    // Open the Speed panel for the selected clip: one key to the presets,
+    // the rate slider and the speed curve, rather than hunting for the
+    // timeline's 变速 button or the Inspector's section.
+    Action {
+        id: "speed",
+        defaults: &["ctrl+shift+r"],
     },
     Action {
         id: "mute",
@@ -335,6 +369,20 @@ pub const ACTIONS: &[Action] = &[
         id: "play",
         defaults: &["space"],
     },
+    // JKL shuttle, the transport keys every NLE has: J backwards and each
+    // press faster, K stop, L forwards and each press faster.
+    Action {
+        id: "shuttle-back",
+        defaults: &["j"],
+    },
+    Action {
+        id: "shuttle-stop",
+        defaults: &["k"],
+    },
+    Action {
+        id: "shuttle-forward",
+        defaults: &["l"],
+    },
     Action {
         id: "start",
         defaults: &["home"],
@@ -384,6 +432,8 @@ pub fn name(id: &str) -> String {
         "undo" => i18n::t("studio.undo"),
         "redo" => i18n::t("studio.redo"),
         "select-all" => i18n::t("shortcuts.selectAll"),
+        "select-captions" => i18n::t("shortcuts.selectCaptions"),
+        "smart-search" => i18n::t("shortcuts.smartSearch"),
         "deselect" => i18n::t("shortcuts.deselect"),
         "select-tool" => i18n::t("shortcuts.selectTool"),
         "add-text" => i18n::t("phonePanels.addText"),
@@ -412,6 +462,9 @@ pub fn name(id: &str) -> String {
         "copy" => i18n::t("common.copy"),
         "paste" => i18n::t("studio.paste"),
         "duplicate" => i18n::t("studio.duplicate"),
+        "swap-clips" => i18n::t("shortcuts.swapClips"),
+        "save-snapshot" => i18n::t("shortcuts.saveSnapshot"),
+        "restore-snapshot" => i18n::t("shortcuts.restoreSnapshot"),
         "copy-settings" => i18n::t("studio.copySettings"),
         "paste-settings" => i18n::t("studio.pasteSettings"),
         "split" => i18n::t("studio.splitAtPlayhead"),
@@ -443,6 +496,9 @@ pub fn name(id: &str) -> String {
         "zoom-out" => i18n::t("common.zoomOut"),
         "zoom-fit" => i18n::t("tray.zoomToFit"),
         "play" => i18n::t("previewPane.play"),
+        "shuttle-back" => i18n::t("shortcuts.shuttleBack"),
+        "shuttle-stop" => i18n::t("shortcuts.shuttlePause"),
+        "shuttle-forward" => i18n::t("shortcuts.shuttleForward"),
         "start" => i18n::t("common.goToStart"),
         "end" => i18n::t("common.goToEnd"),
         "step-back" => i18n::t("shortcuts.stepBack"),
@@ -453,6 +509,7 @@ pub fn name(id: &str) -> String {
         "slip-back" | "slip-forward" => i18n::t("studio.trimSlip"),
         "slide-back" | "slide-forward" => i18n::t("studio.trimSlide"),
         "stretch-shorter" | "stretch-longer" => i18n::t("studio.trimStretch"),
+        "speed" => i18n::t("common.speed"),
         _ => String::new(),
     }
 }
@@ -861,6 +918,20 @@ mod tests {
         assert_eq!(resolve(&prefs, "ctrl+alt+z"), None);
     }
 
+    /// Ctrl+Shift+R opens the Speed panel on the selected clip, and the
+    /// row is rebindable like the rest: no other action ships on the chord.
+    #[test]
+    fn speed_ships_on_ctrl_shift_r_and_can_be_rebound() {
+        let mut prefs = Preferences::default();
+        assert_eq!(action("speed").map(|a| a.defaults), Some(&["ctrl+shift+r"][..]));
+        assert_eq!(resolve(&prefs, "ctrl+shift+r"), Some("speed"));
+        assert_eq!(bound(&prefs, "speed"), Some("ctrl+shift+r"));
+        assert_eq!(name("speed"), i18n::t("common.speed"));
+        assert_eq!(bind(&mut prefs, "speed", "ctrl+alt+s"), None);
+        assert_eq!(resolve(&prefs, "ctrl+shift+r"), None);
+        assert_eq!(resolve(&prefs, "ctrl+alt+s"), Some("speed"));
+    }
+
     #[test]
     fn monitor_shortcuts_are_independent_and_rebindable() {
         let mut prefs = Preferences::default();
@@ -895,6 +966,10 @@ mod tests {
         assert_eq!(resolve(&prefs, "ctrl+plus"), Some("zoom-in"));
         assert_eq!(resolve(&prefs, "ctrl+="), Some("zoom-in"));
         assert_eq!(resolve(&prefs, "ctrl+,"), Some("settings"));
+        // The transport keys every NLE has.
+        assert_eq!(resolve(&prefs, "j"), Some("shuttle-back"));
+        assert_eq!(resolve(&prefs, "k"), Some("shuttle-stop"));
+        assert_eq!(resolve(&prefs, "l"), Some("shuttle-forward"));
         // Unmapped, so nothing takes it.
         assert_eq!(resolve(&prefs, "ctrl+h"), None);
         assert_eq!(resolve(&prefs, "shift+q"), None);
@@ -905,11 +980,11 @@ mod tests {
         let prefs = Preferences::default();
         assert_eq!(resolve(&prefs, "shift+left"), Some("step-back-10"));
         assert_eq!(resolve(&prefs, "shift+right"), Some("step-forward-10"));
-        // A step key rebound: the ten follow it. J was nobody's.
+        // A step key rebound: the ten follow it. E was nobody's.
         let mut prefs = prefs;
-        assert_eq!(bind(&mut prefs, "step-back", "j"), None);
-        assert_eq!(resolve(&prefs, "j"), Some("step-back"));
-        assert_eq!(resolve(&prefs, "shift+j"), Some("step-back-10"));
+        assert_eq!(bind(&mut prefs, "step-back", "e"), None);
+        assert_eq!(resolve(&prefs, "e"), Some("step-back"));
+        assert_eq!(resolve(&prefs, "shift+e"), Some("step-back-10"));
     }
 
     #[test]

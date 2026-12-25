@@ -980,17 +980,105 @@ impl Studio {
         self.selection = copies.into_iter().take(1).collect();
     }
 
+    /// The clips the 联动设置 carries along with `ids`: when a main-track
+    /// clip is copied, the captions, titles, overlays, shapes, effects and
+    /// sound that overlap it come with the copy, as Q/W cuts already do.
+    fn linkage_companions(&self, ids: &[String]) -> Vec<String> {
+        let doc = self.doc();
+        if !doc_view::sequence(doc).is_some_and(|sequence| sequence.linkage)
+            || !self.prefs.linkage_kinds.any()
+        {
+            return Vec::new();
+        }
+        let Some(main) = tracks::main_lane(doc) else {
+            return Vec::new();
+        };
+        let spans: Vec<(Tick, Tick)> = ids
+            .iter()
+            .filter_map(|id| doc_view::parse::<ItemId>(id))
+            .filter_map(|id| doc_view::item(doc, id))
+            .filter(|item| item.lane == main)
+            .map(|item| (item.start, doc_view::end(item)))
+            .collect();
+        if spans.is_empty() {
+            return Vec::new();
+        }
+        doc_view::items(doc)
+            .into_iter()
+            .filter(|(_, item)| {
+                super::placement::linkage_follows(
+                    doc,
+                    item,
+                    main,
+                    &self.prefs.linkage_kinds,
+                ) && spans
+                    .iter()
+                    .any(|(a, b)| item.start < *b && doc_view::end(item) > *a)
+            })
+            .map(|(id, _)| id.to_string())
+            .filter(|id| !ids.iter().any(|held| held == id))
+            .collect()
+    }
+
+    /// Two clips on one unlocked lane trade start positions, keeping their
+    /// looks, lengths and media. One undo step; the same pair stays selected.
+    pub fn swap_selected_clips(&mut self) {
+        let ids = self.selected_ids();
+        if ids.len() != 2 {
+            self.notify(&t("shortcuts.swapNeedsTwo"), true);
+            return;
+        }
+        let Some((first, second)) = self.clip(&ids[0].to_string()).zip(self.clip(&ids[1].to_string())) else {
+            return;
+        };
+        if first.lane != second.lane
+            || self.lane_locked(first.lane)
+            || first.start == second.start
+        {
+            self.notify(&t("shortcuts.swapNeedsTwo"), true);
+            return;
+        }
+        let (first_start, second_start) = (first.start, second.start);
+        self.flush_commit();
+        let command = Command::MoveClips {
+            moves: vec![
+                ClipMove {
+                    item: ids[0],
+                    start: second_start,
+                    lane: None,
+                },
+                ClipMove {
+                    item: ids[1],
+                    start: first_start,
+                    lane: None,
+                },
+            ],
+        };
+        if self.apply_within("swap", command).is_some() {
+            self.selection = ids.iter().map(ItemId::to_string).collect();
+            self.notify(&t("shortcuts.swapped"), false);
+        }
+    }
+
     /// Copy: the selected clips, or `anchor` alone when it is not among
     /// them - the clip a menu was opened on. Each is held with the row of
     /// its lane, so a paste into another timeline lands it on the same row
-    /// there; the media is the project's, shared by every timeline. The
-    /// held clips are kept in order of their start, the earliest first.
+    /// there; the media is the project's, shared by every timeline. With
+    /// linkage on, a copied main-track clip brings the linked captions,
+    /// titles, overlays and sound that overlap it. The held clips are kept
+    /// in order of their start, the earliest first.
     pub fn copy_clips(&mut self, anchor: Option<&str>) {
         let mut ids: Vec<String> = self.selection.clone();
         if let Some(anchor) = anchor
             && !ids.iter().any(|id| id == anchor)
         {
             ids = vec![anchor.to_owned()];
+        }
+        let extra = self.linkage_companions(&ids);
+        for id in extra {
+            if !ids.contains(&id) {
+                ids.push(id);
+            }
         }
         let lanes = doc_view::lanes(self.doc());
         let mut held: Vec<Held> = ids

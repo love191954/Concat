@@ -55,6 +55,7 @@ mod motion_bank;
 mod motion_tiles;
 mod multicam;
 mod platform;
+mod smart_search;
 mod rough;
 mod speech_cut;
 /// What a backend's hooks say of the window, for safe start: it drew a
@@ -625,6 +626,7 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
         editor.set_clips(ModelRc::from(models.clips.clone()));
         editor.set_stage_items(ModelRc::from(models.stage.clone()));
         editor.set_stage_guides(ModelRc::from(models.guides.clone()));
+        editor.set_search_hits(ModelRc::from(models.search_hits.clone()));
         editor.set_media(ModelRc::from(models.media.clone()));
         editor.set_video_effects(ModelRc::from(models.video_effects.clone()));
         editor.set_audio_effects(ModelRc::from(models.audio_effects.clone()));
@@ -1513,8 +1515,8 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
 
     // ── the gestures ──
     editor.on_clip_pressed(on_lanes!(
-        |state, id: SharedString, additive: bool, edge: i32, pointer: f32| {
-            state.clip_pressed(id.as_str(), additive, edge, pointer);
+        |state, id: SharedString, additive: bool, edge: i32, pointer: f32, stretch: bool| {
+            state.clip_pressed(id.as_str(), additive, edge, pointer, stretch);
         }
     ));
     editor.on_clip_split(on_lanes!(|state, id: SharedString, seconds: f32| {
@@ -1964,6 +1966,15 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
         if let Ok(index) = usize::try_from(index) {
             state.set_play_rate_index(index);
         }
+    }));
+    editor.on_search_changed(on_window!(|state, query: SharedString| {
+        state.search_update(query.as_str());
+    }));
+    editor.on_search_picked(on_window!(|state, id: SharedString, seconds: f32| {
+        state.search_picked(id.as_str(), seconds);
+    }));
+    editor.on_search_closed(on_window!(|state| {
+        state.search_update("");
     }));
     editor.on_proxy_toggled(on_window!(|state, on: bool| {
         state.handle(Msg::Monitor(MonitorMsg::ProxyPreferred(on)));
@@ -2626,6 +2637,33 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
                     shell.studio.borrow_mut().play_toggle();
                     shell.studio.borrow_mut().refresh_art();
                     shell.studio.borrow().publish(&app, &shell.models);
+                }
+                // JKL: reverse / stop / forward. Each direction steps its
+                // pace up on repeat, the way Final Cut and Premiere shuttle.
+                "shuttle-back" | "shuttle-stop" | "shuttle-forward" => {
+                    {
+                        let mut state = shell.studio.borrow_mut();
+                        match action {
+                            "shuttle-back" => state.shuttle_backward(),
+                            "shuttle-forward" => state.shuttle_forward(),
+                            _ => state.shuttle_pause(),
+                        }
+                    }
+                    shell.studio.borrow_mut().refresh_art();
+                    shell.studio.borrow().publish(&app, &shell.models);
+                }
+                // Ctrl+Shift+R: the Speed panel on the selected clip, the
+                // same sheet the timeline's 变速 button opens.
+                "speed" => {
+                    if !shell.studio.borrow().on_start {
+                        app.global::<Editor>().set_speed_open(true);
+                    }
+                }
+                // Ctrl+F: 素材库、时间线片段与字幕文本的统一搜索框。
+                "smart-search" => {
+                    if !shell.studio.borrow().on_start {
+                        app.global::<Editor>().set_search_open(true);
+                    }
                 }
                 step @ ("step-back" | "step-back-10" | "step-forward" | "step-forward-10") => {
                     let frames: f32 = match step {

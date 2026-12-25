@@ -13,6 +13,9 @@ On the start screen only `Ctrl` + `O`, `Ctrl` + `Q` (Windows/Linux) and `Ctrl` +
 | Shortcut | Action |
 | --- | --- |
 | `Space` | Play / pause |
+| `J` | Shuttle backward: press again to step up through 1x, 2x, 4x, 6x and 8x reverse |
+| `K` | Stop shuttling and pause |
+| `L` | Shuttle forward: press again to step up through 1x, 2x, 4x, 6x and 8x |
 | `Home` / `End` | Go to start / end of timeline |
 | `↑` / `↓` | Go to the previous / next cut: the nearest clip start or end on any track |
 | `←` / `→` | Step one frame back / forward |
@@ -32,8 +35,13 @@ On the start screen only `Ctrl` + `O`, `Ctrl` + `Q` (Windows/Linux) and `Ctrl` +
 | `Ctrl` + `Z` | Undo |
 | `Ctrl` + `Shift` + `Z`, or `Ctrl` + `Y` on Windows/Linux | Redo |
 | `Ctrl` + `A` | Select all |
+| `Ctrl` + `Alt` + `A` | Select every caption so position, rotation, scale, alignment and style can be changed together |
+| `Ctrl` + `F` | Smart search: media names, timeline clips and every caption word in one box |
 | `Ctrl` + `C` / `Ctrl` + `V` | Copy / paste |
 | `Ctrl` + `D` | Duplicate the selected clip |
+| `Alt` + `S` | Swap the two selected clips on one unlocked track |
+| `Ctrl` + `Alt` + `Shift` + `S` | Save a local draft snapshot of the project |
+| `Ctrl` + `Alt` + `Shift` + `Z` | Restore the newest local draft snapshot |
 | `H` | Toggle the pan (hand) tool |
 | `A` | Switch back to the select tool |
 | `T` | Add a text title at the playhead |
@@ -42,6 +50,7 @@ On the start screen only `Ctrl` + `O`, `Ctrl` + `Q` (Windows/Linux) and `Ctrl` +
 | `S` | Toggle preview axis overlay |
 | `Alt` + `R` | Reverse the selected clip |
 | `Ctrl` + `R` | Rotate the selected clip |
+| `Ctrl` + `Shift` + `R` | Open the Speed panel for the selected clip: preset rates (0.25x to 16x), slider, pitch and speed curve |
 | `Alt` + `M` | Mirror the selected clip |
 | `Shift` + `F` | Fit the selected clip to frame |
 | `Alt` + `Shift` + `F` | Fill the frame with the selected clip |
@@ -60,6 +69,10 @@ On the start screen only `Ctrl` + `O`, `Ctrl` + `Q` (Windows/Linux) and `Ctrl` +
 | `Ctrl` + `Alt` + `M` / `Ctrl` + `Alt` + `L` | Toggle magnetic timeline / linkage |
 
 `Q` and `W` cut the selected clips the playhead is over, as one undo step; with nothing selected they cut the one clip under the playhead, and ask you to select one when there are several. On a magnetic timeline the gap closes up, and after `Q` the playhead lands on the frame it was showing. Both are also in a clip's right-click menu, which is the **More** menu on a phone.
+
+Hold `Alt` and drag a clip's leading or trailing edge on the timeline to change its length and constant speed together: the same source window plays faster or slower to fill the new length (1/16x to 16x, or the clip's shortest allowed length), with a live pace and length readout above the lanes. A trailing-edge drag follows the pointer and ripples what comes after on a magnetic timeline; a leading-edge drag keeps the tail anchored. Clips with a speed curve are not stretched this way; change them in the Speed panel. `Ctrl` + `Shift` + `R` opens that panel, where one click on a preset chip sets a common rate, and the target-duration field takes a length in seconds and solves the rate for it (orange badge on a slowed selected clip, blue on a sped-up one; drag the badge sideways to stretch or squeeze the duration). The same panel carries AI frame interpolation and **Motion blur** with a shutter-angle slider (0-360°), which maps the shutter onto the built-in directional blur for retimed clips.
+
+`J` / `K` / `L` shuttle the timeline like a tape deck: `L` starts forward, repeated presses step 1x → 2x → 4x → 6x → 8x, `J` does the same backward, and `K` (or `Space`) stops. The current pace shows above the monitor.
 
 ## Project and app
 

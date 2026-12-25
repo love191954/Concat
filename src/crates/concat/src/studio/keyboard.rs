@@ -44,6 +44,7 @@ impl Studio {
             // C: the picture selected is cropped on the monitor, or let go.
             "crop" => self.toggle_crop(),
             "select-all" => self.select_all(),
+            "select-captions" => self.select_all_captions(),
             // The phone's way out of the clip tools: nothing selected, the
             // way a press on an empty lane leaves it.
             "deselect" => {
@@ -62,6 +63,11 @@ impl Studio {
                 }
             }
             "paste-settings" => self.paste_settings(None),
+            "swap-clips" => self.swap_selected_clips(),
+            "save-snapshot" => {
+                self.save_snapshot(true);
+            }
+            "restore-snapshot" => self.restore_latest_snapshot(),
             "duplicate" | "mute" => {
                 if let Some(id) = self.sole_selection() {
                     self.clip_action(&id, action);
@@ -485,6 +491,41 @@ impl Studio {
             .filter(|(_, clip)| !self.lane_locked(clip.lane))
             .map(|(id, _)| id)
             .collect();
+    }
+
+    /// Every caption on the caption lane the selection is already on, or
+    /// every caption in the cut when no caption is selected. One press, then
+    /// the look and transform knobs act on the whole batch together.
+    pub fn select_all_captions(&mut self) {
+        self.flush_commit();
+        self.end_audition();
+        let focused_lane = self
+            .selection
+            .iter()
+            .filter_map(|id| self.clip(id))
+            .find_map(|clip| {
+                (self.kind(clip) == Kind::Text
+                    && doc_view::lane(self.doc(), clip.lane)
+                        .is_some_and(|lane| lane.captions.is_some()))
+                .then_some(clip.lane)
+            });
+        let ids: Vec<String> = self
+            .clips()
+            .into_iter()
+            .filter(|(_, clip)| {
+                self.kind(clip) == Kind::Text
+                    && !self.lane_locked(clip.lane)
+                    && focused_lane.is_none_or(|lane| clip.lane == lane)
+                    && doc_view::lane(self.doc(), clip.lane)
+                        .is_some_and(|lane| lane.captions.is_some())
+            })
+            .map(|(id, _)| id)
+            .collect();
+        if !ids.is_empty() {
+            self.selection = ids;
+            self.single_caption = None;
+            self.transition_selected = None;
+        }
     }
 
     /// Tab `from` dropped at `slot`, a position counted over the strip as

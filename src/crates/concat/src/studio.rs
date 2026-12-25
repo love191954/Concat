@@ -94,6 +94,7 @@ mod placement;
 mod placing;
 mod project_files;
 mod publish;
+mod snapshots;
 mod speech;
 #[cfg(test)]
 mod speed_curve_tests;
@@ -536,6 +537,12 @@ pub enum Gesture {
         /// The rest of the selection, trimmed at the same end by as much
         /// as the pressed clip, each stopped at its own limits (#965).
         with: Vec<String>,
+        /// The drag changes the clip's pace and length together (rate
+        /// stretch) rather than trimming the source window.
+        stretch: bool,
+        /// The stretch command the drag would land on, kept from the last
+        /// pointer move so the release applies exactly what was previewed.
+        stretch_plan: Option<Command>,
     },
     /// Dragging a transition's duration handle on the timeline.
     TransitionResize {
@@ -796,6 +803,7 @@ pub struct Models {
     pub clips: Rc<VecModel<ClipData>>,
     pub stage: Rc<VecModel<StageItemData>>,
     pub guides: Rc<VecModel<StageGuideData>>,
+    pub search_hits: Rc<VecModel<SearchHitData>>,
     pub media: Rc<VecModel<MediaItemData>>,
     pub templates: Rc<VecModel<TemplateCardData>>,
     pub video_effects: Rc<VecModel<EffectData>>,
@@ -926,6 +934,7 @@ impl Models {
             clips: Rc::new(VecModel::default()),
             stage: Rc::new(VecModel::default()),
             guides: Rc::new(VecModel::default()),
+            search_hits: Rc::new(VecModel::default()),
             media: Rc::new(VecModel::default()),
             templates: Rc::new(VecModel::default()),
             video_effects: Rc::new(VecModel::default()),
@@ -1171,6 +1180,10 @@ pub struct Studio {
     /// project: a fresh window starts at real time, and a voiceover take
     /// puts it back there so the picture rolls at the speed of the voice.
     pub play_rate: f32,
+    /// True while J drives the preview backwards: the picture steps back on
+    /// the transport timer and the audio engine stays paused, since it only
+    /// decodes forwards.
+    pub shuttle_reverse: bool,
     transport: slint::Timer,
     /// The preview axis: the instant under the pointer while it crosses the
     /// lanes, which the monitor shows instead of the playhead's. None when
@@ -1193,6 +1206,11 @@ pub struct Studio {
     render_cache_key: Option<(u64, u32, u32)>,
     /// The monitor: its frame, and the requests for the next.
     pub monitor: crate::panes::monitor::MonitorPane,
+    /// Trim compare: the frames either side of the cut nearest the playhead
+    /// (A before, B after), drawn over the monitor while paused on a cut.
+    pub trim_compare_left: slint::Image,
+    pub trim_compare_right: slint::Image,
+    pub trim_compare_on: bool,
 
     // ── the sheets and menus ──
     pub export: crate::panes::export::ExportPane,
@@ -1263,6 +1281,11 @@ pub struct Studio {
     pub workspace: (f32, f32),
     pub divider_press: Option<(usize, f32, f32)>,
     pub gesture: Gesture,
+    /// A rate-stretch drag's live readout ("1.50x · 3.20s"); empty otherwise.
+    pub rate_tip: String,
+    /// The smart search box and its rows; see [`crate::smart_search`].
+    pub search_query: String,
+    pub search_hits: Vec<SearchHitData>,
     /// The snap lines of a stage move in flight; empty between moves.
     pub stage_guides: Vec<StageGuideData>,
     /// Where the inspector should go, and a count that changes every time
@@ -3169,6 +3192,7 @@ impl Studio {
             // ~20px a second: a ten-second cut fits a pane at its default width.
             playing: false,
             play_rate: 1.0,
+            shuttle_reverse: false,
             transport: slint::Timer::default(),
             hover: None,
             hover_hush: slint::Timer::default(),
@@ -3177,6 +3201,9 @@ impl Studio {
             render_cache: concat_host::render_cache::RenderCache::new(),
             render_cache_key: None,
             monitor: crate::panes::monitor::MonitorPane::default(),
+        trim_compare_left: slint::Image::default(),
+        trim_compare_right: slint::Image::default(),
+        trim_compare_on: false,
             export: Default::default(),
             settings: crate::panes::settings::SettingsPane::default(),
             relink: crate::panes::relink::RelinkPane::default(),
@@ -3210,6 +3237,9 @@ impl Studio {
             workspace: (0.0, 0.0),
             divider_press: None,
             gesture: Gesture::None,
+            rate_tip: String::new(),
+            search_query: String::new(),
+            search_hits: Vec::new(),
             stage_guides: Vec::new(),
             inspector_jump: (0, "", ""),
             words_edit: 0,

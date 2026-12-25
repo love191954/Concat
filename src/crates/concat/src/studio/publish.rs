@@ -355,6 +355,12 @@ impl Studio {
     pub fn publish_frame(&self, app: &App) {
         app.global::<Editor>()
             .set_preview_frame(self.monitor.image.clone());
+        let editor = app.global::<Editor>();
+        editor.set_trim_compare(self.trim_compare_on);
+        if self.trim_compare_on {
+            editor.set_trim_compare_left(self.trim_compare_left.clone());
+            editor.set_trim_compare_right(self.trim_compare_right.clone());
+        }
     }
 
     /// The timeline and the readouts that follow it: what runs on every
@@ -380,6 +386,7 @@ impl Studio {
         editor.set_beats_note(beats.note.into());
         editor.set_beats_on(beats.on);
         editor.set_beats_marks(beats.marks);
+        editor.set_rate_tip(self.rate_tip.clone().into());
         let doc = self.doc();
         sync(
             &models.tabs,
@@ -485,6 +492,8 @@ impl Studio {
                         fade_in: doc_view::dur_secs(clip.sound.fade_in) as f32,
                         fade_out: doc_view::dur_secs(clip.sound.fade_out) as f32,
                         volume: clip.sound.volume.value as f32,
+                        speed: doc_view::speed(clip) as f32,
+                        speed_label: speed_label(doc_view::speed(clip)).into(),
                         text_body: doc_view::title(clip)
                             .map(|text| text.content.as_str())
                             .unwrap_or_default()
@@ -539,6 +548,8 @@ impl Studio {
         self.publish_frame(app);
         sync(&models.stage, self.stage_items());
         sync(&models.guides, self.stage_guides.clone());
+        sync(&models.search_hits, self.search_hits.clone());
+        editor.set_search_query(self.search_query.as_str().into());
         let (path, width, erase) = self.stroke_overlay();
         editor.set_stroke_path(path.into());
         editor.set_stroke_width(width);
@@ -877,4 +888,10 @@ impl Studio {
         sync(&models.visual_wheels, wheel_groups);
         sync(&models.visual_curves, curve_groups);
     }
+}
+
+/// A clip's pace written short for the badge drawn on its bar: "1x", "1.5x".
+fn speed_label(speed: f64) -> String {
+    let text = format!("{:.2}", speed.abs());
+    format!("{}x", text.trim_end_matches('0').trim_end_matches('.'))
 }

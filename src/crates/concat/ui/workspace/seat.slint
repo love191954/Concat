@@ -110,6 +110,7 @@ export component Seat inherits Rectangle {
             pane-removable: Editor.seats.length > 1;
             pane-removed => { root.removed(); }
 
+            search-requested => { Editor.search-open = true; }
             items: Editor.media;
             templates: Editor.templates;
             count-all: Editor.media-count-all;
@@ -236,6 +237,9 @@ export component Seat inherits Rectangle {
             has-picture: Editor.has-picture;
             clip-name: Editor.preview-clip-name;
             frame: Editor.preview-frame;
+            trim-compare: Editor.trim-compare;
+            trim-compare-left: Editor.trim-compare-left;
+            trim-compare-right: Editor.trim-compare-right;
             see-through: Editor.see-through && !SourcePreview.open;
             stage-items: SourcePreview.open ? [] : Editor.stage-items;
             stage-guides: Editor.stage-guides;
@@ -299,6 +303,8 @@ export component Seat inherits Rectangle {
 
             video-effects: Editor.video-effects;
             audio-effects: Editor.audio-effects;
+            ripple: Editor.magnetic;
+            ripple-changed(on) => { Editor.magnetic-changed(on); }
             audio-tracks: Editor.audio-tracks;
             level: Editor.level;
             peak: Editor.peak;
@@ -548,9 +554,9 @@ export component Seat inherits Rectangle {
                 Editor.blur();
                 Editor.scrubbed(seconds, pick);
             }
-            clip-pressed(id, additive, edge, pointer) => {
+            clip-pressed(id, additive, edge, pointer, stretch) => {
                 Editor.blur();
-                Editor.clip-pressed(id, additive, edge, pointer);
+                Editor.clip-pressed(id, additive, edge, pointer, stretch);
             }
             clip-split(id, seconds) => { Editor.clip-split(id, seconds); }
             clip-volume(id, gain) => { Editor.clip-volume(id, gain); }

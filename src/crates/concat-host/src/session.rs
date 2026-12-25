@@ -405,6 +405,15 @@ impl Session {
         Some(self.restored(restored))
     }
 
+    /// Replaces the document with a kept snapshot and starts a fresh history
+    /// from it, so one undo never walks across the restore into edits made
+    /// before it. Used by the local draft snapshot history.
+    pub fn restore_document(&mut self, document: Document<Model>) {
+        self.history = History::new(document, Budget::default());
+        self.selection.clear();
+        self.gesture += 1;
+    }
+
     /// Takes a new name, if there is one, and captures what a save must
     /// write. The disk write is [`write_save`]'s, so it can happen off the
     /// thread that owns the session; [`Session::save`] does both.

@@ -621,7 +621,7 @@ impl Studio {
 
     /// The bookkeeping every change to the edit needs: the caches that
     /// follow the document, the autosave, the monitor and the mix.
-    fn after_change(&mut self) {
+    pub(super) fn after_change(&mut self) {
         self.dirty = true;
         self.revision += 1;
         self.assign_media_rows();

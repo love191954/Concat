@@ -62,6 +62,9 @@ pub enum MediaMsg {
     Imported(Vec<Result<MediaSummary, String>>),
     /// Everything selected goes on the timeline at the playhead.
     AddSelectedAtPlayhead,
+    /// Scroll to one card, select it and preview it on the monitor - the
+    /// smart search box's way of answering "where is that clip".
+    Reveal(String),
 }
 
 /// One card of the bin: a file of the document, and its id as the panels
@@ -124,6 +127,29 @@ impl MediaBin {
     pub fn update(&mut self, msg: MediaMsg, studio: &mut Studio) {
         match msg {
             MediaMsg::FilterChanged(filter) => self.filter = filter,
+            MediaMsg::Reveal(id) => {
+                let Some(shelf) = crate::doc_view::bin(studio.committed())
+                    .find(|(key, _)| key.to_string() == id)
+                    .map(|(_, media)| match &media.origin {
+                        None => MediaFilter::All,
+                        Some(model::MediaOrigin::Speech) => MediaFilter::Speech,
+                        Some(model::MediaOrigin::Processed) => MediaFilter::Processed,
+                        Some(_) => MediaFilter::All,
+                    })
+                else {
+                    return;
+                };
+                // Land on the shelf the card actually lives on: imported
+                // files under All, generated ones under their own source.
+                self.filter = shelf;
+                studio.media_focused = true;
+                self.selected.clear();
+                self.selected.insert(id.clone());
+                self.anchor = Some(id.clone());
+                if let Some(row) = self.row_of(&id) {
+                    studio.preview_media(&id, row);
+                }
+            }
             MediaMsg::SortChanged(index) => self.sort = (index.max(0) as usize).min(2),
             MediaMsg::Select { row, toggle, range } => {
                 let Some(id) = self

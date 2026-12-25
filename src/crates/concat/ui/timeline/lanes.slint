@@ -155,7 +155,7 @@ component Clip inherits Rectangle {
     in property <length> edge-grab: 6px;
 
     /// A press landed: the caller resolves the selection before any drag.
-    callback pressed(additive: bool, edge: int, grab: length);
+    callback pressed(additive: bool, edge: int, grab: length, stretch: bool);
     /// A press with the split tool: cut here, `x` into the clip.
     callback split-at(x: length);
     /// The volume line dragged to `gain` - linear, 1 being unity, 2 the
@@ -653,7 +653,8 @@ component Clip inherits Rectangle {
                 self.travelled = false;
                 self.on-edge = root.edge-at >= 0;
                 root.pressed(event.modifiers.shift || event.modifiers.control
-                    || event.modifiers.meta, root.edge-at, self.mouse-x);
+                    || event.modifiers.meta, root.edge-at, self.mouse-x,
+                    event.modifiers.alt);
             } else if (event.kind == PointerEventKind.up
                 || event.kind == PointerEventKind.cancel) {
                 // Only a release ends it. Slint delivers `move` here too, so a
@@ -967,7 +968,7 @@ component Clip inherits Rectangle {
             mouse-cursor: MouseCursor.pointer;
             pointer-event(event) => {
                 if (event.kind == PointerEventKind.down && event.button == PointerEventButton.left) {
-                    root.pressed(false, 2, 0px);
+                    root.pressed(false, 2, 0px, false);
                 } else if (event.kind == PointerEventKind.up || event.kind == PointerEventKind.cancel) {
                     root.released(event.kind == PointerEventKind.cancel);
                 }
@@ -1039,7 +1040,7 @@ component Clip inherits Rectangle {
                     self.origin-y = self.absolute-position.y + self.mouse-y;
                     self.is-dragging = true;
                     root.left-handle-drag = true;
-                    root.pressed(event.modifiers.shift || event.modifiers.control || event.modifiers.meta, 2, 0px);
+                    root.pressed(event.modifiers.shift || event.modifiers.control || event.modifiers.meta, 2, 0px, false);
                 } else if (event.kind == PointerEventKind.up || event.kind == PointerEventKind.cancel) {
                     self.is-dragging = false;
                     root.left-handle-drag = false;
@@ -1122,7 +1123,7 @@ component Clip inherits Rectangle {
                     self.origin-y = self.absolute-position.y + self.mouse-y;
                     self.is-dragging = true;
                     root.right-handle-drag = true;
-                    root.pressed(event.modifiers.shift || event.modifiers.control || event.modifiers.meta, 2, 0px);
+                    root.pressed(event.modifiers.shift || event.modifiers.control || event.modifiers.meta, 2, 0px, false);
                 } else if (event.kind == PointerEventKind.up || event.kind == PointerEventKind.cancel) {
                     self.is-dragging = false;
                     root.right-handle-drag = false;
@@ -1222,7 +1223,7 @@ component Clip inherits Rectangle {
                         self.origin-y = self.absolute-position.y + self.mouse-y;
                         self.is-dragging = true;
                         root.trans-btn-drag = true;
-                        root.pressed(event.modifiers.shift || event.modifiers.control || event.modifiers.meta, 2, 0px);
+                        root.pressed(event.modifiers.shift || event.modifiers.control || event.modifiers.meta, 2, 0px, false);
                     } else if (event.kind == PointerEventKind.up || event.kind == PointerEventKind.cancel) {
                         self.is-dragging = false;
                         root.trans-btn-drag = false;
@@ -1237,6 +1238,66 @@ component Clip inherits Rectangle {
                             (2.0 * delta-x) / root.px-per-second,
                             self.absolute-position.y + self.mouse-y - self.origin-y);
                     }
+                }
+            }
+        }
+    }
+
+    // ── the speed handle ─────────────────────────────────────────────────
+    //
+    // A selected timed clip wears its pace on a small handle at its top
+    // right: orange while slowed down, blue while sped up. Dragging it
+    // horizontally rate-stretches the clip the way Alt on the edge does,
+    // so the pace can be dialled in without opening the inspector.
+    if root.item.selected && !root.locked && root.tool == TimelineTool.select
+        && root.width >= 56px
+        && (root.item.kind == ClipKind.video || root.item.kind == ClipKind.audio
+            || root.item.kind == ClipKind.sound-layer): Rectangle {
+        property <bool> slow-pace: root.item.speed < 0.995;
+        property <bool> fast-pace: root.item.speed > 1.005;
+        height: 18px;
+        width: speed-label.preferred-width + 18px;
+        x: Math.max(4px, parent.width - self.width - 8px);
+        y: 3px;
+        border-radius: Theme.r-xs;
+        background: slow-pace ? #f59e0b : fast-pace ? #3b82f6 : Theme.accent;
+        opacity: speed-touch.has-hover || speed-touch.pressed ? 1.0 : 0.92;
+
+        speed-label := Text {
+            x: 9px;
+            y: 0;
+            text: root.item.speed-label;
+            color: white;
+            font-size: 10px;
+            font-weight: 600;
+            vertical-alignment: center;
+        }
+
+        speed-touch := TouchArea {
+            mouse-cursor: MouseCursor.ew-resize;
+            property <length> origin-x;
+            property <bool> dragging;
+
+            pointer-event(event) => {
+                if (event.kind == PointerEventKind.down
+                    && event.button == PointerEventButton.left) {
+                    self.origin-x = self.absolute-position.x + self.mouse-x;
+                    self.dragging = true;
+                    root.pressed(false, 1, root.width, true);
+                } else if (event.kind == PointerEventKind.up
+                    || event.kind == PointerEventKind.cancel) {
+                    if (self.dragging) {
+                        self.dragging = false;
+                        root.released(event.kind == PointerEventKind.cancel);
+                    }
+                }
+            }
+            moved => {
+                if (self.dragging && root.tool == TimelineTool.select) {
+                    root.dragged(
+                        (self.absolute-position.x + self.mouse-x - self.origin-x)
+                            / root.px-per-second,
+                        0px);
                 }
             }
         }
@@ -1322,7 +1383,7 @@ export component Lanes inherits Rectangle {
             hover-off-timer.running = true;
         }
     }
-    callback clip-pressed(id: string, additive: bool, edge: int, pointer: float);
+    callback clip-pressed(id: string, additive: bool, edge: int, pointer: float, stretch: bool);
     /// The split tool pressed a clip: cut it at `seconds` on the timeline.
     callback clip-split(id: string, seconds: float);
     /// A clip's volume line dragged to `gain`.
@@ -1665,12 +1726,13 @@ export component Lanes inherits Rectangle {
             // click near the lanes' edge scrolled the view and moved the
             // clip by the last drag's distance.
             // https://github.com/jub0t/Concat/issues/247
-            pressed(additive, edge, grab) => {
+            pressed(additive, edge, grab, stretch) => {
                 root.press-scroll = root.scroll-left;
                 root.drag-seconds = 0;
                 root.drag-pixels = 0;
                 root.clip-dragging = false;
-                root.clip-pressed(entry.id, additive, edge, entry.start + grab / root.px-per-second);
+                root.clip-pressed(entry.id, additive, edge,
+                    entry.start + grab / root.px-per-second, stretch);
             }
             split-at(x) => {
                 root.clip-split(entry.id, entry.start + x / root.px-per-second);

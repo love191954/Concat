@@ -20,9 +20,112 @@ impl Studio {
     /// Asks the monitor for the frame at the playhead; see
     /// `MonitorPane`.
     pub fn request_preview(&mut self) {
+        self.refresh_trim_compare();
         self.handle(crate::panes::Msg::Monitor(
             crate::panes::monitor::MonitorMsg::Request,
         ));
+    }
+
+    /// Trim compare: while paused within a frame and a half of a cut on the
+    /// main track, renders the frame just before and just after that cut at
+    /// thumbnail size and publishes them over the monitor. Q/W, roll and
+    /// ordinary trims all leave the playhead on the cut, so the two sides
+    /// are there to compare without a second monitor. Playback and a source
+    /// preview hide the cards.
+    fn refresh_trim_compare(&mut self) {
+        if self.playing
+            || self.shuttle_reverse
+            || self.source.is_some()
+            || self.session.is_none()
+        {
+            if self.trim_compare_on {
+                self.trim_compare_on = false;
+            }
+            return;
+        }
+        let Some(cut) = self.nearest_main_cut() else {
+            self.trim_compare_on = false;
+            return;
+        };
+        let Some((clips, settings)) = self.preview_clips() else {
+            self.trim_compare_on = false;
+            return;
+        };
+        let fps = doc_view::rate(self.doc()).max(1.0);
+        let step = 0.5 / fps;
+        let end = doc_view::secs(doc_view::duration(self.doc()));
+        let left_time = (cut - step).max(0.0);
+        let right_time = (cut + step).min(end.max(cut));
+        let left = self.trim_compare_frame(left_time, &clips, &settings);
+        let right = self.trim_compare_frame(right_time, &clips, &settings);
+        match (left, right) {
+            (Some(left), Some(right)) => {
+                self.trim_compare_left = left;
+                self.trim_compare_right = right;
+                self.trim_compare_on = true;
+            }
+            _ => self.trim_compare_on = false,
+        }
+    }
+
+    /// The cut on the main track closest to the playhead, when one is within
+    /// a frame and a half: a boundary between two clips or between a clip
+    /// and a gap.
+    fn nearest_main_cut(&self) -> Option<f64> {
+        let doc = self.doc();
+        let main = tracks::main_lane(doc)?;
+        let fps = doc_view::rate(doc).max(1.0);
+        let at = f64::from(self.playhead);
+        let mut edges: Vec<f64> = doc_view::on_lane(doc, main)
+            .flat_map(|(_, clip)| [doc_view::start_s(clip), doc_view::end_s(clip)])
+            .collect();
+        edges.sort_by(f64::total_cmp);
+        edges.dedup_by(|a, b| (*a - *b).abs() < 1e-4);
+        edges
+            .into_iter()
+            .map(|edge| (edge, (edge - at).abs()))
+            .filter(|(_, distance)| *distance <= 1.5 / fps)
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(edge, _)| edge)
+    }
+
+    fn trim_compare_frame(
+        &self,
+        time: f64,
+        clips: &std::sync::Arc<Vec<concat_export::ExportClip>>,
+        settings: &model::Frame,
+    ) -> Option<slint::Image> {
+        let (out_w, out_h) = self.output_size();
+        if out_w == 0 || out_h == 0 {
+            return None;
+        }
+        let width = 320u32;
+        let height = ((width as f64 * f64::from(out_h) / f64::from(out_w)).round() as u32)
+            .clamp(2, 720);
+        let spec = concat_host::preview::FrameSpec {
+            time,
+            width,
+            height,
+            moving: false,
+            proxy: true,
+            color_space: concat_export::ColorSpace::of(&settings.color),
+            canvas: [
+                settings.canvas.r,
+                settings.canvas.g,
+                settings.canvas.b,
+                settings.canvas.a,
+            ],
+            nearest: false,
+        };
+        let (bytes, _) = self
+            .host
+            .monitor
+            .frame_pixels(std::sync::Arc::clone(clips), settings, spec)
+            .ok()?;
+        let buffer = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(
+            &bytes, width, height,
+        );
+        Some(slint::Image::from_rgba8(buffer))
     }
 
     /// What the monitor draws at the playhead: the document flattened with
@@ -346,17 +449,87 @@ impl Studio {
         // The transport owns the monitor from here; a frame from under a
         // pointer that happens to be over the lanes must not stay on it.
         self.end_hover();
+        self.shuttle_reverse = false;
+        self.rate_tip.clear();
         self.playing = true;
         self.host.playback.set_rate(self.play_rate);
         log::debug!("playback: playing from {:.3}s", self.playhead);
         self.host.playback.play(f64::from(self.playhead));
         self.wake_meters();
+        self.start_transport();
+    }
+
+    /// J: play backwards, and each press while reversing steps the pace up
+    /// through [`PLAY_RATES`]. Pressed while moving forward it turns the
+    /// transport around from where the playhead stands.
+    pub fn shuttle_backward(&mut self) {
+        if self.session.is_none() || self.source.is_some() || self.on_start {
+            return;
+        }
+        if self.playing && self.shuttle_reverse {
+            let next = (self.play_rate_index() + 1).min(PLAY_RATES.len() - 1);
+            self.play_rate = PLAY_RATES[next];
+            self.rate_tip = shuttle_tip(false, self.play_rate);
+            return;
+        }
+        if self.playhead <= 0.0 && !self.playing {
+            return;
+        }
+        self.pause();
+        self.end_hover();
+        self.play_rate = 1.0;
+        self.shuttle_reverse = true;
+        self.playing = true;
+        self.rate_tip = shuttle_tip(false, self.play_rate);
+        self.wake_meters();
+        self.start_transport();
+    }
+
+    /// L: play forwards, and each press while rolling forwards steps the
+    /// pace up through [`PLAY_RATES`]. Pressed while reversing it starts
+    /// forwards again from where the playhead stands, at real time.
+    pub fn shuttle_forward(&mut self) {
+        if self.session.is_none() || self.source.is_some() || self.on_start {
+            return;
+        }
+        if self.playing && !self.shuttle_reverse {
+            let next = (self.play_rate_index() + 1).min(PLAY_RATES.len() - 1);
+            self.play_rate = PLAY_RATES[next];
+            self.host.playback.set_rate(self.play_rate);
+            self.rate_tip = shuttle_tip(true, self.play_rate);
+            return;
+        }
+        self.pause();
+        self.end_hover();
+        self.play_rate = 1.0;
+        self.shuttle_reverse = false;
+        if self.playhead >= self.duration() {
+            self.playhead = 0.0;
+        }
+        self.playing = true;
+        self.host.playback.set_rate(self.play_rate);
+        self.host.playback.play(f64::from(self.playhead));
+        self.rate_tip = shuttle_tip(true, self.play_rate);
+        self.wake_meters();
+        self.start_transport();
+    }
+
+    /// K: stop shuttling and stay where the playhead is.
+    pub fn shuttle_pause(&mut self) {
+        if self.playing || self.shuttle_reverse || !self.rate_tip.is_empty() {
+            self.pause();
+            self.rate_tip.clear();
+        }
+    }
+
+    fn start_transport(&mut self) {
         // The clock is the audio device's. This looks at it far more often
         // than any timeline's frame rate and acts only when the frame under
         // it changes, so each frame is asked for within a few milliseconds of
         // its time instead of whenever a fixed 30 Hz beat next comes round -
         // which at 24, 25 or 60 fps is unevenly late, and reads as judder.
         let mut shown: Option<i64> = None;
+        let mut last = std::time::Instant::now();
         self.transport.start(
             slint::TimerMode::Repeated,
             std::time::Duration::from_millis(8),
@@ -365,29 +538,35 @@ impl Studio {
                     {
                         let mut studio = shell.studio.borrow_mut();
                         let end = studio.duration();
-                        let position = studio.host.playback.position_now() as f32;
+                        let now = std::time::Instant::now();
+                        let position = if studio.shuttle_reverse {
+                            // The engine decodes forwards only, so backing
+                            // up is the transport timer walking the playhead
+                            // back while the audio device stays paused.
+                            let dt = now
+                                .duration_since(last)
+                                .as_secs_f32()
+                                .clamp(0.0, 0.1);
+                            last = now;
+                            (studio.playhead - dt * studio.play_rate).max(0.0)
+                        } else {
+                            last = now;
+                            studio.host.playback.position_now() as f32
+                        };
                         let fps = doc_view::rate(studio.doc());
                         let frame = (f64::from(position) * fps + 1e-6).floor() as i64;
-                        if position < end && shown == Some(frame) {
+                        if position > 0.0 && position < end && shown == Some(frame) {
                             return;
                         }
                         shown = Some(frame);
                         studio.playhead = position.min(end);
-                        // The view follows: a playhead that runs off the
-                        // right edge, or sits off the left, pages the lanes
-                        // to it, the way every editor keeps the cut in view.
-                        if let Some((low, high)) = studio.lanes.published_span() {
-                            let screen = (high - low) / 3.0;
-                            let left = studio.lanes.scroll_left;
-                            if screen > 0.0
-                                && (studio.playhead > left + screen * 0.95
-                                    || studio.playhead < left)
-                            {
-                                studio.lanes.scroll_left =
-                                    (studio.playhead - screen * 0.05).max(0.0);
-                            }
+                        if studio.shuttle_reverse && position <= 0.0 {
+                            studio.playhead = 0.0;
+                            studio.host.playback.seek(0.0);
+                            studio.pause();
                         }
-                        if position >= end {
+                        follow_playhead(&mut studio);
+                        if !studio.shuttle_reverse && position >= end {
                             studio.pause();
                         } else {
                             studio.request_preview();
@@ -441,6 +620,10 @@ impl Studio {
             log::debug!("playback: paused at {:.3}s", self.playhead);
         }
         let was_playing = self.playing;
+        if self.shuttle_reverse {
+            self.rate_tip.clear();
+        }
+        self.shuttle_reverse = false;
         self.playing = false;
         self.transport.stop();
         self.host.playback.pause();
@@ -574,6 +757,30 @@ impl Studio {
     pub fn end_hover(&mut self) {
         if self.hover.take().is_some() {
             self.request_preview();
+        }
+    }
+}
+
+/// What the shuttle readout says: an arrow for the direction and the pace,
+/// e.g. "◀ 2x" while backing up. The arrow keeps it readable beside the
+/// monitor's own speed picker, which shows a magnitude alone.
+fn shuttle_tip(forward: bool, rate: f32) -> String {
+    let text = format!("{:.2}", rate.abs());
+    let shown = text.trim_end_matches('0').trim_end_matches('.');
+    format!("{} {shown}x", if forward { "▶" } else { "◀" })
+}
+
+/// The view follows: a playhead that runs off the right edge, or sits off
+/// the left, pages the lanes to it, the way every editor keeps the cut in
+/// view. Used by both directions of the transport.
+fn follow_playhead(studio: &mut Studio) {
+    if let Some((low, high)) = studio.lanes.published_span() {
+        let screen = (high - low) / 3.0;
+        let left = studio.lanes.scroll_left;
+        if screen > 0.0
+            && (studio.playhead > left + screen * 0.95 || studio.playhead < left)
+        {
+            studio.lanes.scroll_left = (studio.playhead - screen * 0.05).max(0.0);
         }
     }
 }

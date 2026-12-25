@@ -902,6 +902,11 @@ export component PreviewPane inherits Rectangle {
     callback source-closed();
     /// The decoded frame. Drawn fitted to the stage when there is one.
     in property <image> frame;
+    /// Trim compare: the frames before and after the cut nearest the
+    /// playhead, shown as two small cards over the stage while paused there.
+    in property <bool> trim-compare;
+    in property <image> trim-compare-left;
+    in property <image> trim-compare-right;
     /// The frame lets something show through; see `Editor.see-through`.
     in property <bool> see-through;
     /// Every picture under the playhead, for the selection drawn over the
@@ -1247,6 +1252,67 @@ export component PreviewPane inherits Rectangle {
                     height: parent.height;
                     source: root.frame;
                     image-fit: contain;
+                }
+
+                // Trim compare: 切点双联视图。停在切点附近时，同时显示切点
+                // 前（A）与切点后（B）两帧，Q/W、roll 与普通修剪都能对照。
+                if root.trim-compare && root.trim-compare-left.width > 0 && root.trim-compare-right.width > 0: Rectangle {
+                    x: 10px;
+                    y: parent.height - 120px;
+                    width: Math.min(190px, (parent.width - 30px) / 2);
+                    height: 110px;
+                    background: #000000cc;
+                    border-width: 1px;
+                    border-color: Theme.line-strong;
+                    border-radius: 6px;
+
+                    Image {
+                        x: 4px;
+                        y: 4px;
+                        width: parent.width - 8px;
+                        height: parent.height - 26px;
+                        source: root.trim-compare-left;
+                        image-fit: contain;
+                    }
+                    Text {
+                        x: 6px;
+                        y: parent.height - 20px;
+                        width: parent.width - 12px;
+                        text: I18n.t("previewPane.trimBefore");
+                        color: #ffffffff;
+                        font-size: Theme.fs-xs;
+                        horizontal-alignment: center;
+                        overflow: elide;
+                    }
+                }
+                if root.trim-compare && root.trim-compare-left.width > 0 && root.trim-compare-right.width > 0: Rectangle {
+                    x: parent.width - self.width - 10px;
+                    y: parent.height - 120px;
+                    width: Math.min(190px, (parent.width - 30px) / 2);
+                    height: 110px;
+                    background: #000000cc;
+                    border-width: 1px;
+                    border-color: Theme.line-strong;
+                    border-radius: 6px;
+
+                    Image {
+                        x: 4px;
+                        y: 4px;
+                        width: parent.width - 8px;
+                        height: parent.height - 26px;
+                        source: root.trim-compare-right;
+                        image-fit: contain;
+                    }
+                    Text {
+                        x: 6px;
+                        y: parent.height - 20px;
+                        width: parent.width - 12px;
+                        text: I18n.t("previewPane.trimAfter");
+                        color: #ffffffff;
+                        font-size: Theme.fs-xs;
+                        horizontal-alignment: center;
+                        overflow: elide;
+                    }
                 }
             }
 
