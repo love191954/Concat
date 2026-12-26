@@ -388,4 +388,4 @@ jobs:
           '{schema:2, $version, $tag, binaries:{windows:{x86_64:{setup:{$file,$url,$bytes,$sha256}}}}}' > manifest.json
         gh release create "$tag" "$file" manifest.json --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
           --title "Concat Personal $tag · Windows x64" \
-          --notes "修复字幕列表回车分行、行首退格合并后残留旧文字的问题，防止焦点切换时写回原句。时间线选中字幕后自动定位并高亮列表对应行。升级前请备份草稿。"
+          --notes "融合 0.25.3 字幕修复与第三批功能：修复字幕列表回车分行、行首退格合并后残留旧文字，防止焦点切换写回原句；时间线选中字幕自动定位并高亮列表对应行。新增智能调色（自动校色/匹配参考）、去水词联动剪掉对应音画、时间线标记（Shift+M 添加 / Ctrl+Shift+M 删除 / Alt+↑↓ 跳转）、导出平台预设（抖音/小红书/视频号/B站60帧/YouTube）。升级前请备份草稿。"
