@@ -637,17 +637,26 @@ impl CaptionsPane {
             CaptionsMsg::Open | CaptionsMsg::OpenOnClip(_) if self.running => {
                 self.open = true;
                 self.show_in_library(studio);
+                if let Some(id) = studio.sole_selection() {
+                    self.follow_clip(studio, &id);
+                }
             }
             CaptionsMsg::Open => {
                 studio.refresh_speech_models();
                 let selected = studio.sole_selection();
                 self.open_on(studio, selected, false);
                 self.show_in_library(studio);
+                if let Some(id) = studio.sole_selection() {
+                    self.follow_clip(studio, &id);
+                }
             }
             CaptionsMsg::OpenOnClip(id) => {
                 studio.refresh_speech_models();
                 self.open_on(studio, Some(id), true);
                 self.show_in_library(studio);
+                if let Some(id) = studio.sole_selection() {
+                    self.follow_clip(studio, &id);
+                }
             }
             CaptionsMsg::Close => self.open = false,
             CaptionsMsg::Shown(shown) => {
@@ -667,6 +676,9 @@ impl CaptionsPane {
                     let selected = studio.sole_selection();
                     self.open_on(studio, selected, false);
                     self.open = false;
+                }
+                if shown && !self.shown && let Some(id) = studio.sole_selection() {
+                    self.follow_clip(studio, &id);
                 }
                 self.shown = shown;
             }
@@ -817,6 +829,11 @@ impl CaptionsPane {
             } => self.list_click(studio, index, range, toggle),
             CaptionsMsg::ListFocused(index) => {
                 if let Some(row) = self.rows(studio).into_iter().nth(index) {
+                    if !self.list_selected.contains(&row.id) {
+                        self.list_selected = vec![row.id];
+                        self.list_anchor = Some(index);
+                        self.sync_selection(studio);
+                    }
                     studio.seek(row.start as f32);
                 }
             }
@@ -2096,6 +2113,42 @@ impl CaptionsPane {
             .map(|row| row.id)
             .filter(|id| self.list_selected.contains(id))
             .collect()
+    }
+
+    /// Follow a timeline press without seeking or giving the field keyboard focus.
+    pub(crate) fn follow_clip(&mut self, studio: &Studio, id: &str) {
+        let Some(target) = doc_view::parse::<ItemId>(id) else {
+            return;
+        };
+        if !studio.selection.iter().any(|held| held == id) {
+            self.list_selected.retain(|other| *other != target);
+            return;
+        }
+        let Some(item) = doc_view::item(studio.doc(), target) else {
+            return;
+        };
+        if !doc_view::lane(studio.doc(), item.lane).is_some_and(|lane| lane.captions.is_some()) {
+            if studio.selection.len() == 1 {
+                self.list_selected.clear();
+                self.list_anchor = None;
+            }
+            return;
+        }
+        let mut rows = self.rows(studio);
+        if self.list_lane != LANE_ALL && !rows.iter().any(|row| row.id == target) {
+            self.list_lane = LANE_ALL;
+            self.recount_fillers(studio);
+            rows = self.rows(studio);
+        }
+        let Some(index) = rows.iter().position(|row| row.id == target) else {
+            return;
+        };
+        self.list_selected = studio.selection.iter().filter_map(|s| doc_view::parse(s))
+            .filter(|id| rows.iter().any(|row| row.id == *id)).collect();
+        self.list_anchor = Some(index);
+        self.focus_row = -1;
+        self.reveal_row = index as i32;
+        self.reveal_revision += 1;
     }
 
     /// A row clicked: the playhead to where the caption starts, and the

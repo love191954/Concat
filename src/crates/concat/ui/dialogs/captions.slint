@@ -633,10 +633,6 @@ component CaptionListRow inherits Rectangle {
     property <bool> lit: touch.has-hover;
     /// Whether this row took the find bar's match last.
     property <bool> took-match: false;
-    /// Set when a key press here hands the row to the list (a split, a join,
-    /// a new caption): the focus leaving then is the list's doing, and the
-    /// words already given to it, so leaving must not write them back.
-    property <bool> handed: false;
     /// The find bar's steps, as the list counts them.
     property <int> find-revision: CaptionList.find-revision;
     /// The keyword steps, as the list counts them.
@@ -697,6 +693,9 @@ component CaptionListRow inherits Rectangle {
     // A keyword was stepped to: this row is brought into view.
     changed reveal-revision => {
         if (CaptionList.reveal-row == root.index) {
+            CaptionList.active-row = root.index;
+            CaptionList.caret-row = root.index;
+            CaptionList.caret = 0;
             root.reveal-requested(root.y, root.height);
             settle-reveal.restart();
         }
@@ -724,8 +723,10 @@ component CaptionListRow inherits Rectangle {
     }
 
     init => {
-        if (CaptionList.focus-row == root.index) {
+        if (CaptionList.focus-revision > 0 && CaptionList.focus-row == root.index) {
             settle-focus.start();
+        } else if (root.caption.selected && CaptionList.reveal-row == root.index) {
+            settle-reveal.start();
         }
     }
 
@@ -786,15 +787,25 @@ component CaptionListRow inherits Rectangle {
                 wrap: word-wrap;
                 selection-background-color: Theme.accent;
                 selection-foreground-color: Theme.on-accent;
-                // Seeded from the caption, and never while it is typed in: an
-                // edit elsewhere must not yank the caret.
+                // List slots are reused after a split or merge, including
+                // while focused. Refresh on identity or content changes only.
+                property <string> row-id: root.caption.id;
                 property <string> said: root.caption.text;
-                init => { self.text = self.said; }
-                changed said => {
-                    if (!self.has-focus) {
+                property <string> edit-id;
+                property <string> original;
+                property <bool> dirty: false;
+                function reload-row() {
+                    self.dirty = false;
+                    self.edit-id = self.row-id;
+                    self.original = self.said;
+                    if (self.text != self.said) {
                         self.text = self.said;
                     }
                 }
+                init => { self.reload-row(); }
+                changed said => { self.reload-row(); }
+                changed row-id => { self.reload-row(); }
+                edited => { self.dirty = true; }
                 changed has-focus => {
                     if (self.has-focus) {
                         CaptionList.active-row = root.index;
@@ -802,16 +813,13 @@ component CaptionListRow inherits Rectangle {
                         CaptionList.caret = self.cursor-position-byte-offset;
                         root.tell-selection();
                         CaptionList.row-focused(root.index);
-                    } else if (root.handed) {
-                        // The list took the words: show what the caption
-                        // holds now (the first half of a split).
-                        root.handed = false;
-                        self.text = root.caption.text;
-                    } else if (self.text != root.caption.text) {
-                        CaptionList.text-committed(root.caption.id, self.text);
+                    } else if (self.dirty && self.edit-id == self.row-id && self.original == self.said && self.text != self.said) {
+                        self.dirty = false;
+                        CaptionList.text-committed(self.edit-id, self.text);
+                    } else {
+                        self.reload-row();
                     }
                 }
-                changed text => { root.handed = false; }
                 changed cursor-position-byte-offset => {
                     if (self.has-focus) {
                         CaptionList.caret = self.cursor-position-byte-offset;
@@ -826,14 +834,14 @@ component CaptionListRow inherits Rectangle {
                 key-pressed(event) => {
                     if (event.text == Key.Return || event.text == "\n") {
                         if (self.text != "") {
-                            root.handed = true;
+                            self.dirty = false;
                             CaptionList.split(root.index, self.cursor-position-byte-offset, self.text);
                         }
                         return EventResult.accept;
                     }
                     if (event.text == Key.Backspace && self.cursor-position-byte-offset == 0 && self.anchor-position-byte-offset == 0) {
                         if (root.index > 0 && self.text != "") {
-                            root.handed = true;
+                            self.dirty = false;
                             CaptionList.join-prev(root.index, self.text);
                         }
                         return EventResult.accept;
