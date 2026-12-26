@@ -388,4 +388,4 @@ jobs:
           '{schema:2, $version, $tag, binaries:{windows:{x86_64:{setup:{$file,$url,$bytes,$sha256}}}}}' > manifest.json
         gh release create "$tag" "$file" manifest.json --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
           --title "Concat Personal $tag · Windows x64" \
-          --notes "修复 Alt+S 和右键交换片段，优化手动变速拖动与目标时长，导入时间线默认从个人草稿目录选择 project.concat。保护锁定字幕轨，恢复前自动留存草稿，备份失败时停止批量纠错和重构，修复取消转场拖动。升级前请备份工程。"
+          --notes "修复字幕列表回车分行、行首退格合并后残留旧文字的问题，防止焦点切换时写回原句。时间线选中字幕后自动定位并高亮列表对应行。升级前请备份草稿。"

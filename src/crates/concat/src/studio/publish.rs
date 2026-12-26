@@ -29,6 +29,13 @@ impl Studio {
 
     // ── publishing ──
 
+    pub fn publish_clip_press(&self, app: &App, models: &Models) {
+        self.publish_lanes(app, models);
+        if self.captions.shown || self.captions.open {
+            self.publish_chrome(app, models);
+        }
+    }
+
     pub fn publish(&self, app: &App, models: &Models) {
         crate::director::reset(app);
         crate::rough::reset(app);

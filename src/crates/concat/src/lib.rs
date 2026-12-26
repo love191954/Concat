@@ -1519,9 +1519,14 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     }));
 
     // ── the gestures ──
-    editor.on_clip_pressed(on_lanes!(
+    editor.on_clip_pressed(handler!(publish_clip_press,
         |state, id: SharedString, additive: bool, edge: i32, pointer: f32, stretch: bool| {
             state.clip_pressed(id.as_str(), additive, edge, pointer, stretch);
+            if state.captions.shown || state.captions.open {
+                let mut pane = std::mem::take(&mut state.captions);
+                pane.follow_clip(state, id.as_str());
+                state.captions = pane;
+            }
         }
     ));
     editor.on_clip_split(on_lanes!(|state, id: SharedString, seconds: f32| {
