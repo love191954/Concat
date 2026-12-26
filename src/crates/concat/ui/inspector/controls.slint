@@ -150,6 +150,7 @@ export global InspectorFmt {
 // already the accent, and a dragger in the colour of the thing behind it
 // stops being a dragger.
 export component Rail inherits Rectangle {
+    in property <bool> defer-drag: false;
     in-out property <float> value;
     in property <float> minimum: 0;
     in property <float> maximum: 1;
@@ -171,11 +172,13 @@ export component Rail inherits Rectangle {
     property <float> percent: Fmt.clamp((root.value - root.minimum) / root.span, 0, 1);
     property <bool> live: (touch.has-hover || touch.pressed) && root.enabled;
 
+    property <bool> editing-rate;
+    property <float> old-rate;
     function settle(raw: float) {
         root.value = Fmt.clamp(
             root.minimum + Math.round((raw - root.minimum) / root.step) * root.step,
             root.minimum, root.maximum);
-        root.changed(root.value);
+        if !root.editing-rate { root.changed(root.value); }
     }
 
     function apply-at(at: length) {
@@ -232,15 +235,25 @@ export component Rail inherits Rectangle {
         pointer-event(event) => {
             if (event.kind == PointerEventKind.down
                 && event.button == PointerEventButton.left) {
+                root.old-rate = root.value;
+                root.editing-rate = root.defer-drag;
                 Gesture.held(true);
                 root.apply-at(self.mouse-x);
             } else if (event.kind == PointerEventKind.up
                 || event.kind == PointerEventKind.cancel) {
+                if root.editing-rate {
+                    root.editing-rate = false;
+                    if event.kind == PointerEventKind.cancel {
+                        root.value = root.old-rate;
+                    } else if root.old-rate != root.value {
+                        root.changed(root.value);
+                    }
+                }
                 Gesture.held(false);
             }
         }
         moved => {
-            root.apply-at(self.mouse-x);
+            if self.pressed { root.apply-at(self.mouse-x); }
         }
         double-clicked => {
             root.settle(root.default-value);
@@ -436,6 +449,7 @@ export component ResetButton inherits Rectangle {
 // A row that rides the Rail is two lines: the rail under the line above,
 // with the number field beside it.
 export component Param inherits VerticalLayout {
+    in property <bool> defer-drag: false;
     in property <string> label;
     in-out property <float> value;
     in property <float> minimum;
@@ -525,6 +539,7 @@ export component Param inherits VerticalLayout {
 
         if !root.rail: Rectangle { width: 4px; }
         if !root.rail: NumberField {
+            defer-drag: root.defer-drag;
             width: root.unit == "" ? 64px : 84px;
             value <=> root.value;
             minimum: root.minimum;
@@ -568,6 +583,7 @@ export component Param inherits VerticalLayout {
         spacing: 8px;
 
         Rail {
+            defer-drag: root.defer-drag;
             horizontal-stretch: 1;
             value <=> root.value;
             minimum: root.minimum;
@@ -579,6 +595,7 @@ export component Param inherits VerticalLayout {
         }
 
         NumberField {
+            defer-drag: root.defer-drag;
             width: root.unit == "" ? 64px : 84px;
             value <=> root.value;
             minimum: root.minimum;

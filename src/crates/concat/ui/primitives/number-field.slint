@@ -13,6 +13,8 @@ import { FocusRing } from "focus-ring.slint";
 // shows whatever the owner holds, and a commit writes straight back to it, so
 // the two can never disagree. `changed` is there for side effects.
 export component NumberField inherits Rectangle {
+    in property <bool> defer-drag: false;
+    property <bool> editing-rate;
     in-out property <float> value;
     in property <float> minimum: -1000000000;
     in property <float> maximum: 1000000000;
@@ -90,7 +92,7 @@ export component NumberField inherits Rectangle {
     function apply(next: float, fine: bool) {
         root.value = Fmt.round-to(Fmt.clamp(next, root.minimum, root.maximum),
             fine ? root.precision + 1 : root.precision);
-        root.changed(root.value);
+        if !root.editing-rate { root.changed(root.value); }
     }
 
     function nudge(direction: float, shift: bool, alt: bool) {
@@ -252,14 +254,23 @@ export component NumberField inherits Rectangle {
             self.alt = event.modifiers.alt;
             if (event.kind == PointerEventKind.down) {
                 self.origin = root.value;
+                root.editing-rate = root.defer-drag;
                 self.travelled = false;
                 Gesture.held(true);
             } else if (event.kind == PointerEventKind.up) {
+                if root.editing-rate {
+                    root.editing-rate = false;
+                    if self.travelled && root.value != self.origin { root.changed(root.value); }
+                }
                 Gesture.held(false);
                 if (!self.travelled) {
                     ti.focus();
                 }
             } else if (event.kind == PointerEventKind.cancel) {
+                if root.editing-rate {
+                    root.editing-rate = false;
+                    root.value = self.origin;
+                }
                 Gesture.held(false);
             }
         }

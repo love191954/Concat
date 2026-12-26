@@ -2,7 +2,7 @@ name: Concat Personal Windows
 'on':
   push:
     branches:
-    - feat/kanvis-director
+    - fix/timeline-0251
   workflow_dispatch: {}
 permissions:
   contents: read
@@ -230,8 +230,18 @@ jobs:
         if ($LASTEXITCODE) { throw "pip unavailable" }
         & "$env:RUNNER_TEMP\test env\Scripts\python.exe" -B -X utf8 -m unittest discover -s tools/concat-zh
         if ($LASTEXITCODE) { throw "Speech checks failed" }
-        & "$env:RUNNER_TEMP\test env\Scripts\python.exe" -I -X utf8 tools/audio/pack.py "stage\Concat-$env:VERSION-windows-x86_64\audio-bank"
-        if ($LASTEXITCODE) { throw "Audio pack verification failed" }
+        # Preserve the personal edition's packaged library, including the
+        # 192-track shelf whose local source folder is outside this repo.
+        $baseline = "$env:RUNNER_TEMP\baseline0250.exe"
+        $old = "$env:RUNNER_TEMP\baseline0250"
+        curl.exe -fLsS --retry 3 -o $baseline https://github.com/love191954/Concat/releases/download/v0.25.0/Concat-Personal-Setup.exe
+        if ($LASTEXITCODE -or (Get-FileHash $baseline -Algorithm SHA256).Hash -ne '4affe0b36ee20797aab93dc329b1cde61420172963d28566f3106b8f30c92bf9') { throw "Baseline integrity check failed" }
+        $proc = Start-Process -Wait -PassThru $baseline -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/NOICONS',"/DIR=`"$old`"")
+        if ($proc.ExitCode -ne 0) { throw "Could not stage previous personal release" }
+        $bank = "$old\audio-bank"
+        $tracks = (Get-Content "$bank\catalogue.json" -Raw -Encoding UTF8 | ConvertFrom-Json).sounds
+        if ($tracks.Count -lt 192) { throw "Incomplete personal sound bank" }
+        Copy-Item -Recurse $bank "stage\Concat-$env:VERSION-windows-x86_64\audio-bank"
     - name: Bundle HyperFrames and verify real transparent output
       shell: pwsh
       timeout-minutes: 15
@@ -349,11 +359,11 @@ jobs:
         retention-days: 7
     if: >-
       github.repository == 'love191954/Concat' &&
-      (github.ref == 'refs/heads/feat/kanvis-director' ||
+      (github.ref == 'refs/heads/fix/timeline-0251' ||
        (github.event_name == 'workflow_dispatch' &&
         (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat/multicam-0.8.0')))
   publish:
-    if: github.ref == 'refs/heads/feat/kanvis-director'
+    if: github.ref == 'refs/heads/fix/timeline-0251'
     runs-on: ubuntu-latest
     needs: app
     permissions:
@@ -378,4 +388,4 @@ jobs:
           '{schema:2, $version, $tag, binaries:{windows:{x86_64:{setup:{$file,$url,$bytes,$sha256}}}}}' > manifest.json
         gh release create "$tag" "$file" manifest.json --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
           --title "Concat Personal $tag · Windows x64" \
-          --notes "字幕 → AI 编导。中文文稿离线拆镜，可选本机 Ollama 画面建议。支持保存、回读、发送配音和从播放头插入字幕轨。时间为估算值。升级前备份工程，尚未合并多机剪辑。"
+          --notes "修复 Alt+S 和右键交换片段，优化手动变速拖动与目标时长，导入时间线默认从个人草稿目录选择 project.concat。升级前请备份工程。"

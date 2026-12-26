@@ -1444,7 +1444,7 @@ export component SpeedPanel inherits VerticalLayout {
         root.speed = root.selected.speed;
         root.fastest = SpeedRamp.peak-speed;
         root.slowest = SpeedRamp.trough-speed;
-        root.target-seconds = Math.max(0.05, root.selected.duration * root.selected.speed);
+        root.target-seconds = Math.max(0.05, root.selected.duration);
     }
     init => { root.seed(); }
     changed selected => { root.seed(); }
@@ -1452,7 +1452,7 @@ export component SpeedPanel inherits VerticalLayout {
     /// lands on, without writing back as a second edit.
     changed speed => {
         if !root.setting-target {
-            root.target-seconds = Math.max(0.05, root.selected.duration * root.speed);
+            root.target-seconds = Math.max(0.05, root.selected.duration * root.selected.speed / Math.max(root.speed, 0.0625));
         }
     }
 
@@ -1632,6 +1632,7 @@ export component SpeedPanel inherits VerticalLayout {
             }
 
             if !root.curved: Param {
+                defer-drag: true;
                 label: I18n.t("common.rate");
                 value <=> root.speed;
                 // The engine's full range. The track is linear, so the
@@ -1669,6 +1670,7 @@ export component SpeedPanel inherits VerticalLayout {
             if !root.curved: Row {
                 label: I18n.t("speedRamp.targetDuration");
                 NumberField {
+                    defer-drag: true;
                     value: root.target-seconds;
                     minimum: 0.05;
                     maximum: 36000;
@@ -1679,7 +1681,7 @@ export component SpeedPanel inherits VerticalLayout {
                         if v <= 0 {
                             return;
                         }
-                        let content = root.selected.duration * root.speed;
+                        let content = root.selected.duration * root.selected.speed;
                         let rate = Math.clamp(content / v, 0.0625, 16);
                         root.setting-target = true;
                         root.speed = rate;

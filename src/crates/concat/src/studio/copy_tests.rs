@@ -678,3 +678,46 @@ fn a_whole_copy_is_untied() {
         Some(TimeMap::Linear { .. })
     ));
 }
+
+#[test]
+fn swap_on_lane_preserves_outside_cuts_gaps_and_other_tracks() {
+    for (left, right, gap) in [(2., 7., 0.), (8., 2., 0.), (4., 4., 2.), (3., 8., 2.)] {
+        let mut c = Copier::new(MediaKind::Video, 10.);
+        let a = c.lay(0.);
+        c.trim(a, Edge::Tail, left - 10.);
+        let b = c.lay(left + gap);
+        c.trim(b, Edge::Tail, right - 10.);
+        let tail = c.lay(left + gap + right);
+        let other = c.other_lane();
+        let overlay = c.bench.add_clip(c.media, other, 0.);
+        assert!(super::menus::swap_on_lane(c.doc(), a, overlay).is_none());
+        assert!(super::menus::swap_on_lane(c.doc(), a, a).is_none());
+        let cmd = super::menus::swap_on_lane(c.doc(), b, a).unwrap();
+        c.run(cmd);
+        for (id, start, len) in [(b, 0., right), (a, right + gap, left), (tail, left + gap + right, 10.)] {
+            let item = c.clip(id);
+            assert_eq!(item.lane, c.lane);
+            assert_eq!(item.start, doc_view::tick(start));
+            assert_eq!(item.len, doc_view::len(len));
+        }
+        assert_eq!(c.clip(overlay).lane, other);
+        assert_eq!(c.clip(overlay).start, Tick::ZERO);
+    }
+}
+
+#[test]
+fn swap_on_lane_translates_middle_and_roundtrips() {
+    let mut c = Copier::new(MediaKind::Video, 10.);
+    let a = c.lay(0.);
+    c.trim(a, Edge::Tail, -7.);
+    let m = c.lay(4.);
+    let b = c.lay(16.);
+    for (middle, first, last) in [(11., 23., 0.), (4., 0., 16.)] {
+        let cmd = super::menus::swap_on_lane(c.doc(), a, b).unwrap();
+        c.run(cmd);
+        for (id, at) in [(a, first), (m, middle), (b, last)] {
+            assert_eq!(c.clip(id).start, doc_view::tick(at));
+            assert_eq!(c.clip(id).lane, c.lane);
+        }
+    }
+}

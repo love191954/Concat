@@ -487,6 +487,40 @@ pub(super) fn match_commands(source: &Item, copy: ItemId, shift: TickDur) -> Vec
     edits
 }
 
+/// [A, middle, B] -> [B, middle, A]. Translate the entire middle
+/// (including gaps) by B.len - A.len. The two outside cuts never move.
+pub(super) fn swap_on_lane(doc: &Doc, a: ItemId, b: ItemId) -> Option<Command> {
+    let x = doc_view::item(doc, a)?;
+    let y = doc_view::item(doc, b)?;
+    let (left, right, a, b) = if x.start <= y.start {
+        (x, y, a, b)
+    } else {
+        (y, x, b, a)
+    };
+    if left.lane != right.lane || doc_view::end(left) > right.start {
+        return None;
+    }
+    let shift = right.len.dur() - left.len.dur();
+    let mut moves = vec![
+        ClipMove { item: b, start: left.start, lane: None },
+        ClipMove { item: a, start: right.start + shift, lane: None },
+    ];
+    for (id, clip) in doc_view::items(doc) {
+        if id == a || id == b || clip.lane != left.lane
+            || doc_view::end(clip) <= left.start || clip.start >= doc_view::end(right)
+        {
+            continue;
+        }
+        if clip.start < doc_view::end(left) || doc_view::end(clip) > right.start {
+            return None;
+        }
+        if shift != TickDur::ZERO {
+            moves.push(ClipMove { item: id, start: clip.start + shift, lane: None });
+        }
+    }
+    Some(Command::MoveClips { moves })
+}
+
 impl Studio {
     // ── edits from menus and the tray ──
 
@@ -1020,42 +1054,32 @@ impl Studio {
             .collect()
     }
 
-    /// Two clips on one unlocked lane trade start positions, keeping their
-    /// looks, lengths and media. One undo step; the same pair stays selected.
-    pub fn swap_selected_clips(&mut self) {
+    pub(super) fn swap_plan(&self) -> Option<Command> {
         let ids = self.selected_ids();
-        if ids.len() != 2 {
-            self.notify(&t("shortcuts.swapNeedsTwo"), true);
-            return;
+        let [a, b] = ids.as_slice() else { return None };
+        let doc = self.committed();
+        let lane = doc_view::item(doc, *a)?.lane;
+        if self.lane_locked(lane) {
+            return None;
         }
-        let Some((first, second)) = self.clip(&ids[0].to_string()).zip(self.clip(&ids[1].to_string())) else {
-            return;
-        };
-        if first.lane != second.lane
-            || self.lane_locked(first.lane)
-            || first.start == second.start
-        {
-            self.notify(&t("shortcuts.swapNeedsTwo"), true);
-            return;
-        }
-        let (first_start, second_start) = (first.start, second.start);
+        swap_on_lane(doc, *a, *b)
+    }
+
+    pub fn swap_selected_clips(&mut self) {
         self.flush_commit();
-        let command = Command::MoveClips {
-            moves: vec![
-                ClipMove {
-                    item: ids[0],
-                    start: second_start,
-                    lane: None,
-                },
-                ClipMove {
-                    item: ids[1],
-                    start: first_start,
-                    lane: None,
-                },
-            ],
+        let Some(command) = self.swap_plan() else {
+            self.notify(&t("shortcuts.swapNeedsTwo"), true);
+            return;
         };
-        if self.apply_within("swap", command).is_some() {
-            self.selection = ids.iter().map(ItemId::to_string).collect();
+        let selected = self.selection.clone();
+        // MoveClips does not mint an id. Verify the actual landing instead.
+        let Command::MoveClips { moves } = &command else { return };
+        let expected: Vec<_> = moves.iter().map(|m| (m.item, m.start)).collect();
+        self.apply(command);
+        if expected.iter().all(|(id, at)| {
+            doc_view::item(self.committed(), *id).is_some_and(|c| c.start == *at)
+        }) {
+            self.selection = selected;
             self.notify(&t("shortcuts.swapped"), false);
         }
     }

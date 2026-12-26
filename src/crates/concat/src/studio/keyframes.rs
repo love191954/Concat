@@ -2553,7 +2553,7 @@ impl Studio {
                 t("shortcuts.swapClips"),
                 Glyph::None,
                 &keymap::label(&self.prefs, "swap-clips"),
-                self.selection.len() == 2 && !locked,
+                self.selection.iter().any(|s| s == id) && self.swap_plan().is_some(),
             ),
             action(
                 "paste",

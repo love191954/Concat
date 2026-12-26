@@ -1345,10 +1345,15 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
         else {
             return;
         };
-        let title = crate::i18n::t("studio.importTimeline");
+        let title = format!("{} · Concat (project.concat)", crate::i18n::t("studio.importTimeline"));
+        let drafts = state.start.location.clone();
+        let epoch = crate::host::project_epoch();
         crate::host::after_dialog(
-            move || crate::platform::pick_folder(&title, ""),
+            move || crate::platform::pick_draft(&title, &drafts),
             move |studio, _, _, folder| {
+                if epoch != crate::host::project_epoch() {
+                    return;
+                }
                 let source = folder.to_string_lossy().into_owned();
                 let imported =
                     match concat_host::timeline_import::read_for(&project, &source, None, None) {

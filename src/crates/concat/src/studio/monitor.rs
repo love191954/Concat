@@ -20,6 +20,10 @@ impl Studio {
     /// Asks the monitor for the frame at the playhead; see
     /// `MonitorPane`.
     pub fn request_preview(&mut self) {
+        if !self.playing && matches!(self.gesture, Gesture::Trim { stretch: true, .. }) {
+            self.trim_compare_on = false;
+            return;
+        }
         self.refresh_trim_compare();
         self.handle(crate::panes::Msg::Monitor(
             crate::panes::monitor::MonitorMsg::Request,

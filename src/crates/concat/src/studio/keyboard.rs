@@ -235,6 +235,7 @@ impl Studio {
             "copy" => self.copy_clips(Some(id)),
             "copy-settings" => self.copy_settings(id),
             "paste-settings" => self.paste_settings(Some(id)),
+            "swap-clips" if self.selection.iter().any(|s| s == id) => self.swap_selected_clips(),
             "duplicate" => self.duplicate_selected(),
             // Pasted after the clip that was right-clicked, on its lane.
             "paste" => self.paste_clips(Some(id)),

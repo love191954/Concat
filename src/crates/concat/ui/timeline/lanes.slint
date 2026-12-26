@@ -1243,6 +1243,7 @@ component Clip inherits Rectangle {
         }
     }
 
+    property <bool> speed-handle-active;
     // ── the speed handle ─────────────────────────────────────────────────
     //
     // A selected timed clip wears its pace on a small handle at its top
@@ -1250,7 +1251,7 @@ component Clip inherits Rectangle {
     // horizontally rate-stretches the clip the way Alt on the edge does,
     // so the pace can be dialled in without opening the inspector.
     if root.item.selected && !root.locked && root.tool == TimelineTool.select
-        && root.width >= 56px
+        && (root.width >= 56px || root.speed-handle-active)
         && (root.item.kind == ClipKind.video || root.item.kind == ClipKind.audio
             || root.item.kind == ClipKind.sound-layer): Rectangle {
         property <bool> slow-pace: root.item.speed < 0.995;
@@ -1276,24 +1277,24 @@ component Clip inherits Rectangle {
         speed-touch := TouchArea {
             mouse-cursor: MouseCursor.ew-resize;
             property <length> origin-x;
-            property <bool> dragging;
+
 
             pointer-event(event) => {
                 if (event.kind == PointerEventKind.down
                     && event.button == PointerEventButton.left) {
                     self.origin-x = self.absolute-position.x + self.mouse-x;
-                    self.dragging = true;
+                    root.speed-handle-active = true;
                     root.pressed(false, 1, root.width, true);
                 } else if (event.kind == PointerEventKind.up
                     || event.kind == PointerEventKind.cancel) {
-                    if (self.dragging) {
-                        self.dragging = false;
+                    if (root.speed-handle-active) {
+                        root.speed-handle-active = false;
                         root.released(event.kind == PointerEventKind.cancel);
                     }
                 }
             }
             moved => {
-                if (self.dragging && root.tool == TimelineTool.select) {
+                if (root.speed-handle-active && root.tool == TimelineTool.select) {
                     root.dragged(
                         (self.absolute-position.x + self.mouse-x - self.origin-x)
                             / root.px-per-second,

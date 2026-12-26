@@ -551,6 +551,9 @@ impl Studio {
                     return;
                 };
                 if *stretch {
+                    // Snap against the original cuts, never a neighbour pushed
+                    // by the preceding pointer event.
+                    self.echo = None;
                     let at = if edge == Edge::Start {
                         self.snapped(start + seconds, threshold, &id)
                     } else {
@@ -669,7 +672,7 @@ impl Studio {
         let Some(echo) = self.echo.take() else {
             return;
         };
-        if cancelled && matches!(gesture, Gesture::Move { .. }) {
+        if cancelled && matches!(gesture, Gesture::Move { .. } | Gesture::Trim { .. }) {
             return;
         }
         match gesture {

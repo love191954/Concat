@@ -669,7 +669,16 @@ pub fn toggle_maximize(window: &slint::Window) {
     });
 }
 
-/// Asks for a folder, starting at `start` when there is one.
+/// Open a native document in the configured draft directory.
+pub fn pick_draft(title: &str, start: &str) -> Option<PathBuf> {
+    let mut dialog = rfd::FileDialog::new().set_title(title).add_filter("Concat", &["concat"]);
+    if let Some(folder) = existing_folder(start) {
+        dialog = dialog.set_directory(folder);
+    }
+    dialog.pick_file()
+}
+
+/// Asks for a folder, starting at the requested directory.
 pub fn pick_folder(title: &str, start: &str) -> Option<PathBuf> {
     let mut dialog = rfd::FileDialog::new().set_title(title);
     if let Some(folder) = existing_folder(start) {
