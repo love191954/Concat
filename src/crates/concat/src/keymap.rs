@@ -409,6 +409,24 @@ pub const ACTIONS: &[Action] = &[
         id: "next-edit",
         defaults: &["down"],
     },
+    // Timeline markers: Shift+M marks the playhead, Ctrl+Shift+M removes
+    // the nearest marker, Alt+Up/Down jumps between markers.
+    Action {
+        id: "marker-add",
+        defaults: &["shift+m"],
+    },
+    Action {
+        id: "marker-delete",
+        defaults: &["ctrl+shift+m"],
+    },
+    Action {
+        id: "marker-prev",
+        defaults: &["alt+up"],
+    },
+    Action {
+        id: "marker-next",
+        defaults: &["alt+down"],
+    },
 ];
 
 /// The action a row and a dispatch speak, by its id.
@@ -505,6 +523,10 @@ pub fn name(id: &str) -> String {
         "step-forward" => i18n::t("shortcuts.stepForward"),
         "prev-edit" => i18n::t("shortcuts.prevEdit"),
         "next-edit" => i18n::t("shortcuts.nextEdit"),
+        "marker-add" => i18n::t("shortcuts.addMarker"),
+        "marker-delete" => i18n::t("shortcuts.removeMarker"),
+        "marker-prev" => i18n::t("shortcuts.prevMarker"),
+        "marker-next" => i18n::t("shortcuts.nextMarker"),
         "roll-back" | "roll-forward" => i18n::t("studio.trimRoll"),
         "slip-back" | "slip-forward" => i18n::t("studio.trimSlip"),
         "slide-back" | "slide-forward" => i18n::t("studio.trimSlide"),

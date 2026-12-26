@@ -134,8 +134,140 @@ impl Studio {
                 ));
             }
             "save-frame" => self.save_frame_as(),
+            // Timeline markers (M is mute, so Shift+M marks).
+            "marker-add" => self.marker_add(),
+            "marker-delete" => self.marker_delete(),
+            "marker-prev" => self.marker_step(false),
+            "marker-next" => self.marker_step(true),
             _ => {}
         }
+    }
+
+    /// Timeline markers of the sequence showing, in time order, as the ruler
+    /// draws them.
+    pub fn timeline_markers(&self) -> Vec<MarkerMarkData> {
+        let mut markers: Vec<_> = doc_view::sequence(self.doc())
+            .map(|sequence| {
+                sequence
+                    .markers
+                    .iter()
+                    .filter_map(|entry| entry.known())
+                    .map(|marker| {
+                        let color = marker
+                            .color
+                            .unwrap_or_else(|| model::Color::rgb(255, 159, 10));
+                        MarkerMarkData {
+                            at: doc_view::secs(marker.at) as f32,
+                            name: marker.name.clone().into(),
+                            color: doc_view::to_slint(color),
+                        }
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        markers.sort_by(|a, b| a.at.total_cmp(&b.at));
+        markers
+    }
+
+    /// Adds a coloured marker at the playhead. A second press within a
+    /// twentieth of a second says one is already there instead of stacking.
+    pub fn marker_add(&mut self) {
+        self.flush_commit();
+        let Some(sequence) = doc_view::sequence(self.doc()).cloned() else {
+            self.notify(&t("studio.markerNone"), true);
+            return;
+        };
+        let at_seconds = f64::from(self.playhead).max(0.0);
+        let existing: Vec<f64> = sequence
+            .markers
+            .iter()
+            .filter_map(|entry| entry.known())
+            .map(|marker| doc_view::secs(marker.at))
+            .collect();
+        if existing
+            .iter()
+            .any(|seconds| (seconds - at_seconds).abs() < 0.05)
+        {
+            self.notify(&t("studio.markerExists"), false);
+            return;
+        }
+        let Some(at) = concat_doc::Tick::from_display_seconds(at_seconds) else {
+            return;
+        };
+        let palette = [
+            (255, 159, 10),
+            (52, 199, 89),
+            (10, 132, 255),
+            (175, 82, 222),
+            (255, 69, 58),
+            (255, 214, 10),
+        ];
+        let (red, green, blue) = palette[existing.len() % palette.len()];
+        let color = model::Color::rgb(red, green, blue);
+        let name = tf("studio.markerName", &[&(existing.len() + 1).to_string()]);
+        self.apply(Command::AddMarker {
+            at,
+            name: name.clone(),
+            color: Some(color),
+        });
+        self.notify(&tf("studio.markerAdded", &[&name]), false);
+    }
+
+    /// Removes the marker nearest the playhead, if one is within half a
+    /// second.
+    pub fn marker_delete(&mut self) {
+        self.flush_commit();
+        let Some(sequence) = doc_view::sequence(self.doc()).cloned() else {
+            self.notify(&t("studio.markerNone"), true);
+            return;
+        };
+        let playhead = f64::from(self.playhead).max(0.0);
+        let nearest = sequence
+            .markers
+            .iter()
+            .filter_map(|entry| entry.known())
+            .map(|marker| (marker.id, (doc_view::secs(marker.at) - playhead).abs()))
+            .filter(|(_, distance)| *distance <= 0.5)
+            .min_by(|a, b| a.1.total_cmp(&b.1));
+        let Some((marker, _)) = nearest else {
+            self.notify(&t("studio.markerNoNearby"), false);
+            return;
+        };
+        self.apply(Command::RemoveMarker { marker });
+        self.notify(&t("studio.markerRemoved"), false);
+    }
+
+    /// Jumps the playhead to the next or previous marker.
+    pub fn marker_step(&mut self, forward: bool) {
+        let Some(sequence) = doc_view::sequence(self.doc()).cloned() else {
+            self.notify(&t("studio.markerNone"), true);
+            return;
+        };
+        let playhead = f64::from(self.playhead);
+        let mut markers: Vec<(f64, String)> = sequence
+            .markers
+            .iter()
+            .filter_map(|entry| entry.known())
+            .map(|marker| (doc_view::secs(marker.at), marker.name.clone()))
+            .collect();
+        markers.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let found = if forward {
+            markers
+                .iter()
+                .find(|(seconds, _)| *seconds > playhead + 0.0001)
+        } else {
+            markers
+                .iter()
+                .rev()
+                .find(|(seconds, _)| *seconds < playhead - 0.0001)
+        };
+        let Some((seconds, name)) = found.cloned() else {
+            self.notify(&t("studio.markerNoMore"), false);
+            return;
+        };
+        self.pause();
+        self.seek(seconds as f32);
+        self.notify(&tf("studio.markerJumped", &[&name]), false);
     }
 
     /// The sounds detached from an item, as the panels hold their ids.

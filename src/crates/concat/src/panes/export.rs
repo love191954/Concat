@@ -116,6 +116,9 @@ pub enum ExportMsg {
     NameEdited(String),
     RateChanged(i32),
     CodecChanged(i32),
+    /// One of the platform presets applied: a short side, rate, bitrate
+    /// and H.264 chosen for a destination.
+    PlatformPreset(usize),
     TenBitChanged(bool),
     /// For an HDR timeline: written HDR (true), or tone-mapped to SDR.
     HdrChanged(bool),
@@ -210,6 +213,51 @@ impl Default for ExportPane {
 }
 
 impl ExportPane {
+    /// Applies one of the destination presets: a short side, rate, bitrate
+    /// and H.264, leaving the timeline's own aspect ratio alone. The exact
+    /// 30 or 60 fps rung is picked when offered; otherwise the timeline's
+    /// own rate stays.
+    fn apply_platform_preset(&mut self, index: usize, studio: &Studio) {
+        let (short_side, want_rate, bitrate_kbps) = match index {
+            0 => (1080u32, 30i64, 10_000u32), // Douyin
+            1 => (1080, 30, 8_000),           // Xiaohongshu
+            2 => (1080, 30, 8_000),           // WeChat Channels
+            3 => (1080, 60, 12_000),          // Bilibili
+            4 => (1080, 30, 12_000),          // YouTube
+            _ => return,
+        };
+        self.kind = ExportKind::Video;
+        if self.phase == ExportPhase::Failed {
+            self.phase = ExportPhase::Idle;
+            self.message.clear();
+        }
+        let ladder = Self::ladder(studio);
+        self.resolution = ladder
+            .iter()
+            .position(|rung| *rung == short_side)
+            .or_else(|| {
+                ladder
+                    .iter()
+                    .enumerate()
+                    .min_by_key(|(_, rung)| (**rung as i64 - short_side as i64).abs())
+                    .map(|(at, _)| at)
+            })
+            .unwrap_or(0);
+        let rates = Self::rates(studio);
+        self.rate = rates
+            .iter()
+            .position(|&(num, den)| num * 1 == want_rate * den)
+            .unwrap_or(0);
+        self.bitrate = bitrate_kbps;
+        self.custom = true;
+        self.codec = concat_media::VideoCodec::ALL
+            .iter()
+            .position(|codec| *codec == concat_media::VideoCodec::H264)
+            .unwrap_or(0);
+        self.ten_bit = false;
+        self.sdr = true;
+    }
+
     /// Applies one message. The studio is the rest of the window, for
     /// what the sheet needs to know and to start; the pane's own state is
     /// `self`, and while this runs the studio's copy of it is a blank the
@@ -252,6 +300,7 @@ impl ExportPane {
                 }
             }
             ExportMsg::TenBitChanged(on) => self.ten_bit = on,
+            ExportMsg::PlatformPreset(index) => self.apply_platform_preset(index, studio),
             ExportMsg::HdrChanged(on) => self.sdr = !on,
             ExportMsg::BitrateChanged(mbps) => {
                 if mbps.is_finite() {

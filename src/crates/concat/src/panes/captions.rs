@@ -448,8 +448,11 @@ pub enum CaptionsMsg {
     ListFillersDetect,
     /// One filler switched off, or back on.
     ListFillerToggle(usize),
-    /// The fillers found taken out of the captions.
-    ListFillersApply,
+    /// The fillers found taken out of the captions, and optionally the
+    /// matching picture/sound spans cut out with them.
+    ListFillersApply {
+        cut_media: bool,
+    },
     /// The captions translated into another language.
     ListTranslate {
         /// Row in [`caption_tools::LANGUAGES`].
@@ -1380,9 +1383,101 @@ impl CaptionsPane {
                     self.recount_fillers(studio);
                 }
             }
-            CaptionsMsg::ListFillersApply => {
+            CaptionsMsg::ListFillersApply { cut_media } => {
                 let rows = self.rows(studio);
                 let active = caption_tools::active_fillers(&self.fillers_off);
+                let mut cuts_applied = 0usize;
+                if cut_media {
+                    use concat_doc::model::{TimeMap, Content as PieceContent};
+                    let ticks = concat_doc::TICKS_PER_SECOND as f64;
+                    let mut cut_commands: Vec<Command> = Vec::new();
+                    let mut cut_spans_by_clip: std::collections::BTreeMap<ItemId, Vec<concat_doc::commands::CutSpan>> =
+                        std::collections::BTreeMap::new();
+                    for row in &rows {
+                        let Some(clip_id) = row.heard_in else {
+                            continue;
+                        };
+                        let Some(clip) = doc_view::item(studio.doc(), clip_id).cloned() else {
+                            continue;
+                        };
+                        let PieceContent::Media(cut) = &clip.content else {
+                            continue;
+                        };
+                        let TimeMap::Linear { src_in, speed } = &cut.time else {
+                            continue;
+                        };
+                        if speed.num() <= 0 || speed.den() == 0 {
+                            continue;
+                        }
+                        let speed_f = f64::from(speed.num()) / f64::from(speed.den());
+                        let clip_start = clip.start.get() as f64 / ticks;
+                        let clip_end = clip_start + clip.len.get() as f64 / ticks;
+                        let edge = 0.06;
+                        let mut add_span = |start: f64, end: f64| {
+                            if start < clip_start + edge
+                                || end > clip_end - edge
+                                || end - start < 0.06
+                            {
+                                return;
+                            }
+                            let content_from = clip.offset.get() as f64 + (start - clip_start) * ticks;
+                            let content_to = clip.offset.get() as f64 + (end - clip_start) * ticks;
+                            let from = src_in.get() as f64 + content_from * speed_f;
+                            let to = src_in.get() as f64 + content_to * speed_f;
+                            if to > from {
+                                cut_spans_by_clip.entry(clip_id).or_default().push(
+                                    concat_doc::commands::CutSpan {
+                                        from: concat_doc::Tick::new(from.round() as i64),
+                                        to: concat_doc::Tick::new(to.round() as i64),
+                                    },
+                                );
+                            }
+                        };
+                        let mut timed = 0usize;
+                        for word in &row.words {
+                            if caption_tools::filler_spans(&word.text, &active).is_empty() {
+                                continue;
+                            }
+                            if let (Some(start), Some(end)) = (word.start, word.end) {
+                                add_span(start, end);
+                                timed += 1;
+                            }
+                        }
+                        if timed == 0
+                            && caption_tools::strip(&row.text, &active).0.trim().is_empty()
+                        {
+                            add_span(row.start, row.end);
+                        }
+                    }
+                    for (clip_id, spans) in cut_spans_by_clip {
+                        if !spans.is_empty() {
+                            cut_commands.push(Command::RoughCut {
+                                item: clip_id,
+                                spans,
+                            });
+                        }
+                    }
+                    if !cut_commands.is_empty() {
+                        let planned: usize = cut_commands
+                            .iter()
+                            .map(|command| match command {
+                                Command::RoughCut { spans, .. } => spans.len(),
+                                _ => 0,
+                            })
+                            .sum();
+                        let before = studio.session.as_ref().map(|session| session.document());
+                        let _ = studio.apply(Command::Batch {
+                            commands: cut_commands,
+                        });
+                        let after = studio.session.as_ref().map(|session| session.document());
+                        if let (Some(before), Some(after)) = (before, after)
+                            && !concat_doc::Document::ptr_eq(&before, &after)
+                        {
+                            cuts_applied = planned;
+                        }
+                    }
+                }
+                let rows = self.rows(studio);
                 let mut edits = Vec::new();
                 let mut removed = 0usize;
                 for row in &rows {
@@ -1399,12 +1494,26 @@ impl CaptionsPane {
                         edits.push(CaptionEdit::SetText { item: row.id, text });
                     }
                 }
-                if edits.is_empty() {
+                if edits.is_empty() && !cut_media {
                     studio.notify(&t("captions.noFillersFound"), false);
                     return;
                 }
-                edit_captions(studio, edits);
+                if !edits.is_empty() {
+                    edit_captions(studio, edits);
+                }
                 self.recount_fillers(studio);
+                if cut_media {
+                    if cuts_applied > 0 {
+                        studio.notify(
+                            &tf(
+                                "captions.fillersCutApplied",
+                                &[&cuts_applied.to_string(), &removed.to_string()],
+                            ),
+                            false,
+                        );
+                        return;
+                    }
+                }
                 studio.notify(
                     &tf("captions.fillersRemoved", &[&removed.to_string()]),
                     false,

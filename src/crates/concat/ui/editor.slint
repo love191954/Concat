@@ -18,7 +18,7 @@ import { PaneKind } from "workspace/pane-switcher.slint";
 import { MenuItemData } from "primitives/context-menu.slint";
 import {
     ClipData, ClipField, ClipTextField, DropData, SearchHitData, SelectedClipData, SelectedTransitionData,
-    StageGuideData, StageItemData, TimelineTabData, TimelineTool, TrackData,
+    StageGuideData, StageItemData, TimelineTabData, TimelineTool, TrackData, MarkerMarkData,
     TrackSize,
 } from "timeline/model.slint";
 
@@ -232,6 +232,11 @@ export global Editor {
     /// The Adjust tab: the colour package's knobs for the selected clip.
     in-out property <[AppliedParamData]> adjust-params;
     callback adjust-set(key: string, value: float);
+    /// The Adjust tab's smart grading: auto-grade the selected clip, keep
+    /// it as the reference, or match the selected clip to that reference.
+    callback grade-auto();
+    callback grade-set-reference();
+    callback grade-match-reference();
     /// The Adjust tab's wheels and curves, and the picture chain's, a
     /// group a link: see `grading.slint`. A wheel's puck and master are set
     /// as knobs, `<key>.x`, `<key>.y` and `<key>.m`; a curve's points by
@@ -386,6 +391,9 @@ export global Editor {
     // ── the timeline ──
     in-out property <[TimelineTabData]> timeline-tabs;
     in-out property <int> timeline-current-tab;
+    /// Timeline markers of the sequence showing, drawn as coloured flags on
+    /// the ruler and navigated by the marker shortcuts.
+    in-out property <[MarkerMarkData]> timeline-markers;
     in-out property <[TrackData]> tracks;
     in-out property <int> main-track-row: -1;
     in-out property <[ClipData]> clips;

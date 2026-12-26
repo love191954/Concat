@@ -18,6 +18,9 @@ On the start screen only `Ctrl` + `O`, `Ctrl` + `Q` (Windows/Linux) and `Ctrl` +
 | `L` | Shuttle forward: press again to step up through 1x, 2x, 4x, 6x and 8x |
 | `Home` / `End` | Go to start / end of timeline |
 | `↑` / `↓` | Go to the previous / next cut: the nearest clip start or end on any track |
+| `Shift` + `M` | Add a marker at the playhead |
+| `Ctrl` + `Shift` + `M` | Delete the nearest marker within half a second of the playhead |
+| `Alt` + `↑` / `Alt` + `↓` | Jump to the previous / next marker and pause |
 | `←` / `→` | Step one frame back / forward |
 | `Shift` + `←` / `→` | Step ten frames back / forward (follows whatever key steps one) |
 

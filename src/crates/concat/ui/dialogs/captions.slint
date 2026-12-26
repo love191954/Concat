@@ -293,6 +293,9 @@ export global CaptionList {
     in property <[FillerChip]> fillers;
     in property <int> filler-total: 0;
     in property <int> filler-rows: 0;
+    /// Cutting fillers also removes the matching picture/sound span, with
+    /// captions kept in sync, rather than only editing the subtitle text.
+    in-out property <bool> fillers-cut-media: false;
     /// The captions have a translation lane beside them.
     in property <bool> has-translation: false;
     /// The languages the bilingual captions are made in, each in its own
@@ -371,7 +374,7 @@ export global CaptionList {
     /// A filler switched off, or on again, by its place in the list.
     callback filler-toggle(index: int);
     /// The fillers switched on taken out of the captions.
-    callback fillers-apply();
+    callback fillers-apply(cut-media: bool);
     /// The captions translated into the language picked, over their own
     /// times, on a lane of their own.
     callback translate(language: int, above: bool);
@@ -1306,7 +1309,7 @@ export component CaptionListSection inherits DialogSection {
                 label: I18n.t("captions.removeFillers");
                 glyph: Glyph.eraser;
                 enabled: CaptionList.filler-total > 0;
-                clicked => { CaptionList.fillers-apply(); }
+                clicked => { CaptionList.fillers-apply(CaptionList.fillers-cut-media); }
             }
             Rectangle { horizontal-stretch: 1; }
             if CaptionList.filler-total > 0: Text {
@@ -1315,6 +1318,26 @@ export component CaptionListSection inherits DialogSection {
                 color: Theme.fg-muted;
                 font-size: Theme.fs-sm;
                 vertical-alignment: center;
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: start;
+            Button {
+                label: I18n.t("captions.fillersCutMedia");
+                ghost: !CaptionList.fillers-cut-media;
+                clicked => {
+                    CaptionList.fillers-cut-media = !CaptionList.fillers-cut-media;
+                }
+            }
+            Text {
+                text: I18n.t("captions.fillersCutMediaHint");
+                color: Theme.fg-muted;
+                font-size: Theme.fs-sm;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+                wrap: word-wrap;
             }
         }
 

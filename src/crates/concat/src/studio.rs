@@ -865,6 +865,8 @@ pub struct Models {
     pub key_editor_rows: Rc<VecModel<KeyRowData>>,
     /// The ruler's diamonds; see `Studio::key_marks`.
     pub key_marks: Rc<VecModel<f32>>,
+    /// Timeline markers of the sequence showing, as the ruler draws them.
+    pub timeline_markers: Rc<VecModel<MarkerMarkData>>,
     pub library_views: Rc<VecModel<LibraryViewData>>,
     pub menu: Rc<VecModel<MenuItemData>>,
     pub bar: Rc<VecModel<MenuItemData>>,
@@ -971,6 +973,7 @@ impl Models {
             key_rows: Rc::new(VecModel::default()),
             key_editor_rows: Rc::new(VecModel::default()),
             key_marks: Rc::new(VecModel::default()),
+            timeline_markers: Rc::new(VecModel::default()),
             library_views: Rc::new(VecModel::default()),
             menu: Rc::new(VecModel::default()),
             bar: Rc::new(VecModel::default()),
@@ -1197,6 +1200,9 @@ pub struct Studio {
     /// Paste Settings gives other clips. Apart from the clipboard, so
     /// copying settings never drops the clips copied.
     pub settings_held: Option<Item>,
+    /// The colour statistics of the clip marked as the grading reference
+    /// for Match Color, and the picture frame of reference it came from.
+    pub colour_reference: Option<concat_host::scopes::ColorStats>,
     /// The preview's background render cache: heavy stretches of the
     /// timeline composited ahead of time into 1080p chunks, read by the
     /// monitor when ready. Never used by export.
@@ -2130,6 +2136,8 @@ fn command_kind(command: &Command) -> &'static str {
         Command::AddLayerClip { sound: true, .. } => "Add audio effect layer",
         Command::AddLayerClip { .. } => "Add effect layer",
         Command::AddTransitionClip { .. } => "Add transition",
+        Command::AddMarker { .. } => "Add marker",
+        Command::RemoveMarker { .. } => "Remove marker",
         Command::SetClipSpeedCurve { curve: Some(_), .. } => "Speed ramp",
         Command::SetClipSpeedCurve { .. } => "Remove speed ramp",
         Command::SetClipKey { .. } | Command::SetEffectKey { .. } | Command::SetMaskKey { .. } => {
@@ -3198,6 +3206,7 @@ impl Studio {
             hover_hush: slint::Timer::default(),
             clipboard: Vec::new(),
             settings_held: None,
+            colour_reference: None,
             render_cache: concat_host::render_cache::RenderCache::new(),
             render_cache_key: None,
             monitor: crate::panes::monitor::MonitorPane::default(),

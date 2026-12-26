@@ -347,6 +347,93 @@ impl Studio {
         });
     }
 
+    /// The clip's picture colour statistics at the playhead, sampled small:
+    /// what auto-grade and match-to-reference compare. Titles, shapes and
+    /// sound-only clips have no picture and say so.
+    fn grade_stats(&self, id: &str) -> Result<concat_host::scopes::ColorStats, String> {
+        let clip = self.clip(id).cloned().ok_or_else(|| t("studio.autoGradeNoPicture"))?;
+        let media =
+            doc_view::media_of(self.doc(), &clip).ok_or_else(|| t("studio.autoGradeNoPicture"))?;
+        let path = media.path.clone();
+        let seconds = self.source_at_playhead(&clip).max(0.0);
+        let frame = concat_host::media::still_at(&path, seconds, 320)?;
+        concat_host::scopes::analyze_color(frame.width(), frame.height(), frame.pixels())
+    }
+
+    /// Writes a set of adjust-panel knobs onto the selected clip as one
+    /// undoable edit; the adjust link joins the head of the chain if absent.
+    fn apply_grade_params(&mut self, params: &[(&str, f64)]) {
+        if params.is_empty() {
+            return;
+        }
+        self.edit_adjust_link(|link, _| {
+            for (key, value) in params {
+                doc_view::set_param(link, key, *value);
+            }
+        });
+        self.flush_commit();
+    }
+
+    /// Auto-grade the selected clip: neutral white balance, exposure to a
+    /// mid-grey median, contrast to a full but unclipped range, and a
+    /// moderate saturation. The adjustment panel's knobs are set, so the
+    /// result stays editable and undoes in one step.
+    pub fn grade_auto(&mut self) {
+        let Some(id) = self.sole_selection() else {
+            self.notify(&t("studio.autoGradeNoPicture"), true);
+            return;
+        };
+        let stats = match self.grade_stats(&id) {
+            Ok(stats) => stats,
+            Err(error) => {
+                self.notify(&error, true);
+                return;
+            }
+        };
+        let params = auto_grade_params(stats);
+        self.apply_grade_params(&params);
+        self.notify(&t("studio.autoGradeDone"), false);
+    }
+
+    /// Keeps the selected clip's colour measurements as the reference the
+    /// next match uses.
+    pub fn grade_set_reference(&mut self) {
+        let Some(id) = self.sole_selection() else {
+            self.notify(&t("studio.autoGradeNoPicture"), true);
+            return;
+        };
+        match self.grade_stats(&id) {
+            Ok(stats) => {
+                self.colour_reference = Some(stats);
+                self.notify(&t("studio.autoGradeReferenceSet"), false);
+            }
+            Err(error) => self.notify(&error, true),
+        }
+    }
+
+    /// Matches the selected clip's exposure, contrast, saturation and white
+    /// balance to the stored reference clip's statistics.
+    pub fn grade_match_reference(&mut self) {
+        let Some(reference) = self.colour_reference else {
+            self.notify(&t("studio.autoGradeNoReference"), true);
+            return;
+        };
+        let Some(id) = self.sole_selection() else {
+            self.notify(&t("studio.autoGradeNoPicture"), true);
+            return;
+        };
+        let stats = match self.grade_stats(&id) {
+            Ok(stats) => stats,
+            Err(error) => {
+                self.notify(&error, true);
+                return;
+            }
+        };
+        let params = match_grade_params(stats, reference);
+        self.apply_grade_params(&params);
+        self.notify(&t("studio.autoGradeMatched"), false);
+    }
+
     // ── the Speed tab's curve ──
 
     /// The clip the Speed tab's curve belongs to: the one selected, when it
@@ -1041,6 +1128,104 @@ impl Studio {
         }
         self.prefs.save(&self.host.dirs);
     }
+}
+
+/// Clamped and rounded value, so the inspector's knobs read cleanly.
+fn grade_round(value: f64, min: f64, max: f64, step: f64) -> f64 {
+    let clamped = value.clamp(min, max);
+    (clamped / step).round() * step
+}
+
+fn auto_grade_params(stats: concat_host::scopes::ColorStats) -> Vec<(&'static str, f64)> {
+    let exposure = grade_round(
+        (118.0 / stats.luma_p50.max(6.0)).log2() * 0.85,
+        -2.4,
+        2.4,
+        0.05,
+    );
+    let range = (stats.luma_p95 - stats.luma_p05).max(24.0);
+    let contrast = grade_round((196.0 / range - 1.0) * 100.0, -55.0, 65.0, 1.0);
+    let saturation = grade_round(
+        (0.27 / stats.saturation_mean.max(0.03) - 1.0) * 100.0,
+        -55.0,
+        70.0,
+        1.0,
+    );
+    let average = ((stats.red_mean + stats.green_mean + stats.blue_mean) / 3.0).max(0.04);
+    let temperature = grade_round(
+        6500.0 + ((stats.blue_mean - stats.red_mean) / average * 3200.0),
+        2500.0,
+        10500.0,
+        50.0,
+    );
+    let tint = grade_round(
+        (stats.green_mean - (stats.red_mean + stats.blue_mean) / 2.0) / average * 110.0,
+        -55.0,
+        55.0,
+        1.0,
+    );
+    vec![
+        ("temperature", temperature),
+        ("tint", tint),
+        ("saturation", saturation),
+        ("exposure", exposure),
+        ("contrast", contrast),
+    ]
+}
+
+fn match_grade_params(
+    current: concat_host::scopes::ColorStats,
+    reference: concat_host::scopes::ColorStats,
+) -> Vec<(&'static str, f64)> {
+    let exposure = grade_round(
+        (reference.luma_p50.max(6.0) / current.luma_p50.max(6.0)).log2(),
+        -2.0,
+        2.0,
+        0.05,
+    );
+    let current_range = (current.luma_p95 - current.luma_p05).max(24.0);
+    let reference_range = (reference.luma_p95 - reference.luma_p05).max(24.0);
+    let contrast = grade_round(
+        (reference_range / current_range - 1.0) * 100.0,
+        -65.0,
+        65.0,
+        1.0,
+    );
+    let saturation = grade_round(
+        (reference.saturation_mean.max(0.03) / current.saturation_mean.max(0.03) - 1.0) * 100.0,
+        -65.0,
+        65.0,
+        1.0,
+    );
+    let current_avg =
+        ((current.red_mean + current.green_mean + current.blue_mean) / 3.0).max(0.04);
+    let reference_avg =
+        ((reference.red_mean + reference.green_mean + reference.blue_mean) / 3.0).max(0.04);
+    let current_warm = (current.red_mean - current.blue_mean) / current_avg;
+    let reference_warm = (reference.red_mean - reference.blue_mean) / reference_avg;
+    let temperature = grade_round(
+        6500.0 + (reference_warm - current_warm) * 4000.0,
+        2500.0,
+        10500.0,
+        50.0,
+    );
+    let current_green =
+        (current.green_mean - (current.red_mean + current.blue_mean) / 2.0) / current_avg;
+    let reference_green =
+        (reference.green_mean - (reference.red_mean + reference.blue_mean) / 2.0) / reference_avg;
+    let tint = grade_round(
+        (current_green - reference_green) * 140.0,
+        -60.0,
+        60.0,
+        1.0,
+    );
+    vec![
+        ("temperature", temperature),
+        ("tint", tint),
+        ("saturation", saturation),
+        ("exposure", exposure),
+        ("contrast", contrast),
+    ]
 }
 
 #[cfg(test)]

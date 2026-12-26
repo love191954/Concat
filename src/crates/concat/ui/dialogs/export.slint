@@ -316,6 +316,32 @@ component KindSelect inherits Select {
     changed(index) => { root.kind-changed(index); }
 }
 
+// A small destination preset chip: applies a short side, rate and
+// bitrate suited to one publishing platform.
+component PresetChip inherits Rectangle {
+    in property <string> label;
+    callback clicked();
+
+    height: 24px;
+    width: label-text.preferred-width + 16px;
+    border-radius: Theme.r-xs;
+    background: touch.has-hover ? Theme.field-hover : Theme.field;
+    border-width: 1px;
+    border-color: Theme.line;
+
+    label-text := Text {
+        text: root.label;
+        color: Theme.fg;
+        font-size: Theme.fs-sm;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
 component OutputSection inherits DialogSection {
     in property <ExportData> data;
 
@@ -325,8 +351,28 @@ component OutputSection inherits DialogSection {
     callback codec-changed(index: int);
     callback ten-bit-changed(on: bool);
     callback hdr-changed(on: bool);
+    callback preset-picked(index: int);
 
     title: I18n.t("export.output");
+
+    if root.data.export-kind == 0: VerticalLayout {
+        padding-bottom: 6px;
+        spacing: 4px;
+        Text {
+            text: I18n.t("export.platformPresets");
+            color: Theme.fg-muted;
+            font-size: Theme.fs-sm;
+        }
+        HorizontalLayout {
+            spacing: 5px;
+            alignment: start;
+            PresetChip { label: I18n.t("export.presetDouyin"); clicked => { root.preset-picked(0); } }
+            PresetChip { label: I18n.t("export.presetXiaohongshu"); clicked => { root.preset-picked(1); } }
+            PresetChip { label: I18n.t("export.presetChannels"); clicked => { root.preset-picked(2); } }
+            PresetChip { label: I18n.t("export.presetBilibili"); clicked => { root.preset-picked(3); } }
+            PresetChip { label: I18n.t("export.presetYoutube"); clicked => { root.preset-picked(4); } }
+        }
+    }
 
     DialogRow {
         label: "导出类型";
@@ -651,6 +697,7 @@ export component ExportDialog inherits Rectangle {
     callback ten-bit-changed(on: bool);
     callback hdr-changed(on: bool);
     callback bitrate-changed(mbps: float);
+    callback preset-picked(index: int);
     callback begin();
     callback cancel();
     callback reveal();
@@ -786,6 +833,7 @@ export component ExportDialog inherits Rectangle {
                             codec-changed(index) => { root.codec-changed(index); }
                             ten-bit-changed(on) => { root.ten-bit-changed(on); }
                             hdr-changed(on) => { root.hdr-changed(on); }
+                            preset-picked(index) => { root.preset-picked(index); }
                         }
                     }
 
@@ -826,6 +874,7 @@ export component ExportDialog inherits Rectangle {
                                 codec-changed(index) => { root.codec-changed(index); }
                                 ten-bit-changed(on) => { root.ten-bit-changed(on); }
                                 hdr-changed(on) => { root.hdr-changed(on); }
+                                preset-picked(index) => { root.preset-picked(index); }
                             }
                         }
                     }
@@ -862,6 +911,7 @@ export component ExportDialog inherits Rectangle {
                                 codec-changed(index) => { root.codec-changed(index); }
                                 ten-bit-changed(on) => { root.ten-bit-changed(on); }
                                 hdr-changed(on) => { root.hdr-changed(on); }
+                                preset-picked(index) => { root.preset-picked(index); }
                             }
                         }
 

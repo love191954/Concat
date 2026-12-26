@@ -3548,6 +3548,11 @@ export component AdjustPanel inherits VerticalLayout {
     in property <[CurveData]> curves;
 
     callback set(key: string, value: float);
+    /// Smart grading on the selected clip: auto-grade, set the reference,
+    /// or match to the stored reference.
+    callback grade-auto();
+    callback grade-set-reference();
+    callback grade-match-reference();
     /// A curve's point moved, or put down when `point` is -1, or taken off.
     callback curve-point(key: string, point: int, x: float, y: float);
     callback curve-remove(key: string, point: int);
@@ -3569,6 +3574,76 @@ export component AdjustPanel inherits VerticalLayout {
         // PresetStack for why each knob's row re-seeds it; a subhead opens
         // each run of rows that share a group.
         SectionBody {
+            // Smart grading sits above the knobs: one-click auto balance
+            // and FCP-style Match Color against a reference clip.
+            HorizontalLayout {
+                padding-left: Theme.pad;
+                padding-right: Theme.pad;
+                padding-top: 2px;
+                padding-bottom: 4px;
+                spacing: 6px;
+
+                Rectangle {
+                    height: 26px;
+                    horizontal-stretch: 1;
+                    border-radius: Theme.r-xs;
+                    background: auto-area.has-hover ? Theme.field-hover : Theme.field;
+                    border-width: 1px;
+                    border-color: Theme.line;
+                    Text {
+                        text: I18n.t("clipInspector.autoGrade");
+                        color: Theme.fg;
+                        font-size: Theme.fs-sm;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                    auto-area := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.grade-auto(); }
+                    }
+                }
+
+                Rectangle {
+                    height: 26px;
+                    horizontal-stretch: 1;
+                    border-radius: Theme.r-xs;
+                    background: set-area.has-hover ? Theme.field-hover : Theme.field;
+                    border-width: 1px;
+                    border-color: Theme.line;
+                    Text {
+                        text: I18n.t("clipInspector.setGradeReference");
+                        color: Theme.fg;
+                        font-size: Theme.fs-sm;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                    set-area := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.grade-set-reference(); }
+                    }
+                }
+
+                Rectangle {
+                    height: 26px;
+                    horizontal-stretch: 1;
+                    border-radius: Theme.r-xs;
+                    background: match-area.has-hover ? Theme.field-hover : Theme.field;
+                    border-width: 1px;
+                    border-color: Theme.line;
+                    Text {
+                        text: I18n.t("clipInspector.matchGrade");
+                        color: Theme.fg;
+                        font-size: Theme.fs-sm;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                    match-area := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.grade-match-reference(); }
+                    }
+                }
+            }
+
             for p[i] in root.params: VerticalLayout {
                 spacing: Theme.gap;
 

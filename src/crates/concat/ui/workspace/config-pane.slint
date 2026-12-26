@@ -215,6 +215,9 @@ export component ConfigPane inherits Rectangle {
     /// selected clip's values or the defaults.
     in property <[AppliedParamData]> adjust-params;
     callback adjust-set(key: string, value: float);
+    callback grade-auto();
+    callback grade-set-reference();
+    callback grade-match-reference();
     /// The colour panel's wheels and curves, and the picture chain's by link.
     in property <[WheelData]> adjust-wheels;
     in property <[CurveData]> adjust-curves;
@@ -959,6 +962,9 @@ export component ConfigPane inherits Rectangle {
                         wheels: root.adjust-wheels;
                         curves: root.adjust-curves;
                         set(key, value) => { root.adjust-set(key, value); }
+                        grade-auto => { root.grade-auto(); }
+                        grade-set-reference => { root.grade-set-reference(); }
+                        grade-match-reference => { root.grade-match-reference(); }
                         curve-point(key, point, x, y) => { root.curve-point(-1, key, point, x, y); }
                         curve-remove(key, point) => { root.curve-remove(-1, key, point); }
                         curve-reset(key) => { root.curve-reset(-1, key); }

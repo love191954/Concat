@@ -61,7 +61,7 @@ use crate::document::{ChangeSet, Commit, Document, Draft, Origin, Rejected};
 use crate::id::{AnyId, MintError, RawId, TypedId, Writer};
 use crate::model::{
     Background, BeatMarks, Bevel, CaptionLook, Color, ColorRange, Cover, Crop, CutIn, Cutout, Ease,
-    Effect, ExprProperty, Frame, Item, ItemId, LaneId, Mask, MaskId, Matte, Media, MediaId, Model,
+    Entry, Effect, ExprProperty, Frame, Item, ItemId, LaneId, Marker, MarkerId, Mask, MaskId, Matte, Media, MediaId, Model,
     Motion, SequenceId, ShapeStyle, Speed, SpeedPoint, Stabilize, Stroke, TextAnimator, TimedWord,
     Title, Violation, VoiceMix,
 };
@@ -1060,6 +1060,20 @@ pub enum Command {
         /// On.
         on: bool,
     },
+    /// `addMarker`: a point marker on the sequence showing at `at`.
+    AddMarker {
+        /// Where on the timeline.
+        at: Tick,
+        /// Its label.
+        name: String,
+        /// Its colour, or none for the window's own.
+        color: Option<Color>,
+    },
+    /// `removeMarker`: one marker taken off the sequence showing.
+    RemoveMarker {
+        /// The marker.
+        marker: MarkerId,
+    },
     /// `renameTimeline`: a tab's name, trimmed; a blank one is ignored.
     RenameTimeline {
         /// The sequence.
@@ -1197,6 +1211,8 @@ impl Command {
             Command::SetTimelineVideo { .. } => "Timeline format",
             Command::SetTimelineBackground { .. } => "Timeline background",
             Command::SetTimelineLinkage { .. } => "Link lanes",
+            Command::AddMarker { .. } => "Add marker",
+            Command::RemoveMarker { .. } => "Remove marker",
             Command::RenameTimeline { .. } => "Rename timeline",
             Command::SelectTimeline { .. } => "Switch timeline",
             Command::MoveTimeline { .. } => "Move tab",
@@ -1636,6 +1652,40 @@ impl Ed<'_> {
             }
             C::SetTimelineLinkage { sequence, on } => {
                 self.sequence_mut(*sequence, |s| s.linkage = *on)
+            }
+            C::AddMarker { at, name, color } => {
+                let sequence = self.showing()?;
+                let marker: MarkerId = self.mint()?;
+                let marker_struct = Marker {
+                    id: marker,
+                    at: *at,
+                    len: TickDur::new(0),
+                    name: name.trim().to_owned(),
+                    color: *color,
+                    residual: Default::default(),
+                };
+                self.sequence_mut(sequence, |s| {
+                    s.markers.push(Entry::Known(marker_struct));
+                })?;
+                self.out.created = Some(marker.any());
+                Ok(())
+            }
+            C::RemoveMarker { marker } => {
+                let sequence = self.showing()?;
+                let mut removed = false;
+                self.sequence_mut(sequence, |s| {
+                    let before = s.markers.len();
+                    s.markers
+                        .retain(|entry| entry.known().map(|m| m.id) != Some(*marker));
+                    removed = s.markers.len() != before;
+                })?;
+                if !removed {
+                    return Err(CommandError::Gone {
+                        what: "marker",
+                        id: marker.any(),
+                    });
+                }
+                Ok(())
             }
             C::RenameTimeline { sequence, name } => {
                 let name = name.trim();

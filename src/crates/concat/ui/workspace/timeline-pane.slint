@@ -11,7 +11,7 @@ import { ContextMenu, MenuItemData, MenuMetrics, MenuRow } from "../primitives/c
 import { HairlineSplitter } from "splitter.slint";
 import { ThinHScrollbar, ThinScrollbar } from "../primitives/scrollbar.slint";
 import {
-    ClipData, DropData, TimelineTabData, TimelineTool, TrackData, TrackSize,
+    ClipData, DropData, MarkerMarkData, TimelineTabData, TimelineTool, TrackData, TrackSize,
 } from "../timeline/model.slint";
 import { TimelineTabs } from "../timeline/tabs.slint";
 import { Select } from "../primitives/select.slint";
@@ -152,6 +152,7 @@ export component TimelinePane inherits Rectangle {
     in property <float> seconds-per-pixel: 0.05;
     /// Where the cut ends, in seconds; see the bar under the lanes.
     in property <float> duration-seconds;
+    in property <[MarkerMarkData]> markers;
     in-out property <length> track-scroll: -1px;
     in property <int> main-track-row: -1;
 
@@ -747,6 +748,31 @@ export component TimelinePane inherits Rectangle {
                 // reported as it changes, and once at first layout.
                 changed width => { root.lanes-resized(self.width / 1px); }
                 init => { root.lanes-resized(self.width / 1px); }
+            }
+
+            // Timeline markers: a coloured flag and hairline on the ruler at each
+            // marked instant. Drawn over the lanes so they stay readable on
+            // any zoom level without the lanes knowing about them.
+            for m in root.markers: Rectangle {
+                property <length> marker-x: lanes.x + ((m.at - root.scroll-left) / Math.max(root.seconds-per-pixel, 0.000001)) * 1px;
+                visible: marker-x >= lanes.x - 14px && marker-x <= lanes.x + lanes.width + 14px;
+                x: marker-x - 1px;
+                y: 0;
+                width: 2px;
+                height: root.ruler-height;
+                background: m.color;
+                opacity: 0.9;
+
+                Rectangle {
+                    x: 1px;
+                    y: 2px;
+                    width: 11px;
+                    height: 12px;
+                    border-radius: 2px;
+                    background: m.color;
+                    border-width: 1px;
+                    border-color: Theme.panel;
+                }
             }
 
             // While a clip edge is dragged to rate-stretch it, the pace and

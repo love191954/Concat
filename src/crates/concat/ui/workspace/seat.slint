@@ -329,6 +329,9 @@ export component Seat inherits Rectangle {
             audio-params: Editor.audio-params;
             adjust-params: Editor.adjust-params;
             adjust-set(key, value) => { Editor.adjust-set(key, value); }
+            grade-auto => { Editor.grade-auto(); }
+            grade-set-reference => { Editor.grade-set-reference(); }
+            grade-match-reference => { Editor.grade-match-reference(); }
             adjust-wheels: Editor.adjust-wheels;
             adjust-curves: Editor.adjust-curves;
             visual-wheels: Editor.visual-wheels;
@@ -482,6 +485,7 @@ export component Seat inherits Rectangle {
             main-track-row: Editor.main-track-row;
             clips: Editor.clips;
             key-marks: Editor.key-marks;
+            markers: Editor.timeline-markers;
             tool: Editor.tool;
             snap: Editor.snap;
             playhead-snap: Editor.playhead-snap;

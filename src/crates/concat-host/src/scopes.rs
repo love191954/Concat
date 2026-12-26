@@ -51,6 +51,77 @@ pub struct Report {
     pub vectorscope: Vec<f64>,
 }
 
+/// Compact colour statistics used by auto-grade and match-to-reference.
+/// Deliberately separate from [`Report`] so the public scope schema stays
+/// unchanged while grading gets the channel means it needs.
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ColorStats {
+    /// Median luma, 0..=255.
+    pub luma_p50: f64,
+    /// Fifth-percentile luma, 0..=255.
+    pub luma_p05: f64,
+    /// Ninety-fifth-percentile luma, 0..=255.
+    pub luma_p95: f64,
+    /// Mean HSV-style saturation, 0..=1.
+    pub saturation_mean: f64,
+    /// Mean red channel, 0..=1.
+    pub red_mean: f64,
+    /// Mean green channel, 0..=1.
+    pub green_mean: f64,
+    /// Mean blue channel, 0..=1.
+    pub blue_mean: f64,
+}
+
+/// Measures the compact grading statistics of an RGBA frame.
+pub fn analyze_color(width: u32, height: u32, pixels: &[u8]) -> Result<ColorStats, String> {
+    let (w, h) = (width as usize, height as usize);
+    if w == 0 || h == 0 {
+        return Err("The frame has no pixels to measure.".to_owned());
+    }
+    if pixels.len() < w * h * 4 {
+        return Err("The frame's pixel buffer is shorter than its size.".to_owned());
+    }
+    let mut luma_hist = [0u64; 256];
+    let mut r_sum = 0f64;
+    let mut g_sum = 0f64;
+    let mut b_sum = 0f64;
+    let mut sat_sum = 0f64;
+    let total = (w * h) as u64;
+    for pixel in pixels.chunks_exact(4).take(total as usize) {
+        let (r, g, b) = (
+            pixel[0] as f64 / 255.0,
+            pixel[1] as f64 / 255.0,
+            pixel[2] as f64 / 255.0,
+        );
+        let luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        let value = (luma * 255.0).round().clamp(0.0, 255.0) as u8;
+        luma_hist[value as usize] += 1;
+        r_sum += r;
+        g_sum += g;
+        b_sum += b;
+        let mx = r.max(g).max(b);
+        let mn = r.min(g).min(b);
+        sat_sum += if mx > 1e-6 { (mx - mn) / mx } else { 0.0 };
+    }
+    let mut cumulative = [0u64; 256];
+    let mut running = 0u64;
+    for (i, count) in luma_hist.iter().enumerate() {
+        running += count;
+        cumulative[i] = running;
+    }
+    let count = total.max(1) as f64;
+    Ok(ColorStats {
+        luma_p05: f64::from(percentile(&cumulative, total, 0.05)),
+        luma_p50: f64::from(percentile(&cumulative, total, 0.50)),
+        luma_p95: f64::from(percentile(&cumulative, total, 0.95)),
+        saturation_mean: sat_sum / count,
+        red_mean: r_sum / count,
+        green_mean: g_sum / count,
+        blue_mean: b_sum / count,
+    })
+}
+
 fn percentile(cumulative: &[u64], total: u64, fraction: f64) -> u8 {
     if total == 0 {
         return 0;
@@ -222,5 +293,15 @@ mod tests {
     #[test]
     fn a_short_buffer_is_refused() {
         assert!(analyze_rgba(2, 2, &[0; 4]).is_err());
+    }
+
+    #[test]
+    fn color_stats_measure_channel_means_and_luma() {
+        let pixels = [255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 128, 128, 128, 255];
+        let stats = analyze_color(2, 2, &pixels).unwrap();
+        assert!((stats.red_mean - 0.375).abs() < 0.01);
+        assert!((stats.green_mean - 0.375).abs() < 0.01);
+        assert!((stats.blue_mean - 0.375).abs() < 0.01);
+        assert!(stats.luma_p50 > 0.0);
     }
 }

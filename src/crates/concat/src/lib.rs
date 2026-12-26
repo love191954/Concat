@@ -662,6 +662,7 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
         ramp.set_selected(ModelRc::from(models.curve_selected.clone()));
         ramp.set_preset_names(ModelRc::from(models.preset_labels.clone()));
         editor.set_key_marks(ModelRc::from(models.key_marks.clone()));
+        editor.set_timeline_markers(ModelRc::from(models.timeline_markers.clone()));
         app.global::<Library>()
             .set_views(ModelRc::from(models.library_views.clone()));
         editor.set_menu_items(ModelRc::from(models.menu.clone()));
@@ -1915,6 +1916,15 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     editor.on_adjust_set(on_lanes!(|state, key: SharedString, value: f32| {
         state.adjust_set(key.as_str(), value);
     }));
+    editor.on_grade_auto(on_lanes!(|state| {
+        state.grade_auto();
+    }));
+    editor.on_grade_set_reference(on_lanes!(|state| {
+        state.grade_set_reference();
+    }));
+    editor.on_grade_match_reference(on_lanes!(|state| {
+        state.grade_match_reference();
+    }));
     editor.on_curve_point(on_lanes!(|state,
                                      entry: i32,
                                      key: SharedString,
@@ -2199,8 +2209,8 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
                 state.handle(Msg::Captions(M::ListFillerToggle(index)));
             }
         }));
-        list.on_fillers_apply(on_window!(|state| {
-            state.handle(Msg::Captions(M::ListFillersApply));
+        list.on_fillers_apply(on_window!(|state, cut_media: bool| {
+            state.handle(Msg::Captions(M::ListFillersApply { cut_media }));
         }));
         list.on_translate(on_window!(|state, language: i32, above: bool| {
             if let Ok(language) = usize::try_from(language) {
@@ -2936,6 +2946,11 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     }));
     app.on_export_bitrate_changed(on_window!(|state, mbps: f32| {
         state.handle(Msg::Export(ExportMsg::BitrateChanged(mbps)));
+    }));
+    app.on_export_preset_picked(on_window!(|state, index: i32| {
+        if let Ok(index) = usize::try_from(index) {
+            state.handle(Msg::Export(ExportMsg::PlatformPreset(index)));
+        }
     }));
     app.on_export_again(on_window!(|state| {
         state.handle(Msg::Export(ExportMsg::Again));

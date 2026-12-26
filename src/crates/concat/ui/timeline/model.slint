@@ -36,6 +36,13 @@ export enum TimelineTool {
 /// One tab. A project holds several timelines the way it holds sequences in
 /// any other editor; the active one is what the lanes, the preview and the
 /// exporter all show.
+/// A marker on the sequence's timeline: a coloured flag on the ruler.
+export struct MarkerMarkData {
+    at: float,
+    name: string,
+    color: color,
+}
+
 export struct TimelineTabData {
     id: string,
     name: string,
