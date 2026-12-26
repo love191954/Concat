@@ -278,29 +278,37 @@ impl Studio {
         let Some(sequence) = sequence else {
             return;
         };
-        // A batch AI pass keeps a local draft first, so one key can put the
-        // captions back as they were.
-        self.save_snapshot(false);
+        let targets: Vec<_> = doc_view::lanes_of(&doc, sequence)
+            .into_iter()
+            .filter(|&id| {
+                lane.is_none_or(|wanted| wanted == id)
+                    && !self.lane_locked(id)
+                    && doc_view::lane(&doc, id).is_some_and(|l| l.captions.is_some())
+            })
+            .collect();
+        if targets.is_empty() {
+            self.notify("没有可编辑的字幕轨，请检查轨道锁定状态", true);
+            return;
+        }
         let mut rules = Self::builtin_caption_rules();
         rules.extend(self.personal_caption_rules());
         // Longest first so a longer phrase wins over its own substring.
         rules.sort_by_key(|rule| std::cmp::Reverse(rule.0.chars().count()));
         let mut edits = Vec::new();
-        for (find, with) in &rules {
-            edits.push(CaptionEdit::Replace {
-                find: find.clone(),
-                with: with.clone(),
-                match_case: false,
-                whole_word: false,
-                lane,
-            });
+        for &target in &targets {
+            for (find, with) in &rules {
+                edits.push(CaptionEdit::Replace {
+                    find: find.clone(),
+                    with: with.clone(),
+                    match_case: false,
+                    whole_word: false,
+                    lane: Some(target),
+                });
+            }
         }
         let mut hits = 0usize;
         for (_, item) in doc_view::items_of(&doc, sequence) {
-            let Some(lane_model) = doc_view::lane(&doc, item.lane) else {
-                continue;
-            };
-            if lane_model.captions.is_none() || lane.is_some_and(|wanted| wanted != item.lane) {
+            if !targets.contains(&item.lane) {
                 continue;
             }
             let Content::Title(title) = &item.content else {
@@ -308,9 +316,19 @@ impl Studio {
             };
             let mut text = title.content.clone();
             for (find, with) in &rules {
-                if text.contains(find.as_str()) {
-                    hits += text.matches(find.as_str()).count();
-                    text = text.replace(find.as_str(), with.as_str());
+                let ranges = concat_doc::commands::caption_matches(&text, find, false, false);
+                if ranges.is_empty() {
+                    continue;
+                }
+                let mut chars: Vec<_> = text.chars().collect();
+                let count = ranges.len();
+                for (start, end) in ranges.into_iter().rev() {
+                    chars.splice(start..end, with.chars());
+                }
+                let next: String = chars.into_iter().collect();
+                if next != text && !next.trim().is_empty() {
+                    hits += count;
+                    text = next;
                 }
             }
         }
@@ -321,7 +339,15 @@ impl Studio {
             );
             return;
         }
+        if self.save_snapshot(false).is_none() {
+            self.notify("无法创建草稿快照，已取消批量修改", true);
+            return;
+        }
+        let revision = self.revision;
         self.apply(Command::EditCaptions { edits });
+        if self.revision == revision {
+            return;
+        }
         self.notify(
             &format!("字幕智能纠错完成，共修正 {hits} 处；可 Ctrl+Z 撤销"),
             false,
@@ -372,7 +398,6 @@ impl Studio {
         let Some(seq) = doc_view::sequence(&doc) else {
             return;
         };
-        self.save_snapshot(false);
         let old_frame = seq.frame.clone();
         let (tw, th) = aspect.size();
         let mut targets: Vec<ItemId> = self
@@ -557,7 +582,15 @@ impl Studio {
             self.notify("选中的素材缺少画面尺寸，无法自动重构", true);
             return;
         }
+        if self.save_snapshot(false).is_none() {
+            self.notify("无法创建草稿快照，已取消批量修改", true);
+            return;
+        }
+        let revision = self.revision;
         self.apply(Command::Batch { commands });
+        if self.revision == revision {
+            return;
+        }
         self.notify(
             &format!(
                 "已重构为 {}（{tw}×{th}），{} 个片段自动填充画面{}",

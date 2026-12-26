@@ -210,7 +210,10 @@ impl Studio {
             if stretch {
                 let edge = if edge == 0 { Edge::Start } else { Edge::End };
                 if doc_view::constant_speed(&clip).is_none() {
-                    self.notify("该片段不支持拖拽变速：仅线性变速的视频/音频片段可拉伸", true);
+                    self.notify(
+                        "该片段不支持拖拽变速：仅线性变速的视频/音频片段可拉伸",
+                        true,
+                    );
                     return;
                 }
                 self.gesture = Gesture::Trim {
@@ -330,8 +333,8 @@ impl Studio {
             .filter(|(other, clip)| *other != id && clip.start >= old_end)
             .map(|(other, clip)| (other, clip.start))
             .collect();
-        let blocked = delta > TickDur::ZERO
-            && following.iter().any(|(_, start)| *start < old_end + delta);
+        let blocked =
+            delta > TickDur::ZERO && following.iter().any(|(_, start)| *start < old_end + delta);
         let mut moves = vec![ClipMove {
             item: id,
             start: item.start + shift_dur,
@@ -672,7 +675,12 @@ impl Studio {
         let Some(echo) = self.echo.take() else {
             return;
         };
-        if cancelled && matches!(gesture, Gesture::Move { .. } | Gesture::Trim { .. }) {
+        if cancelled
+            && matches!(
+                gesture,
+                Gesture::Move { .. } | Gesture::Trim { .. } | Gesture::TransitionResize { .. }
+            )
+        {
             return;
         }
         match gesture {
@@ -721,9 +729,7 @@ impl Studio {
                 if stretch {
                     // The stretch was previewed on the echo move by move;
                     // release lands exactly the last plan as one command.
-                    if !cancelled
-                        && let Some(command) = stretch_plan
-                    {
+                    if !cancelled && let Some(command) = stretch_plan {
                         self.apply(command);
                     }
                     return;

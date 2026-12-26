@@ -9,6 +9,40 @@ use std::path::{Path, PathBuf};
 /// land, so the folder never grows without bound.
 const KEEP: usize = 24;
 
+fn snapshot_key(path: &Path) -> Option<(u64, u32)> {
+    if path.extension()? != "concat" {
+        return None;
+    }
+    let name = path.file_stem()?.to_str()?.strip_prefix("snapshot-")?;
+    let (stamp, index) = name.split_once('-').unwrap_or((name, "0"));
+    if stamp.len() != 13
+        || !stamp
+            .bytes()
+            .chain(index.bytes())
+            .all(|b| b.is_ascii_digit())
+    {
+        return None;
+    }
+    Some((stamp.parse().ok()?, index.parse().ok()?))
+}
+
+fn snapshot_files(folder: &Path) -> Vec<PathBuf> {
+    let mut files: Vec<_> = std::fs::read_dir(folder)
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| {
+            let entry = entry.ok()?;
+            if !entry.file_type().ok()?.is_file() {
+                return None;
+            }
+            let path = entry.path();
+            Some((snapshot_key(&path)?, path))
+        })
+        .collect();
+    files.sort_by_key(|pair| pair.0);
+    files.into_iter().map(|pair| pair.1).collect()
+}
+
 impl Studio {
     /// The project's snapshot folder, when a project is open.
     fn snapshot_folder(&self) -> Option<PathBuf> {
@@ -22,7 +56,12 @@ impl Studio {
     /// person's own press; batch edits leave it false.
     pub fn save_snapshot(&mut self, announce: bool) -> Option<PathBuf> {
         let folder = self.snapshot_folder()?;
-        std::fs::create_dir_all(&folder).ok()?;
+        if let Err(error) = std::fs::create_dir_all(&folder) {
+            if announce {
+                self.notify(&tf("studio.couldNotSave", &[&error.to_string()]), true);
+            }
+            return None;
+        }
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_millis())
@@ -54,20 +93,7 @@ impl Studio {
     }
 
     fn prune_snapshots(&self, folder: &Path) {
-        let Ok(read) = std::fs::read_dir(folder) else {
-            return;
-        };
-        let mut files: Vec<PathBuf> = read
-            .filter_map(|entry| entry.ok().map(|entry| entry.path()))
-            .filter(|path| {
-                path.extension().is_some_and(|ext| ext == "concat")
-                    && path
-                        .file_name()
-                        .and_then(|name| name.to_str())
-                        .is_some_and(|name| name.starts_with("snapshot-"))
-            })
-            .collect();
-        files.sort();
+        let mut files = snapshot_files(folder);
         if files.len() > KEEP {
             for old in files.drain(..files.len() - KEEP) {
                 let _ = std::fs::remove_file(old);
@@ -81,15 +107,7 @@ impl Studio {
         let Some(folder) = self.snapshot_folder() else {
             return;
         };
-        let Ok(read) = std::fs::read_dir(&folder) else {
-            self.notify(&t("studio.noSnapshot"), true);
-            return;
-        };
-        let mut files: Vec<PathBuf> = read
-            .filter_map(|entry| entry.ok().map(|entry| entry.path()))
-            .filter(|path| path.extension().is_some_and(|ext| ext == "concat"))
-            .collect();
-        files.sort();
+        let mut files = snapshot_files(&folder);
         let Some(file) = files.pop() else {
             self.notify(&t("studio.noSnapshot"), true);
             return;
@@ -102,6 +120,11 @@ impl Studio {
                 return;
             }
         };
+        self.flush_commit();
+        if self.save_snapshot(false).is_none() {
+            self.notify("无法备份当前草稿，已取消恢复", true);
+            return;
+        }
         let Some(session) = self.session.as_mut() else {
             return;
         };
@@ -111,5 +134,27 @@ impl Studio {
         self.refresh_document();
         self.after_change();
         self.notify(&t("studio.snapshotRestored"), false);
+    }
+}
+#[cfg(test)]
+mod snapshot_tests {
+    use super::*;
+    #[test]
+    fn ignores_unrelated_files() {
+        for name in [
+            "project.concat",
+            "snapshot-old.concat",
+            "snapshot-1234567890123-.concat",
+            "snapshot-1234567890123.zip",
+            "snapshot-1234567890123-2a.concat",
+        ] {
+            assert_eq!(snapshot_key(Path::new(name)), None);
+        }
+    }
+    #[test]
+    fn numeric_order() {
+        let key = |name: &str| snapshot_key(Path::new(name)).unwrap();
+        assert!(key("snapshot-1234567890123-10.concat") > key("snapshot-1234567890123-9.concat"));
+        assert!(key("snapshot-1234567890124.concat") > key("snapshot-1234567890123-10.concat"));
     }
 }
