@@ -471,6 +471,125 @@ pub fn default_dock() -> Dock {
     }
 }
 
+/// Built-in workspace arrangements, inspired by Jianying's layout
+/// presets: one key switches the whole dock to suit the kind of video
+/// being cut instead of dragging four dividers by hand.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LayoutPreset {
+    /// The classic editing desk: library, monitor and inspector above a
+    /// full-width timeline.
+    Default,
+    /// Vertical short video: the monitor takes a tall full-height column
+    /// on the left, with library, inspector and timeline beside it.
+    Vertical,
+    /// Widescreen 16:9: the monitor gets a wide centre column, the
+    /// library and inspector sit slim on either side, timeline below.
+    Wide,
+    /// Editing and captions: the library folds to its strip so monitor,
+    /// inspector and a taller timeline get the room.
+    Focus,
+}
+
+impl LayoutPreset {
+    pub const ALL: [LayoutPreset; 4] = [
+        LayoutPreset::Default,
+        LayoutPreset::Vertical,
+        LayoutPreset::Wide,
+        LayoutPreset::Focus,
+    ];
+
+    /// Stable id shared with the shortcut action and the View menu.
+    pub fn id(self) -> &'static str {
+        match self {
+            LayoutPreset::Default => "layout-default",
+            LayoutPreset::Vertical => "layout-vertical",
+            LayoutPreset::Wide => "layout-wide",
+            LayoutPreset::Focus => "layout-focus",
+        }
+    }
+
+    /// Where the wide dock puts its four views.
+    pub fn wide_dock(self) -> Dock {
+        let split = |columns: bool, ratio: f32, first: Dock, second: Dock| Dock::Split {
+            columns,
+            ratio,
+            first: Box::new(first),
+            second: Box::new(second),
+        };
+        let leaf = Dock::Leaf;
+        match self {
+            LayoutPreset::Default => default_dock(),
+            // Monitor on the left for its full height - a 9:16 picture
+            // uses that shape far better than a wide top row does.
+            LayoutPreset::Vertical => split(
+                true,
+                0.34,
+                leaf(PaneKind::Preview),
+                split(
+                    false,
+                    0.55,
+                    split(true, 0.38, leaf(PaneKind::Media), leaf(PaneKind::Inspector)),
+                    leaf(PaneKind::Timeline),
+                ),
+            ),
+            // A wide monitor in the middle, with slim library and
+            // inspector columns beside it.
+            LayoutPreset::Wide => split(
+                false,
+                0.62,
+                split(
+                    true,
+                    0.18,
+                    leaf(PaneKind::Media),
+                    split(true, 0.72, leaf(PaneKind::Preview), leaf(PaneKind::Inspector)),
+                ),
+                leaf(PaneKind::Timeline),
+            ),
+            // Same wide desk, but the library folds away and the timeline
+            // takes more of the height for caption and cut work.
+            LayoutPreset::Focus => split(
+                false,
+                0.46,
+                split(
+                    true,
+                    0.15,
+                    leaf(PaneKind::Media),
+                    split(true, 0.72, leaf(PaneKind::Preview), leaf(PaneKind::Inspector)),
+                ),
+                leaf(PaneKind::Timeline),
+            ),
+        }
+    }
+
+    /// The narrow window only has room for monitor over timeline; the
+    /// preset adjusts their split so the same shortcut still means
+    /// something there.
+    pub fn compact_dock(self) -> Dock {
+        let ratio = match self {
+            LayoutPreset::Default => 0.5,
+            LayoutPreset::Vertical => 0.62,
+            LayoutPreset::Wide => 0.52,
+            LayoutPreset::Focus => 0.42,
+        };
+        Dock::Split {
+            columns: false,
+            ratio,
+            first: Dock::leaf(PaneKind::Preview),
+            second: Dock::leaf(PaneKind::Timeline),
+        }
+    }
+
+    /// Views folded to their restore strips when this preset is applied.
+    /// Only the wide Focus layout hides the library; compact layouts have
+    /// no library seat to fold.
+    pub fn folded_wide(self) -> Vec<PaneKind> {
+        match self {
+            LayoutPreset::Focus => vec![PaneKind::Media],
+            _ => Vec::new(),
+        }
+    }
+}
+
 /// A dock as the settings file keeps it between runs: the same tree, with
 /// each view by name, so a view renamed or added later fails one layout
 /// and never the whole file.
@@ -832,5 +951,27 @@ mod saved_tests {
             panic!("a split reads as a split");
         };
         assert!(ratio >= 0.05);
+    }
+
+    #[test]
+    fn workspace_presets_keep_every_view_and_fold_only_the_library_in_focus() {
+        for preset in LayoutPreset::ALL {
+            let wide = preset.wide_dock();
+            for kind in [
+                PaneKind::Media,
+                PaneKind::Preview,
+                PaneKind::Inspector,
+                PaneKind::Timeline,
+            ] {
+                assert!(wide.contains(kind), "{preset:?} wide is missing {kind:?}");
+            }
+            let compact = preset.compact_dock();
+            assert!(compact.contains(PaneKind::Preview));
+            assert!(compact.contains(PaneKind::Timeline));
+            assert_eq!(
+                preset.folded_wide() == vec![PaneKind::Media],
+                preset == LayoutPreset::Focus
+            );
+        }
     }
 }

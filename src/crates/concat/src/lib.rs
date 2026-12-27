@@ -2542,7 +2542,8 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     editor.on_shortcut(move |action: SharedString| match action.as_str() {
         "import" | "export" | "settings" | "zoom-in" | "zoom-out" | "zoom-fit" | "start"
         | "end" | "prev-edit" | "next-edit" | "snap" | "magnetic" | "linkage" | "pan"
-        | "preview-axis" | "preview-full" => {
+        | "preview-axis" | "preview-full" | "layout-default" | "layout-vertical"
+        | "layout-wide" | "layout-focus" => {
             Shell::with(|_, app| app.invoke_app_menu_selected(action.clone()));
         }
         _ => Shell::with(|shell, app| {
@@ -2732,6 +2733,7 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
                 "save" | "undo" | "redo" | "import" | "export" | "settings" | "zoom-in"
                 | "zoom-out" | "zoom-fit" | "start" | "end" | "prev-edit" | "next-edit"
                 | "snap" | "pan" | "preview-axis" | "preview-full" | "magnetic" | "linkage"
+                | "layout-default" | "layout-vertical" | "layout-wide" | "layout-focus"
                 | "delete" => {
                     let _asked = studio::Asked::by("shortcut");
                     app.invoke_app_menu_selected(SharedString::from(action));
@@ -3373,6 +3375,32 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
                             );
                         }
                         "magnetic" => state.handle(Msg::Timeline(TimelineMsg::MagneticToggled)),
+                        "layout-default" | "layout-vertical" | "layout-wide" | "layout-focus" => {
+                            let (preset, name) = match action.as_str() {
+                                "layout-default" => (
+                                    crate::dock::LayoutPreset::Default,
+                                    i18n::t("studio.layoutDefault"),
+                                ),
+                                "layout-vertical" => (
+                                    crate::dock::LayoutPreset::Vertical,
+                                    i18n::t("studio.layoutVertical"),
+                                ),
+                                "layout-wide" => (
+                                    crate::dock::LayoutPreset::Wide,
+                                    i18n::t("studio.layoutWide"),
+                                ),
+                                _ => (
+                                    crate::dock::LayoutPreset::Focus,
+                                    i18n::t("studio.layoutFocus"),
+                                ),
+                            };
+                            state.apply_layout_preset(preset);
+                            log::info!("layout: preset {}", preset.id());
+                            state.notify(
+                                &i18n::tf("studio.layoutSwitched", &[&name]),
+                                false,
+                            );
+                        }
                         "save-layout" => {
                             state.save_layout_snapshot();
                             state.notify(&i18n::t("studio.layoutSaved"), false);

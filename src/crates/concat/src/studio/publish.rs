@@ -271,6 +271,33 @@ impl Studio {
         self.folded.retain(|held| *held != kind);
     }
 
+    /// Applies one of the built-in workspace layout presets: the wide dock
+/// gets the preset's full arrangement, the compact dock keeps monitor
+/// over timeline with a matching ratio, and all folded panes open again
+/// (except the library in the Focus preset, which folds to its strip).
+    pub fn apply_layout_preset(&mut self, preset: crate::dock::LayoutPreset) {
+        debug_assert!(crate::dock::LayoutPreset::ALL.contains(&preset));
+        let wide = preset.wide_dock();
+        let compact = preset.compact_dock();
+        let folded_wide = preset.folded_wide();
+        if self.compact {
+            self.dock = compact;
+            self.folded = Vec::new();
+            self.dock_aside = wide;
+            self.folded_aside = folded_wide;
+        } else {
+            self.dock = wide;
+            self.folded = folded_wide;
+            self.dock_aside = compact;
+            self.folded_aside = Vec::new();
+        }
+        // Leaving the full-screen monitor up would hide the new layout.
+        self.preview_full = false;
+        self.divider_press = None;
+        self.speech_from_dock();
+        self.remember_layout_soon();
+    }
+
     /// View > Reset layout: the editing arrangement this build ships with,
     /// with every pane open again and the window's size untouched.
     pub fn reset_layout(&mut self) {

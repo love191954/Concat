@@ -401,6 +401,22 @@ pub const ACTIONS: &[Action] = &[
         id: "zoom-out",
         defaults: &["ctrl+-"],
     },
+    Action {
+        id: "layout-default",
+        defaults: &["alt+1"],
+    },
+    Action {
+        id: "layout-vertical",
+        defaults: &["alt+2"],
+    },
+    Action {
+        id: "layout-wide",
+        defaults: &["alt+3"],
+    },
+    Action {
+        id: "layout-focus",
+        defaults: &["alt+4"],
+    },
     // The timeline's fit button on the keyboard: the whole cut across the
     // lanes, as FCP and Premiere put Zoom to Fit on Shift+Z.
     Action {
@@ -551,6 +567,10 @@ pub fn name(id: &str) -> String {
         "snap" => i18n::t("common.snapToEdges"),
         "preview-axis" => i18n::t("shortcuts.previewAxis"),
         "preview-full" => i18n::t("previewPane.fullScreen"),
+        "layout-default" => i18n::t("studio.layoutDefault"),
+        "layout-vertical" => i18n::t("studio.layoutVertical"),
+        "layout-wide" => i18n::t("studio.layoutWide"),
+        "layout-focus" => i18n::t("studio.layoutFocus"),
         "monitor-in" => format!(
             "{} · {}",
             i18n::t("common.preview"),
