@@ -6,13 +6,13 @@
 //! one document command. Nothing here decides what a cut means; the host
 //! module finds the words and suggestions, the document command edits.
 use crate::{
-    host,
-    ui::{App, Rough, SpeechCut, SpeechSuggestion, SpeechWord},
+    doc_view, host,
+    ui::{App, Rough, SpeechCut, SpeechSlice, SpeechSuggestion, SpeechWord},
 };
 use concat_doc::{
-    Document, Tick,
-    commands::{Command, CutSpan},
-    model::{ItemId, Model},
+    Document, Tick, TickDur,
+    commands::{Command, Cue, CutSpan},
+    model::{ItemId, MediaKind, Model},
 };
 use concat_host::roughcut::{Kind, Options, Report};
 use slint::{ComponentHandle, ModelRc, VecModel};
@@ -37,6 +37,8 @@ struct State {
     selected: BTreeSet<String>,
     /// The document right after the last confirmed cut, for one-step undo.
     applied: Option<Doc>,
+    /// Highlight slices proposed from the current report.
+    slices: Vec<concat_host::highlights::Slice>,
 }
 
 thread_local! {
@@ -98,6 +100,7 @@ fn publish_report(ui: &SpeechCut, state: &State) {
     let Some(report) = &state.report else {
         ui.set_words(Default::default());
         ui.set_suggestions(Default::default());
+        ui.set_slices(Default::default());
         ui.set_selected(0);
         ui.set_ready(false);
         ui.set_summary("".into());
@@ -147,6 +150,25 @@ fn publish_report(ui: &SpeechCut, state: &State) {
         .collect();
     ui.set_words(ModelRc::from(Rc::new(VecModel::from(words))));
     ui.set_suggestions(ModelRc::from(Rc::new(VecModel::from(suggestions))));
+    let slices: Vec<SpeechSlice> = state
+        .slices
+        .iter()
+        .map(|slice| SpeechSlice {
+            id: format!("slice-{}", slice.index).into(),
+            label: format!(
+                "#{}  {}–{} · {:.1}s · {}",
+                slice.index,
+                timecode(slice.from),
+                timecode(slice.to),
+                slice.duration(),
+                slice.title
+            )
+            .into(),
+            start: slice.from as f32,
+            text: slice.transcript().into(),
+        })
+        .collect();
+    ui.set_slices(ModelRc::from(Rc::new(VecModel::from(slices))));
     ui.set_selected(state.selected.len() as i32);
     let saved = selected_savings(report, &state.selected);
     let wave = if report.waveform {
@@ -194,6 +216,7 @@ pub(super) fn reset(app: &App) {
         ui.set_note("".into());
         ui.set_words(Default::default());
         ui.set_suggestions(Default::default());
+        ui.set_slices(Default::default());
     });
 }
 
@@ -207,6 +230,7 @@ fn start_analysis(studio: &mut crate::studio::Studio, app: &App) -> Result<()> {
         state.report = None;
         state.base = Some(doc.clone());
         state.selected.clear();
+        state.slices.clear();
         state.applied = None;
         state.generation
     });
@@ -220,6 +244,7 @@ fn start_analysis(studio: &mut crate::studio::Studio, app: &App) -> Result<()> {
         ui.set_note("".into());
         ui.set_words(Default::default());
         ui.set_suggestions(Default::default());
+        ui.set_slices(Default::default());
         ui.set_status("正在分析字幕与波形…".into());
     }
     host::spawn_in_project(
@@ -246,12 +271,14 @@ fn start_analysis(studio: &mut crate::studio::Studio, app: &App) -> Result<()> {
                     state.report = None;
                     state.base = None;
                     state.selected.clear();
+                    state.slices.clear();
                 });
                 ui.set_busy(false);
                 ui.set_ready(false);
                 ui.set_selected(0);
                 ui.set_words(Default::default());
                 ui.set_suggestions(Default::default());
+                ui.set_slices(Default::default());
                 ui.set_summary("".into());
                 ui.set_note("".into());
                 ui.set_status("工程已变化，请重新分析".into());
@@ -270,6 +297,7 @@ fn start_analysis(studio: &mut crate::studio::Studio, app: &App) -> Result<()> {
                     STATE.with_borrow_mut(|state| {
                         state.report = Some(report);
                         state.selected = selected;
+                        state.slices.clear();
                     });
                     STATE.with_borrow(|state| publish_report(&ui, state));
                     ui.set_busy(false);
@@ -291,10 +319,12 @@ fn start_analysis(studio: &mut crate::studio::Studio, app: &App) -> Result<()> {
                         state.report = None;
                         state.base = None;
                         state.selected.clear();
+                        state.slices.clear();
                     });
                     ui.set_busy(false);
                     ui.set_ready(false);
                     ui.set_selected(0);
+                    ui.set_slices(Default::default());
                     ui.set_status(format!("分析失败：{error}").into());
                 }
             }
@@ -469,6 +499,178 @@ fn start_autocut(studio: &mut crate::studio::Studio, app: &App) -> Result<()> {
     Ok(())
 }
 
+/// Score the current report's sentences for highlight slices and publish
+/// them for preview. Nothing in the document changes until the user asks
+/// to build the timelines.
+fn propose_slices(
+    studio: &mut crate::studio::Studio,
+    ui: &SpeechCut,
+    target: f64,
+    count: usize,
+) -> Result<()> {
+    studio.flush_commit();
+    let doc = studio.session.as_ref().ok_or("请先打开工程")?.document();
+    let result = STATE.with_borrow_mut(|state| -> Result<usize> {
+        let Some(base) = state.base.as_ref() else {
+            return Err("请先分析口播片段".into());
+        };
+        if !Doc::ptr_eq(base, &doc) {
+            return Err("工程已变化，请重新分析".into());
+        }
+        let Some(report) = state.report.as_ref() else {
+            return Err("请先分析口播片段".into());
+        };
+        if report.words.is_empty() {
+            return Err("未找到已听到的字幕，请先转写并放置字幕".into());
+        }
+        let sentences = concat_host::highlights::sentences_from_report(report);
+        let picked = concat_host::highlights::slices(
+            &sentences,
+            concat_host::highlights::Options { target, count },
+        )?;
+        let n = picked.len();
+        state.slices = picked;
+        Ok(n)
+    });
+    match result {
+        Ok(n) => {
+            STATE.with_borrow(|state| publish_report(ui, state));
+            ui.set_status(
+                format!(
+                    "已选出 {n} 条约 {:.0} 秒的高光切片，点击条目可定位预览，确认后生成时间线。",
+                    target.clamp(8.0, 180.0)
+                )
+                .into(),
+            );
+        }
+        Err(error) => {
+            STATE.with_borrow_mut(|state| state.slices.clear());
+            STATE.with_borrow(|state| publish_report(ui, state));
+            ui.set_status(format!("切片失败：{error}").into());
+        }
+    }
+    Ok(())
+}
+
+/// Build one new timeline per proposed highlight: the source range on the
+/// main lane, its sentences as captions on a caption lane, and a named tab.
+fn build_slice_timelines(studio: &mut crate::studio::Studio, ui: &SpeechCut) -> Result<usize> {
+    if studio.playing || studio.export.open {
+        return Err("请先停止播放并关闭导出窗口".into());
+    }
+    studio.flush_commit();
+    let doc = studio.session.as_ref().ok_or("请先打开工程")?.document();
+    let (media, slices) = STATE.with_borrow(
+        |state| -> Result<(
+            concat_doc::model::MediaId,
+            Vec<concat_host::highlights::Slice>,
+        )> {
+            let Some(base) = state.base.as_ref() else {
+                return Err("请先分析口播片段".into());
+            };
+            if !Doc::ptr_eq(base, &doc) {
+                return Err("工程已变化，请重新分析".into());
+            }
+            let report = state.report.as_ref().ok_or("请先分析口播片段")?;
+            if state.slices.is_empty() {
+                return Err("请先选择切片时长或数量，生成切片建议".into());
+            }
+            let item = doc_view::item(&doc, report.clip).ok_or("原片段已不在时间线")?;
+            let media = doc_view::media_id(item).ok_or("原片段没有可切片的媒体")?;
+            Ok((media, state.slices.clone()))
+        },
+    )?;
+    if doc_view::media(&doc, media).is_none_or(|m| m.kind != MediaKind::Video) {
+        return Err("高光切片当前只支持视频片段".into());
+    }
+    studio.close_source();
+    let mut made = 0usize;
+    for slice in &slices {
+        let Some(source_from) = TickDur::from_display_seconds(slice.from) else {
+            continue;
+        };
+        let Some(source_to) = TickDur::from_display_seconds(slice.to) else {
+            continue;
+        };
+        if source_to <= source_from {
+            continue;
+        }
+        let _ = studio.apply(Command::AddTimeline);
+        let Some(new_doc) = studio.session.as_ref().map(|session| session.document()) else {
+            return Err("请先打开工程".into());
+        };
+        let Some(sequence) = doc_view::showing(&new_doc) else {
+            return Err("无法新建切片时间线".into());
+        };
+        let before_count = doc_view::items(&new_doc).len();
+        let mut commands = vec![Command::AddClipRange {
+            media,
+            lane: None,
+            start: Tick::ZERO,
+            source_from,
+            source_to: Some(source_to),
+            sound_only: false,
+            ripple: false,
+        }];
+        let cues: Vec<Cue> = slice
+            .sentences
+            .iter()
+            .filter_map(|sentence| {
+                let start = (sentence.start - slice.from).max(0.0);
+                let length = sentence.end - sentence.start;
+                if length <= 0.0 || sentence.text.trim().is_empty() {
+                    return None;
+                }
+                Some(Cue {
+                    start: Tick::from_display_seconds(start)?,
+                    len: doc_view::len(length),
+                    words: sentence.text.clone(),
+                    times: vec![],
+                    heard: None,
+                })
+            })
+            .collect();
+        if !cues.is_empty() {
+            commands.push(Command::PlaceCaptions {
+                lane: None,
+                look: concat_host::captions::caption_look(
+                    (
+                        concat_host::captions::CAPTION_OFFSETS[0],
+                        concat_host::captions::CAPTION_SIZES[1],
+                    ),
+                    None,
+                ),
+                cues,
+            });
+        }
+        let title: String = slice.title.chars().take(12).collect();
+        commands.push(Command::RenameTimeline {
+            sequence,
+            name: format!("切片{}·{}", slice.index, title),
+        });
+        let _ = studio.apply(Command::Batch { commands });
+        let after = studio.session.as_ref().map(|session| session.document());
+        if after
+            .as_ref()
+            .is_some_and(|after| doc_view::items(after).len() > before_count)
+        {
+            made += 1;
+        }
+    }
+    if made == 0 {
+        return Err("未能生成任何切片时间线，请查看提示或重新分析后重试".into());
+    }
+    STATE.with_borrow_mut(|state| {
+        state.applied = None;
+        state.report = None;
+        state.base = None;
+        state.selected.clear();
+        state.slices.clear();
+    });
+    ui.set_applied(false);
+    Ok(made)
+}
+
 pub(super) fn bind(app: &App) {
     let ui = app.global::<SpeechCut>();
     ui.on_set_single(move |single| {
@@ -540,12 +742,57 @@ pub(super) fn bind(app: &App) {
                 STATE.with_borrow_mut(|st| {
                     st.generation=st.generation.wrapping_add(1);
                     st.report=None; st.base=None; st.selected.clear();
+                    st.slices.clear();
                 });
                 ui.set_words(Default::default());
+                ui.set_suggestions(Default::default());
+                ui.set_slices(Default::default());
                 ui.set_summary("".into());
                 ui.set_busy(false);
                 if action=="transcribe" && let Err(error)=transcript::start(&mut studio,&ui){ui.set_status(error.into());}
                 studio.publish(&app,&shell.models);
+            }
+            if let Some(spec) = action.strip_prefix("slices:") {
+                if !ui.get_open() || ui.get_busy() {
+                    return;
+                }
+                let mut bits = spec.split(':');
+                let target = bits.next().and_then(|v| v.parse::<f64>().ok()).unwrap_or(30.0);
+                let count = bits.next().and_then(|v| v.parse::<usize>().ok()).unwrap_or(3);
+                if let Err(error) = propose_slices(&mut studio, &ui, target, count) {
+                    ui.set_status(format!("切片失败：{error}").into());
+                }
+                return;
+            }
+            if action == "slice-apply" {
+                if !ui.get_open() || ui.get_busy() {
+                    return;
+                }
+                ui.set_busy(true);
+                match build_slice_timelines(&mut studio, &ui) {
+                    Ok(made) => {
+                        ui.set_busy(false);
+                        ui.set_summary("".into());
+                        ui.set_note("".into());
+                        ui.set_words(Default::default());
+                        ui.set_suggestions(Default::default());
+                        ui.set_slices(Default::default());
+                        ui.set_ready(false);
+                        ui.set_selected(0);
+                        ui.set_status(
+                            format!(
+                                "已创建 {made} 条高光切片时间线，每条带原画与字幕；可在顶部时间线标签切换编辑或导出。"
+                            )
+                            .into(),
+                        );
+                    }
+                    Err(error) => {
+                        ui.set_busy(false);
+                        ui.set_status(format!("生成切片失败：{error}").into());
+                    }
+                }
+                studio.publish(&app, &shell.models);
+                return;
             }
             match action {
                 "analyze" => {
@@ -694,6 +941,7 @@ pub(super) fn bind(app: &App) {
                         state.report = None;
                         state.base = None;
                         state.selected.clear();
+                        state.slices.clear();
                         Ok((count, saved))
                     });
                     match result {
@@ -703,6 +951,7 @@ pub(super) fn bind(app: &App) {
                             ui.set_selected(0);
                             ui.set_words(Default::default());
                             ui.set_suggestions(Default::default());
+                            ui.set_slices(Default::default());
                             ui.set_summary("".into());
                             ui.set_note("".into());
                             ui.set_status(

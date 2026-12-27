@@ -21,6 +21,13 @@ export struct SpeechSuggestion {
     label: string,
 }
 
+export struct SpeechSlice {
+    id: string,
+    label: string,
+    start: float,
+    text: string,
+}
+
 export global SpeechCut {
     in-out property <bool> open;
     in property <bool> busy;
@@ -32,6 +39,7 @@ export global SpeechCut {
     in property <int> selected;
     in property <[SpeechWord]> words;
     in property <[SpeechSuggestion]> suggestions;
+    in property <[SpeechSlice]> slices;
     in-out property <bool> script;
     in property <bool> caption-selected;
     in property <bool> single-caption;
@@ -151,6 +159,27 @@ export component SpeechCutPanel inherits Rectangle {
             Note { text: SpeechCut.status; }
             if SpeechCut.summary != "": Line { text: SpeechCut.summary; }
             if SpeechCut.note != "": Note { text: SpeechCut.note; }
+            if SpeechCut.words.length > 0: Line { text: "智能高光切片（按字幕选句，生成带字幕的新时间线）"; }
+            if SpeechCut.words.length > 0: HorizontalLayout {
+                spacing: 4px;
+                Button { label: SpeechCut.busy ? "处理中…" : "30秒×3"; enabled: !SpeechCut.busy; clicked => { SpeechCut.run("slices:30:3"); } }
+                Button { label: "60秒×2"; enabled: !SpeechCut.busy; clicked => { SpeechCut.run("slices:60:2"); } }
+                Button { label: "30秒×5"; enabled: !SpeechCut.busy; clicked => { SpeechCut.run("slices:30:5"); } }
+            }
+            if SpeechCut.slices.length > 0: VerticalLayout {
+                spacing: 4px;
+                for s in SpeechCut.slices: Button {
+                    block: true; ghost: true; label: s.label;
+                    enabled: !SpeechCut.busy;
+                    clicked => { SpeechCut.seek(s.start); }
+                }
+                Button {
+                    label: "生成 " + SpeechCut.slices.length + " 条高光切片时间线";
+                    block: true; primary: true;
+                    enabled: !SpeechCut.busy;
+                    clicked => { SpeechCut.run("slice-apply"); }
+                }
+            }
             if SpeechCut.words.length > 0: Line { text: "逐词定位"; }
             for word in SpeechCut.words: Button {
                 block: true; ghost: true; label: word.label;
