@@ -421,7 +421,8 @@ fn placement_kinds(
             });
         }
     } else {
-        let linked = tracks::main_lane(d) == Some(lane) && v::sequence(d).is_some_and(|s| s.linkage);
+        let linked =
+            tracks::main_lane(d) == Some(lane) && v::sequence(d).is_some_and(|s| s.linkage);
         let main = tracks::main_lane(d);
         let mut moves = vec![];
         for (item, c) in v::items(&trial) {
@@ -563,7 +564,11 @@ impl Studio {
     }
     pub fn close_main_gaps(&mut self) {
         self.flush_commit();
-        match close_gaps_kinds(&self.document, |l| self.lane_locked(l), &self.prefs.linkage_kinds) {
+        match close_gaps_kinds(
+            &self.document,
+            |l| self.lane_locked(l),
+            &self.prefs.linkage_kinds,
+        ) {
             Ok(cmd) => {
                 self.apply(cmd);
             }
@@ -610,8 +615,10 @@ impl Studio {
         if !matches!(
             cmd,
             Command::RemoveClips { ripple: true, .. }
+                | Command::RemoveRange { ripple: true, .. }
                 | Command::TrimClip { ripple: true, .. }
                 | Command::AddClip { ripple: true, .. }
+                | Command::AddClipRange { ripple: true, .. }
                 | Command::AddClipsInSequence { ripple: true, .. }
         ) {
             return false;

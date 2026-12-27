@@ -107,8 +107,51 @@ pub const ACTIONS: &[Action] = &[
         defaults: &["ctrl+c"],
     },
     Action {
+        id: "cut",
+        defaults: &["ctrl+x"],
+    },
+    Action {
         id: "paste",
         defaults: &["ctrl+v"],
+    },
+    // Jianying's in/out range: I / O mark the timeline (or the source
+    // preview while one is open), Alt+X clears, Alt+A selects what
+    // crosses it. Deletion and keep-only are on the selection strip.
+    Action {
+        id: "range-in",
+        defaults: &["i"],
+    },
+    Action {
+        id: "range-out",
+        defaults: &["o"],
+    },
+    Action {
+        id: "range-clear",
+        defaults: &["alt+x"],
+    },
+    Action {
+        id: "range-select",
+        defaults: &["alt+a"],
+    },
+    Action {
+        id: "range-delete",
+        defaults: &[],
+    },
+    Action {
+        id: "range-keep",
+        defaults: &[],
+    },
+    Action {
+        id: "select-left",
+        defaults: &[],
+    },
+    Action {
+        id: "select-right",
+        defaults: &[],
+    },
+    Action {
+        id: "replace-media",
+        defaults: &[],
     },
     Action {
         id: "duplicate",
@@ -478,7 +521,17 @@ pub fn name(id: &str) -> String {
         "magnetic" => i18n::t("common.magneticTimeline"),
         "linkage" => i18n::t("common.linkage"),
         "copy" => i18n::t("common.copy"),
+        "cut" => i18n::t("shortcuts.cut"),
         "paste" => i18n::t("studio.paste"),
+        "range-in" => i18n::t("shortcuts.markIn"),
+        "range-out" => i18n::t("shortcuts.markOut"),
+        "range-clear" => i18n::t("shortcuts.clearRange"),
+        "range-select" => i18n::t("shortcuts.selectRange"),
+        "range-delete" => i18n::t("shortcuts.deleteRange"),
+        "range-keep" => i18n::t("shortcuts.keepRange"),
+        "select-left" => i18n::t("shortcuts.selectLeft"),
+        "select-right" => i18n::t("shortcuts.selectRight"),
+        "replace-media" => i18n::t("studio.replaceMedia"),
         "duplicate" => i18n::t("studio.duplicate"),
         "swap-clips" => i18n::t("shortcuts.swapClips"),
         "save-snapshot" => i18n::t("shortcuts.saveSnapshot"),
@@ -945,7 +998,10 @@ mod tests {
     #[test]
     fn speed_ships_on_ctrl_shift_r_and_can_be_rebound() {
         let mut prefs = Preferences::default();
-        assert_eq!(action("speed").map(|a| a.defaults), Some(&["ctrl+shift+r"][..]));
+        assert_eq!(
+            action("speed").map(|a| a.defaults),
+            Some(&["ctrl+shift+r"][..])
+        );
         assert_eq!(resolve(&prefs, "ctrl+shift+r"), Some("speed"));
         assert_eq!(bound(&prefs, "speed"), Some("ctrl+shift+r"));
         assert_eq!(name("speed"), i18n::t("common.speed"));

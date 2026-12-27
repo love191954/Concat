@@ -2247,6 +2247,22 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     app.global::<SourcePreview>().on_closed(on_window!(|state| {
         state.close_source();
     }));
+    app.global::<SourcePreview>()
+        .on_mark_in(on_window!(|state| {
+            state.source_mark_in();
+        }));
+    app.global::<SourcePreview>()
+        .on_mark_out(on_window!(|state| {
+            state.source_mark_out();
+        }));
+    app.global::<SourcePreview>()
+        .on_clear_range(on_window!(|state| {
+            state.source_clear_range();
+        }));
+    app.global::<SourcePreview>()
+        .on_insert_range(on_window!(|state| {
+            state.source_insert_range();
+        }));
 
     // ── the library's Audio page ──
     {
@@ -2450,6 +2466,16 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     }));
     editor.on_transition_param_set(on_window!(|state, key: SharedString, value: f32| {
         state.set_transition_param(key.as_str(), f64::from(value));
+    }));
+
+    editor.on_timeline_range_in(on_window!(|state| {
+        state.range_mark_in();
+    }));
+    editor.on_timeline_range_out(on_window!(|state| {
+        state.range_mark_out();
+    }));
+    editor.on_timeline_range_clear(on_window!(|state| {
+        state.range_clear();
     }));
 
     // ── the context menu ──
@@ -2947,6 +2973,9 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     }));
     app.on_export_ten_bit_changed(on_window!(|state, on: bool| {
         state.handle(Msg::Export(ExportMsg::TenBitChanged(on)));
+    }));
+    app.on_export_range_only_changed(on_window!(|state, on: bool| {
+        state.handle(Msg::Export(ExportMsg::RangeOnly(on)));
     }));
     app.on_export_bitrate_changed(on_window!(|state, mbps: f32| {
         state.handle(Msg::Export(ExportMsg::BitrateChanged(mbps)));

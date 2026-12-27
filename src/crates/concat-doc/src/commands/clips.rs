@@ -110,6 +110,63 @@ impl Ed<'_> {
         self.insert_item(item)
     }
 
+    /// `addClipRange`: a clip cut from a window of its file.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn add_clip_range(
+        &mut self,
+        media: MediaId,
+        lane: Option<LaneId>,
+        start: Tick,
+        source_from: TickDur,
+        source_to: Option<TickDur>,
+        sound_only: bool,
+        ripple: bool,
+    ) -> Result<ItemId, CommandError> {
+        let file = self.media(media)?;
+        if sound_only {
+            let audible =
+                file.kind == MediaKind::Audio || (file.kind == MediaKind::Video && file.has_sound);
+            if !audible {
+                return refuse("The file has no audio stream.");
+            }
+        }
+        let full = length_of(&file).get();
+        let from = source_from.max(TickDur::ZERO).get();
+        if from >= full {
+            return refuse("The range starts past the end of the file.");
+        }
+        let to = source_to.map_or(full, |end| end.get().min(full));
+        if to <= from {
+            return refuse("The range ends before it starts.");
+        }
+        let len = TickLen::new(to - from)
+            .ok_or_else(|| CommandError::Refused("The range ends before it starts.".to_owned()))?;
+        let start = floor_zero(start);
+        let sequence = match lane {
+            Some(lane) => self.sequence_of(lane)?,
+            None => self.showing()?,
+        };
+        let lane = match lane {
+            Some(lane) => lane,
+            None => self.first_free(sequence, start, len)?,
+        };
+        let mut item = self.cut(media, lane, start)?;
+        if sound_only && let Content::Media(cut) = &mut item.content {
+            cut.take = Take::Sound;
+        }
+        item.offset = item.offset + TickDur::new(from);
+        item.len = len;
+        if !is_free(self.d, lane, start, item.len, &[]) {
+            if ripple {
+                self.ripple(lane, start, item.len.dur(), true, &[])?;
+            }
+            if !is_free(self.d, lane, start, item.len, &[]) {
+                item.lane = self.new_lane(sequence, Stack::Above(lane))?;
+            }
+        }
+        self.insert_item(item)
+    }
+
     /// `addClipAtFirstFree`.
     pub(crate) fn add_clip_first_free(
         &mut self,
@@ -706,6 +763,92 @@ impl Ed<'_> {
         }
         for sequence in sequences {
             self.sweep_transitions(sequence)?;
+        }
+        Ok(())
+    }
+
+    /// `removeRange`: the named clips lose everything over `[from, to)`.
+    /// Clips crossing either end are cut there first, so what lies outside
+    /// the range keeps its source frames, speed, keys and fades.
+    pub(crate) fn remove_range(
+        &mut self,
+        items: &[ItemId],
+        from: Tick,
+        to: Tick,
+        ripple: bool,
+    ) -> Result<(), CommandError> {
+        let from = floor_zero(from);
+        if to <= from {
+            return Ok(());
+        }
+        let mut victims = Vec::new();
+        for id in items {
+            let Some(item) = self.d.items.get(*id).cloned() else {
+                continue;
+            };
+            let end = item.start + item.len;
+            if end <= from || item.start >= to {
+                continue;
+            }
+            let mut piece = *id;
+            if item.start < from {
+                let Some(tail) = self.split_one(*id, from, TickDur::ZERO)? else {
+                    continue;
+                };
+                piece = tail;
+            }
+            let Some(window) = self.d.items.get(piece).cloned() else {
+                continue;
+            };
+            if to < window.start + window.len {
+                self.split_one(piece, to, TickDur::ZERO)?;
+            }
+            victims.push(piece);
+        }
+        if !victims.is_empty() {
+            self.remove_clips(&victims, ripple)?;
+        }
+        Ok(())
+    }
+
+    /// Every clip id on the sequence showing, in lane order.
+    fn showing_items(&self) -> Result<Vec<ItemId>, CommandError> {
+        let sequence = self.showing()?;
+        let mut ids = Vec::new();
+        for lane in lanes(self.d, sequence) {
+            ids.extend(self.d.items.index().on_lane(lane).map(|(id, _, _)| id));
+        }
+        Ok(ids)
+    }
+
+    /// `keepRange`: cut everything outside `[from, to)` away and slide
+    /// what stays to start at zero. Made for a scratch project when only
+    /// the in/out range is exported; the live timeline never calls it.
+    pub(crate) fn keep_range(&mut self, from: Tick, to: Tick) -> Result<(), CommandError> {
+        let from = floor_zero(from);
+        if to <= from {
+            return refuse("The range ends before it starts.");
+        }
+        let before = self.showing_items()?;
+        if from > Tick::ZERO {
+            self.remove_range(&before, Tick::ZERO, from, false)?;
+        }
+        let middle = self.showing_items()?;
+        let max_end = middle
+            .iter()
+            .filter_map(|id| self.d.items.get(*id))
+            .map(|item| item.start + item.len)
+            .max()
+            .unwrap_or(Tick::ZERO);
+        if max_end > to {
+            self.remove_range(&middle, to, Tick::new(max_end.get() + 1), false)?;
+        }
+        if from > Tick::ZERO {
+            for id in self.showing_items()? {
+                self.update(id, |item| {
+                    item.start = Tick::new((item.start.get() - from.get()).max(0));
+                })?;
+            }
         }
         Ok(())
     }

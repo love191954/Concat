@@ -76,6 +76,11 @@ export struct ExportData {
     /// sets its rate.
     rate-controlled: bool,
     ten-bit: bool,
+    /// The timeline has both in and out points set, so the sheet offers to
+    /// export only that stretch.
+    range-available: bool,
+    range-only: bool,
+    range-label: string,
     /// The timeline is HDR, so the file can be written HDR or SDR.
     hdr-timeline: bool,
     /// It is being written HDR: ten bits, HEVC or AV1.
@@ -350,6 +355,7 @@ component OutputSection inherits DialogSection {
     callback bitrate-changed(mbps: float);
     callback codec-changed(index: int);
     callback ten-bit-changed(on: bool);
+    callback range-only-changed(on: bool);
     callback hdr-changed(on: bool);
     callback preset-picked(index: int);
 
@@ -449,6 +455,22 @@ component OutputSection inherits DialogSection {
                 root.data.vp9-alpha-encodable ? I18n.t("export.keepsTransparencyWebm") : I18n.t("export.notOnThisDevice"),
             ];
             changed(index) => { root.codec-changed(index); }
+        }
+    }
+
+    // A transparent timeline in a format that keeps no alpha: said before
+    // Export rather than found in the file.
+    if root.data.range-available && root.data.export-kind != 2 && root.data.export-kind != 3: DialogRow {
+        label: I18n.t("export.rangeOnly") + " · " + root.data.range-label;
+        HorizontalLayout {
+            alignment: end;
+            VerticalLayout {
+                alignment: center;
+                Switch {
+                    checked: root.data.range-only;
+                    toggled(on) => { root.range-only-changed(on); }
+                }
+            }
         }
     }
 
@@ -695,6 +717,7 @@ export component ExportDialog inherits Rectangle {
     callback rate-changed(index: int);
     callback codec-changed(index: int);
     callback ten-bit-changed(on: bool);
+    callback range-only-changed(on: bool);
     callback hdr-changed(on: bool);
     callback bitrate-changed(mbps: float);
     callback preset-picked(index: int);
@@ -832,6 +855,7 @@ export component ExportDialog inherits Rectangle {
                             rate-changed(index) => { root.rate-changed(index); }
                             codec-changed(index) => { root.codec-changed(index); }
                             ten-bit-changed(on) => { root.ten-bit-changed(on); }
+                            range-only-changed(on) => { root.range-only-changed(on); }
                             hdr-changed(on) => { root.hdr-changed(on); }
                             preset-picked(index) => { root.preset-picked(index); }
                         }
@@ -873,6 +897,7 @@ export component ExportDialog inherits Rectangle {
                                 rate-changed(index) => { root.rate-changed(index); }
                                 codec-changed(index) => { root.codec-changed(index); }
                                 ten-bit-changed(on) => { root.ten-bit-changed(on); }
+                                range-only-changed(on) => { root.range-only-changed(on); }
                                 hdr-changed(on) => { root.hdr-changed(on); }
                                 preset-picked(index) => { root.preset-picked(index); }
                             }
@@ -910,6 +935,7 @@ export component ExportDialog inherits Rectangle {
                                 rate-changed(index) => { root.rate-changed(index); }
                                 codec-changed(index) => { root.codec-changed(index); }
                                 ten-bit-changed(on) => { root.ten-bit-changed(on); }
+                                range-only-changed(on) => { root.range-only-changed(on); }
                                 hdr-changed(on) => { root.hdr-changed(on); }
                                 preset-picked(index) => { root.preset-picked(index); }
                             }

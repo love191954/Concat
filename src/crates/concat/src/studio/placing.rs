@@ -20,6 +20,16 @@ impl Studio {
             "media" => {
                 let card = self.media.by_row(self.doc(), id.parse().ok()?)?;
                 let (media_id, item) = (card.media, card.item);
+                let full = if item.kind == MediaKind::Image {
+                    LAYER_DURATION
+                } else {
+                    doc_view::len_secs(item.length.unwrap_or(concat_doc::commands::STILL_LEN))
+                        as f32
+                }
+                .max(MIN_DURATION);
+                let duration = self
+                    .source_window_for(&media_id.to_string())
+                    .map_or(full, |(a, b)| (b - a) as f32);
                 Some(DropPlan {
                     kind: match item.kind {
                         MediaKind::Audio => ClipKind::Audio,
@@ -32,13 +42,7 @@ impl Studio {
                     start: 0.0,
                     // A still has no length of its own; a file with no stated
                     // duration gets the document's own.
-                    duration: if item.kind == MediaKind::Image {
-                        LAYER_DURATION
-                    } else {
-                        doc_view::len_secs(item.length.unwrap_or(concat_doc::commands::STILL_LEN))
-                            as f32
-                    }
-                    .max(MIN_DURATION),
+                    duration,
                     row: 0,
                 })
             }
@@ -199,6 +203,29 @@ impl Studio {
             }
             return;
         }
+        // A source preview with both in/out marks set lends that window to the
+        // card: dragging it lands only the marked stretch.
+        if let Some(media) = doc_view::parse::<MediaId>(&plan.media)
+            && self.dragged_selection(&plan.media).is_none()
+            && let Some((from, to)) = self.source_window_for(&media.to_string())
+        {
+            let sound_only = plan.kind == ClipKind::Audio
+                && doc_view::media(self.doc(), media).is_some_and(|m| m.kind == MediaKind::Video);
+            let start = doc_view::tick(f64::from(plan.start));
+            let created = self.apply_making(Command::AddClipRange {
+                media,
+                lane: Some(lane),
+                start,
+                source_from: doc_view::dur(from),
+                source_to: Some(doc_view::dur(to)),
+                sound_only,
+                ripple: true,
+            });
+            if let Some(id) = created {
+                self.selection = vec![id];
+            }
+            return;
+        }
         if plan.kind == ClipKind::Audio
             && let Some(id) = doc_view::parse::<MediaId>(&plan.media)
         {
@@ -308,6 +335,25 @@ impl Studio {
             return;
         }
         let start = doc_view::tick(seconds);
+        if let Some(media) = doc_view::parse::<MediaId>(&plan.media)
+            && let Some((from, to)) = self.source_window_for(&media.to_string())
+        {
+            let sound_only = plan.kind == ClipKind::Audio
+                && doc_view::media(self.doc(), media).is_some_and(|m| m.kind == MediaKind::Video);
+            let created = self.apply_making(Command::AddClipRange {
+                media,
+                lane: None,
+                start,
+                source_from: doc_view::dur(from),
+                source_to: Some(doc_view::dur(to)),
+                sound_only,
+                ripple: true,
+            });
+            if let Some(id) = created {
+                self.selection = vec![id];
+            }
+            return;
+        }
         let len = doc_view::len(f64::from(plan.duration));
         let created = if plan.kind == ClipKind::Text {
             self.add_title(None, start, len, &plan.media)
@@ -340,6 +386,32 @@ impl Studio {
         if let Some(id) = created {
             self.selection = vec![id];
         }
+    }
+
+    /// Insert a source preview's marked in/out window of a bin file at
+    /// the playhead, the way Jianying's plus on a source range does.
+    pub fn place_source_range_at_playhead(
+        &mut self,
+        media_id: &str,
+        row: i32,
+        from: f64,
+        to: f64,
+    ) -> Option<String> {
+        let media = doc_view::parse::<MediaId>(media_id)?;
+        let plan = self.incoming(&format!("media:{row}"))?;
+        let sound_only = plan.kind == ClipKind::Audio
+            && doc_view::media(self.doc(), media).is_some_and(|m| m.kind == MediaKind::Video);
+        let start = doc_view::tick(f64::from(self.playhead.max(0.0)));
+        self.flush_commit();
+        self.apply_making(Command::AddClipRange {
+            media,
+            lane: None,
+            start,
+            source_from: doc_view::dur(from),
+            source_to: Some(doc_view::dur(to)),
+            sound_only,
+            ripple: true,
+        })
     }
 
     /// The title a preset produces here: its bundled font installed if it

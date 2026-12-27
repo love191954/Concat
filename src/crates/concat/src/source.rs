@@ -19,6 +19,7 @@ use concat_doc::model::{Media, MediaKind, Model};
 use concat_doc::{Document, Origin, Tick};
 
 use crate::doc_view;
+use crate::i18n::{t, tf};
 use crate::studio::Studio;
 use crate::ui::SourcePreview;
 use slint::{ComponentHandle, SharedString};
@@ -38,6 +39,11 @@ pub struct Source {
     pub duration: f64,
     pub time: f64,
     pub playing: bool,
+    /// In and out marks inside the source file, in seconds from its
+    /// start, kept sorted. They say which stretch "insert" brings to the
+    /// timeline and where dragging a card of this file cuts it.
+    pub in_point: Option<f64>,
+    pub out_point: Option<f64>,
     /// Follows the speakers' clock while it plays.
     timer: slint::Timer,
 }
@@ -140,6 +146,8 @@ impl Studio {
             duration,
             time: 0.0,
             playing: false,
+            in_point: None,
+            out_point: None,
             timer: slint::Timer::default(),
         });
         if sound {
@@ -199,6 +207,8 @@ impl Studio {
             duration,
             time: 0.0,
             playing: false,
+            in_point: None,
+            out_point: None,
             timer: slint::Timer::default(),
         });
         self.source_toggle();
@@ -230,8 +240,15 @@ impl Studio {
             self.host.playback.pause();
             return;
         }
-        if source.time >= source.duration - 1e-3 {
-            source.time = 0.0;
+        let end = source
+            .out_point
+            .filter(|out| *out > source.in_point.unwrap_or(0.0) + 1e-3)
+            .unwrap_or(source.duration);
+        if source.time >= end - 1e-3 {
+            source.time = source
+                .in_point
+                .filter(|at| *at >= 0.0 && *at < end)
+                .unwrap_or(0.0);
         }
         source.playing = true;
         self.host.playback.play(source.time);
@@ -245,8 +262,12 @@ impl Studio {
                     let Some(source) = studio.source.as_mut() else {
                         return;
                     };
-                    source.time = position.min(source.duration);
-                    let ended = source.time >= source.duration;
+                    let end = source
+                        .out_point
+                        .filter(|out| *out > source.in_point.unwrap_or(0.0) + 1e-3)
+                        .unwrap_or(source.duration);
+                    source.time = position.min(end).min(source.duration);
+                    let ended = source.time >= end - 1e-3;
                     if ended {
                         source.playing = false;
                         source.timer.stop();
@@ -277,6 +298,99 @@ impl Studio {
         self.request_preview();
     }
 
+    /// The source's in/out marks as a sorted range, when both are set and
+    /// there is at least a frame between them.
+    pub fn source_bounds(&self) -> Option<(f64, f64)> {
+        let source = self.source.as_ref()?;
+        let (a, b) = (source.in_point?, source.out_point?);
+        let (lo, hi) = if a <= b { (a, b) } else { (b, a) };
+        let lo = lo.clamp(0.0, source.duration);
+        let hi = hi.clamp(0.0, source.duration);
+        (hi - lo > 1e-3).then_some((lo, hi))
+    }
+
+    /// The in/out window of a bin file whose source preview is open with
+    /// both marks set; none otherwise.
+    pub fn source_window_for(&self, media_id: &str) -> Option<(f64, f64)> {
+        let source = self.source.as_ref()?;
+        (source.media_id == media_id)
+            .then(|| self.source_bounds())
+            .flatten()
+    }
+
+    fn source_mark_point(&mut self, at_in: bool) {
+        let Some(source) = self.source.as_mut() else {
+            return;
+        };
+        let at = source.time.clamp(0.0, source.duration);
+        if at_in {
+            source.in_point = Some(at);
+        } else {
+            source.out_point = Some(at);
+        }
+        if let (Some(a), Some(b)) = (source.in_point, source.out_point)
+            && a > b
+        {
+            source.in_point = Some(b);
+            source.out_point = Some(a);
+        }
+        let label = if at_in {
+            t("studio.rangeInSet")
+        } else {
+            t("studio.rangeOutSet")
+        };
+        self.notify(
+            &tf("studio.rangeMarked", &[&label, &format!("{at:.2}")]),
+            false,
+        );
+    }
+
+    /// I while a source is on the monitor: mark its in point.
+    pub fn source_mark_in(&mut self) {
+        self.source_mark_point(true);
+    }
+
+    /// O while a source is on the monitor: mark its out point.
+    pub fn source_mark_out(&mut self) {
+        self.source_mark_point(false);
+    }
+
+    /// Alt+X while a source is on the monitor: drop both marks.
+    pub fn source_clear_range(&mut self) {
+        let Some(source) = self.source.as_mut() else {
+            return;
+        };
+        if source.in_point.is_none() && source.out_point.is_none() {
+            return;
+        }
+        source.in_point = None;
+        source.out_point = None;
+        self.notify(&t("studio.rangeCleared"), false);
+    }
+
+    /// Put the marked stretch of the previewed bin file on the timeline at
+    /// the playhead, then hand the monitor back to the timeline.
+    pub fn source_insert_range(&mut self) {
+        let Some(source) = self.source.as_ref() else {
+            return;
+        };
+        if source.row < 0 || source.media_id.is_empty() {
+            self.notify(&t("studio.sourceNotInBin"), true);
+            return;
+        }
+        let Some((a, b)) = self.source_bounds() else {
+            self.notify(&t("studio.rangeNeedsBoth"), true);
+            return;
+        };
+        let row = source.row;
+        let media_id = source.media_id.clone();
+        self.close_source();
+        if let Some(id) = self.place_source_range_at_playhead(&media_id, row, a, b) {
+            self.selection = vec![id];
+            self.notify(&t("studio.sourceRangeInserted"), false);
+        }
+    }
+
     /// What the window shows of the source: the chip, the card's line, the
     /// monitor's readout.
     pub fn publish_source(&self, app: &crate::ui::App) {
@@ -290,6 +404,12 @@ impl Studio {
                 preview.set_time(source.time as f32);
                 preview.set_duration(source.duration as f32);
                 preview.set_playing(source.playing);
+                preview.set_in_point(source.in_point.map_or(-1.0, |at| at as f32));
+                preview.set_out_point(source.out_point.map_or(-1.0, |at| at as f32));
+                let label = self.source_bounds().map_or_else(String::new, |(a, b)| {
+                    format!("{a:.2}s – {b:.2}s · {:.2}s", b - a)
+                });
+                preview.set_range_label(label.into());
                 preview.set_progress(if source.duration > 0.0 {
                     (source.time / source.duration) as f32
                 } else {
@@ -301,6 +421,9 @@ impl Studio {
                 preview.set_row(-1);
                 preview.set_card(SharedString::new());
                 preview.set_playing(false);
+                preview.set_in_point(-1.0);
+                preview.set_out_point(-1.0);
+                preview.set_range_label(SharedString::new());
             }
         }
     }

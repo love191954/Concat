@@ -61,9 +61,9 @@ use crate::document::{ChangeSet, Commit, Document, Draft, Origin, Rejected};
 use crate::id::{AnyId, MintError, RawId, TypedId, Writer};
 use crate::model::{
     Background, BeatMarks, Bevel, CaptionLook, Color, ColorRange, Cover, Crop, CutIn, Cutout, Ease,
-    Entry, Effect, ExprProperty, Frame, Item, ItemId, LaneId, Marker, MarkerId, Mask, MaskId, Matte, Media, MediaId, Model,
-    Motion, SequenceId, ShapeStyle, Speed, SpeedPoint, Stabilize, Stroke, TextAnimator, TimedWord,
-    Title, Violation, VoiceMix,
+    Effect, Entry, ExprProperty, Frame, Item, ItemId, LaneId, Marker, MarkerId, Mask, MaskId,
+    Matte, Media, MediaId, Model, Motion, SequenceId, ShapeStyle, Speed, SpeedPoint, Stabilize,
+    Stroke, TextAnimator, TimedWord, Title, Violation, VoiceMix,
 };
 use crate::table::TableError;
 use crate::time::{Tick, TickDur, TickLen};
@@ -401,6 +401,28 @@ pub enum Command {
         lane: LaneId,
         /// Where; below zero is zero.
         start: Tick,
+        /// Make room rather than go to a lane of its own.
+        ripple: bool,
+    },
+    /// `addClipRange`: a clip cut from a stretch of its file, on a lane.
+    /// `source_from` is where in the file the clip starts; `source_to` is
+    /// one past its last frame, the file's end when none. `sound_only`
+    /// takes the sound of a video without its picture. With `ripple`, what
+    /// it would cover from `start` on moves right to make room.
+    AddClipRange {
+        /// The file.
+        media: MediaId,
+        /// The lane; none picks the first lane free for its span, or a new
+        /// one on top, as [`Command::AddClipAtFirstFree`] does.
+        lane: Option<LaneId>,
+        /// Where; below zero is zero.
+        start: Tick,
+        /// First source frame shown.
+        source_from: TickDur,
+        /// One past the last source frame; none for the file's end.
+        source_to: Option<TickDur>,
+        /// Take only the sound of a video file.
+        sound_only: bool,
         /// Make room rather than go to a lane of its own.
         ripple: bool,
     },
@@ -861,6 +883,30 @@ pub enum Command {
         /// Close up.
         ripple: bool,
     },
+    /// `removeRange`: every named clip is cut at the two ends of the
+    /// range and the piece inside it taken away. Clips the range misses
+    /// are left alone; with `ripple`, each affected lane closes up where
+    /// the range was.
+    RemoveRange {
+        /// The clips the range may touch.
+        items: Vec<ItemId>,
+        /// The range's start on the timeline.
+        from: Tick,
+        /// One past its end.
+        to: Tick,
+        /// Close up the lanes the range was removed from.
+        ripple: bool,
+    },
+    /// `keepRange`: only the stretch between `from` and `to` is kept.
+    /// Everything before it and after it is cut away and what stays slides
+    /// left to start at zero, as one edit. Used on a scratch copy to
+    /// export an in/out range without changing the timeline.
+    KeepRange {
+        /// The range's start on the timeline.
+        from: Tick,
+        /// One past its end.
+        to: Tick,
+    },
     /// `updateClip`: some of a clip's settings.
     UpdateClip {
         /// The clip.
@@ -1133,6 +1179,7 @@ impl Command {
                 _ => "Edit",
             },
             Command::AddClip { .. } | Command::AddClipAtFirstFree { .. } => "Add clip",
+            Command::AddClipRange { .. } => "Add clip range",
             Command::AddClipsInSequence { .. } => "Add clips",
             Command::AddSoundClips { .. } => "Add audio only",
             Command::AddTextClip { .. } => "Add title",
@@ -1175,6 +1222,8 @@ impl Command {
             Command::MakeCompound { .. } => "Make compound clip",
             Command::ExpandTrack { .. } => "Expand track",
             Command::RemoveClips { .. } => "Delete",
+            Command::RemoveRange { .. } => "Delete range",
+            Command::KeepRange { .. } => "Keep range",
             Command::UpdateClip { .. } => "Edit clip",
             Command::StyleTextRange { .. } | Command::ClearTextStyles { .. } => "Style words",
             Command::SetTextBevel { .. } => "Text bevel",
@@ -1579,6 +1628,34 @@ impl Ed<'_> {
             }
             C::ExpandTrack { lane } => self.expand_track(*lane),
             C::RemoveClips { items, ripple } => self.remove_clips(items, *ripple),
+            C::RemoveRange {
+                items,
+                from,
+                to,
+                ripple,
+            } => self.remove_range(items, *from, *to, *ripple),
+            C::KeepRange { from, to } => self.keep_range(*from, *to),
+            C::AddClipRange {
+                media,
+                lane,
+                start,
+                source_from,
+                source_to,
+                sound_only,
+                ripple,
+            } => {
+                let id = self.add_clip_range(
+                    *media,
+                    *lane,
+                    *start,
+                    *source_from,
+                    *source_to,
+                    *sound_only,
+                    *ripple,
+                )?;
+                self.created_item(id);
+                Ok(())
+            }
             C::UpdateClip { item, patch } => self.update_clip(*item, patch),
             C::StyleTextRange {
                 item,

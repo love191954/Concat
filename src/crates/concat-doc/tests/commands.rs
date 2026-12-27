@@ -525,6 +525,87 @@ fn add_clip_with_ripple_makes_room() {
 }
 
 #[test]
+fn add_clip_range_starts_in_and_ends_out() {
+    let mut h = project();
+    let a = add_media(&mut h, video("a", 10.0));
+    let lane = lanes(&h)[0];
+    let cut: ItemId = created(&exec(
+        &mut h,
+        Command::AddClipRange {
+            media: a,
+            lane: Some(lane),
+            start: secs(1.0),
+            source_from: dur(2.0),
+            source_to: Some(dur(5.0)),
+            sound_only: false,
+            ripple: false,
+        },
+    ));
+    let clip = item(&h, cut);
+    assert_eq!(clip.start, secs(1.0));
+    assert_eq!(clip.offset, secs(2.0));
+    assert_eq!(clip.len, len(3.0));
+}
+
+#[test]
+fn remove_range_cuts_both_ends_and_can_close_up() {
+    let mut h = project();
+    let a = add_media(&mut h, video("a", 10.0));
+    let clip = clip_at(&mut h, a, 0.0);
+    let lane = item(&h, clip).lane;
+    exec(
+        &mut h,
+        Command::RemoveRange {
+            items: vec![clip],
+            from: secs(2.0),
+            to: secs(5.0),
+            ripple: true,
+        },
+    );
+    let mut on: Vec<_> = m(&h)
+        .items
+        .index()
+        .on_lane(lane)
+        .filter_map(|(id, _, _)| m(&h).items.get(id))
+        .map(|clip| (clip.start, clip.offset, clip.len))
+        .collect();
+    on.sort_by_key(|piece| piece.0);
+    assert_eq!(
+        on.len(),
+        2,
+        "the clip is cut into the two sides of the range"
+    );
+    assert_eq!(on[0], (secs(0.0), secs(0.0), len(2.0)));
+    assert_eq!(on[1], (secs(2.0), secs(5.0), len(5.0)));
+}
+
+#[test]
+fn keep_range_leaves_only_the_selection_from_zero() {
+    let mut h = project();
+    let a = add_media(&mut h, video("a", 10.0));
+    let clip = clip_at(&mut h, a, 0.0);
+    let lane = item(&h, clip).lane;
+    exec(
+        &mut h,
+        Command::KeepRange {
+            from: secs(2.0),
+            to: secs(5.0),
+        },
+    );
+    let on: Vec<_> = m(&h)
+        .items
+        .index()
+        .on_lane(lane)
+        .filter_map(|(id, _, _)| m(&h).items.get(id))
+        .map(|clip| (**clip).clone())
+        .collect();
+    assert_eq!(on.len(), 1);
+    assert_eq!(on[0].start, Tick::ZERO);
+    assert_eq!(on[0].offset, secs(2.0));
+    assert_eq!(on[0].len, len(3.0));
+}
+
+#[test]
 fn a_still_lasts_five_seconds() {
     let mut h = project();
     let s = add_media(&mut h, still("s"));

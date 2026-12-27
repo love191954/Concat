@@ -13,6 +13,35 @@ import { Pane, PaneHeader } from "pane.slint";
 import { PaneKind, PaneSwitcher } from "pane-switcher.slint";
 import { ClipKind, StageGuideData, StageItemData } from "../timeline/model.slint";
 import { ContextMenu, MenuMetrics, MenuRow } from "../primitives/context-menu.slint";
+import { SourcePreview } from "source-preview.slint";
+
+component SourceRangeChip inherits Rectangle {
+    in property <string> label;
+    in property <bool> on: false;
+    in property <bool> enabled: true;
+    callback clicked();
+
+    height: 22px;
+    width: chip-text.preferred-width + 16px;
+    border-radius: 4px;
+    background: root.enabled
+        ? (touch.has-hover ? Theme.on-scrim.with-alpha(0.22) : (root.on ? Theme.accent : transparent))
+        : transparent;
+
+    chip-text := Text {
+        width: parent.width;
+        height: parent.height;
+        text: root.label;
+        font-size: Theme.fs-xs;
+        color: root.enabled ? Theme.on-scrim : Theme.on-scrim.with-alpha(0.45);
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { if (root.enabled) { root.clicked(); } }
+    }
+}
 
 // The programme monitor: a header that says what the output is, a stage on a
 // sunken viewport, and a transport tray under it in three parts — timecode on
@@ -1457,6 +1486,52 @@ export component PreviewPane inherits Rectangle {
                                 active: close-touch.has-hover;
                             }
                         }
+                    }
+                }
+            }
+            // The source preview's in / out strip: floats along the bottom of the
+            // picture while a bin file is on the monitor. I / O mark the source
+            // playhead; 插入时间线 lays the marked stretch at the timeline's
+            // playhead and hands the monitor back.
+            if root.source-name != "": Rectangle {
+                x: stage.x + (stage.width - self.width) / 2;
+                y: stage.y + stage.height - self.height - 10px;
+                height: 28px;
+                width: source-range-row.preferred-width + 16px;
+                border-radius: 14px;
+                background: Theme.scrim;
+
+                source-range-row := HorizontalLayout {
+                    padding-left: 8px;
+                    padding-right: 8px;
+                    spacing: 4px;
+                    alignment: center;
+
+                    SourceRangeChip {
+                        label: I18n.t("shortcuts.markIn") + " I";
+                        on: SourcePreview.in-point >= 0;
+                        clicked => { SourcePreview.mark-in(); }
+                    }
+                    SourceRangeChip {
+                        label: I18n.t("shortcuts.markOut") + " O";
+                        on: SourcePreview.out-point >= 0;
+                        clicked => { SourcePreview.mark-out(); }
+                    }
+                    SourceRangeChip {
+                        label: I18n.t("shortcuts.clearRange");
+                        enabled: SourcePreview.in-point >= 0 || SourcePreview.out-point >= 0;
+                        clicked => { SourcePreview.clear-range(); }
+                    }
+                    if SourcePreview.range-label != "": Text {
+                        text: SourcePreview.range-label;
+                        color: Theme.on-scrim;
+                        font-size: Theme.fs-xs;
+                        vertical-alignment: center;
+                    }
+                    SourceRangeChip {
+                        label: I18n.t("timelinePane.insertRange");
+                        enabled: SourcePreview.range-label != "";
+                        clicked => { SourcePreview.insert-range(); }
                     }
                 }
             }

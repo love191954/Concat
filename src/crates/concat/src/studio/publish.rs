@@ -394,6 +394,11 @@ impl Studio {
         editor.set_beats_on(beats.on);
         editor.set_beats_marks(beats.marks);
         editor.set_rate_tip(self.rate_tip.clone().into());
+        let (range_in, range_out) = self.range_marks();
+        editor.set_range_in(range_in);
+        editor.set_range_out(range_out);
+        editor.set_range_active(self.range_bounds().is_some());
+        editor.set_range_label(self.range_label().into());
         let doc = self.doc();
         sync(
             &models.tabs,

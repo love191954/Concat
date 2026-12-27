@@ -2542,6 +2542,13 @@ impl Studio {
                 true,
             ),
             action(
+                "replace-media",
+                t("studio.replaceMedia"),
+                Glyph::None,
+                &keymap::label(&self.prefs, "replace-media"),
+                !locked && matches!(kind, Kind::Video | Kind::Audio | Kind::Image),
+            ),
+            action(
                 "duplicate",
                 t("studio.duplicate"),
                 Glyph::Plus,

@@ -31,6 +31,32 @@ fn is_hdr(color: &ColorSpace) -> bool {
     matches!(color, ColorSpace::Hlg | ColorSpace::Pq)
 }
 
+/// Cut the project down to the timeline's in/out range on a scratch copy
+/// before an export, so the written file holds only that stretch and the
+/// live timeline is untouched.
+fn trim_project_range(
+    project: &mut concat_doc::Document<concat_doc::model::Model>,
+    studio: &Studio,
+    range_only: bool,
+) -> Result<(), String> {
+    if !range_only {
+        return Ok(());
+    }
+    let Some((a, b)) = studio.range_bounds() else {
+        return Err(t("export.rangeNone"));
+    };
+    let command = concat_doc::commands::Command::KeepRange {
+        from: doc_view::tick(f64::from(a)),
+        to: doc_view::tick(f64::from(b)),
+    };
+    let outcome = concat_doc::commands::run(project, &command, concat_doc::Origin(0))
+        .map_err(|error| error.to_string())?;
+    if let Some(commit) = outcome.commit {
+        *project = commit.into_document();
+    }
+    Ok(())
+}
+
 use crate::format::{bytes, eta};
 use crate::host::{on_ui, spawn_export};
 use crate::i18n::{self, t, tf};
@@ -122,6 +148,8 @@ pub enum ExportMsg {
     TenBitChanged(bool),
     /// For an HDR timeline: written HDR (true), or tone-mapped to SDR.
     HdrChanged(bool),
+    /// Export only the timeline's in/out range (true) or the whole cut.
+    RangeOnly(bool),
     /// The target bitrate field, in Mbps: the bitrate becomes a custom one.
     BitrateChanged(f32),
     /// Back to the form after a finished or failed render.
@@ -166,6 +194,9 @@ pub struct ExportPane {
     pub ten_bit: bool,
     /// An HDR timeline written tone-mapped to SDR rather than as it is.
     pub sdr: bool,
+    /// Write only the timeline's in/out range. Opened true whenever the
+    /// timeline has both marks; the export sheet's switch can turn it off.
+    pub range_only: bool,
     /// The typed bitrate in kbps, the one written when `custom`.
     pub bitrate: u32,
     pub phase: ExportPhase,
@@ -199,6 +230,7 @@ impl Default for ExportPane {
             codec: 0,
             ten_bit: false,
             sdr: false,
+            range_only: false,
             bitrate: 8000,
             phase: ExportPhase::Idle,
             progress: 0.0,
@@ -276,10 +308,12 @@ impl ExportPane {
                 // project folder, or a Browse pick remembered for it.
                 self.resolution = Self::own_rung(studio);
                 self.rate = 0;
+                self.range_only = studio.range_bounds().is_some();
                 self.footage_bpp = footage_bpp(studio);
                 self.follow_canvas(studio);
             }
             ExportMsg::Close => self.open = false,
+            ExportMsg::RangeOnly(on) => self.range_only = on,
             ExportMsg::KindChanged(index) => {
                 self.kind = ExportKind::from_index(index);
                 if self.phase == ExportPhase::Failed {
@@ -640,6 +674,12 @@ impl ExportPane {
                 return;
             }
         };
+        if self.range_only && studio.range_bounds().is_none() {
+            drop(job);
+            self.phase = ExportPhase::Failed;
+            self.message = t("export.rangeNone");
+            return;
+        }
         if matches!(self.kind, ExportKind::Srt | ExportKind::Txt) {
             drop(job);
             self.finish_text_export(studio, &output);
@@ -703,7 +743,12 @@ impl ExportPane {
         // chosen - and the window goes on answering: hundreds of captions
         // are seconds of painting on a phone, and Android closes an app
         // whose window does not answer a touch for five.
-        let project = session.document();
+        let mut project = session.document();
+        if let Err(error) = trim_project_range(&mut project, studio, self.range_only) {
+            self.phase = ExportPhase::Failed;
+            self.message = error;
+            return;
+        }
         let project_dir = std::path::PathBuf::from(session.path());
         let (width, height) = self.size(studio);
         let (num, den) = self.rate(studio);
@@ -861,7 +906,12 @@ impl ExportPane {
         let Some(session) = studio.session.as_ref() else {
             return;
         };
-        let project = session.document();
+        let mut project = session.document();
+        if let Err(error) = trim_project_range(&mut project, studio, self.range_only) {
+            self.phase = ExportPhase::Failed;
+            self.message = error;
+            return;
+        }
         let project_dir = std::path::PathBuf::from(session.path());
         studio.pause();
         self.phase = ExportPhase::Running;
@@ -913,7 +963,12 @@ impl ExportPane {
         let Some(session) = studio.session.as_ref() else {
             return;
         };
-        let project = session.document();
+        let mut project = session.document();
+        if let Err(error) = trim_project_range(&mut project, studio, self.range_only) {
+            self.phase = ExportPhase::Failed;
+            self.message = error;
+            return;
+        }
         let project_dir = std::path::PathBuf::from(session.path());
         let titles = std::sync::Arc::clone(&studio.host.titles);
         let monitor = studio.host.monitor.clone();
@@ -1201,6 +1256,13 @@ impl ExportPane {
             keeps_alpha: self.codec(studio).keeps_alpha(),
             rate_controlled: self.codec(studio).rate_controlled(),
             ten_bit: self.ten_bit,
+            range_available: studio.range_bounds().is_some(),
+            range_only: self.range_only && studio.range_bounds().is_some(),
+            range_label: studio
+                .range_bounds()
+                .map(|(a, b)| format!("{a:.2}s – {b:.2}s"))
+                .unwrap_or_default()
+                .into(),
             hdr_timeline: is_hdr(&frame.color),
             hdr: self.hdr(studio),
             deep_available: concat_media::VideoCodec::ALL

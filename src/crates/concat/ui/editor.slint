@@ -394,6 +394,17 @@ export global Editor {
     /// Timeline markers of the sequence showing, drawn as coloured flags on
     /// the ruler and navigated by the marker shortcuts.
     in-out property <[MarkerMarkData]> timeline-markers;
+    /// The timeline's in / out points, in seconds; -1 when unset. They bound
+    /// the selection strip's delete/keep/export actions.
+    in-out property <float> range-in: -1;
+    in-out property <float> range-out: -1;
+    in-out property <bool> range-active: false;
+    in-out property <string> range-label;
+    /// The timeline range strip's own in / out / clear buttons act on the
+    /// timeline even while a source preview holds the I / O keys.
+    callback timeline-range-in();
+    callback timeline-range-out();
+    callback timeline-range-clear();
     in-out property <[TrackData]> tracks;
     in-out property <int> main-track-row: -1;
     in-out property <[ClipData]> clips;

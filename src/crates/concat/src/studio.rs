@@ -94,6 +94,7 @@ mod placement;
 mod placing;
 mod project_files;
 mod publish;
+mod range;
 mod snapshots;
 mod speech;
 #[cfg(test)]
@@ -1289,6 +1290,10 @@ pub struct Studio {
     pub gesture: Gesture,
     /// A rate-stretch drag's live readout ("1.50x · 3.20s"); empty otherwise.
     pub rate_tip: String,
+    /// The timeline's in and out marks, in seconds on the timeline. They
+    /// are a range selection for the sitting, not part of the project.
+    pub range_in: Option<f32>,
+    pub range_out: Option<f32>,
     /// The smart search box and its rows; see [`crate::smart_search`].
     pub search_query: String,
     pub search_hits: Vec<SearchHitData>,
@@ -2129,6 +2134,7 @@ fn command_kind(command: &Command) -> &'static str {
         Command::Batch { .. } => "Several edits",
         Command::AddClip { .. }
         | Command::AddClipAtFirstFree { .. }
+        | Command::AddClipRange { .. }
         | Command::AddSoundClips { .. }
         | Command::AddClipsInSequence { .. } => "Add to timeline",
         Command::AddTextClip { .. } => "Add text",
@@ -2182,6 +2188,9 @@ fn command_kind(command: &Command) -> &'static str {
         Command::ExpandTrack { .. } => "Expand track",
         Command::RemoveClips { ripple: true, .. } => "Ripple delete",
         Command::RemoveClips { .. } => "Delete",
+        Command::RemoveRange { ripple: true, .. } => "Ripple delete range",
+        Command::RemoveRange { .. } => "Delete range",
+        Command::KeepRange { .. } => "Keep range",
         Command::UpdateClip { .. } => "Change clip",
         Command::StyleTextRange { .. } => "Style text",
         Command::ClearTextStyles { .. } => "Clear text styles",
@@ -3210,9 +3219,9 @@ impl Studio {
             render_cache: concat_host::render_cache::RenderCache::new(),
             render_cache_key: None,
             monitor: crate::panes::monitor::MonitorPane::default(),
-        trim_compare_left: slint::Image::default(),
-        trim_compare_right: slint::Image::default(),
-        trim_compare_on: false,
+            trim_compare_left: slint::Image::default(),
+            trim_compare_right: slint::Image::default(),
+            trim_compare_on: false,
             export: Default::default(),
             settings: crate::panes::settings::SettingsPane::default(),
             relink: crate::panes::relink::RelinkPane::default(),
@@ -3247,6 +3256,8 @@ impl Studio {
             divider_press: None,
             gesture: Gesture::None,
             rate_tip: String::new(),
+            range_in: None,
+            range_out: None,
             search_query: String::new(),
             search_hits: Vec::new(),
             stage_guides: Vec::new(),

@@ -55,8 +55,39 @@ impl Studio {
             }
             // ⇧⌫, from the key table; plain ⌫ comes in as its own callback.
             "ripple-delete" => self.ripple_delete_selected(),
-            // Copy takes the whole selection; see `copy_clips`.
+            // Copy takes the whole selection; see `copy_clips`. Cut takes it off the
+            // timeline and keeps it on the clipboard.
             "copy" => self.copy_clips(None),
+            "cut" => self.cut_selected_clips(),
+            // In / out points: on the source preview while one is open,
+            // otherwise on the timeline. The same keys serve both, as in
+            // Jianying and every NLE.
+            "range-in" => {
+                if self.source.is_some() {
+                    self.source_mark_in();
+                } else {
+                    self.range_mark_in();
+                }
+            }
+            "range-out" => {
+                if self.source.is_some() {
+                    self.source_mark_out();
+                } else {
+                    self.range_mark_out();
+                }
+            }
+            "range-clear" => {
+                if self.source.is_some() {
+                    self.source_clear_range();
+                } else {
+                    self.range_clear();
+                }
+            }
+            "range-select" => self.range_select(),
+            "range-delete" => self.range_delete(),
+            "range-keep" => self.range_keep(),
+            "select-left" => self.select_side(true),
+            "select-right" => self.select_side(false),
             "copy-settings" => {
                 if let Some(id) = self.sole_selection() {
                     self.copy_settings(&id);
@@ -365,6 +396,7 @@ impl Studio {
         };
         match action {
             "copy" => self.copy_clips(Some(id)),
+            "replace-media" => self.replace_media_dialog(item_id),
             "copy-settings" => self.copy_settings(id),
             "paste-settings" => self.paste_settings(Some(id)),
             "swap-clips" if self.selection.iter().any(|s| s == id) => self.swap_selected_clips(),

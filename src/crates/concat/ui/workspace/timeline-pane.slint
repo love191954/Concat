@@ -21,6 +21,34 @@ import { Lanes } from "../timeline/lanes.slint";
 import { VuMeter } from "../timeline/vu-meter.slint";
 import { SpeechCut } from "speech-cut.slint";
 
+component RangeChip inherits Rectangle {
+    in property <string> label;
+    in property <bool> on: false;
+    in property <bool> enabled: true;
+    callback clicked();
+
+    height: 22px;
+    width: chip-label.preferred-width + 18px;
+    border-radius: 4px;
+    background: root.enabled
+        ? (chip-touch.has-hover ? Theme.field : (root.on ? Theme.accent : Theme.raised))
+        : transparent;
+
+    chip-label := Text {
+        width: parent.width;
+        height: parent.height;
+        text: root.label;
+        font-size: Theme.fs-xs;
+        color: root.on ? Theme.on-accent : (root.enabled ? Theme.fg : Theme.fg-dim);
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    chip-touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { if (root.enabled) { root.clicked(); } }
+    }
+}
+
 // The timeline pane: tabs, tray, and then the lane grid — a fixed header
 // column beside the lanes themselves, and the VU meters at their far edge.
 //
@@ -637,6 +665,81 @@ export component TimelinePane inherits Rectangle {
             zoom(factor) => { root.zoom(factor, -1); }
         }
 
+        // The in / out selection strip: Jianying's range editing at a glance.
+        // I / O set the marks; the rest acts on the stretch between them.
+        Rectangle {
+            height: 28px;
+            background: Theme.panel;
+
+            HorizontalLayout {
+                padding-left: 10px;
+                padding-right: 10px;
+                spacing: 6px;
+                alignment: start;
+
+                Text {
+                    text: I18n.t("timelinePane.rangeLabel");
+                    font-size: Theme.fs-xs;
+                    color: Theme.fg-dim;
+                    vertical-alignment: center;
+                }
+                RangeChip {
+                    label: I18n.t("shortcuts.markIn") + " I";
+                    on: Editor.range-in >= 0;
+                    clicked => { Editor.timeline-range-in(); }
+                }
+                RangeChip {
+                    label: I18n.t("shortcuts.markOut") + " O";
+                    on: Editor.range-out >= 0;
+                    clicked => { Editor.timeline-range-out(); }
+                }
+                RangeChip {
+                    label: I18n.t("shortcuts.clearRange");
+                    enabled: Editor.range-in >= 0 || Editor.range-out >= 0;
+                    clicked => { Editor.timeline-range-clear(); }
+                }
+                RangeChip {
+                    label: I18n.t("shortcuts.selectRange");
+                    enabled: Editor.range-active;
+                    clicked => { Editor.shortcut("range-select"); }
+                }
+                RangeChip {
+                    label: I18n.t("shortcuts.deleteRange");
+                    enabled: Editor.range-active;
+                    clicked => { Editor.shortcut("range-delete"); }
+                }
+                RangeChip {
+                    label: I18n.t("shortcuts.keepRange");
+                    enabled: Editor.range-active;
+                    clicked => { Editor.shortcut("range-keep"); }
+                }
+                RangeChip {
+                    label: I18n.t("shortcuts.selectLeft");
+                    enabled: true;
+                    clicked => { Editor.shortcut("select-left"); }
+                }
+                RangeChip {
+                    label: I18n.t("shortcuts.selectRight");
+                    enabled: true;
+                    clicked => { Editor.shortcut("select-right"); }
+                }
+                Text {
+                    text: Editor.range-label != "" ? Editor.range-label : I18n.t("timelinePane.rangeHint");
+                    font-size: Theme.fs-xs;
+                    color: Editor.range-active ? Theme.accent : Theme.fg-dim;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                    overflow: elide;
+                }
+            }
+            Rectangle {
+                y: parent.height - 1px;
+                height: 1px;
+                width: parent.width;
+                background: Theme.line;
+            }
+        }
+
         // The lane grid. Positioned by hand for the reason the workspace is:
         // the header column is a fixed width and the lanes are the remainder,
         // and saying that outright is shorter than a layout and the stretch
@@ -748,6 +851,78 @@ export component TimelinePane inherits Rectangle {
                 // reported as it changes, and once at first layout.
                 changed width => { root.lanes-resized(self.width / 1px); }
                 init => { root.lanes-resized(self.width / 1px); }
+            }
+
+            // The in / out range: a lightly tinted band over the lanes between the
+// two marks, each mark a coloured rule and a small flag on the ruler.
+            // Drawn over the lanes before the markers, so the flags stay
+            // readable even when a marker sits at the same instant.
+            if Editor.range-active: Rectangle {
+                property <float> range-a: Math.min(Editor.range-in, Editor.range-out);
+                property <float> range-b: Math.max(Editor.range-in, Editor.range-out);
+                property <length> from-x: lanes.x + ((range-a - root.scroll-left) / Math.max(root.seconds-per-pixel, 0.000001)) * 1px;
+                property <length> to-x: lanes.x + ((range-b - root.scroll-left) / Math.max(root.seconds-per-pixel, 0.000001)) * 1px;
+                x: from-x;
+                y: root.ruler-height;
+                width: Math.max(0px, to-x - from-x);
+                height: Math.max(0px, parent.height - root.ruler-height);
+                background: Theme.accent.with-alpha(0.10);
+            }
+            if Editor.range-in >= 0: Rectangle {
+                property <length> mark-x: lanes.x + ((Editor.range-in - root.scroll-left) / Math.max(root.seconds-per-pixel, 0.000001)) * 1px;
+                visible: mark-x >= lanes.x - 12px && mark-x <= lanes.x + lanes.width + 12px;
+                x: mark-x - 1px;
+                y: 0;
+                width: 2px;
+                height: parent.height;
+                background: Theme.accent;
+
+                Rectangle {
+                    x: -1px;
+                    y: 2px;
+                    width: 16px;
+                    height: 14px;
+                    border-radius: 3px;
+                    background: Theme.accent;
+                    Text {
+                        width: parent.width;
+                        height: parent.height;
+                        text: "I";
+                        font-size: 10px;
+                        font-weight: 700;
+                        color: Theme.on-accent;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+            if Editor.range-out >= 0: Rectangle {
+                property <length> mark-x: lanes.x + ((Editor.range-out - root.scroll-left) / Math.max(root.seconds-per-pixel, 0.000001)) * 1px;
+                visible: mark-x >= lanes.x - 12px && mark-x <= lanes.x + lanes.width + 12px;
+                x: mark-x - 1px;
+                y: 0;
+                width: 2px;
+                height: parent.height;
+                background: Theme.accent;
+
+                Rectangle {
+                    x: -14px;
+                    y: 2px;
+                    width: 16px;
+                    height: 14px;
+                    border-radius: 3px;
+                    background: Theme.accent;
+                    Text {
+                        width: parent.width;
+                        height: parent.height;
+                        text: "O";
+                        font-size: 10px;
+                        font-weight: 700;
+                        color: Theme.on-accent;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
             }
 
             // Timeline markers: a coloured flag and hairline on the ruler at each

@@ -15,8 +15,19 @@ export global SourcePreview {
     in property <float> duration;
     in property <float> progress;
     in property <bool> playing;
+    /// In / out marks inside the source file, in seconds; -1 when unset.
+    in property <float> in-point: -1;
+    in property <float> out-point: -1;
+    /// "1.20s – 4.50s · 3.30s" while both marks form a range.
+    in property <string> range-label;
     /// The monitor's chip was closed: the timeline has it back.
     callback closed();
     /// The monitor's timecode moved through the source.
     callback seek(seconds: float);
+    /// The source range buttons: set in / out at the playhead, clear, or
+    /// put the marked stretch on the timeline at the timeline's playhead.
+    callback mark-in();
+    callback mark-out();
+    callback clear-range();
+    callback insert-range();
 }
