@@ -16,7 +16,7 @@ use concat_doc::{
 };
 use concat_host::roughcut::{Kind, Options, Report};
 use slint::{ComponentHandle, ModelRc, VecModel};
-use std::{cell::RefCell, collections::BTreeSet, rc::Rc};
+use std::{cell::RefCell, collections::BTreeSet, num::NonZeroU32, rc::Rc};
 
 mod transcript;
 
@@ -39,6 +39,10 @@ struct State {
     applied: Option<Doc>,
     /// Highlight slices proposed from the current report.
     slices: Vec<concat_host::highlights::Slice>,
+    /// Loudness heat per analysed sentence (0..1).
+    audio_heat: Vec<f64>,
+    /// Scene-cut heat per analysed sentence (0..1).
+    cut_heat: Vec<f64>,
 }
 
 thread_local! {
@@ -220,6 +224,39 @@ pub(super) fn reset(app: &App) {
     });
 }
 
+/// Loudness and scene-cut heat aligned with the report's sentence order.
+/// Missing waveform or scene information simply leaves that signal at zero.
+fn analyse_activity(document: &Model, project: &str, report: &Report) -> (Vec<f64>, Vec<f64>) {
+    let sentences = concat_host::highlights::sentences_from_report(report);
+    let raw_audio: Vec<f64> = doc_view::item(document, report.clip)
+        .and_then(|item| doc_view::media_of(document, item))
+        .and_then(|media| concat_host::media::peaks(&media.path, None, Some(project)).ok())
+        .map(|peaks| {
+            sentences
+                .iter()
+                .map(|sentence| {
+                    let (low, high) =
+                        peaks.extremes(sentence.start as f32, sentence.end as f32);
+                    f64::from(high.abs().max(low.abs()))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let audio = concat_host::highlights::audio_heat(&raw_audio);
+    let cuts: Vec<(f64, f64)> =
+        concat_host::scene::analyze(document, Some(report.clip), Default::default())
+            .map(|scene| {
+                scene
+                    .cuts
+                    .into_iter()
+                    .map(|cut| (cut.source, f64::from(cut.score)))
+                    .collect()
+            })
+            .unwrap_or_default();
+    let picture = concat_host::highlights::cut_heat(&sentences, &cuts);
+    (audio, picture)
+}
+
 fn start_analysis(studio: &mut crate::studio::Studio, app: &App) -> Result<()> {
     studio.flush_commit();
     let session = studio.session.as_ref().ok_or("请先打开工程")?;
@@ -231,6 +268,8 @@ fn start_analysis(studio: &mut crate::studio::Studio, app: &App) -> Result<()> {
         state.base = Some(doc.clone());
         state.selected.clear();
         state.slices.clear();
+        state.audio_heat.clear();
+        state.cut_heat.clear();
         state.applied = None;
         state.generation
     });
@@ -245,11 +284,18 @@ fn start_analysis(studio: &mut crate::studio::Studio, app: &App) -> Result<()> {
         ui.set_words(Default::default());
         ui.set_suggestions(Default::default());
         ui.set_slices(Default::default());
-        ui.set_status("正在分析字幕与波形…".into());
+        ui.set_status("正在分析字幕、波形与画面切换…".into());
     }
     host::spawn_in_project(
-        move || {
-            concat_host::roughcut::analyze(&doc, Some(project.as_str()), None, Options::default())
+        move || -> Result<(Report, Vec<f64>, Vec<f64>)> {
+            let report = concat_host::roughcut::analyze(
+                &doc,
+                Some(project.as_str()),
+                None,
+                Options::default(),
+            )?;
+            let (audio_heat, cut_heat) = analyse_activity(&doc, &project, &report);
+            Ok((report, audio_heat, cut_heat))
         },
         move |studio, app, _models, result| {
             let latest = STATE.with_borrow(|state| state.generation == generation);
@@ -272,6 +318,8 @@ fn start_analysis(studio: &mut crate::studio::Studio, app: &App) -> Result<()> {
                     state.base = None;
                     state.selected.clear();
                     state.slices.clear();
+                    state.audio_heat.clear();
+                    state.cut_heat.clear();
                 });
                 ui.set_busy(false);
                 ui.set_ready(false);
@@ -285,7 +333,7 @@ fn start_analysis(studio: &mut crate::studio::Studio, app: &App) -> Result<()> {
                 return;
             }
             match result {
-                Ok(report) => {
+                Ok((report, audio_heat, cut_heat)) => {
                     let empty_words = report.words.is_empty();
                     let suggestions = report.suggestions.len();
                     let selected: BTreeSet<String> = report
@@ -298,6 +346,8 @@ fn start_analysis(studio: &mut crate::studio::Studio, app: &App) -> Result<()> {
                         state.report = Some(report);
                         state.selected = selected;
                         state.slices.clear();
+                        state.audio_heat = audio_heat;
+                        state.cut_heat = cut_heat;
                     });
                     STATE.with_borrow(|state| publish_report(&ui, state));
                     ui.set_busy(false);
@@ -523,7 +573,10 @@ fn propose_slices(
         if report.words.is_empty() {
             return Err("未找到已听到的字幕，请先转写并放置字幕".into());
         }
-        let sentences = concat_host::highlights::sentences_from_report(report);
+        let mut sentences = concat_host::highlights::sentences_from_report(report);
+        let audio = state.audio_heat.clone();
+        let cuts = state.cut_heat.clone();
+        concat_host::highlights::apply_heat(&mut sentences, &audio, &cuts);
         let picked = concat_host::highlights::slices(
             &sentences,
             concat_host::highlights::Options { target, count },
@@ -537,7 +590,7 @@ fn propose_slices(
             STATE.with_borrow(|state| publish_report(ui, state));
             ui.set_status(
                 format!(
-                    "已选出 {n} 条约 {:.0} 秒的高光切片，点击条目可定位预览，确认后生成时间线。",
+                    "已选出 {n} 条约 {:.0} 秒的高光切片（已结合音量热度、镜头切换与笑声/掌声/惊叹词），点击条目可定位预览，确认后生成时间线。",
                     target.clamp(8.0, 180.0)
                 )
                 .into(),
@@ -554,7 +607,11 @@ fn propose_slices(
 
 /// Build one new timeline per proposed highlight: the source range on the
 /// main lane, its sentences as captions on a caption lane, and a named tab.
-fn build_slice_timelines(studio: &mut crate::studio::Studio, ui: &SpeechCut) -> Result<usize> {
+fn build_slice_timelines(
+    studio: &mut crate::studio::Studio,
+    ui: &SpeechCut,
+    vertical: bool,
+) -> Result<usize> {
     if studio.playing || studio.export.open {
         return Err("请先停止播放并关闭导出窗口".into());
     }
@@ -583,6 +640,23 @@ fn build_slice_timelines(studio: &mut crate::studio::Studio, ui: &SpeechCut) -> 
     if doc_view::media(&doc, media).is_none_or(|m| m.kind != MediaKind::Video) {
         return Err("高光切片当前只支持视频片段".into());
     }
+    let base_frame = doc_view::sequence(&doc).map(|sequence| sequence.frame.clone());
+    let vertical_scale = if vertical {
+        doc_view::media(&doc, media)
+            .and_then(|media| media.size)
+            .and_then(|size| {
+                let cw = f64::from(size.width.get());
+                let ch = f64::from(size.height.get());
+                if cw <= 0.0 || ch <= 0.0 {
+                    return None;
+                }
+                let (tw, th) = (1080.0_f64, 1920.0_f64);
+                let fit = (tw / cw).min(th / ch);
+                Some((tw / (cw * fit)).max(th / (ch * fit)).clamp(0.05, 8.0))
+            })
+    } else {
+        None
+    };
     studio.close_source();
     let mut made = 0usize;
     for slice in &slices {
@@ -603,6 +677,10 @@ fn build_slice_timelines(studio: &mut crate::studio::Studio, ui: &SpeechCut) -> 
             return Err("无法新建切片时间线".into());
         };
         let before_count = doc_view::items(&new_doc).len();
+        let before_ids: Vec<ItemId> = doc_view::items(&new_doc)
+            .into_iter()
+            .map(|(id, _)| id)
+            .collect();
         let mut commands = vec![Command::AddClipRange {
             media,
             lane: None,
@@ -650,6 +728,46 @@ fn build_slice_timelines(studio: &mut crate::studio::Studio, ui: &SpeechCut) -> 
         });
         let _ = studio.apply(Command::Batch { commands });
         let after = studio.session.as_ref().map(|session| session.document());
+        let new_clip = after.as_ref().and_then(|after| {
+            doc_view::items(after)
+                .into_iter()
+                .find(|(id, item)| {
+                    !before_ids.contains(id)
+                        && matches!(
+                            doc_view::kind(after, item),
+                            doc_view::Kind::Video | doc_view::Kind::Image
+                        )
+                })
+                .map(|(id, _)| id)
+        });
+        if let Some(new_clip) = new_clip
+            && let Some(after) = after.as_ref()
+            && let Some(sequence) = doc_view::showing(after)
+            && let Some(frame) = base_frame.clone()
+        {
+            let mut commands = Vec::new();
+            if vertical && vertical_scale.is_some() {
+                let mut vertical_frame = frame;
+                vertical_frame.width = NonZeroU32::new(1080).unwrap_or(vertical_frame.width);
+                vertical_frame.height = NonZeroU32::new(1920).unwrap_or(vertical_frame.height);
+                commands.push(Command::SetTimelineVideo {
+                    sequence,
+                    frame: vertical_frame,
+                });
+                commands.push(Command::SetClipTransform {
+                    item: new_clip,
+                    offset_x: Some(0.0),
+                    offset_y: Some(0.0),
+                    rotation: Some(0.0),
+                    scale: vertical_scale,
+                    stretch_x: Some(1.0),
+                    stretch_y: Some(1.0),
+                });
+            }
+            if !commands.is_empty() {
+                let _ = studio.apply(Command::Batch { commands });
+            }
+        }
         if after
             .as_ref()
             .is_some_and(|after| doc_view::items(after).len() > before_count)
@@ -666,6 +784,8 @@ fn build_slice_timelines(studio: &mut crate::studio::Studio, ui: &SpeechCut) -> 
         state.base = None;
         state.selected.clear();
         state.slices.clear();
+        state.audio_heat.clear();
+        state.cut_heat.clear();
     });
     ui.set_applied(false);
     Ok(made)
@@ -764,12 +884,13 @@ pub(super) fn bind(app: &App) {
                 }
                 return;
             }
-            if action == "slice-apply" {
+            if action == "slice-apply" || action == "slice-apply:vertical" {
                 if !ui.get_open() || ui.get_busy() {
                     return;
                 }
                 ui.set_busy(true);
-                match build_slice_timelines(&mut studio, &ui) {
+                let vertical = action == "slice-apply:vertical";
+                match build_slice_timelines(&mut studio, &ui, vertical) {
                     Ok(made) => {
                         ui.set_busy(false);
                         ui.set_summary("".into());
@@ -780,9 +901,15 @@ pub(super) fn bind(app: &App) {
                         ui.set_ready(false);
                         ui.set_selected(0);
                         ui.set_status(
-                            format!(
-                                "已创建 {made} 条高光切片时间线，每条带原画与字幕；可在顶部时间线标签切换编辑或导出。"
-                            )
+                            if vertical {
+                                format!(
+                                    "已创建 {made} 条 9:16 竖屏高光切片时间线（1080×1920，画面自动居中填充，原声与字幕已带好）；可在顶部时间线标签切换编辑或导出。"
+                                )
+                            } else {
+                                format!(
+                                    "已创建 {made} 条高光切片时间线，每条带原画与字幕；可在顶部时间线标签切换编辑或导出。"
+                                )
+                            }
                             .into(),
                         );
                     }

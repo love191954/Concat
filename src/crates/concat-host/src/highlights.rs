@@ -85,6 +85,10 @@ pub struct Sentence {
     pub keywords: usize,
     /// How many were hesitation fillers.
     pub fillers: usize,
+    /// Loudness heat of the sentence, 0..1, from the clip's waveform.
+    pub audio_heat: f64,
+    /// Picture-change heat of the sentence, 0..1, from scene cuts.
+    pub cut_heat: f64,
     /// The sentence's own score, before any window bonuses.
     pub score: f64,
 }
@@ -182,6 +186,75 @@ fn hook_count(text: &str) -> usize {
     HOOKS.iter().filter(|hook| lower.contains(*hook)).count()
 }
 
+/// Reaction words that often sit on the payoff of a spoken clip: laughter,
+/// applause, surprise and praise. They get a small score lift so a warm or
+/// funny beat is not lost behind plain narration.
+const REACTIONS: &[&str] = &[
+    "哈哈", "笑死", "好笑", "太好笑", "掌声", "鼓掌", "欢呼", "太棒", "绝了", "厉害",
+    "牛逼", "666", "卧槽", "天哪", "我的天", "哇塞", "炸了", "离谱", "爱了", "感动",
+    "惊呆", "震惊", "真的假的", "不会吧", "lol", "haha", "wow", "amazing",
+];
+
+fn reaction_count(text: &str) -> usize {
+    let lower = text.to_lowercase();
+    REACTIONS
+        .iter()
+        .filter(|word| lower.contains(*word))
+        .count()
+}
+
+/// Convert raw per-sentence peak loudness into 0..1 heat relative to the
+/// clip's median sentence. Quiet narration maps to zero, roughly 1.75× the
+/// median reaches full heat. A silent clip or missing waveform stays at zero.
+pub fn audio_heat(raw: &[f64]) -> Vec<f64> {
+    let mut positives: Vec<f64> = raw
+        .iter()
+        .copied()
+        .filter(|value| value.is_finite() && *value > 1e-5)
+        .collect();
+    if positives.is_empty() {
+        return vec![0.0; raw.len()];
+    }
+    positives.sort_by(|a, b| a.total_cmp(b));
+    let median = positives[positives.len() / 2];
+    raw.iter()
+        .map(|value| {
+            if !value.is_finite() || *value <= 0.0 {
+                0.0
+            } else {
+                ((*value / median - 0.75) / 1.0).clamp(0.0, 1.0)
+            }
+        })
+        .collect()
+}
+
+/// Convert scene cut points `(source_second, score)` into 0..1 heat per
+/// sentence. One strong cut or a couple of average cuts inside a sentence
+/// reaches full heat, so fast-cut passages rise above static talking heads.
+pub fn cut_heat(sentences: &[Sentence], cuts: &[(f64, f64)]) -> Vec<f64> {
+    sentences
+        .iter()
+        .map(|sentence| {
+            let weight: f64 = cuts
+                .iter()
+                .filter(|(time, _)| *time >= sentence.start && *time <= sentence.end)
+                .map(|(_, score)| score.clamp(0.0, 1.0))
+                .sum();
+            (1.0 - (-1.4 * weight).exp()).clamp(0.0, 1.0)
+        })
+        .collect()
+}
+
+/// Fold loudness and picture-change heat into sentence scores. Missing
+/// entries (or a shorter heat vector) count as zero.
+pub fn apply_heat(sentences: &mut [Sentence], audio: &[f64], cuts: &[f64]) {
+    for (index, sentence) in sentences.iter_mut().enumerate() {
+        sentence.audio_heat = audio.get(index).copied().unwrap_or(0.0).clamp(0.0, 1.0);
+        sentence.cut_heat = cuts.get(index).copied().unwrap_or(0.0).clamp(0.0, 1.0);
+        sentence.score += sentence.audio_heat * 1.2 + sentence.cut_heat * 0.8;
+    }
+}
+
 /// Join consecutive word text: a space only where two ASCII word characters
 /// meet, so Chinese stays unspaced and English keeps its spaces.
 fn join_words(parts: &[&str]) -> String {
@@ -209,6 +282,7 @@ pub fn score_sentence(text: &str, words: usize, keywords: usize, fillers: usize)
     let length = words.min(24) as f64 * 0.06;
     let keyword = keywords as f64 * 1.6;
     let hook = hook_count(text) as f64 * 1.3;
+    let reaction = reaction_count(text) as f64 * 0.7;
     let exclaim = if text.contains('?') || text.contains('？') {
         0.5
     } else {
@@ -220,7 +294,7 @@ pub fn score_sentence(text: &str, words: usize, keywords: usize, fillers: usize)
         0.0
     };
     let filler = fillers as f64 * 0.8;
-    length + keyword + hook + exclaim + number - filler
+    length + keyword + hook + reaction + exclaim + number - filler
 }
 
 /// Group contiguous words of one caption into sentences, in time order.
@@ -258,6 +332,8 @@ pub fn sentences_from_words(words: &[SentenceWord]) -> Vec<Sentence> {
                 words,
                 keywords,
                 fillers,
+                audio_heat: 0.0,
+                cut_heat: 0.0,
             });
         }
         group.clear();
@@ -499,6 +575,8 @@ mod tests {
                 words: 8,
                 keywords,
                 fillers: 0,
+                audio_heat: 0.0,
+                cut_heat: 0.0,
                 score: score_sentence(&text, 8, keywords, 0),
                 text,
             });
@@ -535,11 +613,59 @@ mod tests {
             words: 2,
             keywords: 0,
             fillers: 0,
+            audio_heat: 0.0,
+            cut_heat: 0.0,
             score: 0.2,
         }];
         let picked = slices(&sentences, Options::default()).expect("slices");
         assert_eq!(picked.len(), 1);
         assert_eq!((picked[0].from, picked[0].to), (1.0, 4.0));
+    }
+
+    #[test]
+    fn reaction_words_and_activity_lift_the_score() {
+        let plain = score_sentence("普通的一段叙述", 8, 0, 0);
+        let funny = score_sentence("哈哈哈太好笑了", 8, 0, 0);
+        assert!(funny > plain, "reaction words should score higher");
+        let heat = audio_heat(&[0.2, 0.8, 0.2, 0.4]);
+        assert_eq!(heat.len(), 4);
+        assert!(heat[1] > heat[2]);
+        assert!(audio_heat(&[0.0, 0.0]).iter().all(|value| *value == 0.0));
+    }
+
+    #[test]
+    fn scene_cuts_and_audio_heat_raise_sentence_scores() {
+        let mut sentences = vec![
+            Sentence {
+                start: 0.0,
+                end: 4.0,
+                text: "平淡铺垫".to_owned(),
+                words: 4,
+                keywords: 0,
+                fillers: 0,
+                audio_heat: 0.0,
+                cut_heat: 0.0,
+                score: 0.2,
+            },
+            Sentence {
+                start: 4.0,
+                end: 8.0,
+                text: "高潮段落".to_owned(),
+                words: 4,
+                keywords: 0,
+                fillers: 0,
+                audio_heat: 0.0,
+                cut_heat: 0.0,
+                score: 0.2,
+            },
+        ];
+        let audio = audio_heat(&[0.2, 0.9]);
+        let cuts = cut_heat(&sentences, &[(5.0, 0.9), (6.5, 0.7)]);
+        apply_heat(&mut sentences, &audio, &cuts);
+        assert!(sentences[1].audio_heat > sentences[0].audio_heat);
+        assert_eq!(sentences[0].cut_heat, 0.0);
+        assert!(sentences[1].cut_heat > 0.5);
+        assert!(sentences[1].score > sentences[0].score + 0.5);
     }
 
     #[test]
