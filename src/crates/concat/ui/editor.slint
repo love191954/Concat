@@ -49,6 +49,11 @@ export global Editor {
     /// Restore strips for folded panes; laid out like the seats and
     /// dividers so the workspace only draws what Rust placed.
     in-out property <[DockFold]> folds;
+    /// Which built-in workspace layout the current dock matches: 0 default,
+    /// 1 vertical short video, 2 widescreen, 3 editing & captions, -1 custom.
+    in-out property <int> layout-preset: -1;
+    /// A quick layout chip in the title bar was pressed.
+    callback layout-preset-picked(index: int);
 
     /// The workspace's own box, on the way *up*. Rust lays out in pixels
     /// because the minimum a pane may be squeezed to is a number of pixels,

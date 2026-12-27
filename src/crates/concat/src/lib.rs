@@ -2543,7 +2543,7 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
         "import" | "export" | "settings" | "zoom-in" | "zoom-out" | "zoom-fit" | "start"
         | "end" | "prev-edit" | "next-edit" | "snap" | "magnetic" | "linkage" | "pan"
         | "preview-axis" | "preview-full" | "layout-default" | "layout-vertical"
-        | "layout-wide" | "layout-focus" => {
+        | "layout-wide" | "layout-focus" | "save-layout" | "restore-layout" => {
             Shell::with(|_, app| app.invoke_app_menu_selected(action.clone()));
         }
         _ => Shell::with(|shell, app| {
@@ -2734,6 +2734,7 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
                 | "zoom-out" | "zoom-fit" | "start" | "end" | "prev-edit" | "next-edit"
                 | "snap" | "pan" | "preview-axis" | "preview-full" | "magnetic" | "linkage"
                 | "layout-default" | "layout-vertical" | "layout-wide" | "layout-focus"
+                | "save-layout" | "restore-layout"
                 | "delete" => {
                     let _asked = studio::Asked::by("shortcut");
                     app.invoke_app_menu_selected(SharedString::from(action));

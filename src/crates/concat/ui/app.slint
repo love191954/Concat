@@ -830,6 +830,12 @@ export component App inherits Window {
                 add-pane(kind) => { Editor.dock-add(kind); }
                 export-clicked => { root.export-clicked(); }
                 copilot-clicked => { Editor.copilot-jump-token += 1; }
+                layout-preset: Editor.layout-preset;
+                layout-picked(index) => {
+                    root.app-menu-selected(index == 0 ? "layout-default"
+                        : index == 1 ? "layout-vertical"
+                        : index == 2 ? "layout-wide" : "layout-focus");
+                }
             }
 
             if root.on-start: StartScreen {

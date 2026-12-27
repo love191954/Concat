@@ -109,6 +109,45 @@ component HeaderIconButton inherits Rectangle {
     }
 }
 
+// One pill of the quick workspace-layout strip beside the add-panel
+// button. The active preset keeps the accent tint and border so the
+// current arrangement is readable at a glance.
+component LayoutChip inherits Rectangle {
+    in property <string> label;
+    in property <bool> active;
+    in property <string> tip;
+    callback clicked();
+
+    width: chip-text.preferred-width + 16px;
+    height: 22px;
+    border-radius: Theme.r-sm;
+    border-width: root.active ? 1px : 0px;
+    border-color: Theme.accent;
+    background: root.active
+        ? Theme.accent-soft
+        : (touch.has-hover ? Theme.field : Colors.transparent);
+
+    animate background { duration: 100ms; easing: cubic-bezier(0.4, 0, 0.2, 1); }
+
+    chip-text := Text {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        text: root.label;
+        color: root.active ? Theme.accent : Theme.fg-muted;
+        font-size: Theme.fs-sm;
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+
+    Tip {
+        text: root.tip;
+        active: touch.has-hover;
+    }
+}
+
 export component TitleBar inherits Rectangle {
     in property <string> project-name: I18n.t("common.untitledProject");
     /// "saved", "saving…" — the little truth beside the name. Empty hides it.
@@ -171,6 +210,10 @@ export component TitleBar inherits Rectangle {
     callback export-clicked();
     /// The AI 副驾 button: jump straight to the Copilot panel.
     callback copilot-clicked();
+    /// Which built-in workspace layout the dock matches (-1 when custom).
+    in property <int> layout-preset: -1;
+    /// One of the quick layout pills was pressed.
+    callback layout-picked(index: int);
 
     height: 32px;
     // The window's ground, not a panel's: the strip is the frame the panes
@@ -270,6 +313,39 @@ export component TitleBar inherits Rectangle {
         }
 
         Rectangle { horizontal-stretch: 1; }
+
+        // One-click workspace presets: the four Alt+1..4 layouts as a
+        // compact visual strip; the active one is outlined in the accent.
+        if !root.minimal && !root.covered && root.width >= 860px: VerticalLayout {
+            alignment: center;
+            HorizontalLayout {
+                spacing: 2px;
+                LayoutChip {
+                    label: I18n.t("studio.layoutShortDefault");
+                    active: root.layout-preset == 0;
+                    tip: I18n.t("studio.layoutDefault") + " · Alt+1";
+                    clicked => { root.layout-picked(0); }
+                }
+                LayoutChip {
+                    label: I18n.t("studio.layoutShortVertical");
+                    active: root.layout-preset == 1;
+                    tip: I18n.t("studio.layoutVertical") + " · Alt+2";
+                    clicked => { root.layout-picked(1); }
+                }
+                LayoutChip {
+                    label: I18n.t("studio.layoutShortWide");
+                    active: root.layout-preset == 2;
+                    tip: I18n.t("studio.layoutWide") + " · Alt+3";
+                    clicked => { root.layout-picked(2); }
+                }
+                LayoutChip {
+                    label: I18n.t("studio.layoutShortFocus");
+                    active: root.layout-preset == 3;
+                    tip: I18n.t("studio.layoutFocus") + " · Alt+4";
+                    clicked => { root.layout-picked(3); }
+                }
+            }
+        }
 
         // Beside Settings, because it is the same sort of thing: neither one
         // is about the project, both are about the window you are looking at

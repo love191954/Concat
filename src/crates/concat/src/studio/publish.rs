@@ -107,11 +107,20 @@ impl Studio {
         });
     }
 
-    pub fn publish_dock(&self, _app: &App, models: &Models) {
+    pub fn publish_dock(&self, app: &App, models: &Models) {
         let out = self.dock_layout();
         sync(&models.seats, out.seats);
         sync(&models.dividers, out.dividers);
         sync(&models.folds, out.folds);
+        let preset = self
+            .active_layout()
+            .and_then(|active| {
+                crate::dock::LayoutPreset::ALL
+                    .iter()
+                    .position(|preset| *preset == active)
+            })
+            .map_or(-1, |index| index as i32);
+        app.global::<Editor>().set_layout_preset(preset);
         // A timeline put back while something plays brings its meters
         // with it; one taken away stops them at their next tick.
         self.wake_meters();
@@ -269,6 +278,24 @@ impl Studio {
     /// A restore strip was clicked: open the pane again.
     pub fn expand_dock_pane(&mut self, kind: PaneKind) {
         self.folded.retain(|held| *held != kind);
+    }
+
+    /// Which built-in layout the dock currently matches, if any. A manual
+/// divider drag, split, fold or swap changes the tree or ratio and
+/// clears the highlight until a preset is picked again.
+    pub fn active_layout(&self) -> Option<crate::dock::LayoutPreset> {
+        for preset in crate::dock::LayoutPreset::ALL {
+            if self.compact {
+                if self.folded.is_empty() && self.dock.matches_shape(&preset.compact_dock()) {
+                    return Some(preset);
+                }
+            } else if self.folded == preset.folded_wide()
+                && self.dock.matches_shape(&preset.wide_dock())
+            {
+                return Some(preset);
+            }
+        }
+        None
     }
 
     /// Applies one of the built-in workspace layout presets: the wide dock

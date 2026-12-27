@@ -134,6 +134,30 @@ impl Dock {
         walk(self, index, &mut seen, &mut path).then_some(path)
     }
 
+    /// Whether two arrangements have the same views in the same tree with
+/// the same split directions and (near-)equal ratios. Used to highlight
+/// which built-in preset the current dock still matches.
+    pub fn matches_shape(&self, other: &Dock) -> bool {
+        match (self, other) {
+            (Dock::Leaf(a), Dock::Leaf(b)) => a == b,
+            (
+                Dock::Split {
+                    columns: c1,
+                    ratio: r1,
+                    first: f1,
+                    second: s1,
+                },
+                Dock::Split {
+                    columns: c2,
+                    ratio: r2,
+                    first: f2,
+                    second: s2,
+                },
+            ) => c1 == c2 && (r1 - r2).abs() < 0.002 && f1.matches_shape(f2) && s1.matches_shape(s2),
+            _ => false,
+        }
+    }
+
     /// Whether a view of this kind is anywhere in the tree.
     pub fn contains(&self, kind: PaneKind) -> bool {
         match self {
@@ -972,6 +996,19 @@ mod saved_tests {
                 preset.folded_wide() == vec![PaneKind::Media],
                 preset == LayoutPreset::Focus
             );
+        }
+    }
+
+    #[test]
+    fn workspace_presets_match_themselves_but_not_a_dragged_ratio() {
+        for preset in LayoutPreset::ALL {
+            let dock = preset.wide_dock();
+            assert!(dock.matches_shape(&preset.wide_dock()));
+            let mut dragged = preset.wide_dock();
+            if let Dock::Split { ratio, .. } = &mut dragged {
+                *ratio += 0.05;
+            }
+            assert!(!dragged.matches_shape(&preset.wide_dock()));
         }
     }
 }

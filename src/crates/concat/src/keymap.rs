@@ -417,6 +417,16 @@ pub const ACTIONS: &[Action] = &[
         id: "layout-focus",
         defaults: &["alt+4"],
     },
+    // Save whatever arrangement the person built as their own layout,
+    // and put it back in one press later.
+    Action {
+        id: "save-layout",
+        defaults: &["alt+shift+1"],
+    },
+    Action {
+        id: "restore-layout",
+        defaults: &["alt+shift+2"],
+    },
     // The timeline's fit button on the keyboard: the whole cut across the
     // lanes, as FCP and Premiere put Zoom to Fit on Shift+Z.
     Action {
@@ -571,6 +581,8 @@ pub fn name(id: &str) -> String {
         "layout-vertical" => i18n::t("studio.layoutVertical"),
         "layout-wide" => i18n::t("studio.layoutWide"),
         "layout-focus" => i18n::t("studio.layoutFocus"),
+        "save-layout" => i18n::t("studio.saveLayout"),
+        "restore-layout" => i18n::t("studio.restoreLayout"),
         "monitor-in" => format!(
             "{} · {}",
             i18n::t("common.preview"),
