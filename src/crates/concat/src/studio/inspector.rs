@@ -203,6 +203,7 @@ fn text_style_field(field: ClipField) -> bool {
             | ClipField::BevelOn
             | ClipField::BevelDepth
             | ClipField::BevelAngle
+            | ClipField::TextAnimCurve
             | ClipField::TextAnimPreset
             | ClipField::TextAnimKind
             | ClipField::TextAnimUnit
@@ -697,6 +698,11 @@ fn set_title(text: &mut Title, field: ClipField, value: f64) {
         }
         ClipField::BevelAngle => {
             text.bevel.get_or_insert_with(model::Bevel::default).angle = value.clamp(0.0, 360.0);
+        }
+        ClipField::TextAnimCurve => {
+            if let Some(animator) = text.animator.as_mut() {
+                animator.curve = value.clamp(0., 4.) as u32;
+            }
         }
         ClipField::TextAnimPreset => {
             use model::{TextAnimKind as Kind, TextUnit as Unit};

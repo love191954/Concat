@@ -1583,6 +1583,7 @@ impl Studio {
             text_anim_delay: anim.as_ref().map_or(0., |a| a.delay) as f32,
             text_anim_duration: anim.as_ref().map_or(0.35, |a| a.duration) as f32,
             text_anim_stagger: anim.as_ref().map_or(0.04, |a| a.stagger) as f32,
+            text_anim_curve: anim.as_ref().map_or(0, |a| a.curve.min(4)) as i32,
             text_anim_strength: anim.as_ref().map_or(1.0, |a| a.strength) as f32,
             plate,
             plate_hex: hex_of(plate).into(),

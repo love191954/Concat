@@ -542,6 +542,8 @@ pub struct Preferences {
     pub favourites: Vec<String>,
     /// Names persist across filtering and custom pack reordering.
     pub(crate) composer_stars: Vec<String>,
+    pub(crate) letter_stars: Vec<i32>,
+    pub(crate) letter_bank: Vec<(String, String, String)>,
     /// Starred families, newest first.
     pub(crate) font_stars: Vec<String>,
     /// Family choices ranked by count, recent first on ties.

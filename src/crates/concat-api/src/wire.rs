@@ -1775,6 +1775,9 @@ pub struct TextAnimator {
     pub range_start: f64,
     /// Last share of units animated, 0 to 1.
     pub range_end: f64,
+    /// 0 preset, 1 linear, 2 in, 3 out, 4 in-out.
+    #[serde(default)]
+    pub curve: u32,
 }
 
 impl Default for TextAnimator {
@@ -1786,6 +1789,7 @@ impl Default for TextAnimator {
             duration: 0.35,
             stagger: 0.04,
             strength: 1.0,
+            curve: 0,
             range_start: 0.0,
             range_end: 1.0,
         }
@@ -3449,6 +3453,7 @@ pub fn to_doc(model: &Model, command: &Command) -> Result<doc::Command, String> 
                         duration: finite(a.duration, "duration")?,
                         stagger: finite(a.stagger, "stagger")?,
                         strength: finite(a.strength, "strength")?,
+                        curve: a.curve,
                         range_start: finite(a.range_start, "rangeStart")?,
                         range_end: finite(a.range_end, "rangeEnd")?,
                     })

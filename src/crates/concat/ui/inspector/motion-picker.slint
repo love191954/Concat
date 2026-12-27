@@ -37,6 +37,10 @@ export global MotionTiles {
     in property <[bool]> stars;
     pure callback filter-presets(int, string, [bool]) -> [int];
     callback toggle-star(int);
+    in property <[bool]> letter-stars;
+    in property <[int]> letter-favorites;
+    in property <[string]> letter-bank;
+    callback letter-action(string, int, string);
     in property <[MotionTile]> enter;
     in property <[MotionTile]> exit;
     in property <[MotionTile]> cycle;

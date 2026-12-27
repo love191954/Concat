@@ -1143,6 +1143,7 @@ part!(TextAnimator {
     duration,
     stagger,
     strength,
+    curve = 0,
     range_start,
     range_end
 });

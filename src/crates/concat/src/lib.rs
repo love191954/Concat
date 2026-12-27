@@ -489,6 +489,7 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     let valid_pack = composer::load(&studio.host.dirs.config, safe);
     motion_tiles::install(&app, valid_pack);
     motion_tiles::stars(&app, &studio.prefs.composer_stars);
+    motion_tiles::letters(&app, &studio.prefs);
     // Windows puts a dialog's OK before its Cancel; macOS and Linux after.
     app.global::<Theme>().set_ok_first(cfg!(windows));
     // The accent is remembered by name and the names live on the Theme
@@ -2021,6 +2022,16 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
             state.font_index.tab = tab.clamp(0, 3);
             state.refresh_font_order();
         }));
+    {
+        let weak = app.as_weak();
+        app.global::<MotionTiles>().on_letter_action(on_window!(|state, action: SharedString, index: i32, name: SharedString| {
+            if let Err(message) = state.letter_action(action.as_str(), index, name.as_str()) {
+                state.notify(message, true);
+            } else if let Some(window) = weak.upgrade() {
+                motion_tiles::letters(&window, &state.prefs);
+            }
+        }));
+    }
     {
         let weak = app.as_weak();
         app.global::<MotionTiles>().on_toggle_star(on_window!(|state, index: i32| {

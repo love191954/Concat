@@ -250,6 +250,28 @@ pub fn write(document: &Document<Model>) -> String {
     write_sealed(document.tables(), document.mint()).0
 }
 
+/// Store only reusable animation data, without project or media references.
+pub fn write_text_motion(
+    animator: &Option<crate::model::TextAnimator>,
+    motion: &crate::model::Motion,
+) -> (String, String) {
+    let mut a = Out::new(256);
+    let mut m = Out::new(256);
+    animator.put(&mut a);
+    motion.put(&mut m);
+    (a.text, m.text)
+}
+
+/// Read a saved animation with the same field defaults as a project.
+pub fn read_text_motion(
+    a: &str, m: &str,
+) -> Option<(Option<crate::model::TextAnimator>, crate::model::Motion)> {
+    let mut cx = Cx::new();
+    let animator = Option::<crate::model::TextAnimator>::get(&json::parse(a).ok()?, &mut cx).ok()?;
+    let motion = crate::model::Motion::get(&json::parse(m).ok()?, &mut cx).ok()?;
+    Some((animator, motion))
+}
+
 /// The file, and the seal of the document as written.
 fn write_sealed(model: &Model, mint: &Mint) -> (String, u64) {
     let estimate = 256 + model.items.len() * 320 + model.media.len() * 256;

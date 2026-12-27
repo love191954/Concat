@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 Jareer Abdullah and Concat contributors
 
+import { MotionTiles } from "motion-picker.slint";
 import { ResizeBox } from "../primitives/resize-box.slint";
 import { SpeechCut } from "../workspace/speech-cut.slint";
 import { I18n } from "../i18n.slint";
@@ -13,7 +14,7 @@ import { FontPicker } from "font-picker.slint";
 import { NumberField } from "../primitives/number-field.slint";
 import { Button } from "../primitives/modal.slint";
 import {
-    ColourField, HelpButton, InspectorFmt, Param, ParamFormat, ResetButton, SwitchRow,
+    SearchField, ColourField, HelpButton, InspectorFmt, Param, ParamFormat, ResetButton, SwitchRow,
 } from "controls.slint";
 import {
     ClipField, ClipTextField, SelectedClipData, TextAlignment,
@@ -63,6 +64,22 @@ component LetterDemo inherits Rectangle {
         changed has-hover => { root.tick = 0; }
         clicked => { root.apply(); }
     }
+    Rectangle {
+        x: parent.width - 20px;
+        width: 20px;
+        height: 20px;
+        Text {
+            text: MotionTiles.letter-stars[root.preset] ? "★" : "☆";
+            color: star.has-hover || MotionTiles.letter-stars[root.preset] ? Theme.accent : Theme.fg-muted;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            font-size: 14px;
+        }
+        star := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { MotionTiles.letter-action("star", root.preset, ""); }
+        }
+    }
 }
 
 // One inspector shared by the text and animation tabs.
@@ -80,6 +97,12 @@ export component TextMotionPanel inherits VerticalLayout {
     property <int> exit-index;
     property <float> entrance-time;
     property <float> exit-time;
+    property <int> curve;
+    property <int> saved-index;
+    property <string> saved-name;
+    property <string> removing;
+    property <bool> favorites;
+    property <[int]> shown: root.favorites ? MotionTiles.letter-favorites : [0, 1, 2, 3, 4, 5];
     property <int> anim-kind;
     property <int> anim-unit;
     property <float> anim-delay;
@@ -92,6 +115,7 @@ export component TextMotionPanel inherits VerticalLayout {
         root.exit-index = root.selected.motion-out + 1;
         root.entrance-time = root.selected.motion-in-seconds;
         root.exit-time = root.selected.motion-out-seconds;
+        root.curve = root.selected.text-anim-curve;
         root.anim-kind = root.selected.text-anim-kind;
         root.anim-unit = root.selected.text-anim-unit;
         root.anim-delay = root.selected.text-anim-delay;
@@ -114,12 +138,22 @@ export component TextMotionPanel inherits VerticalLayout {
                 font-size: Theme.fs-sm;
                 color: Theme.fg-muted;
             }
-            for row in [0, 1]: HorizontalLayout {
+            Button {
+                label: root.favorites ? "显示全部预设" : "只看收藏";
+                clicked => { root.favorites = !root.favorites; }
+            }
+            if root.shown.length == 0: Text {
+                text: "暂无收藏 · 在全部预设中点星标";
+                wrap: word-wrap;
+                color: Theme.fg-muted;
+                font-size: Theme.fs-sm;
+            }
+            for row in Math.ceil(root.shown.length / 3): HorizontalLayout {
                 spacing: 4px;
-                for col in [0, 1, 2]: LetterDemo {
-                    preset: row * 3 + col;
+                for col in Math.min(3, root.shown.length - row * 3): LetterDemo {
+                    preset: root.shown[row * 3 + col];
                     label: root.demos[self.preset];
-                    apply => { root.set(ClipField.text-anim-preset, row * 3 + col); root.commit(); }
+                    apply => { root.set(ClipField.text-anim-preset, root.shown[row * 3 + col]); root.commit(); }
                 }
             }
             Select {
@@ -131,6 +165,11 @@ export component TextMotionPanel inherits VerticalLayout {
                 options: root.steps;
                 current <=> root.anim-unit;
                 changed(i) => { root.set(ClipField.text-anim-unit, i); root.commit(); }
+            }
+            if root.anim-kind > 0: Select {
+                options: ["曲线 · 预设默认", "曲线 · 线性", "曲线 · 缓入", "曲线 · 缓出", "曲线 · 缓入缓出"];
+                current <=> root.curve;
+                changed(i) => { root.set(ClipField.text-anim-curve, i); root.commit(); }
             }
             if root.anim-kind > 0: Text {
                 text: root.anim-unit == 3 && !root.selected.text-anim-marked ? "本句未标记关键词，保持原样"
@@ -204,6 +243,52 @@ export component TextMotionPanel inherits VerticalLayout {
                 unit: "%";
                 unit-scale: 100;
                 changed(v) => { root.set(ClipField.text-anim-strength, v); root.commit(); }
+            }
+        }
+    }
+    Section {
+        saved := SectionHeader {
+            title: "我的动画组合";
+            collapsible: true;
+        }
+        if saved.open: SectionBody {
+            SearchField {
+                text <=> root.saved-name;
+                placeholder: "输入组合名称";
+            }
+            Button {
+                label: "保存当前动画";
+                enabled: root.saved-name != "";
+                clicked => { MotionTiles.letter-action("save", 0, root.saved-name); root.saved-index = 0; root.removing = ""; }
+            }
+            Text {
+                text: MotionTiles.letter-bank.length == 0 ? "选择一条文字，保存动画和整段动作"
+                    : "套用会替换文字动画、入场、出场和循环";
+                wrap: word-wrap;
+                color: Theme.fg-muted;
+                font-size: Theme.fs-sm;
+            }
+            if MotionTiles.letter-bank.length > 0: Select {
+                options: MotionTiles.letter-bank;
+                current <=> root.saved-index;
+                changed(i) => { root.removing = ""; }
+            }
+            if MotionTiles.letter-bank.length > 0: HorizontalLayout {
+                spacing: 4px;
+                Button { label: "应用所选"; clicked => { MotionTiles.letter-action("selection", root.saved-index, ""); } }
+                Button { label: "应用整轨"; clicked => { MotionTiles.letter-action("lane", root.saved-index, ""); } }
+            }
+            if MotionTiles.letter-bank.length > 0: Button {
+                label: root.removing == "" ? "删除组合" : "再次点击确认删除";
+                clicked => {
+                    if root.removing != "" && root.removing == MotionTiles.letter-bank[root.saved-index] {
+                        MotionTiles.letter-action("delete", root.saved-index, root.removing);
+                        root.saved-index = 0;
+                        root.removing = "";
+                    } else {
+                        root.removing = MotionTiles.letter-bank[root.saved-index];
+                    }
+                }
             }
         }
     }

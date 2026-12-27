@@ -2169,7 +2169,13 @@ fn animator_keys(
         property: property.to_owned(),
         at: at.clamp(0.0, 1.0),
         value,
-        ease,
+        ease: match animator.curve {
+            1 => LINEAR,
+            2 => [0.42, 0.0, 1.0, 1.0],
+            3 => EASE_OUT,
+            4 => EASE,
+            _ => ease,
+        },
     };
     let strength = animator.strength.clamp(0.0, 3.0);
     let span = animator.duration.max(0.02);

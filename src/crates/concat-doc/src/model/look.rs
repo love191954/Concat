@@ -112,6 +112,8 @@ pub struct TextAnimator {
     pub stagger: f64,
     /// How strong the effect is, as a multiple; 1 is the preset's own.
     pub strength: f64,
+    /// 0 preset, 1 linear, 2 in, 3 out, 4 in-out.
+    pub curve: u32,
     /// The first share of units animated, 0 to 1.
     pub range_start: f64,
     /// The last share of units animated, 0 to 1.
@@ -127,6 +129,7 @@ impl Default for TextAnimator {
             duration: 0.35,
             stagger: 0.04,
             strength: 1.0,
+            curve: 0,
             range_start: 0.0,
             range_end: 1.0,
         }

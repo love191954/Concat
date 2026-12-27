@@ -67,6 +67,7 @@ pub(crate) mod auto_edit;
 mod backdrop;
 mod beats;
 mod caption_style;
+mod letter_bank;
 mod consolidate;
 mod crop;
 pub(crate) mod trim_tools;
