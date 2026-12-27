@@ -206,6 +206,7 @@ fn text_style_field(field: ClipField) -> bool {
             | ClipField::TextAnimKind
             | ClipField::TextAnimUnit
             | ClipField::TextAnimDuration
+            | ClipField::TextAnimDelay
             | ClipField::TextAnimStagger
             | ClipField::TextAnimStrength
             | ClipField::LineHeight
@@ -707,17 +708,26 @@ fn set_title(text: &mut Title, field: ClipField, value: f64) {
                 held.kind = match place {
                     1 => model::TextAnimKind::Typewriter,
                     2 => model::TextAnimKind::Pop,
+                    4 => model::TextAnimKind::Rise,
+                    5 => model::TextAnimKind::Bounce,
+                    6 => model::TextAnimKind::Emphasis,
                     _ => model::TextAnimKind::Wave,
                 };
             }
         }
         ClipField::TextAnimUnit => {
             if let Some(animator) = text.animator.as_mut() {
-                animator.unit = if value as i32 == 1 {
-                    model::TextUnit::Word
-                } else {
-                    model::TextUnit::Character
+                animator.unit = match value as i32 {
+                    1 => model::TextUnit::Word,
+                    2 => model::TextUnit::Speech,
+                    3 => model::TextUnit::Keywords,
+                    _ => model::TextUnit::Character,
                 };
+            }
+        }
+        ClipField::TextAnimDelay => {
+            if let Some(animator) = text.animator.as_mut() {
+                animator.delay = value.clamp(0.0, 60.0);
             }
         }
         ClipField::TextAnimDuration => {
@@ -930,6 +940,22 @@ fn set_shape(shape: &mut model::ShapeStyle, field: ClipField, value: f64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn text_motion_controls_retain_the_transcript() {
+        let mut t = Title::default();
+        t.words.push(model::TimedWord { from: 0, to: 1, start: 0.1, end: 0.5, keyword: true });
+        t.content = "字".into();
+        for (field, value) in [(ClipField::TextAnimKind, 6.), (ClipField::TextAnimUnit, 3.), (ClipField::TextAnimDelay, 0.2)] {
+            set_title(&mut t, field, value);
+        }
+        let a = t.animator.as_ref().unwrap();
+        assert_eq!(a.kind, model::TextAnimKind::Emphasis);
+        assert_eq!(a.unit, model::TextUnit::Keywords);
+        assert_eq!(a.delay, 0.2);
+        set_title(&mut t, ClipField::TextAnimKind, 0.);
+        assert!(t.animator.is_none() && t.words[0].keyword);
+    }
 
     fn titled(words: &str, runs: &[(u32, u32)]) -> Title {
         Title {

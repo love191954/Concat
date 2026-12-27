@@ -70,6 +70,12 @@ pub enum TextAnimKind {
     Pop,
     /// Units rise into place, then ride a gentle wave for the title's life.
     Wave,
+    /// Rise into position without a continuing wave.
+    Rise,
+    /// Bounce once and settle.
+    Bounce,
+    /// Keep the whole sentence visible, enlarging the active unit.
+    Emphasis,
     /// An entrance this build does not know.
     Unknown(Raw),
 }
@@ -81,6 +87,10 @@ pub enum TextUnit {
     Character,
     /// One word at a time, on the spaces.
     Word,
+    /// Follow the transcript's word starts.
+    Speech,
+    /// Animate only marked words at their recorded times.
+    Keywords,
     /// A unit this build does not know.
     Unknown(Raw),
 }

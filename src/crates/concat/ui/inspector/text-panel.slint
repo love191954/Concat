@@ -19,6 +19,103 @@ import {
     ClipField, ClipTextField, SelectedClipData, TextAlignment,
 } from "../timeline/model.slint";
 
+// One inspector shared by the text and animation tabs.
+export component TextMotionPanel inherits VerticalLayout {
+    in property <SelectedClipData> selected;
+    callback set(field: ClipField, value: float);
+    callback commit();
+    property <[string]> effects: ["无", "打字机", "弹入", "波浪", "轻柔浮现", "弹跳", "放大强调"];
+    property <[string]> steps: ["逐字", "逐词", "跟随语音", "仅关键词"];
+    property <int> anim-kind;
+    property <int> anim-unit;
+    property <float> anim-delay;
+    property <float> anim-duration;
+    property <float> anim-stagger;
+    property <float> anim-strength;
+    property <bool> sync-time: root.anim-unit >= 2 && root.selected.text-anim-timed;
+    function seed() {
+        root.anim-kind = root.selected.text-anim-kind;
+        root.anim-unit = root.selected.text-anim-unit;
+        root.anim-delay = root.selected.text-anim-delay;
+        root.anim-duration = root.selected.text-anim-duration;
+        root.anim-stagger = root.selected.text-anim-stagger;
+        root.anim-strength = root.selected.text-anim-strength;
+    }
+    init => { root.seed(); }
+    changed selected => { root.seed(); }
+    Section {
+        heading := SectionHeader {
+            title: "文字动画";
+            collapsible: true;
+            summary: root.effects[root.anim-kind];
+        }
+        if heading.open: SectionBody {
+            Select {
+                options: root.effects;
+                current <=> root.anim-kind;
+                changed(i) => { root.set(ClipField.text-anim-kind, i); root.commit(); }
+            }
+            if root.anim-kind > 0: Select {
+                options: root.steps;
+                current <=> root.anim-unit;
+                changed(i) => { root.set(ClipField.text-anim-unit, i); root.commit(); }
+            }
+            if root.anim-kind > 0: Text {
+                text: root.anim-unit == 3 && !root.selected.text-anim-marked ? "本句未标记关键词，保持原样"
+                    : root.anim-unit == 2 && !root.sync-time ? "本句没有词时间戳，按固定间隔播放"
+                    : root.sync-time ? "跟随本句词时间戳 · 延迟可整体后移"
+                    : root.anim-unit == 1 && !root.selected.text-anim-timed ? "无词界时，中文逐字、英文按空格分词"
+                    : "作用于原文字，可与整段动画组合";
+                wrap: word-wrap;
+                color: Theme.fg-muted;
+                font-size: Theme.fs-sm;
+            }
+            if root.anim-kind > 0: Param {
+                label: "开始延迟";
+                value <=> root.anim-delay;
+                minimum: 0;
+                maximum: Math.max(0.05, Math.min(60, root.selected.duration));
+                step: 0.01;
+                default-value: 0;
+                fmt: ParamFormat.seconds2;
+                changed(v) => { root.set(ClipField.text-anim-delay, v); root.commit(); }
+            }
+            if root.selected.text-anim-kind > 0: Param {
+                label: root.anim-unit == 0 ? "单字时长" : "单词时长";
+                value <=> root.anim-duration;
+                minimum: 0.05;
+                maximum: 2;
+                step: 0.05;
+                default-value: 0.35;
+                fmt: ParamFormat.seconds2;
+                changed(v) => { root.set(ClipField.text-anim-duration, v); root.commit(); }
+            }
+            if root.anim-kind > 0 && !root.sync-time: Param {
+                label: "依次间隔";
+                value <=> root.anim-stagger;
+                minimum: 0;
+                maximum: 0.5;
+                step: 0.01;
+                default-value: 0.04;
+                fmt: ParamFormat.seconds2;
+                changed(v) => { root.set(ClipField.text-anim-stagger, v); root.commit(); }
+            }
+            if root.anim-kind > 1: Param {
+                label: "动画强度";
+                value <=> root.anim-strength;
+                minimum: 0;
+                maximum: 2;
+                step: 0.05;
+                default-value: 1;
+                fmt: ParamFormat.fraction;
+                unit: "%";
+                unit-scale: 100;
+                changed(v) => { root.set(ClipField.text-anim-strength, v); root.commit(); }
+            }
+        }
+    }
+}
+
 // The Text tab.
 //
 // A title is the one thing on the timeline that is not a file, so it gets its
@@ -80,11 +177,6 @@ export component TextPanel inherits VerticalLayout {
     property <float> glow-blur;
     property <float> bevel-depth;
     property <float> bevel-angle;
-    property <float> anim-duration;
-    property <float> anim-stagger;
-    property <float> anim-strength;
-    property <int> anim-kind;
-    property <int> anim-unit;
 
     property <float> plate-alpha;
     property <float> plate-radius;
@@ -129,11 +221,6 @@ export component TextPanel inherits VerticalLayout {
         root.glow-blur = root.selected.glow-blur;
         root.bevel-depth = root.selected.bevel-depth;
         root.bevel-angle = root.selected.bevel-angle;
-        root.anim-duration = root.selected.text-anim-duration;
-        root.anim-stagger = root.selected.text-anim-stagger;
-        root.anim-strength = root.selected.text-anim-strength;
-        root.anim-kind = root.selected.text-anim-kind;
-        root.anim-unit = root.selected.text-anim-unit;
 
         root.plate-alpha = root.selected.plate-opacity;
         root.plate-radius = root.selected.plate-radius;
@@ -407,6 +494,12 @@ export component TextPanel inherits VerticalLayout {
                 }
             }
         }
+    }
+
+    TextMotionPanel {
+        selected: root.selected;
+        set(f,v) => { root.set(f,v); }
+        commit => { root.commit(); }
     }
 
     // ── typography ───────────────────────────────────────────────────────
@@ -712,60 +805,6 @@ export component TextPanel inherits VerticalLayout {
             default-value: 45;
             fmt: ParamFormat.degrees;
             changed(v) => { root.set(ClipField.bevel-angle, v); root.commit(); }
-        }
-
-        // 文字动画预设：打字机 / 弹入 / 波浪，逐字或逐词依次入场。
-        HorizontalLayout {
-            spacing: 8px;
-            Text {
-                text: "文字动画";
-                color: Theme.fg;
-                font-size: Theme.fs;
-                vertical-alignment: center;
-                horizontal-stretch: 1;
-            }
-            Select {
-                width: 130px;
-                options: ["无", "打字机", "弹入", "波浪"];
-                current <=> anim-kind;
-                changed(i) => { root.set(ClipField.text-anim-kind, i); root.commit(); }
-            }
-            Select {
-                width: 86px;
-                options: ["逐字", "逐词"];
-                current <=> anim-unit;
-                enabled: root.selected.text-anim-kind > 0;
-                changed(i) => { root.set(ClipField.text-anim-unit, i); root.commit(); }
-            }
-        }
-        if root.selected.text-anim-kind > 0: Param {
-            label: "单字时长";
-            value <=> root.anim-duration;
-            minimum: 0.05;
-            maximum: 2;
-            step: 0.05;
-            default-value: 0.35;
-            unit: "s";
-            changed(v) => { root.set(ClipField.text-anim-duration, v); root.commit(); }
-        }
-        if root.selected.text-anim-kind > 0: Param {
-            label: "依次间隔";
-            value <=> root.anim-stagger;
-            minimum: 0;
-            maximum: 0.5;
-            step: 0.01;
-            default-value: 0.04;
-            unit: "s";
-            changed(v) => { root.set(ClipField.text-anim-stagger, v); root.commit(); }
-        }
-        if root.selected.text-anim-kind > 0: Param {
-            label: "动画强度";
-            value <=> root.anim-strength;
-            minimum: 0;
-            maximum: 2;
-            step: 0.05;
-            default-value: 1;
-            changed(v) => { root.set(ClipField.text-anim-strength, v); root.commit(); }
         }
 
         // The background: the plate, to the painter and the document. A

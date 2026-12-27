@@ -221,7 +221,7 @@ export enum ClipField {
     text-anim-kind,
     /// animator unit: 0 per character, 1 per word
     text-anim-unit,
-    text-anim-duration, text-anim-stagger, text-anim-strength,
+    text-anim-delay, text-anim-duration, text-anim-stagger, text-anim-strength,
     stroke-opacity,
     /// the background's opacity is its colour's alpha, as the stroke's is;
     /// its corner radius is a fraction of frame height
@@ -719,6 +719,9 @@ export struct SelectedClipData {
     /// text animator preset: 0 none, 1 typewriter, 2 pop, 3 wave
     text-anim-kind: int,
     text-anim-unit: int,
+    text-anim-timed: bool,
+    text-anim-marked: bool,
+    text-anim-delay: float,
     text-anim-duration: float,
     text-anim-stagger: float,
     text-anim-strength: float,

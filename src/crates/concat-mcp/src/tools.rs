@@ -444,7 +444,7 @@ pub fn catalogue() -> Vec<Tool> {
         command(
             "title_animate",
             "Animate a title's characters or words",
-            "Gives a title a preset entrance animation, or removes it with `animator: null`. `kind` is \"typewriter\", \"pop\" or \"wave\"; `unit` is \"character\" or \"word\"; optional `delay` (s, 0), `duration` (s per unit, 0.35), `stagger` (s between units, 0.04), `strength` (0-3, 1) and `rangeStart`/`rangeEnd` (shares of units, 0-1).",
+            "Gives a title a preset entrance animation, or removes it with `animator: null`. `kind` is \"typewriter\", \"pop\", \"wave\", \"rise\", \"bounce\" or \"emphasis\"; `unit` is \"character\", \"word\", \"speech\" or \"keywords\"; optional `delay` (s, 0), `duration` (s per unit, 0.35), `stagger` (s between units, 0.04), `strength` (0-3, 1) and `rangeStart`/`rangeEnd` (shares of units, 0-1).",
             "setTextAnimator",
         ),
         command(

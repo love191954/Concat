@@ -1759,9 +1759,9 @@ pub struct TextBevel {
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct TextAnimator {
-    /// "typewriter", "pop" or "wave".
+    /// "typewriter", "pop", "wave", "rise", "bounce" or "emphasis".
     pub kind: String,
-    /// "character" or "word".
+    /// "character", "word", "speech" or "keywords".
     pub unit: String,
     /// Seconds before the first unit starts.
     pub delay: f64,
@@ -3421,6 +3421,9 @@ pub fn to_doc(model: &Model, command: &Command) -> Result<doc::Command, String> 
                         "typewriter" => m::TextAnimKind::Typewriter,
                         "pop" => m::TextAnimKind::Pop,
                         "wave" => m::TextAnimKind::Wave,
+                        "rise" => m::TextAnimKind::Rise,
+                        "bounce" => m::TextAnimKind::Bounce,
+                        "emphasis" => m::TextAnimKind::Emphasis,
                         other => {
                             return Err(format!(
                                 "unknown text animation `{other}` (use typewriter, pop or wave)"
@@ -3430,6 +3433,8 @@ pub fn to_doc(model: &Model, command: &Command) -> Result<doc::Command, String> 
                     let unit = match a.unit.as_str() {
                         "character" => m::TextUnit::Character,
                         "word" => m::TextUnit::Word,
+                        "speech" => m::TextUnit::Speech,
+                        "keywords" => m::TextUnit::Keywords,
                         other => {
                             return Err(format!(
                                 "unknown text animation unit `{other}` (use character or word)"
