@@ -721,6 +721,7 @@ fn set_title(text: &mut Title, field: ClipField, value: f64) {
                     1 => model::TextUnit::Word,
                     2 => model::TextUnit::Speech,
                     3 => model::TextUnit::Keywords,
+                    4 => model::TextUnit::SpeechCharacter,
                     _ => model::TextUnit::Character,
                 };
             }

@@ -25,7 +25,7 @@ export component TextMotionPanel inherits VerticalLayout {
     callback set(field: ClipField, value: float);
     callback commit();
     property <[string]> effects: ["无", "打字机", "弹入", "波浪", "轻柔浮现", "弹跳", "放大强调"];
-    property <[string]> steps: ["逐字", "逐词", "跟随语音", "仅关键词"];
+    property <[string]> steps: ["逐字", "逐词", "跟随语音", "仅关键词", "跟读逐字"];
     property <int> anim-kind;
     property <int> anim-unit;
     property <float> anim-delay;
@@ -62,7 +62,8 @@ export component TextMotionPanel inherits VerticalLayout {
             }
             if root.anim-kind > 0: Text {
                 text: root.anim-unit == 3 && !root.selected.text-anim-marked ? "本句未标记关键词，保持原样"
-                    : root.anim-unit == 2 && !root.sync-time ? "本句没有词时间戳，按固定间隔播放"
+                    : root.anim-unit >= 2 && !root.sync-time ? "本句没有词时间戳，按固定间隔播放"
+                    : root.anim-unit == 4 ? "跟读逐字 · 按词时长均分字间隔，保留停顿"
                     : root.sync-time ? "跟随本句词时间戳 · 延迟可整体后移"
                     : root.anim-unit == 1 && !root.selected.text-anim-timed ? "无词界时，中文逐字、英文按空格分词"
                     : "作用于原文字，可与整段动画组合";
@@ -80,8 +81,28 @@ export component TextMotionPanel inherits VerticalLayout {
                 fmt: ParamFormat.seconds2;
                 changed(v) => { root.set(ClipField.text-anim-delay, v); root.commit(); }
             }
-            if root.selected.text-anim-kind > 0: Param {
-                label: root.anim-unit == 0 ? "单字时长" : "单词时长";
+            if root.anim-kind > 0 && !root.sync-time: VerticalLayout {
+                spacing: 3px;
+                Text {
+                    text: root.anim-delay >= root.selected.duration ? "延迟已超出字幕时长"
+                        : "首个动画在字幕中的位置";
+                    color: Theme.fg-muted;
+                    font-size: Theme.fs-sm;
+                    wrap: word-wrap;
+                }
+                Rectangle {
+                    height: 5px;
+                    background: Theme.line;
+                    clip: true;
+                    Rectangle {
+                        x: parent.width * root.anim-delay / Math.max(0.01, root.selected.duration);
+                        width: parent.width * root.anim-duration / Math.max(0.01, root.selected.duration);
+                        background: Theme.accent;
+                    }
+                }
+            }
+            if root.anim-kind > 0: Param {
+                label: root.anim-unit == 0 || root.anim-unit == 4 ? "单字时长" : "单词时长";
                 value <=> root.anim-duration;
                 minimum: 0.05;
                 maximum: 2;

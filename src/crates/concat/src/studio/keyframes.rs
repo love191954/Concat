@@ -1575,6 +1575,7 @@ impl Studio {
                 Some(model::TextUnit::Word) => 1,
                 Some(model::TextUnit::Speech) => 2,
                 Some(model::TextUnit::Keywords) => 3,
+                Some(model::TextUnit::SpeechCharacter) => 4,
                 _ => 0,
             },
             text_anim_timed: !text.words.is_empty(),

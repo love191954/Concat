@@ -91,6 +91,8 @@ pub enum TextUnit {
     Speech,
     /// Animate only marked words at their recorded times.
     Keywords,
+    /// Step through characters within each spoken word's time span.
+    SpeechCharacter,
     /// A unit this build does not know.
     Unknown(Raw),
 }

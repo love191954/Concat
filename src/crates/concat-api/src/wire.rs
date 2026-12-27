@@ -1761,7 +1761,7 @@ pub struct TextBevel {
 pub struct TextAnimator {
     /// "typewriter", "pop", "wave", "rise", "bounce" or "emphasis".
     pub kind: String,
-    /// "character", "word", "speech" or "keywords".
+    /// "character", "word", "speech", "speechCharacter" or "keywords".
     pub unit: String,
     /// Seconds before the first unit starts.
     pub delay: f64,
@@ -3434,6 +3434,7 @@ pub fn to_doc(model: &Model, command: &Command) -> Result<doc::Command, String> 
                         "character" => m::TextUnit::Character,
                         "word" => m::TextUnit::Word,
                         "speech" => m::TextUnit::Speech,
+                        "speechCharacter" => m::TextUnit::SpeechCharacter,
                         "keywords" => m::TextUnit::Keywords,
                         other => {
                             return Err(format!(

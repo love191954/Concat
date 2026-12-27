@@ -64,6 +64,18 @@ fn align(row: &Line, stamps: &[Stamp], speed: f64, mark: bool) -> Vec<TimedWord>
     out
 }
 
+fn word_stamps(segments: &[Segment]) -> Vec<Vec<Stamp>> {
+    segments
+        .iter()
+        .map(|s| {
+            s.words
+                .iter()
+                .map(|w| (caption(&w.text), w.start, w.end))
+                .collect()
+        })
+        .collect()
+}
+
 struct Draft {
     stamps: Vec<Vec<Stamp>>,
     animation: i32,
@@ -227,15 +239,19 @@ impl Draft {
                 ),
                 None,
             );
-            if self.animation == -4 || self.animation == -5 {
+            if matches!(self.animation, -6..=-4) {
                 let emphasis = self.animation == -5;
                 look.title.animator = Some(TextAnimator {
-                    kind: if emphasis {
+                    kind: if self.animation == -6 {
+                        TextAnimKind::Rise
+                    } else if emphasis {
                         TextAnimKind::Emphasis
                     } else {
                         TextAnimKind::Bounce
                     },
-                    unit: if emphasis {
+                    unit: if self.animation == -6 {
+                        TextUnit::SpeechCharacter
+                    } else if emphasis {
                         TextUnit::Keywords
                     } else {
                         TextUnit::Speech
@@ -431,15 +447,7 @@ pub(super) fn start(s: &mut Studio, ui: &SpeechCut) -> Result<()> {
             let result = result
                 .map_err(|e| format!("转录失败：{e}"))
                 .and_then(|segments| {
-                    let stamps = segments
-                        .iter()
-                        .map(|s| {
-                            s.words
-                                .iter()
-                                .map(|w| (caption(&w.text), w.start, w.end))
-                                .collect()
-                        })
-                        .collect();
+                    let stamps = word_stamps(&segments);
                     let rows = lines(segments, window);
                     if rows.is_empty() {
                         return Err("没有识别到人声，请检查音轨或语言".into());
@@ -468,7 +476,7 @@ pub(super) fn start(s: &mut Studio, ui: &SpeechCut) -> Result<()> {
 pub(super) fn change(s: &mut Studio, ui: &SpeechCut, index: i32, subs: bool) -> Result<()> {
     DRAFT.with_borrow_mut(|slot| {
         let d = slot.as_mut().ok_or("请重新转录")?;
-        let apply = matches!(index, -1 | -4 | -5);
+        let apply = matches!(index, -1 | -6..=-4);
         d.animation = index;
         let old = (d.fillers, d.pauses, d.rows.clone());
         if !apply {
@@ -523,6 +531,16 @@ mod tests {
             .unwrap();
         assert!(t.words[1].keyword);
         assert_eq!(t.animator.as_ref().unwrap().unit, TextUnit::Keywords);
+        d.animation = -6;
+        let (out, _) = made(&d.base, &d.command(true).unwrap().unwrap()).unwrap();
+        let t = v::items(&out)
+            .into_iter()
+            .filter_map(|(_, c)| v::title(c))
+            .find(|t| t.content == "共100元")
+            .unwrap();
+        let anim = t.animator.as_ref().unwrap();
+        assert_eq!(anim.unit, TextUnit::SpeechCharacter);
+        assert_eq!(anim.kind, TextAnimKind::Rise);
     }
     fn fixture() -> Draft {
         let mut b = v::bench::Bench::new();
@@ -667,7 +685,16 @@ mod tests {
             .transcribe(&dirs, &req, |_| {})
             .unwrap();
         let mut d = fixture();
+        d.stamps = word_stamps(&seg);
         d.rows = lines(seg, 10.);
+        d.animation = -6;
+        if let Ok(path) = std::env::var("CONCAT_TALK_PROJECT") {
+            let input = std::fs::read(path).unwrap();
+            d.base = concat_doc::file::read(&input).unwrap().document;
+            let items = v::items(&d.base);
+            assert_eq!(items.len(), 1);
+            d.id = items[0].0;
+        }
         for r in &d.rows {
             println!("{}-{} {}", r.start, r.end, r.text);
         }
@@ -675,6 +702,23 @@ mod tests {
         assert_eq!(d.visible().len(), 4);
         d.toggle(-3).unwrap();
         let (out, _) = made(&d.base, &d.command(true).unwrap().unwrap()).unwrap();
+        if let Ok(path) = std::env::var("CONCAT_TALK_OUTPUT") {
+            use std::io::Write;
+            let project = concat_doc::file::write(&out);
+            let reopened = concat_doc::file::read(project.as_bytes()).unwrap().document;
+            assert!(v::items(&reopened).into_iter().any(|(_, item)| {
+                v::title(item).is_some_and(|t| {
+                    !t.words.is_empty()
+                        && t.animator
+                            .as_ref()
+                            .is_some_and(|a| a.unit == TextUnit::SpeechCharacter)
+                })
+            }));
+            std::fs::File::create_new(path)
+                .unwrap()
+                .write_all(project.as_bytes())
+                .unwrap();
+        }
         assert_eq!(
             v::items(&out)
                 .iter()

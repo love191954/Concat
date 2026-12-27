@@ -1306,11 +1306,26 @@ fn animator_parts(title: &Title, offset: f64) -> Vec<AnimPart> {
     let total = ranges.len();
     let sync = matches!(animator.unit, TextUnit::Speech | TextUnit::Keywords);
     let keywords = matches!(animator.unit, TextUnit::Keywords);
+    // Keep untimed punctuation with the preceding word. Without any timing
+    // data the renderer uses its normal character stagger.
+    let mut word_index = 0;
     let mut parts: Vec<AnimPart> = (0..total)
         .map(|index| {
             let word = title.words.get(index).filter(|w| sync && (w.from == ranges[index].0 || index == 0));
             AnimPart {
-                cue: word.map(|w| w.start - offset),
+                cue: if animator.unit == TextUnit::SpeechCharacter {
+                    let pos = ranges[index].0;
+                    while title.words.get(word_index + 1).is_some_and(|w| w.from <= pos) {
+                        word_index += 1;
+                    }
+                    title.words.get(word_index).map(|w| {
+                        let span = w.to.saturating_sub(w.from).max(1);
+                        let fraction = f64::from(pos.saturating_sub(w.from).min(span)) / f64::from(span);
+                        w.start + (w.end - w.start) * fraction - offset
+                    })
+                } else {
+                    word.map(|w| w.start - offset)
+                },
                 animate: !keywords || word.is_some_and(|w| w.keyword),
                 index,
                 total,
@@ -1353,7 +1368,7 @@ fn unit_ranges(title: &Title, unit: &TextUnit) -> Vec<(u32, u32)> {
     let mut start = None;
     for (i, ch) in content.chars().enumerate() {
         let i = i as u32;
-        let separate = matches!(unit, TextUnit::Character)
+        let separate = matches!(unit, TextUnit::Character | TextUnit::SpeechCharacter)
             || matches!(ch, '㐀'..='䶿' | '一'..='鿿' | '𠀀'..='𲎯');
         if separate || ch.is_whitespace() {
             if let Some(from) = start.take() { ranges.push((from, i)); }
@@ -2561,6 +2576,14 @@ mod tests {
         assert_eq!(parts.len(),2);
         assert!(!parts[0].animate && parts[1].animate);
         assert!((parts[1].cue.unwrap()-0.6).abs()<1e-6);
+        t.animator.as_mut().unwrap().unit = TextUnit::SpeechCharacter;
+        let parts = animator_parts(&t, 0.1);
+        assert_eq!(parts.len(), 6);
+        for (part, expected) in parts.iter().zip([0.1, 0.3, 0.75, 0.86, 1.08, 1.19]) {
+            assert!((part.cue.unwrap() - expected).abs() < 1e-6);
+        }
+        t.words.clear();
+        assert!(animator_parts(&t, 0.).iter().all(|p| p.cue.is_none()));
         t.animator.as_mut().unwrap().unit=TextUnit::Character;
         assert_eq!(animator_parts(&t,0.).len(),6);
         assert!(animator_parts(&t,0.).iter().all(|p|p.cue.is_none()));

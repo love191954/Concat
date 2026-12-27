@@ -508,7 +508,7 @@ names!(MaskShape {
     Star = "star",
 });
 names!(TextAnimKind { Typewriter = "typewriter", Pop = "pop", Wave = "wave", Rise = "rise", Bounce = "bounce", Emphasis = "emphasis" });
-names!(TextUnit { Character = "character", Word = "word", Speech = "speech", Keywords = "keywords" });
+names!(TextUnit { Character = "character", Word = "word", Speech = "speech", Keywords = "keywords", SpeechCharacter = "speechCharacter" });
 names!(ExprProperty {
     Scale = "scale",
     OffsetX = "offset_x",
