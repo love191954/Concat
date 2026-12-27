@@ -182,6 +182,34 @@ enum CineticCommand {
         #[arg(last = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
+    /// Review an exported movie with Cinetic v3 tempo.py and review.py.
+    Review {
+        /// Path to the exported movie (mp4 / mov / mkv / webm).
+        file: PathBuf,
+        /// Open project folder to cache reports under (cinetic-review/<key>/).
+        #[arg(long, value_name = "DIR")]
+        project: Option<PathBuf>,
+        /// Exclude the final N seconds from tempo analysis (default 1.2).
+        #[arg(long)]
+        tail: Option<f64>,
+    },
+    /// Rehearse a Cinetic v3 edit.json timing map into an HTML timing page.
+    Plan {
+        /// Path to the Cinetic v3 edit.json.
+        file: PathBuf,
+        /// Open project folder to cache the timing page under (cinetic-plan/<key>/).
+        #[arg(long, value_name = "DIR")]
+        project: Option<PathBuf>,
+        /// Title shown on the timing page; defaults to the example folder name.
+        #[arg(long)]
+        name: Option<String>,
+        /// Frame rate for the rehearsal (default 60).
+        #[arg(long, default_value_t = 60.0)]
+        fps: f64,
+        /// Duration in seconds (default 60).
+        #[arg(long, default_value_t = 60.0)]
+        seconds: f64,
+    },
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
@@ -548,6 +576,58 @@ fn cinetic(command: CineticCommand) -> Result<(), Box<dyn Error>> {
             )
             .map_err(|error| -> Box<dyn Error> { error.into() })?;
             println!("{} -> {}", script.display(), output.display());
+            Ok(())
+        }
+        CineticCommand::Review {
+            file,
+            project,
+            tail,
+        } => {
+            let file = absolute_output(&file);
+            if !file.is_file() {
+                return Err(format!("找不到成片文件：{}", file.display()).into());
+            }
+            let root = project
+                .map(|path| absolute_output(&path))
+                .unwrap_or_else(|| file.parent().unwrap_or(Path::new(".")).to_path_buf());
+            if !root.is_dir() {
+                return Err(format!("审片缓存目录不存在：{}", root.display()).into());
+            }
+            let pace = cinetic::tempo_review(&runtime, &root, &file, tail)
+                .map_err(|error| -> Box<dyn Error> { error.into() })?;
+            let review = cinetic::review_movie(&runtime, &root, &file, None, None)
+                .map_err(|error| -> Box<dyn Error> { error.into() })?;
+            println!("成片   {}", file.display());
+            println!("节奏   {}", pace.summary);
+            println!("报告   {}", pace.json_path);
+            println!("体检   {}", review.summary);
+            println!("目录   {}", review.report_dir);
+            Ok(())
+        }
+        CineticCommand::Plan {
+            file,
+            project,
+            name,
+            fps,
+            seconds,
+        } => {
+            let file = absolute_output(&file);
+            if !file.is_file() {
+                return Err(format!("找不到节奏板文件：{}", file.display()).into());
+            }
+            let root = project
+                .map(|path| absolute_output(&path))
+                .unwrap_or_else(|| file.parent().unwrap_or(Path::new(".")).to_path_buf());
+            if !root.is_dir() {
+                return Err(format!("节奏板缓存目录不存在：{}", root.display()).into());
+            }
+            let report =
+                cinetic::rehearse_plan(&runtime, &root, &file, name.as_deref(), fps, seconds)
+                    .map_err(|error| -> Box<dyn Error> { error.into() })?;
+            println!("节奏板 {}", report.source);
+            println!("摘要   {}", report.summary);
+            println!("彩排页 {}", report.html);
+            println!("目录   {}", report.dir);
             Ok(())
         }
     }

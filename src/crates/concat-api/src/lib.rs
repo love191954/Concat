@@ -61,13 +61,13 @@ pub use wire::{Command, VideoSettings};
 pub use message::{
     API_VERSION, ApiError, AutocutReport, AutocutSuggestion, CaptionEditOp, CaptionInfo,
     CaptionLayoutChange, CaptionLayoutInfo, CaptionSegment, CaptionStyleInfo, CaptionWord,
-    CaptionWordInfo, CaptionsEdited, CineticInfo, CineticRendered, CineticSceneInfo, ClipBounds,
-    Dirs, Done, EditPreviewInfo, EditorView, ErrorCode, Event, ExportSpec, Fill, JobState,
-    JobStatus, McpConfigInfo, ModelInfo, ModelsInfo, PackageInfo, ParamInfo, PeaksInfo, Picture,
-    ProxyInfo, ProxyState, QaAudio, QaIssue, QaReport, QaSpan, Reply, Request, Response,
-    RoughcutReport, RoughcutSpan, RoughcutSuggestion, RoughcutWord, SceneCut, SceneReport,
-    ScopesReport, ScopesWaveBand, SettingsView, ShapeCard, Started, VersionInfo, VoiceItem,
-    Written,
+    CaptionWordInfo, CaptionsEdited, CineticInfo, CineticRendered, CineticReviewInfo,
+    CineticSceneInfo, ClipBounds, Dirs, Done, EditPreviewInfo, EditorView, ErrorCode, Event,
+    ExportSpec, Fill, JobState, JobStatus, McpConfigInfo, ModelInfo, ModelsInfo, PackageInfo,
+    ParamInfo, PeaksInfo, Picture, ProxyInfo, ProxyState, QaAudio, QaIssue, QaReport, QaSpan,
+    Reply, Request, Response, RoughcutReport, RoughcutSpan, RoughcutSuggestion, RoughcutWord,
+    SceneCut, SceneReport, ScopesReport, ScopesWaveBand, SettingsView, ShapeCard, Started,
+    VersionInfo, VoiceItem, Written,
 };
 
 /// The export sheet's middle quality, and what an export gets when the
@@ -561,6 +561,15 @@ impl Api {
                 name.as_deref(),
                 blend.as_deref(),
             )?))),
+            Request::CineticReview {
+                path,
+                movie,
+                fps,
+                width,
+                height,
+            } => Ok(Reply::CineticReviewed(Box::new(
+                self.cinetic_review(&path, &movie, fps, width, height)?,
+            ))),
             Request::ProjectCreate {
                 location,
                 name,
@@ -1135,6 +1144,61 @@ impl Api {
             at,
             blend: mode.name().to_owned(),
             clip_id,
+        })
+    }
+
+    /// [`Request::CineticReview`]: run Cinetic v3's pacing and export review
+    /// on an exported movie, caching the reports under the project folder.
+    pub fn cinetic_review(
+        &mut self,
+        path: &str,
+        movie: &str,
+        fps: Option<f64>,
+        width: Option<u32>,
+        height: Option<u32>,
+    ) -> Result<CineticReviewInfo, ApiError> {
+        use concat_host::cinetic;
+        let project = PathBuf::from(self.session(path)?.path());
+        let trimmed = movie.trim();
+        if trimmed.is_empty() {
+            return Err(ApiError::invalid("movie path is empty"));
+        }
+        let movie = PathBuf::from(trimmed)
+            .canonicalize()
+            .map_err(|e| ApiError::invalid(format!("cannot read movie {trimmed}: {e}")))?;
+        if !movie.is_file() {
+            return Err(ApiError::invalid(format!(
+                "not a file: {}",
+                movie.display()
+            )));
+        }
+        let ext = movie
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .map(str::to_ascii_lowercase)
+            .unwrap_or_default();
+        if !matches!(ext.as_str(), "mp4" | "mov" | "mkv" | "webm") {
+            return Err(ApiError::invalid(format!(
+                "unsupported movie type .{ext} (use mp4, mov, mkv or webm)"
+            )));
+        }
+        let runtime = cinetic::Runtime::detect().map_err(ApiError::failed)?;
+        let fps = fps.filter(|value| value.is_finite() && *value > 0.0);
+        let size = match (width, height) {
+            (Some(width), Some(height)) if width > 0 && height > 0 => Some((width, height)),
+            _ => None,
+        };
+        let bundle = cinetic::review_bundle(&runtime, &project, &movie, fps, size)
+            .map_err(ApiError::failed)?;
+        let summary = format!("{}；{}", bundle.pace.summary, bundle.review.summary);
+        let pace = serde_json::to_value(&bundle.pace).unwrap_or(serde_json::Value::Null);
+        let review = serde_json::to_value(&bundle.review).unwrap_or(serde_json::Value::Null);
+        Ok(CineticReviewInfo {
+            source: bundle.review.source,
+            summary,
+            report_dir: bundle.review.report_dir,
+            pace,
+            review,
         })
     }
 

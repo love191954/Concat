@@ -14,9 +14,10 @@ use serde_json::{Map, Value, json};
 
 use crate::message::{
     API_VERSION, ApiError, AutocutReport, CaptionInfo, CaptionStyleInfo, CaptionsEdited,
-    CineticInfo, CineticRendered, ClipBounds, Done, EditPreviewInfo, ErrorCode, Event, JobStatus,
-    McpConfigInfo, ModelsInfo, PackageInfo, PeaksInfo, Picture, ProxyInfo, QaAudio, QaReport,
-    Request, RoughcutReport, SceneReport, ScopesReport, ShapeCard, Started, VersionInfo, Written,
+    CineticInfo, CineticRendered, CineticReviewInfo, ClipBounds, Done, EditPreviewInfo, ErrorCode,
+    Event, JobStatus, McpConfigInfo, ModelsInfo, PackageInfo, PeaksInfo, Picture, ProxyInfo,
+    QaAudio, QaReport, Request, RoughcutReport, SceneReport, ScopesReport, ShapeCard, Started,
+    VersionInfo, Written,
 };
 
 /// Where the published document lives: the website (ConcatApp/website)
@@ -114,6 +115,7 @@ fn reply_schema(method: &str, generator: &mut SchemaGenerator) -> Option<Value> 
         "audio.loudness" => of::<QaAudio>(generator),
         "cinetic.scenes" => of::<CineticInfo>(generator),
         "cinetic.render" => of::<CineticRendered>(generator),
+        "cinetic.review" => of::<CineticReviewInfo>(generator),
         "mcp.config" => of::<McpConfigInfo>(generator),
         "proxy.ensure" => of::<ProxyInfo>(generator),
         "clips.bounds" => of::<Vec<ClipBounds>>(generator),

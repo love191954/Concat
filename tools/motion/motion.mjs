@@ -9,8 +9,11 @@ const config=JSON.parse(fs.readFileSync(path.join(dest,'motion.json'),'utf8'));
 const {width:w,height:h,seconds:d,fps}=config;
 if(![w,h].every(v=>Number.isInteger(v)&&v>0&&v<=8192) || !(d>=2&&d<=12)|| !/^\d+(\/\d+)?$/.test(fps)) throw Error('Invalid dimensions or rate');
 const safe=JSON.stringify(config).replaceAll('<','\\u003c');
+const motion=fs.readFileSync(path.join(home,'node_modules/motion/dist/motion.js'),'utf8')
+ .replaceAll('</script','<\\/script');
 const html=fs.readFileSync(path.join(home,'overlay.html'),'utf8')
  .replaceAll('@@WIDTH@@',String(w)).replaceAll('@@HEIGHT@@',String(h)).replaceAll('@@TIME@@',String(d))
+ .replace('@@MOTION@@',()=>motion)
  .replace('@@DATA@@',()=>safe);
 fs.writeFileSync(path.join(dest,'index.html'),html);
 const browser=[process.env.HYPERFRAMES_BROWSER_PATH,...['ProgramFiles(x86)','ProgramFiles','LOCALAPPDATA'].flatMap(k=>

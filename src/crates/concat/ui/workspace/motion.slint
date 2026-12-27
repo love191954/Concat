@@ -8,6 +8,7 @@ export global MotionBank {
     in-out property <int> palette: 0;
     in-out property <int> face: 0;
     in-out property <int> pace: 1;
+    in-out property <int> spring: 1;
     in-out property <int> length-index: 1;
     in-out property <string> headline: "李明";
     in-out property <string> detail: "非遗传承人  /  江苏扬州";
@@ -43,11 +44,16 @@ export component MotionPanel inherits VerticalLayout {
         Select { options: ["青绿","琥珀","朱红","冰蓝"]; current <=> MotionBank.palette; }
         Select { options: ["微软雅黑","宋体","黑体"]; current <=> MotionBank.face; }
     }
-    Hint { text: "动画节奏与时长"; }
+    Hint { text: "动画节奏、弹簧与时长"; }
     HorizontalLayout {
         spacing: 5px;
         Select { options: ["舒缓","标准","快速"]; current <=> MotionBank.pace; }
         Select { options: ["2 秒","4 秒","6 秒","8 秒","10 秒","12 秒"]; current <=> MotionBank.length-index; }
+    }
+    Hint { text: "弹簧物理  /  Motion 阻尼"; }
+    Select {
+        options: ["轻柔","标准","回弹","强阻尼"];
+        current <=> MotionBank.spring;
     }
     Button { label: "读取选中片段的参数"; block: true; enabled: !MotionBank.busy; clicked => { MotionBank.restore(); } }
     Button { label: "生成并在监视器预览"; block: true; enabled: !MotionBank.busy; clicked => { MotionBank.generate(false); } }

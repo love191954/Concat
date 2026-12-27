@@ -55,8 +55,8 @@ mod motion_bank;
 mod motion_tiles;
 mod multicam;
 mod platform;
-mod smart_search;
 mod rough;
+mod smart_search;
 mod speech_cut;
 /// What a backend's hooks say of the window, for safe start: it drew a
 /// frame, or the person used it. On a desktop `DropHandler` says it. See
@@ -1346,7 +1346,10 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
         else {
             return;
         };
-        let title = format!("{} · Concat (project.concat)", crate::i18n::t("studio.importTimeline"));
+        let title = format!(
+            "{} · Concat (project.concat)",
+            crate::i18n::t("studio.importTimeline")
+        );
         let drafts = state.start.location.clone();
         let epoch = crate::host::project_epoch();
         crate::host::after_dialog(
@@ -1520,7 +1523,8 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     }));
 
     // ── the gestures ──
-    editor.on_clip_pressed(handler!(publish_clip_press,
+    editor.on_clip_pressed(handler!(
+        publish_clip_press,
         |state, id: SharedString, additive: bool, edge: i32, pointer: f32, stretch: bool| {
             state.clip_pressed(id.as_str(), additive, edge, pointer, stretch);
             if state.captions.shown || state.captions.open {
@@ -2066,16 +2070,14 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
                 }
             }
         ));
-        list.on_join_prev(on_window!(
-            |state, row: i32, text: SharedString| {
-                if let Ok(index) = usize::try_from(row) {
-                    state.handle(Msg::Captions(M::ListJoinPrev {
-                        index,
-                        text: text.to_string(),
-                    }));
-                }
+        list.on_join_prev(on_window!(|state, row: i32, text: SharedString| {
+            if let Ok(index) = usize::try_from(row) {
+                state.handle(Msg::Captions(M::ListJoinPrev {
+                    index,
+                    text: text.to_string(),
+                }));
             }
-        ));
+        }));
         list.on_add_after(on_window!(|state, row: i32| {
             if let Ok(index) = usize::try_from(row) {
                 state.handle(Msg::Captions(M::ListAdd { index }));
@@ -2185,11 +2187,7 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
             state.handle(Msg::Captions(M::ListKeywordMark(words.to_string())));
         }));
         list.on_keyword_custom_changed(on_window!(
-            |state,
-             color: SharedString,
-             plate: SharedString,
-             scale: f32,
-             bold: bool| {
+            |state, color: SharedString, plate: SharedString, scale: f32, bold: bool| {
                 state.handle(Msg::Captions(M::ListKeywordCustom {
                     color: color.to_string(),
                     plate: plate.to_string(),
@@ -2516,9 +2514,9 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     app.global::<Focus>()
         .on_release(|| Shell::with(|_, app| app.invoke_blur()));
     editor.on_shortcut(move |action: SharedString| match action.as_str() {
-        "import" | "export" | "settings" | "zoom-in" | "zoom-out" | "zoom-fit" | "start" | "end"
-        | "prev-edit" | "next-edit" | "snap" | "magnetic" | "linkage" | "pan" | "preview-axis"
-        | "preview-full" => {
+        "import" | "export" | "settings" | "zoom-in" | "zoom-out" | "zoom-fit" | "start"
+        | "end" | "prev-edit" | "next-edit" | "snap" | "magnetic" | "linkage" | "pan"
+        | "preview-axis" | "preview-full" => {
             Shell::with(|_, app| app.invoke_app_menu_selected(action.clone()));
         }
         _ => Shell::with(|shell, app| {
@@ -2706,8 +2704,9 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
                 // menu's own handler, so the key and the row cannot come
                 // apart — the same door on_shortcut keeps open.
                 "save" | "undo" | "redo" | "import" | "export" | "settings" | "zoom-in"
-                | "zoom-out" | "zoom-fit" | "start" | "end" | "prev-edit" | "next-edit" | "snap"
-                | "pan" | "preview-axis" | "preview-full" | "magnetic" | "linkage" | "delete" => {
+                | "zoom-out" | "zoom-fit" | "start" | "end" | "prev-edit" | "next-edit"
+                | "snap" | "pan" | "preview-axis" | "preview-full" | "magnetic" | "linkage"
+                | "delete" => {
                     let _asked = studio::Asked::by("shortcut");
                     app.invoke_app_menu_selected(SharedString::from(action));
                 }

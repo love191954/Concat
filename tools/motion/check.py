@@ -10,7 +10,7 @@ home = Path(sys.argv[1]).resolve()
 with tempfile.TemporaryDirectory(prefix="Concat 中文 ") as temp:
     p = Path(temp)
     params = dict(width=640, height=360, seconds=2, fps="25", kind=0, title="扬州 · 运河",
-                  sub="受访者 <演示> & Test", color=0, font=0, speed=1)
+                  sub="受访者 <演示> & Test", color=0, font=0, speed=1, spring=2)
     (p/"motion.json").write_text(json.dumps(params), encoding="utf-8")
     subprocess.run([home/"node.exe", home/"motion.mjs", p], check=True, timeout=300)
     alpha = subprocess.check_output([home/"ffmpeg.exe", "-v", "error", "-i", p/"overlay.mov",

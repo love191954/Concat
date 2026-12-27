@@ -261,6 +261,7 @@ fn tool_label(name: &str) -> &'static str {
         "clip_rate_stretch" => "变速拉伸片段时长",
         "cinetic_render" => "渲染并叠加 Cinetic 动效",
         "cinetic_scenes" => "查看 Cinetic 场景库",
+        "cinetic_review" => "Cinetic 成片审片",
         _ => "修改工程",
     }
 }
@@ -301,6 +302,9 @@ fn set_live_reply(text: String) {
 fn run_tool(name: &str, arguments: &serde_json::Value) -> Result<serde_json::Value, String> {
     if name == "cinetic_render" {
         return cinetic_render(arguments);
+    }
+    if name == "cinetic_review" {
+        return cinetic_review(arguments);
     }
     let name = name.to_owned();
     let arguments = arguments.clone();
@@ -386,6 +390,66 @@ fn cinetic_scenes() -> Result<serde_json::Value, String> {
         "python": runtime.python.display().to_string(),
         "ffmpeg": runtime.ffmpeg_dir.as_ref().map(|dir| dir.display().to_string()),
         "scenes": list,
+    }))
+}
+
+/// Reviews an exported movie on this worker thread with Cinetic v3's pacing
+/// and export-health tools; read-only, reports stay under the project's
+/// `cinetic-review` cache.
+fn cinetic_review(arguments: &serde_json::Value) -> Result<serde_json::Value, String> {
+    use concat_host::cinetic::{self, Runtime};
+    let movie = arguments
+        .get("movie")
+        .and_then(|value| value.as_str())
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+        .ok_or("缺少成片路径 movie")?;
+    let movie = PathBuf::from(movie)
+        .canonicalize()
+        .map_err(|e| format!("无法读取成片 {movie}：{e}"))?;
+    let ext = movie
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .map(str::to_ascii_lowercase)
+        .unwrap_or_default();
+    if !matches!(ext.as_str(), "mp4" | "mov" | "mkv" | "webm") {
+        return Err(format!("不支持的成片类型 .{ext}（支持 mp4/mov/mkv/webm）"));
+    }
+    let (tx, rx) = mpsc::channel();
+    slint::invoke_from_event_loop(move || {
+        host::Shell::with(|shell, _| {
+            let studio = shell.studio.borrow();
+            let root = studio.session.as_ref().map(|s| PathBuf::from(s.path()));
+            let _ = tx.send(root);
+        });
+    })
+    .map_err(|_| "窗口已关闭".to_owned())?;
+    let root = rx
+        .recv_timeout(Duration::from_secs(10))
+        .map_err(|_| "窗口没有响应".to_owned())?
+        .ok_or("当前没有打开的工程")?;
+    let runtime = Runtime::detect()?;
+    let fps = arguments
+        .get("fps")
+        .and_then(|value| value.as_f64())
+        .filter(|value| value.is_finite() && *value > 0.0);
+    let size = match (
+        arguments.get("width").and_then(|value| value.as_u64()),
+        arguments.get("height").and_then(|value| value.as_u64()),
+    ) {
+        (Some(width), Some(height)) if width > 0 && height > 0 => {
+            Some((width as u32, height as u32))
+        }
+        _ => None,
+    };
+    let bundle = cinetic::review_bundle(&runtime, &root, &movie, fps, size)?;
+    let summary = format!("{}；{}", bundle.pace.summary, bundle.review.summary);
+    Ok(serde_json::json!({
+        "summary": summary,
+        "source": bundle.review.source,
+        "reportDir": bundle.review.report_dir,
+        "pace": bundle.pace,
+        "review": bundle.review,
     }))
 }
 

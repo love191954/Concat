@@ -10,7 +10,7 @@ use crate::{
 use concat_core::Blend;
 use concat_doc::{
     commands::{Command, ItemPatch},
-    model::{ItemId, LaneId, MediaId},
+    model::{self, ItemId, LaneId, MediaId},
 };
 use concat_host::{
     cinetic::{self, OutputKind, Runtime},
@@ -27,6 +27,66 @@ use std::{
 };
 
 pub(crate) use concat_host::cinetic::stem;
+
+/// Put Cinetic's low-activity spans onto the timeline as markers, skipping
+/// labels that are already there so running the review twice stays tidy.
+fn add_review_markers(studio: &mut Studio, bundle: &cinetic::ReviewBundle) -> usize {
+    let existing: Vec<String> = doc_view::sequence(studio.committed())
+        .map(|sequence| {
+            sequence
+                .markers
+                .iter()
+                .filter_map(|entry| entry.known())
+                .map(|marker| marker.name.clone())
+                .collect()
+        })
+        .unwrap_or_default();
+    let mut added = 0;
+    let mut spans = bundle.pace.quiet_runs.clone();
+    if spans.is_empty() {
+        spans = bundle.review.low_motion_runs.clone();
+    }
+    for span in spans.iter().take(8) {
+        if !(span.start.is_finite() && span.end.is_finite() && span.end > span.start) {
+            continue;
+        }
+        let name = format!(
+            "Cinetic 低活动 {:.1}s（{:.1}–{:.1}s）",
+            span.end - span.start,
+            span.start,
+            span.end
+        );
+        if existing.iter().any(|label| label == &name) {
+            continue;
+        }
+        let color = model::Color::rgb(255, 159, 10);
+        if studio
+            .apply(Command::AddMarker {
+                at: doc_view::tick(span.start.max(0.0)),
+                name,
+                color: Some(color),
+            })
+            .is_some()
+        {
+            added += 1;
+        }
+    }
+    if bundle.review.error_count > 0 {
+        let name = format!("Cinetic 成片体检：{} 项问题", bundle.review.error_count);
+        if !existing.iter().any(|label| label == &name)
+            && studio
+                .apply(Command::AddMarker {
+                    at: doc_view::tick(0.0),
+                    name,
+                    color: Some(model::Color::rgb(255, 69, 58)),
+                })
+                .is_some()
+        {
+            added += 1;
+        }
+    }
+    added
+}
 
 /// Import a rendered Cinetic clip and place it on a new top track at `at`,
 /// with the chosen blend mode so dark-background motion graphics can screen
@@ -390,6 +450,87 @@ pub(super) fn bind(app: &App) {
                         }
                         Err(error) => {
                             ui.set_status(format!("渲染失败：{error}").into());
+                            studio.notify(&error, true);
+                        }
+                    }
+                    studio.publish(app, models);
+                },
+            );
+        });
+    });
+
+    app.global::<CineticBank>().on_pick_review(|| {
+        host::pick_files_then(
+            "选择要审片的成片".to_owned(),
+            Some(("成片视频".to_owned(), &["mp4", "mov", "mkv", "webm"])),
+            |studio, app, models, paths| {
+                if let Some(path) = paths.first() {
+                    let ui = app.global::<CineticBank>();
+                    ui.set_review_file(path.to_string_lossy().to_string().into());
+                    ui.set_review_summary("".into());
+                    ui.set_status("".into());
+                }
+                studio.publish(app, models);
+            },
+        );
+    });
+
+    app.global::<CineticBank>().on_review(|| {
+        host::Shell::with(|shell, app| {
+            let ui = app.global::<CineticBank>();
+            if ui.get_busy() {
+                return;
+            }
+            let mut studio = shell.studio.borrow_mut();
+            let Some(root) = studio.session.as_ref().map(|s| PathBuf::from(s.path())) else {
+                studio.notify("请先打开工程", true);
+                studio.publish(&app, &shell.models);
+                return;
+            };
+            let file = ui.get_review_file().trim().to_owned();
+            let media = PathBuf::from(&file);
+            if file.is_empty() || !media.is_file() {
+                studio.notify("请选择存在的成片文件（mp4 / mov）", true);
+                studio.publish(&app, &shell.models);
+                return;
+            }
+            let rate = doc_view::frame_rate(studio.committed());
+            let fps = (rate.den() > 0)
+                .then(|| rate.num() as f64 / rate.den() as f64)
+                .filter(|value| value.is_finite() && *value > 0.0);
+            let size = Some(doc_view::frame_size(studio.committed()));
+            let epoch = host::project_epoch();
+            ui.set_busy(true);
+            ui.set_review_summary("".into());
+            ui.set_status("正在运行 Cinetic v3 tempo + review 审片…".into());
+            host::spawn_long(
+                move || -> Result<cinetic::ReviewBundle, String> {
+                    let runtime = Runtime::detect()?;
+                    cinetic::review_bundle(&runtime, &root, &media, fps, size)
+                },
+                move |studio, app, models, result| {
+                    let ui = app.global::<CineticBank>();
+                    ui.set_busy(false);
+                    if epoch != host::project_epoch() {
+                        return;
+                    }
+                    match result {
+                        Ok(bundle) => {
+                            let added = add_review_markers(studio, &bundle);
+                            let summary = format!(
+                                "{}；{}（新增 {added} 个时间线标记）",
+                                bundle.pace.summary, bundle.review.summary
+                            );
+                            ui.set_review_summary(summary.into());
+                            ui.set_status(
+                                format!("Cinetic v3 审片完成；报告：{}", bundle.review.report_dir)
+                                    .into(),
+                            );
+                            studio.notify("Cinetic 审片完成，低活动段已标到时间线", false);
+                        }
+                        Err(error) => {
+                            ui.set_review_summary(error.clone().into());
+                            ui.set_status(format!("审片失败：{error}").into());
                             studio.notify(&error, true);
                         }
                     }

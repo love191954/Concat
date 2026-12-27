@@ -25,10 +25,16 @@ struct Settings {
     font: i32,
     color: i32,
     speed: i32,
+    #[serde(default = "default_spring")]
+    spring: i32,
     seconds: i32,
     width: u32,
     height: u32,
     fps: String,
+}
+
+fn default_spring() -> i32 {
+    1
 }
 
 impl Settings {
@@ -37,6 +43,7 @@ impl Settings {
             || !(0..3).contains(&self.font)
             || !(0..4).contains(&self.color)
             || !(0..3).contains(&self.speed)
+            || !(0..4).contains(&self.spring)
             || !(2..=12).contains(&self.seconds)
             || self.seconds % 2 != 0
         {
@@ -105,6 +112,7 @@ fn restore(studio: &Studio, app: &App) -> Option<()> {
     ui.set_palette(s.color);
     ui.set_face(s.font);
     ui.set_pace(s.speed);
+    ui.set_spring(s.spring);
     ui.set_length_index(s.seconds / 2 - 1);
     ui.set_headline(s.title.into());
     ui.set_detail(s.sub.into());
@@ -120,7 +128,7 @@ impl Drop for Scratch {
 
 fn render(root: &Path, s: &Settings) -> Result<MediaSummary, String> {
     let data = serde_json::to_vec(s).map_err(|e| e.to_string())?;
-    let key = format!("v1-{:016x}", media::fnv1a(&data));
+    let key = format!("v2-{:016x}", media::fnv1a(&data));
     let target = root.join("motion").join(&key);
     let file = target.join("overlay.mov");
     let probe = || media::probe(&file.to_string_lossy());
@@ -247,6 +255,7 @@ pub(super) fn bind(app: &App) {
                 font: ui.get_face(),
                 color: ui.get_palette(),
                 speed: ui.get_pace(),
+                spring: ui.get_spring(),
                 seconds: 2 + 2 * ui.get_length_index(),
                 width,
                 height,
@@ -291,6 +300,7 @@ mod tests {
             font: 0,
             color: 0,
             speed: 1,
+            spring: 1,
             seconds: 4,
             width: 1920,
             height: 1080,
@@ -337,5 +347,22 @@ mod tests {
                 .is_ok()
         );
         assert!(sample(10, "数据", "完播:0.42").validate().is_ok());
+    }
+
+    #[test]
+    fn spring_presets_validate_and_older_projects_default_to_standard() {
+        for spring in 0..4 {
+            let mut s = sample(6, "把灵感剪成作品", "用镜头记录每一个高光");
+            s.spring = spring;
+            assert!(s.validate().is_ok(), "spring {spring} should be accepted");
+        }
+        let mut bad = sample(6, "把灵感剪成作品", "用镜头记录每一个高光");
+        bad.spring = 4;
+        assert!(bad.validate().is_err());
+
+        let old = r#"{"kind":6,"title":"旧工程","sub":"沿用标准弹簧","font":0,"color":0,"speed":1,"seconds":4,"width":1920,"height":1080,"fps":"30"}"#;
+        let parsed: Settings = serde_json::from_str(old).expect("old motion.json should load");
+        assert_eq!(parsed.spring, 1);
+        assert!(parsed.validate().is_ok());
     }
 }

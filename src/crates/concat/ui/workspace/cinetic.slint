@@ -9,6 +9,8 @@ export global CineticBank {
     in-out property <string> file;
     in-out property <string> args;
     in-out property <string> frame: "270";
+    in-out property <string> review-file;
+    in property <string> review-summary;
     in property <bool> busy;
     in property <string> status;
     in property <image> preview;
@@ -26,6 +28,8 @@ export global CineticBank {
     callback choose(int);
     callback still();
     callback render();
+    callback pick-review();
+    callback review();
 }
 
 component Hint inherits Text {
@@ -129,6 +133,27 @@ export component CineticPanel inherits VerticalLayout {
         clicked => { CineticBank.render(); }
     }
 
+    Rectangle { height: 1px; background: Theme.field; }
+    Hint { text: "成片审片  /  tempo 节奏检查 + review 成片体检"; }
+    HorizontalLayout {
+        spacing: 5px;
+        Field {
+            horizontal-stretch: 1;
+            value: CineticBank.review-file;
+            placeholder: "导出的成片路径（mp4 / mov）";
+            edited(s) => { CineticBank.review-file = s; }
+        }
+        Button { label: "选择…"; enabled: !CineticBank.busy; clicked => { CineticBank.pick-review(); } }
+    }
+    Button {
+        label: CineticBank.busy ? "Cinetic 正在处理…" : "审片并把低活动段标到时间线";
+        block: true;
+        enabled: !CineticBank.busy && CineticBank.review-file != "";
+        clicked => { CineticBank.review(); }
+    }
+    if CineticBank.review-summary != "": Hint { text: CineticBank.review-summary; }
+
     if CineticBank.status != "": Hint { text: CineticBank.status; }
-    Hint { text: "脚本需接受 --frame N（单帧）和 --output PATH。渲染结果缓存在工程的 cinetic 目录，改脚本、参数或帧号会生成新版本；改一行颜色后先渲染单帧确认，再重渲染整片即可。需要本机安装 Cinetic 的 Python 虚拟环境与带 libx264 的 FFmpeg。"; }
+    Hint { text: "脚本需接受 --frame N 单帧与 --output PATH。渲染结果缓存在工程 cinetic 目录，改脚本、参数或帧号会生成新版本；先渲染单帧确认，再重渲染整片。"; }
+    Hint { text: "审片调用 Cinetic v3 的 tempo.py 与 review.py，需要本机安装 Cinetic v3 的 Python 虚拟环境与带 libx264 的 FFmpeg；报告缓存在工程 cinetic-review 目录。"; }
 }

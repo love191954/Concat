@@ -786,6 +786,27 @@ pub enum Request {
         #[serde(default)]
         blend: Option<String>,
     },
+
+    /// Reviews an exported movie with Cinetic v3's `tempo.py` (pacing) and
+    /// `review.py` (export health): low-activity spans, errors, audio levels
+    /// and frame cadence. Read only; reports are cached under the project's
+    /// `cinetic-review` folder.
+    #[serde(rename = "cinetic.review")]
+    CineticReview {
+        /// The project folder.
+        path: String,
+        /// Exported movie to inspect (mp4, mov, mkv or webm).
+        movie: String,
+        /// Frame rate override for `review.py`; the file's own rate when absent.
+        #[serde(default)]
+        fps: Option<f64>,
+        /// Frame width override for `review.py`.
+        #[serde(default)]
+        width: Option<u32>,
+        /// Frame height override for `review.py`.
+        #[serde(default)]
+        height: Option<u32>,
+    },
 }
 
 /// Where a bin file's proxy stands, as [`Reply::Proxy`] reports it.
@@ -1271,6 +1292,8 @@ pub enum Reply {
     Cinetic(Box<CineticInfo>),
     /// [`Request::CineticRender`].
     CineticRendered(Box<CineticRendered>),
+    /// [`Request::CineticReview`].
+    CineticReviewed(Box<CineticReviewInfo>),
 }
 
 /// One scene the local Cinetic runtime can render.
@@ -1326,6 +1349,24 @@ pub struct CineticRendered {
     pub blend: String,
     /// The id of the new clip on the timeline.
     pub clip_id: String,
+}
+
+/// Outcome of [`Request::CineticReview`]: Cinetic v3's pacing and export
+/// review for one delivered movie.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CineticReviewInfo {
+    /// The movie path that was inspected.
+    pub source: String,
+    /// Combined Chinese summary of pacing and export health.
+    pub summary: String,
+    /// Folder holding the cached pace/review reports.
+    pub report_dir: String,
+    /// Full `tempo.py` report, including quiet, inspect and strongest spans.
+    pub pace: Value,
+    /// Full `review.py` report, including errors, low-motion spans and audio.
+    pub review: Value,
 }
 
 /// One source-time span to remove: into the clip's file, in seconds.

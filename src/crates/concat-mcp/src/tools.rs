@@ -669,6 +669,14 @@ pub fn catalogue() -> Vec<Tool> {
             "cinetic.render",
             Raw,
         ),
+        method(
+            "cinetic_review",
+            "Review a finished movie with Cinetic v3",
+            "Runs Cinetic v3's `tempo.py` pacing check and `review.py` export health check on an exported movie (`movie`: mp4, mov, mkv or webm) for an open project (`path`). Returns a Chinese summary, the cache folder, full pacing spans (quiet, inspect, strongest) and the export report (errors, low-motion spans, doubled frames, irregular timestamps, audio LUFS/true peak). Optional `fps`, `width` and `height` override the review grid. Read only; reports are cached under the project's `cinetic-review` folder. Use the returned low-motion spans to place timeline markers.",
+            "cinetic.review",
+            Raw,
+        )
+        .reading(),
     ]
 }
 
@@ -1342,6 +1350,10 @@ mod tests {
             (
                 "cinetic_render",
                 json!({ "path": "/tmp/Cut", "sceneId": "jump.ink", "at": 0.0, "blend": "screen" }),
+            ),
+            (
+                "cinetic_review",
+                json!({ "path": "/tmp/Cut", "movie": "/tmp/out.mp4", "fps": 30.0 }),
             ),
             (
                 "roughcut_propose",

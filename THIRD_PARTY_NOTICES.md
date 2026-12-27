@@ -343,3 +343,11 @@ https://unsplash.com/photos/2v921tlqdXE), used under the Unsplash License. The s
 and is embedded in the app; each card is the effect's own shader run over
 it on the GPU when the app first needs the card (`concat-host`'s
 `cards.rs`).
+
+## Motion
+
+The HyperFrames motion overlay bundles Motion 15.0.3
+(https://github.com/motiondivision/motion, https://motion.dev), distributed
+under the MIT License (Copyright (c) 2018 Framer B.V.). Motion's spring
+solver is sampled into deterministic keyframes inside the generated HTML
+composition for the optional spring physics presets in `tools/motion`.

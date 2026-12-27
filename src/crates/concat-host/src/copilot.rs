@@ -108,7 +108,8 @@ clip_rate_stretch 变速拉伸片段时长（线性变速片段）；\
 color_scope_read 读取当前预览帧或 time 秒处的示波器数据（亮度直方图、波形、矢量示波器统计）；\
 audio_loudness 测量选中片段（或 clipId）的响度（LUFS、真峰值、响度范围、是否削波）；这四个专业修剪工具都用 direction=forward/back 与 frames 控制方向和帧数。\n\
 cinetic_scenes 列出本机 Cinetic 动效运行时与可用场景（只读，返回场景 id、脚本、默认参数、预览帧）；\n\
-cinetic_render 用 Cinetic（Python/Skia 代码动效）渲染整片 MP4，并作为新片段叠加到时间线（可用 sceneId 或 script 指定场景、args 覆盖参数、at 指定时间、name 指定名称、blend 指定叠加混合模式，默认 screen 滤色去掉黑底；渲染可能耗时数分钟，执行前会请用户确认）。\n\
+cinetic_render 用 Cinetic（Python/Skia 代码动效）渲染整片 MP4，并作为新片段叠加到时间线（可用 sceneId 或 script 指定场景、args 覆盖参数、at 指定时间、name 指定名称、blend 指定叠加混合模式，默认 screen 滤色去掉黑底；渲染可能耗时数分钟，执行前会请用户确认）；\n\
+cinetic_review 用 Cinetic v3 的 tempo.py 与 review.py 对导出的成片做只读审片（movie 传成片路径），返回低活动段、体检问题、帧率与音频响度摘要，可据此用 apply_edit 的 addMarker 标出低活动段。\n\
 每次会改动工程的工具在真正执行前都会弹窗请用户逐条确认，被拒绝时不要重试同一操作，改为询问用户。\n\
 apply_edit 的 command 是 Concat wire 命令对象，用 op 字段标明操作，字段名为 camelCase，例如：\n\
 {\"op\":\"splitClips\",\"clipIds\":[\"c1\"],\"time\":2.0}（在时间线 2.0 秒处切开片段）\n\
@@ -387,6 +388,23 @@ pub fn tools() -> Vec<Value> {
                         "name": { "type": "string", "description": "片段名称，省略则用脚本文件名" },
                         "blend": { "type": "string", "description": "叠加混合模式：screen（默认，滤色去黑底，适合暗底发光动效）、normal（直接覆盖）、add、lighten、multiply、darken" }
                     }
+                }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
+                "name": "cinetic_review",
+                "description": "用 Cinetic v3 的 tempo.py 与 review.py 对导出的成片做只读审片：返回中英文摘要、低活动片段列表、体检错误、帧率/尺寸与音频 LUFS/真峰值，报告缓存在工程的 cinetic-review 目录。",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "movie": { "type": "string", "description": "导出的成片路径（mp4、mov、mkv 或 webm）" },
+                        "fps": { "type": "number", "description": "可选，覆盖 review.py 使用的帧率" },
+                        "width": { "type": "integer", "description": "可选，覆盖 review.py 使用的画面宽度" },
+                        "height": { "type": "integer", "description": "可选，覆盖 review.py 使用的画面高度" }
+                    },
+                    "required": ["movie"]
                 }
             }
         }),

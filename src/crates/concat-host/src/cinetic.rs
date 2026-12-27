@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::{BTreeMap, HashMap, VecDeque},
     env, fs,
     io::{BufRead, BufReader},
     path::{Path, PathBuf},
@@ -90,19 +90,15 @@ impl Runtime {
             }
             path
         } else {
-            [
-                root.join(".venv").join("Scripts").join("python.exe"),
-                root.join(".venv").join("bin").join("python"),
-                root.join("venv").join("Scripts").join("python.exe"),
-            ]
-            .into_iter()
-            .find(|path| path.is_file())
-            .ok_or_else(|| {
-                format!(
-                    "Cinetic 虚拟环境不存在：{} 下没有 .venv/Scripts/python.exe",
-                    root.display()
-                )
-            })?
+            python_candidates(&root)
+                .into_iter()
+                .find(|path| path.is_file())
+                .ok_or_else(|| {
+                    format!(
+                        "Cinetic 虚拟环境不存在：{} 及其上级目录下没有 .venv/Scripts/python.exe",
+                        root.display()
+                    )
+                })?
         };
         let ffmpeg_dir = env::var_os("CONCAT_CINETIC_FFMPEG")
             .map(PathBuf::from)
@@ -152,6 +148,28 @@ fn exe_name(stem: &str) -> String {
     } else {
         stem.to_owned()
     }
+}
+
+/// Python interpreters to try for a Cinetic checkout. Cinetic v3 is often
+/// installed as the `skills/cinetic-studio` folder of a film project, so the
+/// virtualenv can live in the skill folder or in a parent project folder.
+fn python_candidates(root: &Path) -> Vec<PathBuf> {
+    let mut bases = vec![root.to_path_buf()];
+    bases.push(root.join("skills").join("cinetic-studio"));
+    if let Some(parent) = root.parent() {
+        bases.push(parent.to_path_buf());
+        if let Some(grandparent) = parent.parent() {
+            bases.push(grandparent.to_path_buf());
+        }
+    }
+    let mut candidates = Vec::new();
+    for base in bases {
+        candidates.push(base.join(".venv").join("Scripts").join("python.exe"));
+        candidates.push(base.join(".venv").join("bin").join("python"));
+        candidates.push(base.join("venv").join("Scripts").join("python.exe"));
+        candidates.push(base.join("venv").join("bin").join("python"));
+    }
+    candidates
 }
 
 /// Where a Cinetic checkout may be, in the order they are tried: beside the
@@ -317,23 +335,43 @@ pub fn scene_from_manifest(folder: &Path) -> Result<Scene, String> {
 /// listed, plus the bundled `examples/jump/ink.py` demo when it is present.
 pub fn scenes(runtime: &Runtime) -> Vec<Scene> {
     let mut found = Vec::new();
-    for group in ["examples", "scenes"] {
-        let Ok(entries) = fs::read_dir(runtime.root.join(group)) else {
-            continue;
-        };
-        for entry in entries.flatten() {
-            let folder = entry.path();
-            if !folder.is_dir() || !folder.join("cinetic.json").is_file() {
+    let mut roots = vec![runtime.root.clone()];
+    // If CONCAT_CINETIC_ROOT points at the v3 skill folder itself
+    // (`.../skills/cinetic-studio`), its examples live beside `skills/`.
+    if runtime.root.file_name().and_then(|name| name.to_str()) == Some("cinetic-studio")
+        && let Some(repo) = runtime.root.parent().and_then(Path::parent)
+    {
+        roots.push(repo.to_path_buf());
+    }
+    for root in &roots {
+        for group in ["examples", "scenes"] {
+            let Ok(entries) = fs::read_dir(root.join(group)) else {
                 continue;
-            }
-            match scene_from_manifest(&folder) {
-                Ok(scene) => found.push(scene),
-                Err(error) => log::warn!("cinetic: {error}"),
+            };
+            for entry in entries.flatten() {
+                let folder = entry.path();
+                if !folder.is_dir() || !folder.join("cinetic.json").is_file() {
+                    continue;
+                }
+                match scene_from_manifest(&folder) {
+                    Ok(scene) => {
+                        if !found
+                            .iter()
+                            .any(|existing: &Scene| existing.script == scene.script)
+                        {
+                            found.push(scene);
+                        }
+                    }
+                    Err(error) => log::warn!("cinetic: {error}"),
+                }
             }
         }
     }
-    let jump = runtime.root.join("examples").join("jump").join("ink.py");
-    if jump.is_file()
+    let jump = roots
+        .iter()
+        .map(|root| root.join("examples").join("jump").join("ink.py"))
+        .find(|path| path.is_file());
+    if let Some(jump) = jump
         && let Ok(script) = jump.canonicalize()
         && !found.iter().any(|scene| scene.script == script)
     {
@@ -1039,6 +1077,706 @@ pub fn render_plan_clip(
     Ok(Rendered { path, summary })
 }
 
+/// Locate a Cinetic v3 Studio script (`skills/cinetic-studio/scripts/*.py`),
+/// or the flatter `scripts/*.py` layout used by older checkouts.
+pub fn studio_script(runtime: &Runtime, name: &str) -> Option<PathBuf> {
+    [
+        runtime
+            .root
+            .join("skills")
+            .join("cinetic-studio")
+            .join("scripts")
+            .join(name),
+        runtime.root.join("scripts").join(name),
+    ]
+    .into_iter()
+    .find(|path| path.is_file())
+    .and_then(|path| path.canonicalize().ok())
+}
+
+/// Whether this Cinetic checkout provides the v3 review tools.
+pub fn has_review_tools(runtime: &Runtime) -> bool {
+    studio_script(runtime, "tempo.py").is_some() && studio_script(runtime, "review.py").is_some()
+}
+
+/// A low-activity, review, or strongest-change span reported by Cinetic.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct PaceSpan {
+    /// `quiet`, `inspect`, `strongest`, or `low_motion`.
+    pub kind: String,
+    /// Start in timeline seconds.
+    pub start: f64,
+    /// End in timeline seconds.
+    pub end: f64,
+    /// Mean changed-picture area when the tool reports it.
+    #[serde(default)]
+    pub mean_area: Option<f64>,
+}
+
+/// Outcome of `tempo.py`: where pictures barely move, so a second pass can
+/// decide whether to cut, tighten, or add a visual accent.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct PaceReport {
+    pub source: String,
+    pub seconds: f64,
+    pub quiet_runs: Vec<PaceSpan>,
+    pub inspect: Vec<PaceSpan>,
+    pub strongest: Option<PaceSpan>,
+    pub json_path: String,
+    pub summary: String,
+}
+
+/// Audio figures read from `review.py`'s report.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct ReviewAudioInfo {
+    #[serde(default)]
+    pub codec: String,
+    #[serde(default)]
+    pub channels: u32,
+    #[serde(default)]
+    pub integrated_lufs: Option<f64>,
+    #[serde(default)]
+    pub true_peak_dbtp: Option<f64>,
+}
+
+/// Outcome of `review.py`: export health checks and low-motion spans measured
+/// from the delivered file itself.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct ReviewReport {
+    pub source: String,
+    pub report_dir: String,
+    pub error_count: usize,
+    pub errors: Vec<String>,
+    pub low_motion_runs: Vec<PaceSpan>,
+    pub doubled_frames: usize,
+    pub irregular_timestamps: usize,
+    pub fps: f64,
+    pub seconds: f64,
+    pub width: u32,
+    pub height: u32,
+    pub audio: Option<ReviewAudioInfo>,
+    pub summary: String,
+}
+
+/// Both Cinetic v3 reviews for one movie.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct ReviewBundle {
+    pub pace: PaceReport,
+    pub review: ReviewReport,
+}
+
+/// One entry in a Cinetic v3 `edit.json` edit map.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct PlanEvent {
+    /// Zero-based frame where the change lands.
+    pub frame: u32,
+    /// `action`, `effect`, `result`, `copy`, `brand`, `product` or another tag.
+    pub kind: String,
+    /// Short description of what changes.
+    pub label: String,
+    /// Word or phrase on screen, when the event carries one.
+    #[serde(default)]
+    pub line: Option<String>,
+}
+
+/// Outcome of rehearsing a Cinetic v3 `edit.json` with `review.py --plan`.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct PlanReport {
+    pub source: String,
+    pub name: String,
+    pub fps: f64,
+    pub seconds: f64,
+    pub events: Vec<PlanEvent>,
+    pub kinds: BTreeMap<String, usize>,
+    pub html: String,
+    pub dir: String,
+    pub summary: String,
+}
+
+fn hash_text(input: &str) -> u64 {
+    let mut hash = 0xcbf2_9ce4_8422_2325_u64;
+    for byte in input.as_bytes() {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    hash
+}
+
+/// Cache folder for the review of `media` with `script`. It folds the file
+/// length and modification time together with the script's, so a changed
+/// export or an updated Cinetic script gets a fresh folder.
+fn review_cache_dir(project_root: &Path, media: &Path, script: &Path) -> Result<PathBuf, String> {
+    let media_meta =
+        fs::metadata(media).map_err(|e| format!("找不到审片文件 {}：{e}", media.display()))?;
+    if !media_meta.is_file() {
+        return Err(format!("审片路径不是文件：{}", media.display()));
+    }
+    let stamp = |meta: &fs::Metadata| {
+        meta.modified()
+            .ok()
+            .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+            .map(|duration| duration.as_nanos())
+            .unwrap_or(0)
+    };
+    let script_meta = fs::metadata(script).ok();
+    let key = format!(
+        "{}|{}|{}|{}|{}",
+        media
+            .canonicalize()
+            .unwrap_or_else(|_| media.to_path_buf())
+            .display(),
+        media_meta.len(),
+        stamp(&media_meta),
+        script.display(),
+        script_meta.as_ref().map(stamp).unwrap_or(0)
+    );
+    Ok(project_root
+        .join("cinetic-review")
+        .join(format!("{:016x}", hash_text(&key))))
+}
+
+fn run_python_tool(
+    runtime: &Runtime,
+    script: &Path,
+    args: &[String],
+) -> Result<(Option<i32>, String, String), String> {
+    let mut cmd = Command::new(&runtime.python);
+    cmd.arg(script).args(args);
+    if let Some(dir) = script.parent() {
+        cmd.current_dir(dir);
+    }
+    let temp = scratch_temp_dir();
+    let _ = fs::create_dir_all(&temp);
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .env("PATH", runtime.path_env())
+        .env("TEMP", &temp)
+        .env("TMP", &temp)
+        .env("TMPDIR", &temp)
+        .env("PYTHONUTF8", "1")
+        .env("PYTHONIOENCODING", "utf-8");
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+    let out = cmd.output().map_err(|e| {
+        format!(
+            "启动 Cinetic 审片工具失败（{}）：{e}",
+            runtime.python.display()
+        )
+    })?;
+    Ok((
+        out.status.code(),
+        String::from_utf8_lossy(&out.stdout).into_owned(),
+        String::from_utf8_lossy(&out.stderr).into_owned(),
+    ))
+}
+
+fn parse_spans(value: &serde_json::Value, kind: &str) -> Vec<PaceSpan> {
+    value
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|span| {
+            let start = span.get("start")?.as_f64()?;
+            let end = span.get("end")?.as_f64()?;
+            Some(PaceSpan {
+                kind: kind.to_owned(),
+                start,
+                end,
+                mean_area: span.get("mean_area").and_then(serde_json::Value::as_f64),
+            })
+        })
+        .collect()
+}
+
+fn parse_pace_json(text: &str, json_path: &Path, media: &Path) -> Result<PaceReport, String> {
+    let value: serde_json::Value =
+        serde_json::from_str(text).map_err(|e| format!("解析 Cinetic tempo 报告失败：{e}"))?;
+    let entry = match &value {
+        serde_json::Value::Array(rows) => rows
+            .first()
+            .ok_or_else(|| "Cinetic tempo 报告为空".to_owned())?,
+        serde_json::Value::Object(_) => &value,
+        _ => return Err("Cinetic tempo 报告格式不正确".to_owned()),
+    };
+    let seconds = entry
+        .get("seconds")
+        .and_then(serde_json::Value::as_f64)
+        .unwrap_or(0.0);
+    let quiet_runs = parse_spans(
+        entry.get("quiet_runs").unwrap_or(&serde_json::Value::Null),
+        "quiet",
+    );
+    let inspect = parse_spans(
+        entry.get("inspect").unwrap_or(&serde_json::Value::Null),
+        "inspect",
+    );
+    let strongest = parse_spans(
+        &serde_json::Value::Array(
+            entry
+                .get("strongest")
+                .cloned()
+                .into_iter()
+                .collect::<Vec<_>>(),
+        ),
+        "strongest",
+    )
+    .into_iter()
+    .next();
+    let mut summary = format!("节奏检查：{seconds:.1}s");
+    if quiet_runs.is_empty() {
+        summary.push_str("，未发现明显低活动段");
+    } else {
+        let total: f64 = quiet_runs
+            .iter()
+            .map(|span| (span.end - span.start).max(0.0))
+            .sum();
+        let windows = quiet_runs
+            .iter()
+            .take(3)
+            .map(|span| format!("{:.1}–{:.1}s", span.start, span.end))
+            .collect::<Vec<_>>()
+            .join("、");
+        summary.push_str(&format!(
+            "，低活动 {} 段共 {:.1}s：{windows}",
+            quiet_runs.len(),
+            total
+        ));
+    }
+    if let Some(span) = &strongest {
+        summary.push_str(&format!("；最活跃 {:.1}–{:.1}s", span.start, span.end));
+    }
+    Ok(PaceReport {
+        source: media.to_string_lossy().into_owned(),
+        seconds,
+        quiet_runs,
+        inspect,
+        strongest,
+        json_path: json_path.to_string_lossy().into_owned(),
+        summary,
+    })
+}
+
+fn parse_review_json(text: &str, report_dir: &Path, media: &Path) -> Result<ReviewReport, String> {
+    let value: serde_json::Value =
+        serde_json::from_str(text).map_err(|e| format!("解析 Cinetic review 报告失败：{e}"))?;
+    let errors: Vec<String> = value
+        .get("errors")
+        .and_then(serde_json::Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|item| item.as_str().map(str::to_owned))
+        .collect();
+    let fps = value
+        .get("fps")
+        .and_then(serde_json::Value::as_f64)
+        .unwrap_or(0.0);
+    let seconds = value
+        .get("seconds")
+        .and_then(serde_json::Value::as_f64)
+        .unwrap_or(0.0);
+    let dimensions = value
+        .get("dimensions")
+        .and_then(serde_json::Value::as_array);
+    let width = dimensions
+        .and_then(|rows| rows.first())
+        .and_then(serde_json::Value::as_u64)
+        .unwrap_or(0) as u32;
+    let height = dimensions
+        .and_then(|rows| rows.get(1))
+        .and_then(serde_json::Value::as_u64)
+        .unwrap_or(0) as u32;
+    let inspect = value.get("inspect");
+    let low_motion_runs = inspect
+        .and_then(|value| value.get("low_motion_runs"))
+        .and_then(serde_json::Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|pair| {
+            let start = pair.as_array()?.first()?.as_f64()?;
+            let end = pair.as_array()?.get(1)?.as_f64()?;
+            (fps > 0.0).then(|| PaceSpan {
+                kind: "low_motion".to_owned(),
+                start: start / fps,
+                end: (end + 1.0) / fps,
+                mean_area: None,
+            })
+        })
+        .collect::<Vec<_>>();
+    let doubled_frames = inspect
+        .and_then(|value| value.get("possible_doubled_frames"))
+        .and_then(serde_json::Value::as_array)
+        .map_or(0, Vec::len);
+    let irregular_timestamps = inspect
+        .and_then(|value| value.get("irregular_timestamps"))
+        .and_then(serde_json::Value::as_array)
+        .map_or(0, Vec::len);
+    let audio = value
+        .get("audio")
+        .and_then(serde_json::Value::as_object)
+        .map(|audio| ReviewAudioInfo {
+            codec: audio
+                .get("codec")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default()
+                .to_owned(),
+            channels: audio
+                .get("channels")
+                .and_then(serde_json::Value::as_u64)
+                .unwrap_or(0) as u32,
+            integrated_lufs: audio
+                .get("integrated_lufs")
+                .and_then(serde_json::Value::as_f64),
+            true_peak_dbtp: audio
+                .get("true_peak_dbtp")
+                .and_then(serde_json::Value::as_f64),
+        });
+    let mut summary = if errors.is_empty() {
+        "成片体检：未发现明确问题".to_owned()
+    } else {
+        format!("成片体检：{} 项问题", errors.len())
+    };
+    if !errors.is_empty() {
+        summary.push_str(&format!(
+            "（{}）",
+            errors
+                .iter()
+                .take(3)
+                .cloned()
+                .collect::<Vec<_>>()
+                .join("；")
+        ));
+    }
+    summary.push_str(&format!("；{fps:.2}fps / {seconds:.1}s / {width}x{height}"));
+    if !low_motion_runs.is_empty() {
+        summary.push_str(&format!("；低活动 {} 段", low_motion_runs.len()));
+    }
+    if let Some(audio) = &audio {
+        if let (Some(lufs), Some(peak)) = (audio.integrated_lufs, audio.true_peak_dbtp) {
+            summary.push_str(&format!("；音频 {lufs:.1} LUFS / {peak:.1} dBTP"));
+        }
+    }
+    Ok(ReviewReport {
+        source: media.to_string_lossy().into_owned(),
+        report_dir: report_dir.to_string_lossy().into_owned(),
+        error_count: errors.len(),
+        errors,
+        low_motion_runs,
+        doubled_frames,
+        irregular_timestamps,
+        fps,
+        seconds,
+        width,
+        height,
+        audio,
+        summary,
+    })
+}
+
+/// Run Cinetic v3's `tempo.py` on `media`, caching the JSON and parsed report
+/// under `<project>/cinetic-review/<key>/pace.json`.
+pub fn tempo_review(
+    runtime: &Runtime,
+    project_root: &Path,
+    media: &Path,
+    tail: Option<f64>,
+) -> Result<PaceReport, String> {
+    let script = studio_script(runtime, "tempo.py").ok_or_else(|| {
+        "未找到 Cinetic v3 的 tempo.py：请把 Cinetic v3 放到程序旁的 cinetic 目录，或设置 CONCAT_CINETIC_ROOT".to_owned()
+    })?;
+    let dir = review_cache_dir(project_root, media, &script)?;
+    let json_path = dir.join("pace.json");
+    if let Ok(text) = fs::read_to_string(&json_path)
+        && let Ok(report) = parse_pace_json(&text, &json_path, media)
+    {
+        return Ok(report);
+    }
+    fs::create_dir_all(&dir).map_err(|e| format!("创建审片目录失败：{e}"))?;
+    let _ = fs::remove_file(&json_path);
+    let mut args = vec![
+        media
+            .canonicalize()
+            .unwrap_or_else(|_| media.to_path_buf())
+            .to_string_lossy()
+            .into_owned(),
+        "--out".to_owned(),
+        json_path.to_string_lossy().into_owned(),
+    ];
+    if let Some(tail) = tail {
+        args.push("--tail".to_owned());
+        args.push(tail.to_string());
+    }
+    let (code, stdout, stderr) = run_python_tool(runtime, &script, &args)?;
+    if code != Some(0) {
+        let detail = tail_text(&stderr).or_else(|| tail_text(&stdout));
+        return Err(format!(
+            "Cinetic tempo 检查失败{}",
+            detail.map(|line| format!("：{line}")).unwrap_or_default()
+        ));
+    }
+    let text = fs::read_to_string(&json_path).map_err(|e| {
+        format!(
+            "Cinetic tempo 已运行，但未找到报告 {}：{e}",
+            json_path.display()
+        )
+    })?;
+    parse_pace_json(&text, &json_path, media)
+}
+
+/// Run Cinetic v3's `review.py` on an exported movie.
+pub fn review_movie(
+    runtime: &Runtime,
+    project_root: &Path,
+    media: &Path,
+    fps: Option<f64>,
+    size: Option<(u32, u32)>,
+) -> Result<ReviewReport, String> {
+    let script = studio_script(runtime, "review.py").ok_or_else(|| {
+        "未找到 Cinetic v3 的 review.py：请把 Cinetic v3 放到程序旁的 cinetic 目录，或设置 CONCAT_CINETIC_ROOT".to_owned()
+    })?;
+    let dir = review_cache_dir(project_root, media, &script)?;
+    let out_dir = dir.join("review");
+    let report_path = out_dir.join("report.json");
+    if let Ok(text) = fs::read_to_string(&report_path)
+        && let Ok(report) = parse_review_json(&text, &out_dir, media)
+    {
+        return Ok(report);
+    }
+    fs::create_dir_all(&out_dir).map_err(|e| format!("创建审片输出目录失败：{e}"))?;
+    let mut args = vec![
+        media
+            .canonicalize()
+            .unwrap_or_else(|_| media.to_path_buf())
+            .to_string_lossy()
+            .into_owned(),
+        "--out".to_owned(),
+        out_dir.to_string_lossy().into_owned(),
+    ];
+    if let Some(fps) = fps
+        && fps.is_finite()
+        && fps > 0.0
+    {
+        args.push("--fps".to_owned());
+        args.push(format!("{fps}"));
+    }
+    if let Some((width, height)) = size
+        && width > 0
+        && height > 0
+    {
+        args.push("--size".to_owned());
+        args.push(format!("{width}x{height}"));
+    }
+    let (code, stdout, stderr) = run_python_tool(runtime, &script, &args)?;
+    let text = match fs::read_to_string(&report_path) {
+        Ok(text) => text,
+        Err(error) => {
+            let detail = tail_text(&stderr).or_else(|| tail_text(&stdout));
+            return Err(format!(
+                "Cinetic 成片体检失败（退出码 {}）{}：{error}",
+                code.unwrap_or(-1),
+                detail.map(|line| format!("：{line}")).unwrap_or_default()
+            ));
+        }
+    };
+    // review.py exits 1 when it found issues; the report is still the answer.
+    parse_review_json(&text, &out_dir, media)
+}
+
+/// Run both Cinetic v3 reviews for one movie.
+pub fn review_bundle(
+    runtime: &Runtime,
+    project_root: &Path,
+    media: &Path,
+    fps: Option<f64>,
+    size: Option<(u32, u32)>,
+) -> Result<ReviewBundle, String> {
+    Ok(ReviewBundle {
+        pace: tempo_review(runtime, project_root, media, None)?,
+        review: review_movie(runtime, project_root, media, fps, size)?,
+    })
+}
+
+/// Parse a Cinetic v3 `edit.json` edit map into ordered beat events.
+pub fn parse_edit_map(text: &str) -> Result<Vec<PlanEvent>, String> {
+    let value: serde_json::Value =
+        serde_json::from_str(text).map_err(|e| format!("解析 Cinetic edit.json 失败：{e}"))?;
+    let rows = value
+        .as_array()
+        .ok_or_else(|| "Cinetic edit.json 必须是事件数组".to_owned())?;
+    let mut events = Vec::new();
+    for row in rows {
+        let Some(object) = row.as_object() else {
+            continue;
+        };
+        let frame = object
+            .get("frame")
+            .and_then(serde_json::Value::as_f64)
+            .filter(|value| *value >= 0.0)
+            .map(|value| value.round() as u32);
+        let Some(frame) = frame else { continue };
+        let kind = object
+            .get("kind")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("event")
+            .trim()
+            .to_owned();
+        let label = object
+            .get("label")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or_default()
+            .trim()
+            .to_owned();
+        let line = object
+            .get("line")
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+            .map(str::to_owned);
+        events.push(PlanEvent {
+            frame,
+            kind,
+            label,
+            line,
+        });
+    }
+    events.sort_by_key(|event| event.frame);
+    Ok(events)
+}
+
+/// Rehearse a Cinetic v3 `edit.json` with `review.py --plan`, caching the
+/// generated HTML timing page under `<project>/cinetic-plan/<key>/`.
+pub fn rehearse_plan(
+    runtime: &Runtime,
+    project_root: &Path,
+    plan: &Path,
+    name: Option<&str>,
+    fps: f64,
+    seconds: f64,
+) -> Result<PlanReport, String> {
+    if !fps.is_finite() || fps <= 0.0 || !seconds.is_finite() || seconds <= 0.0 {
+        return Err("节奏板彩排需要正数的 fps 与 seconds".to_owned());
+    }
+    let plan = plan
+        .canonicalize()
+        .map_err(|e| format!("找不到 Cinetic edit.json {}：{e}", plan.display()))?;
+    if !plan.is_file() {
+        return Err(format!("节奏板不是文件：{}", plan.display()));
+    }
+    if plan
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .is_none_or(|ext| !ext.eq_ignore_ascii_case("json"))
+    {
+        return Err(format!("节奏板必须是 edit.json：{}", plan.display()));
+    }
+    let text =
+        fs::read_to_string(&plan).map_err(|e| format!("读取 {} 失败：{e}", plan.display()))?;
+    let events = parse_edit_map(&text)?;
+    let script = studio_script(runtime, "review.py").ok_or_else(|| {
+        "未找到 Cinetic v3 的 review.py：请把 Cinetic v3 放到程序旁的 cinetic 目录，或设置 CONCAT_CINETIC_ROOT".to_owned()
+    })?;
+    let name = name
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+        .map(str::to_owned)
+        .or_else(|| {
+            plan.parent()
+                .and_then(Path::file_name)
+                .and_then(|stem| stem.to_str())
+                .filter(|stem| !stem.is_empty())
+                .map(str::to_owned)
+        })
+        .unwrap_or_else(|| "Cinetic".to_owned());
+    let meta = fs::metadata(&plan).map_err(|e| format!("读取 {} 失败：{e}", plan.display()))?;
+    let script_meta = fs::metadata(&script).ok();
+    let stamp = |meta: &fs::Metadata| {
+        meta.modified()
+            .ok()
+            .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+            .map(|duration| duration.as_nanos())
+            .unwrap_or(0)
+    };
+    let key = format!(
+        "{}|{}|{}|{}|{}|{name}|{fps}|{seconds}",
+        plan.display(),
+        meta.len(),
+        stamp(&meta),
+        script.display(),
+        script_meta.as_ref().map(stamp).unwrap_or(0)
+    );
+    let dir = project_root
+        .join("cinetic-plan")
+        .join(format!("{:016x}", hash_text(&key)));
+    let html = dir.join("index.html");
+    if !html.is_file() {
+        fs::create_dir_all(&dir).map_err(|e| format!("创建节奏板输出目录失败：{e}"))?;
+        let args = vec![
+            "--plan".to_owned(),
+            plan.display().to_string(),
+            "--name".to_owned(),
+            name.clone(),
+            "--fps".to_owned(),
+            format!("{fps}"),
+            "--seconds".to_owned(),
+            format!("{seconds}"),
+            "--html".to_owned(),
+            "--out".to_owned(),
+            dir.display().to_string(),
+        ];
+        let (code, stdout, stderr) = run_python_tool(runtime, &script, &args)?;
+        if code != Some(0) {
+            let detail = tail_text(&stderr).or_else(|| tail_text(&stdout));
+            return Err(match detail {
+                Some(detail) => format!("Cinetic 节奏板彩排失败：{detail}"),
+                None => format!("Cinetic 节奏板彩排失败（退出码 {}）", code.unwrap_or(-1)),
+            });
+        }
+        if !html.is_file() {
+            return Err(format!(
+                "Cinetic review.py 已结束，但没有生成彩排页：{}",
+                html.display()
+            ));
+        }
+    }
+    let mut kinds: BTreeMap<String, usize> = BTreeMap::new();
+    for event in &events {
+        *kinds.entry(event.kind.clone()).or_default() += 1;
+    }
+    let kind_text = kinds
+        .iter()
+        .map(|(kind, count)| format!("{kind}×{count}"))
+        .collect::<Vec<_>>()
+        .join("、");
+    let summary = format!(
+        "节奏板：{name}，{} 个事件{}；{fps:.0}fps / {seconds:.0}s；彩排页 {}",
+        events.len(),
+        if kind_text.is_empty() {
+            String::new()
+        } else {
+            format!("（{kind_text}）")
+        },
+        html.display()
+    );
+    Ok(PlanReport {
+        source: plan.display().to_string(),
+        name,
+        fps,
+        seconds,
+        events,
+        kinds,
+        html: html.display().to_string(),
+        dir: dir.display().to_string(),
+        summary,
+    })
+}
+
+fn tail_text(text: &str) -> Option<String> {
+    tail(text, 8)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1401,5 +2139,103 @@ mod tests {
         assert_eq!(stem(r"D:\Cinetic\examples\jump\ink.py"), "ink");
         assert_eq!(stem(""), "Cinetic");
         assert_eq!(stem("   "), "Cinetic");
+    }
+
+    #[test]
+    fn finds_v3_studio_scripts_and_the_flat_layout() {
+        let dir = scratch("v3-scripts");
+        let studio = dir.join("skills").join("cinetic-studio").join("scripts");
+        fs::create_dir_all(&studio).expect("studio scripts");
+        fs::write(studio.join("tempo.py"), "print('tempo')").expect("tempo");
+        fs::write(studio.join("review.py"), "print('review')").expect("review");
+        let runtime = Runtime {
+            root: dir.clone(),
+            python: PathBuf::from("python.exe"),
+            ffmpeg_dir: None,
+        };
+        assert!(has_review_tools(&runtime));
+        assert!(studio_script(&runtime, "tempo.py").is_some_and(|path| path.ends_with("tempo.py")));
+        let _ = fs::remove_dir_all(dir);
+
+        let flat = scratch("v3-flat");
+        fs::create_dir_all(flat.join("scripts")).expect("scripts");
+        fs::write(flat.join("scripts").join("tempo.py"), "print('tempo')").expect("tempo");
+        let runtime = Runtime {
+            root: flat.clone(),
+            python: PathBuf::from("python.exe"),
+            ffmpeg_dir: None,
+        };
+        assert!(studio_script(&runtime, "tempo.py").is_some());
+        assert!(!has_review_tools(&runtime));
+        let _ = fs::remove_dir_all(flat);
+    }
+
+    #[test]
+    fn parses_tempo_json_into_spans_and_a_summary() {
+        let media = Path::new("film.mp4");
+        let json_path = Path::new("pace.json");
+        let text = r#"[{
+            "file":"film.mp4",
+            "seconds":12.4,
+            "quiet_runs":[{"start":2.0,"end":4.2,"first":0,"last":10,"mean_area":0.012}],
+            "inspect":[{"start":6.0,"end":7.4,"first":20,"last":30,"mean_area":0.02}],
+            "strongest":{"start":8.0,"end":9.4,"first":40,"last":50,"mean_area":0.28}
+        }]"#;
+        let report = parse_pace_json(text, json_path, media).expect("parse tempo");
+        assert_eq!(report.seconds, 12.4);
+        assert_eq!(report.quiet_runs.len(), 1);
+        assert_eq!(report.quiet_runs[0].start, 2.0);
+        assert_eq!(report.quiet_runs[0].end, 4.2);
+        assert_eq!(report.inspect.len(), 1);
+        assert_eq!(report.strongest.expect("strongest").start, 8.0);
+        assert!(report.summary.contains("低活动 1 段"));
+        assert!(report.summary.contains("8.0–9.4s"));
+    }
+
+    #[test]
+    fn parses_review_json_into_errors_and_low_motion_spans() {
+        let media = Path::new("film.mp4");
+        let report_dir = Path::new("review");
+        let text = r#"{
+            "file":"film.mp4",
+            "fps":30.0,
+            "seconds":5.0,
+            "dimensions":[1920,1080],
+            "errors":["Audio and picture differ in duration."],
+            "inspect":{
+                "irregular_timestamps":[0.1],
+                "possible_doubled_frames":[12,13],
+                "low_motion_runs":[[30,59]]
+            },
+            "audio":{"codec":"aac","channels":2,"integrated_lufs":-14.2,"true_peak_dbtp":-1.1}
+        }"#;
+        let report = parse_review_json(text, report_dir, media).expect("parse review");
+        assert_eq!(report.error_count, 1);
+        assert_eq!(report.doubled_frames, 2);
+        assert_eq!(report.irregular_timestamps, 1);
+        assert_eq!(report.width, 1920);
+        assert_eq!(report.height, 1080);
+        assert_eq!(report.low_motion_runs.len(), 1);
+        assert!((report.low_motion_runs[0].start - 1.0).abs() < 1e-9);
+        assert!((report.low_motion_runs[0].end - 2.0).abs() < 1e-9);
+        assert_eq!(report.audio.as_ref().map(|a| a.channels), Some(2));
+        assert!(report.summary.contains("1 项问题"));
+        assert!(report.summary.contains("-14.2 LUFS"));
+    }
+
+    #[test]
+    fn parses_v3_edit_map_into_sorted_beats() {
+        let text = r#"[
+            {"frame":418,"kind":"brand","label":"Name the skill","line":"Cinetic v3"},
+            {"frame":0,"kind":"action","label":"Press Play"},
+            {"frame":27,"kind":"effect","label":"The play shape separates"}
+        ]"#;
+        let events = parse_edit_map(text).expect("parse edit map");
+        assert_eq!(events.len(), 3);
+        assert_eq!(events[0].frame, 0);
+        assert_eq!(events[0].kind, "action");
+        assert_eq!(events[1].frame, 27);
+        assert_eq!(events[2].line.as_deref(), Some("Cinetic v3"));
+        assert!(parse_edit_map("{\"frame\":0}").is_err());
     }
 }
