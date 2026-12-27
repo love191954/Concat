@@ -1194,6 +1194,8 @@ pub struct Studio {
     /// the pointer is elsewhere, or the axis is off, or the cut is playing.
     pub hover: Option<f32>,
     /// Stops the burst of sound a hover with audio plays.
+    composer_trial: Option<crate::composer::Trial>,
+    composer_timeout: slint::Timer,
     hover_hush: slint::Timer,
     /// One clip, held for Paste.
     pub clipboard: Vec<Held>,
@@ -3204,6 +3206,8 @@ impl Studio {
             shuttle_reverse: false,
             transport: slint::Timer::default(),
             hover: None,
+            composer_trial: None,
+            composer_timeout: slint::Timer::default(),
             hover_hush: slint::Timer::default(),
             clipboard: Vec::new(),
             settings_held: None,

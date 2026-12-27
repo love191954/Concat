@@ -488,6 +488,13 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     app.global::<Theme>().set_dark(dark);
     let valid_pack = composer::load(&studio.host.dirs.config, safe);
     motion_tiles::install(&app, valid_pack);
+    app.global::<MotionTiles>().on_audition(|index| {
+        Shell::with(|shell, _| {
+            if let Ok(mut studio) = shell.studio.try_borrow_mut() {
+                studio.audition_combo(index);
+            }
+        });
+    });
     motion_tiles::stars(&app, &studio.prefs.composer_stars);
     motion_tiles::letters(&app, &studio.prefs);
     // Windows puts a dialog's OK before its Cancel; macOS and Linux after.

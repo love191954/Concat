@@ -3754,6 +3754,7 @@ export component AdjustPanel inherits VerticalLayout {
 /// (and a loop's lap and amount) under them. They move the whole picture
 /// where it is placed, over its keys.
 export component AnimatePanel inherits VerticalLayout {
+    in property <bool> live-composer;
     in property <SelectedClipData> selected;
 
     callback set(field: ClipField, value: float);
@@ -3824,6 +3825,7 @@ export component AnimatePanel inherits VerticalLayout {
         }
         Text {
             text: root.selected.composer-index == -2 ? "当前为自定义动画 · 选择组合会替换原动画"
+                : root.live-composer ? "暂停后单选素材 · 悬停在监视器试播 · 移开取消 · 点击应用"
                 : "悬停预览 · 点击替换进场、出场和循环动画";
             font-size: Theme.fs-sm;
             color: Theme.fg-muted;
@@ -3945,6 +3947,7 @@ export component AnimatePanel inherits VerticalLayout {
 
     if root.page == 3 && MotionTiles.combos.length > 0: MotionPicker {
         composer: true;
+        live: root.live-composer;
         indices: root.results;
         first: root.visible-sheet * 12;
         tiles: MotionTiles.combos;

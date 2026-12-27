@@ -715,6 +715,54 @@ impl Studio {
 
     /// The instant the monitor shows: the pointer's while it crosses the
     /// lanes with the preview axis on, else the playhead's.
+    pub(crate) fn monitor_time(&self) -> f32 {
+        self.active_trial().map_or_else(|| self.preview_time(), |trial| trial.time)
+    }
+
+    pub(crate) fn active_trial(&self) -> Option<&crate::composer::Trial> {
+        self.composer_trial.as_ref().filter(|trial| {
+            !self.playing && !self.shuttle_reverse && self.source.is_none()
+                && self.echo.is_none() && self.speech_preview.is_none()
+                && self.selection.len() == 1 && self.selection[0] == trial.id
+        })
+    }
+
+    pub(crate) fn audition_combo(&mut self, index: i32) {
+        let Some(combo) = crate::composer::bank().get(index as usize) else {
+            if self.composer_trial.take().is_some() {
+                self.composer_timeout.stop();
+                self.request_preview();
+            }
+            return;
+        };
+        if self.playing || self.shuttle_reverse || self.source.is_some()
+            || self.echo.is_some() || self.speech_preview.is_some() || self.session.is_none()
+        {
+            return;
+        }
+        let Some(id) = self.sole_selection() else { return };
+        let Some(item) = self.clip(&id) else { return };
+        let start = doc_view::start_s(item);
+        let duration = doc_view::len_s(item);
+        let began = self.composer_trial.as_ref()
+            .filter(|t| t.id == id && t.index == index as usize)
+            .map_or_else(std::time::Instant::now, |t| t.began);
+        self.composer_trial = Some(crate::composer::Trial {
+            id, index: index as usize, began,
+            time: crate::composer::trial_time(start, duration, began.elapsed().as_secs_f64()),
+            motion: combo.fit(duration),
+        });
+        // A card can disappear during a page change without a pointer-leave event.
+        self.composer_timeout.start(slint::TimerMode::SingleShot,
+            std::time::Duration::from_millis(220), || {
+                crate::host::Shell::with(|shell, _| {
+                    shell.studio.borrow_mut().audition_combo(-1);
+                });
+            });
+        self.trim_compare_on = false;
+        self.handle(crate::panes::Msg::Monitor(crate::panes::monitor::MonitorMsg::Request));
+    }
+
     pub fn preview_time(&self) -> f32 {
         if let Some(source) = self.source.as_ref() {
             return source.time as f32;

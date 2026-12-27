@@ -4,7 +4,11 @@
 import { Theme } from "../theme/theme.slint";
 import { Payload } from "../util.slint";
 import { DockSide } from "../dock.slint";
-import { PaneGrip, PaneKind } from "pane-switcher.slint";
+import { PaneScroll } from "pane.slint";
+import { ClipKind } from "../timeline/model.slint";
+import { AnimatePanel } from "../inspector/clip-inspector.slint";
+import { TextMotionPanel } from "../inspector/text-panel.slint";
+import { PaneGrip, PaneKind, PaneSwitcher } from "pane-switcher.slint";
 import { Editor } from "../editor.slint";
 import { Rough, RoughPanel } from "rough.slint";
 import { SpeechCut, SpeechCutPanel } from "speech-cut.slint";
@@ -281,6 +285,62 @@ export component Seat inherits Rectangle {
             stage-released => { Editor.stage-released(); }
             save-frame => { Editor.save-frame(); }
         }
+
+    property <bool> composer-visual: Editor.selected-clip.present && (Editor.selected-clip.kind == ClipKind.video
+            || Editor.selected-clip.kind == ClipKind.image || Editor.selected-clip.kind == ClipKind.text
+            || Editor.selected-clip.kind == ClipKind.shape);
+    if root.kind == PaneKind.composer: VerticalLayout {
+        width: root.width;
+        height: root.height;
+
+        HorizontalLayout {
+            height: 52px;
+            padding-left: 12px;
+            padding-right: 8px;
+            spacing: 8px;
+            Text { text: "Composer"; color: Theme.fg; font-weight: 600; vertical-alignment: center; }
+            Text {
+                text: Editor.selected-clip.name;
+                horizontal-stretch: 1;
+                overflow: elide;
+                font-size: Theme.fs-sm;
+                color: Theme.fg-muted;
+                vertical-alignment: center;
+            }
+            VerticalLayout {
+                alignment: center;
+                PaneSwitcher {
+                    kind: PaneKind.composer;
+                    seat: root.index;
+                    removable: Editor.seats.length > 1;
+                    picked(kind) => { root.picked(kind); }
+                    removed => { root.removed(); }
+                }
+            }
+        }
+        if !root.composer-visual: Text {
+            text: "请在时间线上选择视频、图片、文字或形状";
+            color: Theme.fg-muted;
+            wrap: word-wrap;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        if root.composer-visual: PaneScroll {
+            VerticalLayout {
+                AnimatePanel {
+                    live-composer: true;
+                    selected: Editor.selected-clip;
+                    set(field, value) => { Editor.clip-set(field, value); }
+                    commit => { Editor.clip-commit(); }
+                }
+                if Editor.selected-clip.kind == ClipKind.text: TextMotionPanel {
+                    selected: Editor.selected-clip;
+                    set(field, value) => { Editor.clip-set(field, value); }
+                    commit => { Editor.clip-commit(); }
+                }
+            }
+        }
+    }
 
     if root.kind == PaneKind.inspector: RoughPanel {
         x: 0; y: 0; width: root.width;

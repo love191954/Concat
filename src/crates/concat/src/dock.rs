@@ -497,6 +497,7 @@ fn pane_name(kind: PaneKind) -> &'static str {
         PaneKind::Inspector => "inspector",
         PaneKind::Timeline => "timeline",
         PaneKind::Keyframes => "keyframes",
+        PaneKind::Composer => "composer",
         PaneKind::Speech => "speech",
     }
 }
@@ -508,6 +509,7 @@ fn pane_of(name: &str) -> Option<PaneKind> {
         "inspector" => PaneKind::Inspector,
         "timeline" => PaneKind::Timeline,
         "keyframes" => PaneKind::Keyframes,
+        "composer" => PaneKind::Composer,
         "speech" => PaneKind::Speech,
         _ => return None,
     })
@@ -643,6 +645,16 @@ pub fn nearest_row(heights: &[f32], y: f32) -> i32 {
 #[cfg(test)]
 mod saved_tests {
     use super::*;
+
+    #[test]
+    fn composer_docks_independently_and_survives_reopen() {
+        let mut dock = default_dock();
+        let path = dock.path_of(PaneKind::Inspector).unwrap();
+        dock.split_leaf(&path, PaneKind::Composer, DockSide::Right);
+        let restored = Dock::from_saved(&dock.to_saved()).unwrap();
+        assert!(restored.contains(PaneKind::Inspector));
+        assert!(restored.contains(PaneKind::Composer));
+    }
 
     #[test]
     fn a_dock_comes_back_as_it_was_saved() {

@@ -18,6 +18,58 @@ pub(crate) struct Combo {
     pub name: String,
     pub motion: Motion,
 }
+/// A monitor-only audition. Neither the document nor its flattened cache is edited.
+pub(crate) struct Trial {
+    pub id: String,
+    pub index: usize,
+    pub began: std::time::Instant,
+    pub time: f32,
+    pub motion: Motion,
+}
+
+type Clips = std::sync::Arc<Vec<concat_export::ExportClip>>;
+
+pub(crate) struct TrialCache {
+    original: Clips,
+    id: String,
+    preset: usize,
+    rendered: Clips,
+}
+
+impl TrialCache {
+    pub(crate) fn frame(cache: &mut Option<Self>, original: Clips, trial: &Trial) -> Clips {
+        if let Some(old) = cache.as_ref()
+            && old.preset == trial.index
+            && old.id == trial.id
+            && std::sync::Arc::ptr_eq(&old.original, &original)
+        {
+            return old.rendered.clone();
+        }
+        let mut changed = original.as_ref().clone();
+        for clip in &mut changed {
+            if clip.item_id.as_deref() == Some(trial.id.as_str()) {
+                clip.motion = Some(trial.motion);
+            }
+        }
+        let rendered = std::sync::Arc::new(changed);
+        *cache = Some(Self {
+            original,
+            id: trial.id.clone(),
+            preset: trial.index,
+            rendered: rendered.clone(),
+        });
+        rendered
+    }
+}
+
+pub(crate) fn trial_time(start: f64, duration: f64, elapsed: f64) -> f32 {
+    // On long takes show both ends rather than making the editor wait for the exit.
+    let span = duration.clamp(0.001, 6.0);
+    let t = elapsed.rem_euclid(span);
+    let local = if t < 3.0 { t } else { duration - span + t };
+    (start + local) as f32
+}
+
 static BANK: OnceLock<Vec<Combo>> = OnceLock::new();
 fn parse_limit(data: &str, limit: usize) -> Option<Vec<Combo>> {
     let recipes: Vec<Recipe> = serde_json::from_str(data.trim_start_matches('\u{feff}')).ok()?;
@@ -194,6 +246,41 @@ pub fn toggle(stars: &mut Vec<String>, index: i32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn trial_only_changes_selected_render_layers_and_reuses_frames() {
+        use std::sync::Arc;
+        let clip = |name: &str| {
+            let mut c = concat_export::ExportClip::blank(concat_export::ClipKind::Video, 0., 4., 0);
+            c.item_id = Some(name.to_string());
+            c
+        };
+        let original = Arc::new(vec![clip("a"), clip("b"), clip("a")]);
+        let mut trial = Trial {
+            id: "a".into(), index: 0, began: std::time::Instant::now(),
+            time: 0., motion: bank()[0].fit(4.),
+        };
+        let mut cache = None;
+        let first = TrialCache::frame(&mut cache, original.clone(), &trial);
+        assert!(original.iter().all(|c| c.motion.is_none()));
+        assert!(first[0].motion.is_some() && first[2].motion.is_some());
+        assert_eq!(first[1], original[1]);
+        let next = TrialCache::frame(&mut cache, original.clone(), &trial);
+        assert!(Arc::ptr_eq(&first, &next));
+        trial.id = "b".into();
+        let switched = TrialCache::frame(&mut cache, original.clone(), &trial);
+        assert!(switched[0].motion.is_none() && switched[1].motion.is_some());
+        let new_doc = Arc::new(vec![clip("b")]);
+        assert_eq!(TrialCache::frame(&mut cache, new_doc, &trial).len(), 1);
+    }
+
+    #[test]
+    fn audition_loops_inside_clip_and_samples_the_exit() {
+        assert_eq!(trial_time(10., 2., 2.5), 10.5);
+        assert_eq!(trial_time(10., 60., 2.), 12.);
+        assert_eq!(trial_time(10., 60., 3.), 67.);
+        assert_eq!(trial_time(10., 60., 6.), 10.);
+    }
+
     #[test]
     fn round_trip_and_clear() {
         for (i, c) in bank().iter().enumerate() {
