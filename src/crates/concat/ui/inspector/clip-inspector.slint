@@ -3776,9 +3776,8 @@ export component AnimatePanel inherits VerticalLayout {
     /// An entrance or an exit longer than the clip would never finish.
     property <float> limit: Math.max(0.1, Math.min(10, root.selected.duration));
 
-    // The page - In, Out or Loop - is the control's to write, so it is
-    // assigned, never bound.
-    property <int> page;
+    // Keep selection local to this inspector.
+    property <int> page: 3;
 
     // Seeded, not bound, for the reason FilterPanel's are.
     property <float> in-seconds;
@@ -3803,8 +3802,36 @@ export component AnimatePanel inherits VerticalLayout {
     spacing: 12px;
 
     SegmentedControl {
-        options: [I18n.t("motion.in"), I18n.t("motion.out"), I18n.t("motion.loop")];
+        options: [I18n.t("motion.in"), I18n.t("motion.out"), I18n.t("motion.loop"), "组合"];
         current <=> root.page;
+    }
+
+    if root.page == 3: VerticalLayout {
+        spacing: 8px;
+        Text {
+            text: "Concat Composer";
+            font-size: 15px;
+            font-weight: 650;
+            color: Theme.fg;
+        }
+        Text {
+            text: root.selected.composer-index == -2 ? "当前为自定义动画 · 选择组合会替换原动画"
+                : "悬停预览 · 点击替换进场、出场和循环动画";
+            font-size: Theme.fs-sm;
+            color: Theme.fg-muted;
+            wrap: word-wrap;
+        }
+        if MotionTiles.pack-error: Text {
+            text: "自定义 composer.json 无效，已保留内置组合";
+            color: Theme.danger;
+            font-size: Theme.fs-sm;
+            wrap: word-wrap;
+        }
+        if MotionTiles.combos.length == 0: Text {
+            text: "暂无动画组合";
+            color: Theme.fg-muted;
+        }
+
     }
 
     if root.page == 0: MotionPicker {
@@ -3831,8 +3858,8 @@ export component AnimatePanel inherits VerticalLayout {
         picked(index) => { root.set(ClipField.motion-loop, index); root.commit(); }
     }
 
-    if root.page == 0 && root.selected.motion-in >= 0: Param {
-        label: I18n.t("motion.length");
+    if (root.page == 0 || root.page == 3) && root.selected.motion-in >= 0: Param {
+        label: root.page == 3 ? "入场时长" : I18n.t("motion.length");
         value <=> root.in-seconds;
         minimum: 0.05;
         maximum: root.limit;
@@ -3842,8 +3869,8 @@ export component AnimatePanel inherits VerticalLayout {
         changed(v) => { root.set(ClipField.motion-in-seconds, v); root.commit(); }
     }
 
-    if root.page == 1 && root.selected.motion-out >= 0: Param {
-        label: I18n.t("motion.length");
+    if (root.page == 1 || root.page == 3) && root.selected.motion-out >= 0: Param {
+        label: root.page == 3 ? "出场时长" : I18n.t("motion.length");
         value <=> root.out-seconds;
         minimum: 0.05;
         maximum: root.limit;
@@ -3853,7 +3880,7 @@ export component AnimatePanel inherits VerticalLayout {
         changed(v) => { root.set(ClipField.motion-out-seconds, v); root.commit(); }
     }
 
-    if root.page == 2 && root.selected.motion-loop >= 0: Param {
+    if (root.page == 2 || root.page == 3) && root.selected.motion-loop >= 0: Param {
         label: I18n.t("motion.lap");
         value <=> root.loop-seconds;
         minimum: 0.1;
@@ -3864,7 +3891,7 @@ export component AnimatePanel inherits VerticalLayout {
         changed(v) => { root.set(ClipField.motion-loop-seconds, v); root.commit(); }
     }
 
-    if root.page == 2 && root.selected.motion-loop >= 0: Param {
+    if (root.page == 2 || root.page == 3) && root.selected.motion-loop >= 0: Param {
         label: I18n.t("motion.amount");
         value <=> root.loop-amount;
         minimum: 0;
@@ -3875,6 +3902,14 @@ export component AnimatePanel inherits VerticalLayout {
         unit: "%";
         unit-scale: 100;
         changed(v) => { root.set(ClipField.motion-loop-amount, v); root.commit(); }
+    }
+
+    if root.page == 3 && MotionTiles.combos.length > 0: MotionPicker {
+        tiles: MotionTiles.combos;
+        labels: MotionTiles.combo-names;
+        none-label: "清除动画";
+        current: root.selected.composer-index;
+        picked(index) => { root.set(ClipField.composer-preset, index); root.commit(); }
     }
 }
 

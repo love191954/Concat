@@ -59,9 +59,26 @@ fn looping(kind: Cycle) -> MotionTile {
 }
 
 /// Gives the panel its cards; once, at start.
-pub(crate) fn install(app: &App) {
+pub(crate) fn install(app: &App, valid_pack: bool) {
     let tiles = app.global::<MotionTiles>();
     let list = |cards: Vec<MotionTile>| ModelRc::new(VecModel::from(cards));
+    let bank = crate::composer::bank();
+    tiles.set_pack_error(!valid_pack);
+    tiles.set_combo_names(ModelRc::new(VecModel::from(
+        bank.iter()
+            .map(|c| c.name.as_str().into())
+            .collect::<Vec<slint::SharedString>>(),
+    )));
+    tiles.set_combos(list(
+        bank.iter()
+            .map(|c| {
+                let m = c.fit(3.0);
+                let frames = (0..90).map(|i| m.pose_at(i as f64 / 30.0, 3.0)).collect();
+                let sample = m.enter.map_or(0.32, |a| a.seconds * 0.28);
+                tile(frames, m.pose_at(sample, 3.0))
+            })
+            .collect(),
+    ));
     tiles.set_enter(list(Move::ALL.into_iter().map(entering).collect()));
     tiles.set_exit(list(Move::ALL.into_iter().map(leaving).collect()));
     tiles.set_cycle(list(Cycle::ALL.into_iter().map(looping).collect()));

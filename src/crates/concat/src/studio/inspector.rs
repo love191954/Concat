@@ -334,6 +334,9 @@ fn set_field(clip: &mut Item, kind: Kind, field: ClipField, value: f64, at: Tick
                 mix.background = value.clamp(0.0, doc_view::VOICE_GAIN_MAX);
             }
         }
+        ClipField::ComposerPreset => crate::composer::apply(
+            &mut clip.picture.motion, value.round() as i32, doc_view::len_secs(clip.len),
+        ),
         ClipField::MotionIn
         | ClipField::MotionInSeconds
         | ClipField::MotionOut

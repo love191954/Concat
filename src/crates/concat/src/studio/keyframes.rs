@@ -1489,6 +1489,7 @@ impl Studio {
             mask: current_mask.map_or(-1, masks::shape_place),
             mask_invert: current_mask.is_some_and(|mask| mask.invert),
             mask_mode: current_mask.map_or(0, masks::mode_place),
+            composer_index: crate::composer::current(motion, doc_view::len_secs(clip.len)),
             motion_in: motion_place(motion.enter.as_ref().map(|m| m.name.as_str()), false),
             motion_in_seconds: motion
                 .enter

@@ -53,6 +53,7 @@ mod lottie_bank;
 mod meters;
 mod motion_bank;
 mod motion_tiles;
+mod composer;
 mod multicam;
 mod platform;
 mod rough;
@@ -485,7 +486,8 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     }
     let dark = studio.prefs.dark.unwrap_or(true);
     app.global::<Theme>().set_dark(dark);
-    motion_tiles::install(&app);
+    let valid_pack = composer::load(&studio.host.dirs.config, safe);
+    motion_tiles::install(&app, valid_pack);
     // Windows puts a dialog's OK before its Cancel; macOS and Linux after.
     app.global::<Theme>().set_ok_first(cfg!(windows));
     // The accent is remembered by name and the names live on the Theme

@@ -31,6 +31,9 @@ export struct MotionTile {
 /// Every move's card, set once at start: the entrances, the exits and the
 /// loops, each in its list's order.
 export global MotionTiles {
+    in property <[MotionTile]> combos;
+    in property <[string]> combo-names;
+    in property <bool> pack-error;
     in property <[MotionTile]> enter;
     in property <[MotionTile]> exit;
     in property <[MotionTile]> cycle;
@@ -133,7 +136,7 @@ export component MotionPicker inherits Rectangle {
     callback picked(index: int);
 
     property <length> gap: 10px;
-    property <int> columns: Math.max(3, Math.floor((root.width + root.gap) / (72px + root.gap)));
+    property <int> columns: Math.max(2, Math.floor((root.width + root.gap) / (72px + root.gap)));
     property <length> size: (root.width - (root.columns - 1) * root.gap) / root.columns;
     property <int> count: root.tiles.length + 1;
     property <int> rows: Math.ceil(root.count / root.columns);
