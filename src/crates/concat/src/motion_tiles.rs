@@ -58,12 +58,30 @@ fn looping(kind: Cycle) -> MotionTile {
     tile(frames, kind.pose(0.3, 1.0))
 }
 
+pub(crate) fn stars(app: &App, names: &[String]) {
+    app.global::<MotionTiles>()
+        .set_stars(ModelRc::new(VecModel::from(
+            crate::composer::bank()
+                .iter()
+                .map(|c| names.contains(&c.name))
+                .collect::<Vec<_>>(),
+        )));
+}
+
 /// Gives the panel its cards; once, at start.
 pub(crate) fn install(app: &App, valid_pack: bool) {
     let tiles = app.global::<MotionTiles>();
     let list = |cards: Vec<MotionTile>| ModelRc::new(VecModel::from(cards));
     let bank = crate::composer::bank();
     tiles.set_pack_error(!valid_pack);
+    tiles.on_filter_presets(|group, query, stars| {
+        use slint::Model;
+        ModelRc::new(VecModel::from(crate::composer::matches(
+            group,
+            query.as_str(),
+            |i| stars.row_data(i).unwrap_or(false),
+        )))
+    });
     tiles.set_combo_names(ModelRc::new(VecModel::from(
         bank.iter()
             .map(|c| c.name.as_str().into())

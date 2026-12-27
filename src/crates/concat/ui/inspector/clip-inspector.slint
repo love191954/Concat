@@ -3778,6 +3778,14 @@ export component AnimatePanel inherits VerticalLayout {
 
     // Keep selection local to this inspector.
     property <int> page: 3;
+    property <int> group-index: 0;
+    property <string> combo-query;
+    property <int> sheet: 0;
+    property <[int]> results: MotionTiles.filter-presets(root.group-index, root.combo-query, MotionTiles.stars);
+    property <int> pages: Math.max(1, Math.ceil(root.results.length / 12));
+    property <int> visible-sheet: Math.min(root.sheet, root.pages - 1);
+    changed group-index => { root.sheet = 0; }
+    changed combo-query => { root.sheet = 0; }
 
     // Seeded, not bound, for the reason FilterPanel's are.
     property <float> in-seconds;
@@ -3809,7 +3817,7 @@ export component AnimatePanel inherits VerticalLayout {
     if root.page == 3: VerticalLayout {
         spacing: 8px;
         Text {
-            text: "Concat Composer";
+            text: "Concat Composer   ·   \{root.results.length}";
             font-size: 15px;
             font-weight: 650;
             color: Theme.fg;
@@ -3827,8 +3835,39 @@ export component AnimatePanel inherits VerticalLayout {
             font-size: Theme.fs-sm;
             wrap: word-wrap;
         }
-        if MotionTiles.combos.length == 0: Text {
-            text: "暂无动画组合";
+        Select {
+            options: ["全部组合", "滑动", "缩放", "弹跳与升降", "翻转与旋转", "淡入", "含循环", "我的收藏", "本地扩展"];
+            current <=> root.group-index;
+        }
+        SearchField {
+            text <=> root.combo-query;
+            placeholder: "搜索名称或动作，如弹跳、pulse";
+        }
+        if root.pages > 1: HorizontalLayout {
+            spacing: 4px;
+            Button {
+                label: "上一页";
+                enabled: root.visible-sheet > 0;
+                clicked => { root.sheet = root.visible-sheet - 1; }
+            }
+            Text {
+                text: "\{root.visible-sheet + 1} / \{root.pages}";
+                font-size: Theme.fs-sm;
+                color: Theme.fg;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+            }
+            Button {
+                label: "下一页";
+                enabled: root.visible-sheet + 1 < root.pages;
+                clicked => { root.sheet = root.visible-sheet + 1; }
+            }
+        }
+        if root.results.length == 0: Text {
+            text: root.combo-query != "" ? "本栏没有匹配的组合"
+                : root.group-index == 7 ? "点击卡片右上角的星号收藏"
+                : root.group-index == 8 ? "还没有加载本地组合包" : "暂无动画组合";
             color: Theme.fg-muted;
         }
 
@@ -3905,6 +3944,9 @@ export component AnimatePanel inherits VerticalLayout {
     }
 
     if root.page == 3 && MotionTiles.combos.length > 0: MotionPicker {
+        composer: true;
+        indices: root.results;
+        first: root.visible-sheet * 12;
         tiles: MotionTiles.combos;
         labels: MotionTiles.combo-names;
         none-label: "清除动画";

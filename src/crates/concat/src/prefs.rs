@@ -540,6 +540,8 @@ pub struct Preferences {
     /// library it happens to be filed in is not part of it.
     #[serde(default)]
     pub favourites: Vec<String>,
+    /// Names persist across filtering and custom pack reordering.
+    pub(crate) composer_stars: Vec<String>,
     /// Starred families, newest first.
     pub(crate) font_stars: Vec<String>,
     /// Family choices ranked by count, recent first on ties.

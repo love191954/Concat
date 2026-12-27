@@ -488,6 +488,7 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     app.global::<Theme>().set_dark(dark);
     let valid_pack = composer::load(&studio.host.dirs.config, safe);
     motion_tiles::install(&app, valid_pack);
+    motion_tiles::stars(&app, &studio.prefs.composer_stars);
     // Windows puts a dialog's OK before its Cancel; macOS and Linux after.
     app.global::<Theme>().set_ok_first(cfg!(windows));
     // The accent is remembered by name and the names live on the Theme
@@ -2020,6 +2021,20 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
             state.font_index.tab = tab.clamp(0, 3);
             state.refresh_font_order();
         }));
+    {
+        let weak = app.as_weak();
+        app.global::<MotionTiles>().on_toggle_star(on_window!(|state, index: i32| {
+            let before = state.prefs.composer_stars.clone();
+            composer::toggle(&mut state.prefs.composer_stars, index);
+            if !state.prefs.save_checked(&state.host.dirs) {
+                state.prefs.composer_stars = before;
+                state.notify("动画收藏保存失败，请检查配置目录", true);
+            }
+            if let Some(window) = weak.upgrade() {
+                motion_tiles::stars(&window, &state.prefs.composer_stars);
+            }
+        }));
+    }
     app.global::<FontSearch>()
         .on_star(on_window!(|state, family: SharedString| {
             state.font_preference(family.as_str(), true);

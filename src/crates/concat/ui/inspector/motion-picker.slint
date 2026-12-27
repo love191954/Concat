@@ -34,6 +34,9 @@ export global MotionTiles {
     in property <[MotionTile]> combos;
     in property <[string]> combo-names;
     in property <bool> pack-error;
+    in property <[bool]> stars;
+    pure callback filter-presets(int, string, [bool]) -> [int];
+    callback toggle-star(int);
     in property <[MotionTile]> enter;
     in property <[MotionTile]> exit;
     in property <[MotionTile]> cycle;
@@ -47,6 +50,7 @@ component MotionCard inherits Rectangle {
     in property <bool> none;
     in property <length> size: 72px;
 
+    in property <int> star-index: -1;
     callback clicked();
 
     property <int> frame;
@@ -121,6 +125,26 @@ component MotionCard inherits Rectangle {
         mouse-cursor: pointer;
         clicked => { root.clicked(); }
     }
+    if root.star-index >= 0: Rectangle {
+        x: parent.width - self.width - 3px;
+        y: 3px;
+        width: 24px;
+        height: 24px;
+        border-radius: 12px;
+        background: star.has-hover ? #17181a : #17181acc;
+        property <bool> marked: root.star-index < MotionTiles.stars.length && MotionTiles.stars[root.star-index];
+        Text {
+            text: parent.marked ? "★" : "☆";
+            color: parent.marked ? #ffcc58 : #fff;
+            font-size: 16px;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        star := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { MotionTiles.toggle-star(root.star-index); }
+        }
+    }
 }
 
 /// The cards for one list - None first - wrapped into as many columns as
@@ -138,7 +162,10 @@ export component MotionPicker inherits Rectangle {
     property <length> gap: 10px;
     property <int> columns: Math.max(2, Math.floor((root.width + root.gap) / (72px + root.gap)));
     property <length> size: (root.width - (root.columns - 1) * root.gap) / root.columns;
-    property <int> count: root.tiles.length + 1;
+    in property <bool> composer;
+    in property <[int]> indices;
+    in property <int> first;
+    property <int> count: 1 + (root.composer ? Math.max(0, Math.min(12, root.indices.length - root.first)) : root.tiles.length);
     property <int> rows: Math.ceil(root.count / root.columns);
 
     height: root.rows * (root.size + 22px) + (root.rows - 1) * root.gap;
@@ -148,9 +175,11 @@ export component MotionPicker inherits Rectangle {
         y: Math.floor(i / root.columns) * (root.size + 22px + root.gap);
         size: root.size;
         none: i == 0;
-        tile: i == 0 ? root.tiles[0] : root.tiles[i - 1];
-        label: i == 0 ? root.none-label : root.labels[i - 1];
-        selected: root.current == i - 1;
-        clicked => { root.picked(i - 1); }
+        property <int> source-index: i == 0 ? -1 : root.composer ? root.indices[root.first + i - 1] : i - 1;
+        star-index: root.composer ? self.source-index : -1;
+        tile: root.tiles[Math.max(0, self.source-index)];
+        label: i == 0 ? root.none-label : root.labels[self.source-index];
+        selected: root.current == self.source-index;
+        clicked => { root.picked(self.source-index); }
     }
 }

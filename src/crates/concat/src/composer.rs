@@ -19,9 +19,9 @@ pub(crate) struct Combo {
     pub motion: Motion,
 }
 static BANK: OnceLock<Vec<Combo>> = OnceLock::new();
-fn parse(data: &str) -> Option<Vec<Combo>> {
+fn parse_limit(data: &str, limit: usize) -> Option<Vec<Combo>> {
     let recipes: Vec<Recipe> = serde_json::from_str(data.trim_start_matches('\u{feff}')).ok()?;
-    if !(1..=64).contains(&recipes.len()) {
+    if !(1..=limit).contains(&recipes.len()) {
         return None;
     }
     let moving = |(name, t): (String, f64)| {
@@ -67,8 +67,12 @@ fn parse(data: &str) -> Option<Vec<Combo>> {
     }
     Some(bank)
 }
+fn parse(data: &str) -> Option<Vec<Combo>> {
+    parse_limit(data, 64)
+}
+const BUILTINS: usize = 100;
 fn builtin() -> Vec<Combo> {
-    parse(include_str!("composer.json")).expect("checked bundled recipes")
+    parse_limit(include_str!("composer.json"), BUILTINS).expect("checked bundled recipes")
 }
 pub(crate) fn load(config: &Path, safe: bool) -> bool {
     let mut bank = builtin();
@@ -131,10 +135,61 @@ pub(crate) fn current(m: &model::Motion, duration: f64) -> i32 {
     if m == &model::Motion::default() {
         return -1;
     }
+    let Some(enter) = &m.enter else { return -2 };
+    let Some(exit) = &m.exit else { return -2 };
     bank()
         .iter()
-        .position(|c| c.native(duration) == *m)
+        .position(|c| {
+            c.motion.enter.is_some_and(|a| a.kind.name() == enter.name)
+                && c.motion.exit.is_some_and(|a| a.kind.name() == exit.name)
+                && c.native(duration) == *m
+        })
         .map_or(-2, |i| i as i32)
+}
+fn category(kind: Move) -> i32 {
+    match kind {
+        Move::SlideLeft | Move::SlideRight | Move::SlideUp | Move::SlideDown => 1,
+        Move::ZoomIn | Move::ZoomOut => 2,
+        Move::Pop | Move::Squash | Move::Drop | Move::Rise => 3,
+        Move::Spin | Move::Flip | Move::Swing => 4,
+        Move::Fade => 5,
+    }
+}
+pub fn matches(group: i32, query: &str, starred: impl Fn(usize) -> bool) -> Vec<i32> {
+    let q = query.trim().to_lowercase();
+    bank()
+        .iter()
+        .enumerate()
+        .filter_map(|(i, c)| {
+            let m = c.motion;
+            let enter = m.enter?;
+            let exit = m.exit?;
+            let cycle = m.cycle.map(|a| a.kind.name()).unwrap_or("");
+            let show = match group {
+                0 => true,
+                6 => m.cycle.is_some(),
+                7 => starred(i),
+                8 => i >= BUILTINS,
+                g => category(enter.kind) == g,
+            };
+            (show
+                && (q.is_empty()
+                    || c.name.to_lowercase().contains(&q)
+                    || enter.kind.name().contains(&q)
+                    || exit.kind.name().contains(&q)
+                    || cycle.contains(&q)))
+            .then_some(i as i32)
+        })
+        .collect()
+}
+pub fn toggle(stars: &mut Vec<String>, index: i32) {
+    if let Some(c) = bank().get(index as usize) {
+        if let Some(pos) = stars.iter().position(|n| *n == c.name) {
+            stars.remove(pos);
+        } else {
+            stars.push(c.name.clone())
+        }
+    }
 }
 #[cfg(test)]
 mod tests {
@@ -157,6 +212,22 @@ mod tests {
         let mut custom = bank()[0].native(2.);
         custom.exit = None;
         assert_eq!(current(&custom, 2.), -2);
+    }
+    #[test]
+    fn catalogue_filters_keep_original_indices() {
+        assert_eq!(builtin().len(), 100);
+        let find = |g, q| matches(g, q, |i| i == 99);
+        assert_eq!(find(7, ""), vec![99]);
+        assert_eq!(find(1, "左滑淡退"), vec![12]);
+        assert_eq!(find(6, " FLICKER "), vec![96]);
+        assert!(find(8, "").is_empty());
+        assert_eq!((1..=5).map(|g| find(g, "").len()).sum::<usize>(), 100);
+        let mut stars = vec![];
+        toggle(&mut stars, 99);
+        assert_eq!(stars, vec!["持续旋转"]);
+        toggle(&mut stars, 99);
+        assert!(stars.is_empty());
+        assert!(parse(include_str!("composer.json")).is_none());
     }
     #[test]
     fn rejects_invalid_packs() {
