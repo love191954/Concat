@@ -24,7 +24,49 @@ struct Line {
     group: usize,
     kind: Kind,
 }
+use concat_doc::model::{TextAnimKind, TextAnimator, TextUnit, TimedWord};
+type Stamp = (String, f64, f64);
+
+fn align(row: &Line, stamps: &[Stamp], speed: f64, mark: bool) -> Vec<TimedWord> {
+    let mut text = String::new();
+    let mut out = Vec::new();
+    let mut last = row.start;
+    let mut from = 0;
+    for (token, a, b) in stamps {
+        if token.is_empty() || *b <= row.start || *a >= row.end {
+            continue;
+        }
+        if !a.is_finite() || !b.is_finite() || *a < last - 0.001 || *b > row.end + 0.001 || *b <= *a
+        {
+            return vec![];
+        }
+        text.push_str(token);
+        let to = from + token.chars().count() as u32;
+        out.push(TimedWord {
+            from,
+            to,
+            start: (a.max(last) - row.start) / speed,
+            end: (b.min(row.end) - row.start) / speed,
+            keyword: false,
+        });
+        last = *b;
+        from = to;
+    }
+    if text != row.text {
+        return vec![];
+    }
+    if mark {
+        let picks = crate::panes::caption_tools::keywords(&text, &[], 2);
+        for w in &mut out {
+            w.keyword = picks.iter().any(|k| w.from < k.to && w.to > k.from);
+        }
+    }
+    out
+}
+
 struct Draft {
+    stamps: Vec<Vec<Stamp>>,
+    animation: i32,
     base: Doc,
     id: ItemId,
     rows: Vec<Line>,
@@ -155,8 +197,13 @@ impl Draft {
                     cues.push(Cue {
                         start: v::tick(v::start_s(clip) + r.start / speed),
                         len: v::len((r.end - r.start) / speed),
+                        times: align(
+                            r,
+                            self.stamps.get(r.group).map_or(&[], Vec::as_slice),
+                            speed,
+                            self.animation == -5,
+                        ),
                         words,
-                        times: vec![],
                         heard: Some(self.id),
                     });
                 }
@@ -173,15 +220,35 @@ impl Draft {
             if cues.is_empty() {
                 return Err("没有可用字幕".into());
             }
+            let mut look = concat_host::captions::caption_look(
+                (
+                    concat_host::captions::CAPTION_OFFSETS[0],
+                    concat_host::captions::CAPTION_SIZES[1],
+                ),
+                None,
+            );
+            if self.animation == -4 || self.animation == -5 {
+                let emphasis = self.animation == -5;
+                look.title.animator = Some(TextAnimator {
+                    kind: if emphasis {
+                        TextAnimKind::Emphasis
+                    } else {
+                        TextAnimKind::Bounce
+                    },
+                    unit: if emphasis {
+                        TextUnit::Keywords
+                    } else {
+                        TextUnit::Speech
+                    },
+                    duration: if emphasis { 0.32 } else { 0.22 },
+                    stagger: 0.08,
+                    strength: 0.8,
+                    ..Default::default()
+                });
+            }
             commands.push(Command::PlaceCaptions {
                 lane: None,
-                look: concat_host::captions::caption_look(
-                    (
-                        concat_host::captions::CAPTION_OFFSETS[0],
-                        concat_host::captions::CAPTION_SIZES[1],
-                    ),
-                    None,
-                ),
+                look,
                 cues,
             });
         }
@@ -364,11 +431,22 @@ pub(super) fn start(s: &mut Studio, ui: &SpeechCut) -> Result<()> {
             let result = result
                 .map_err(|e| format!("转录失败：{e}"))
                 .and_then(|segments| {
+                    let stamps = segments
+                        .iter()
+                        .map(|s| {
+                            s.words
+                                .iter()
+                                .map(|w| (caption(&w.text), w.start, w.end))
+                                .collect()
+                        })
+                        .collect();
                     let rows = lines(segments, window);
                     if rows.is_empty() {
                         return Err("没有识别到人声，请检查音轨或语言".into());
                     }
                     let mut d = Draft {
+                        stamps,
+                        animation: 0,
                         base,
                         id,
                         rows,
@@ -390,7 +468,8 @@ pub(super) fn start(s: &mut Studio, ui: &SpeechCut) -> Result<()> {
 pub(super) fn change(s: &mut Studio, ui: &SpeechCut, index: i32, subs: bool) -> Result<()> {
     DRAFT.with_borrow_mut(|slot| {
         let d = slot.as_mut().ok_or("请重新转录")?;
-        let apply = index == -1;
+        let apply = matches!(index, -1 | -4 | -5);
+        d.animation = index;
         let old = (d.fillers, d.pauses, d.rows.clone());
         if !apply {
             d.toggle(index)?;
@@ -412,11 +491,46 @@ pub(super) fn forget() {
 mod tests {
     use super::*;
     use concat_doc::model::MediaKind;
+    #[test]
+    fn dynamic_subtitle_times_follow_speed_and_cleanup() {
+        let mut d = fixture();
+        let row = &d.rows[1];
+        let stamps = vec![("第二".into(), 2.0, 2.6), ("句".into(), 3.0, 3.6)];
+        let times = align(row, &stamps, 2.0, false);
+        assert_eq!(times.len(), 2);
+        assert_eq!(times[1].start, 0.5);
+        assert_eq!(times[1].from, 2);
+        assert!(align(row, &stamps[..1], 1.0, false).is_empty());
+        d.stamps = vec![vec![], stamps];
+        d.animation = -4;
+        d.toggle(0).unwrap();
+        let (out, _) = made(&d.base, &d.command(true).unwrap().unwrap()).unwrap();
+        let t = v::items(&out)
+            .into_iter()
+            .filter_map(|(_, c)| v::title(c))
+            .find(|t| t.content == "第二句")
+            .unwrap();
+        assert_eq!(t.words.len(), 2);
+        assert_eq!(t.animator.as_ref().unwrap().unit, TextUnit::Speech);
+        d.rows[1].text = "共100元".into();
+        d.stamps[1] = vec![("共".into(), 2., 2.2), ("100元".into(), 2.2, 3.6)];
+        d.animation = -5;
+        let (out, _) = made(&d.base, &d.command(true).unwrap().unwrap()).unwrap();
+        let t = v::items(&out)
+            .into_iter()
+            .filter_map(|(_, c)| v::title(c))
+            .find(|t| t.content == "共100元")
+            .unwrap();
+        assert!(t.words[1].keyword);
+        assert_eq!(t.animator.as_ref().unwrap().unit, TextUnit::Keywords);
+    }
     fn fixture() -> Draft {
         let mut b = v::bench::Bench::new();
         let media = b.add_media("talk.mp4", MediaKind::Video, 10.);
         let id = b.add_clip(media, b.main_lane(), 2.);
         Draft {
+            stamps: vec![],
+            animation: 0,
             base: b.document,
             id,
             preview: None,
