@@ -122,7 +122,7 @@ fn parse_limit(data: &str, limit: usize) -> Option<Vec<Combo>> {
 fn parse(data: &str) -> Option<Vec<Combo>> {
     parse_limit(data, 64)
 }
-const BUILTINS: usize = 100;
+const BUILTINS: usize = 124;
 fn builtin() -> Vec<Combo> {
     parse_limit(include_str!("composer.json"), BUILTINS).expect("checked bundled recipes")
 }
@@ -202,7 +202,8 @@ fn category(kind: Move) -> i32 {
     match kind {
         Move::SlideLeft | Move::SlideRight | Move::SlideUp | Move::SlideDown => 1,
         Move::ZoomIn | Move::ZoomOut => 2,
-        Move::Pop | Move::Squash | Move::Drop | Move::Rise => 3,
+        Move::Pop | Move::Squash | Move::Drop | Move::Rise
+        | Move::SpringSoft | Move::SpringBounce | Move::SpringTight | Move::SpringSlide => 3,
         Move::Spin | Move::Flip | Move::Swing => 4,
         Move::Fade => 5,
     }
@@ -222,6 +223,8 @@ pub fn matches(group: i32, query: &str, starred: impl Fn(usize) -> bool) -> Vec<
                 6 => m.cycle.is_some(),
                 7 => starred(i),
                 8 => i >= BUILTINS,
+                9 => enter.kind.name().starts_with("spring-") || exit.kind.name().starts_with("spring-"),
+                10 => matches!(cycle, "dolly" | "pan" | "tilt" | "handheld" | "orbit"),
                 g => category(enter.kind) == g,
             };
             (show
@@ -302,13 +305,16 @@ mod tests {
     }
     #[test]
     fn catalogue_filters_keep_original_indices() {
-        assert_eq!(builtin().len(), 100);
+        assert_eq!(builtin().len(), BUILTINS);
         let find = |g, q| matches(g, q, |i| i == 99);
         assert_eq!(find(7, ""), vec![99]);
         assert_eq!(find(1, "左滑淡退"), vec![12]);
         assert_eq!(find(6, " FLICKER "), vec![96]);
         assert!(find(8, "").is_empty());
-        assert_eq!((1..=5).map(|g| find(g, "").len()).sum::<usize>(), 100);
+        assert_eq!((1..=5).map(|g| find(g, "").len()).sum::<usize>(), BUILTINS);
+        assert_eq!(find(9, "").len(), 13);
+        assert_eq!(find(10, "").len(), 12);
+        assert_eq!(find(10, "HANDHELD"), vec![119, 120, 121]);
         let mut stars = vec![];
         toggle(&mut stars, 99);
         assert_eq!(stars, vec!["持续旋转"]);

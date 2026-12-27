@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 Jareer Abdullah and Concat contributors
 
+import { BankTools } from "composer-tools.slint";
 import { MotionTiles } from "motion-picker.slint";
 import { ResizeBox } from "../primitives/resize-box.slint";
 import { SpeechCut } from "../workspace/speech-cut.slint";
@@ -40,14 +41,19 @@ component LetterDemo inherits Rectangle {
     for letter[i] in ["剪", "辑", "师"]: Text {
         property <float> p: hit.has-hover ? Math.clamp((root.tick - i * 5) / 11, 0, 1) : 1;
         property <float> lift: 4 * self.p * (1 - self.p);
-        x: (parent.width - self.width) / 2 + (i - 1) * 17px;
-        y: 16px - self.height / 2 + (root.preset == 3 ? (1 - self.p) * 9px
+        x: (parent.width - self.width) / 2 + (root.preset == 8 ? (i == 0 ? 0px : (i - 1.5) * 15px) : (i - 1) * 17px);
+        y: 16px - self.height / 2 + (root.preset == 8 ? (i == 0 ? -7px : 6px) + 4px * (1 - self.p)
+            : root.preset == 7 ? (i == 1 ? -8px : 8px) * (1 - self.p)
+            : root.preset == 3 ? (1 - self.p) * 9px
             : root.preset == 2 ? -6px * self.lift
             : root.preset == 4 ? 9px * (1 - self.p) - 7px * self.lift : 0px);
-        opacity: root.preset == 0 ? (self.p > 0 ? 1 : 0) : root.preset == 5 || root.preset == 2 ? 1 : self.p;
-        font-size: 14px + (root.preset == 1 || root.preset == 5 ? 5px * self.lift : 0px);
+        opacity: root.preset == 0 ? (self.p > 0 ? 1 : 0) : root.preset == 5 || root.preset == 6 || root.preset == 2 ? 1 : self.p;
+        font-size: root.preset == 8 ? (i == 0 ? 10px : 13px)
+            : root.preset == 7 ? (i == 1 ? 17px : 12px)
+            : 14px + (root.preset == 1 || root.preset == 5 ? 5px * self.lift : 0px);
         font-weight: 600;
-        color: hit.has-hover && self.lift > 0.1 ? Theme.accent : Theme.fg;
+        color: root.preset == 6 ? ((hit.has-hover ? Math.mod(Math.floor(root.tick / 8), 3) == i : i == 1) ? #ffda54 : Theme.fg)
+            : root.preset == 8 && i > 0 ? #ffda54 : hit.has-hover && self.lift > 0.1 ? Theme.accent : Theme.fg;
         text: letter;
     }
     Text {
@@ -87,22 +93,27 @@ export component TextMotionPanel inherits VerticalLayout {
     in property <SelectedClipData> selected;
     callback set(field: ClipField, value: float);
     callback commit();
-    property <[string]> effects: ["无", "打字机", "弹入", "波浪", "轻柔浮现", "弹跳", "放大强调"];
+    property <[string]> effects: ["无", "打字机", "弹入", "波浪", "轻柔浮现", "弹跳", "放大强调", "逐词变色", "错落跳入", "双行标题"];
     property <[string]> steps: ["逐字", "逐词", "跟随语音", "仅关键词", "跟读逐字"];
-    property <[string]> demos: ["打字机", "逐字弹入", "文字波浪", "跟读浮现", "跟读弹跳", "逐词强调"];
+    property <[string]> demos: ["打字机", "逐字弹入", "文字波浪", "跟读浮现", "跟读弹跳", "逐词强调", "逐词变色", "错落跳入", "双行标题"];
     // Move::ALL order, with a leading option to remove just one side.
     property <[string]> moves: ["无", "淡化", "向左滑动", "向右滑动", "向上滑动", "向下滑动",
-        "放大", "缩小", "弹入", "下落", "上升", "旋转", "翻转", "摇摆", "挤压"];
+        "放大", "缩小", "弹入", "下落", "上升", "旋转", "翻转", "摇摆", "挤压", "柔弹缩放", "回弹缩放", "阻尼缩放", "侧滑弹簧"];
     property <int> entrance;
     property <int> exit-index;
     property <float> entrance-time;
     property <float> exit-time;
     property <int> curve;
-    property <int> saved-index;
+    property <int> folder;
+    property <int> row-index;
+    property <int> group-index: root.folder > MotionTiles.groups.length ? 0 : root.folder;
+    property <[string]> visible-names: root.group-index == 0 ? MotionTiles.letter-bank : MotionTiles.groups[root.group-index - 1].names;
+    property <int> saved-index: root.group-index == 0 ? root.row-index : MotionTiles.groups[root.group-index - 1].indices[root.row-index];
+    changed visible-names => { if root.row-index >= root.visible-names.length {root.row-index = 0;} root.removing = ""; }
     property <string> saved-name;
     property <string> removing;
     property <bool> favorites;
-    property <[int]> shown: root.favorites ? MotionTiles.letter-favorites : [0, 1, 2, 3, 4, 5];
+    property <[int]> shown: root.favorites ? MotionTiles.letter-favorites : [0, 1, 2, 3, 4, 5, 6, 7, 8];
     property <int> anim-kind;
     property <int> anim-unit;
     property <float> anim-delay;
@@ -166,13 +177,16 @@ export component TextMotionPanel inherits VerticalLayout {
                 current <=> root.anim-unit;
                 changed(i) => { root.set(ClipField.text-anim-unit, i); root.commit(); }
             }
-            if root.anim-kind > 0: Select {
+            if root.anim-kind > 0 && root.anim-kind != 7: Select {
                 options: ["曲线 · 预设默认", "曲线 · 线性", "曲线 · 缓入", "曲线 · 缓出", "曲线 · 缓入缓出"];
                 current <=> root.curve;
                 changed(i) => { root.set(ClipField.text-anim-curve, i); root.commit(); }
             }
             if root.anim-kind > 0: Text {
                 text: root.anim-unit == 3 && !root.selected.text-anim-marked ? "本句未标记关键词，保持原样"
+                    : root.anim-kind == 7 && root.sync-time ? "跟读变色 · 词间停顿恢复原色"
+                    : root.anim-kind == 7 ? "按固定间隔变色 · 短片段自动加速"
+                    : root.anim-kind == 9 ? "优先保留手动换行 · 自动分行只影响显示"
                     : root.anim-unit >= 2 && !root.sync-time ? "本句没有词时间戳，按固定间隔播放"
                     : root.anim-unit == 4 ? "跟读逐字 · 按词时长均分字间隔，保留停顿"
                     : root.sync-time ? "跟随本句词时间戳 · 延迟可整体后移"
@@ -192,7 +206,7 @@ export component TextMotionPanel inherits VerticalLayout {
                 fmt: ParamFormat.seconds2;
                 changed(v) => { root.set(ClipField.text-anim-delay, v); root.commit(); }
             }
-            if root.anim-kind > 0 && !root.sync-time: VerticalLayout {
+            if root.anim-kind > 0 && root.anim-kind != 7 && !root.sync-time: VerticalLayout {
                 spacing: 3px;
                 Text {
                     text: root.anim-delay >= root.selected.duration ? "延迟已超出字幕时长"
@@ -212,7 +226,7 @@ export component TextMotionPanel inherits VerticalLayout {
                     }
                 }
             }
-            if root.anim-kind > 0: Param {
+            if root.anim-kind > 0 && root.anim-kind != 7: Param {
                 label: root.anim-unit == 0 || root.anim-unit == 4 ? "单字时长" : "单词时长";
                 value <=> root.anim-duration;
                 minimum: 0.05;
@@ -232,7 +246,7 @@ export component TextMotionPanel inherits VerticalLayout {
                 fmt: ParamFormat.seconds2;
                 changed(v) => { root.set(ClipField.text-anim-stagger, v); root.commit(); }
             }
-            if root.anim-kind > 1: Param {
+            if root.anim-kind > 1 && root.anim-kind != 7: Param {
                 label: "动画强度";
                 value <=> root.anim-strength;
                 minimum: 0;
@@ -254,12 +268,12 @@ export component TextMotionPanel inherits VerticalLayout {
         if saved.open: SectionBody {
             SearchField {
                 text <=> root.saved-name;
-                placeholder: "输入组合名称";
+                placeholder: "名称或分类/名称";
             }
             Button {
                 label: "保存当前动画";
                 enabled: root.saved-name != "";
-                clicked => { MotionTiles.letter-action("save", 0, root.saved-name); root.saved-index = 0; root.removing = ""; }
+                clicked => { MotionTiles.letter-action("save", 0, root.saved-name); root.folder = 0; root.row-index = 0; root.removing = ""; }
             }
             Text {
                 text: MotionTiles.letter-bank.length == 0 ? "选择一条文字，保存动画和整段动作"
@@ -269,10 +283,20 @@ export component TextMotionPanel inherits VerticalLayout {
                 font-size: Theme.fs-sm;
             }
             if MotionTiles.letter-bank.length > 0: Select {
-                options: MotionTiles.letter-bank;
-                current <=> root.saved-index;
+                options: MotionTiles.folders;
+                current <=> root.folder;
+                changed(i) => { root.row-index = 0; root.removing = ""; }
+            }
+            if root.group-index > 0: Button {
+                label: "导出此分类";
+                clicked => { MotionTiles.pack-action("folder",0,MotionTiles.folders[root.group-index]); }
+            }
+            if MotionTiles.letter-bank.length > 0: Select {
+                options: root.visible-names;
+                current <=> root.row-index;
                 changed(i) => { root.removing = ""; }
             }
+            if MotionTiles.letter-bank.length > 0: BankTools { index: root.saved-index; name: root.saved-name; }
             if MotionTiles.letter-bank.length > 0: HorizontalLayout {
                 spacing: 4px;
                 Button { label: "应用所选"; clicked => { MotionTiles.letter-action("selection", root.saved-index, ""); } }
@@ -283,7 +307,7 @@ export component TextMotionPanel inherits VerticalLayout {
                 clicked => {
                     if root.removing != "" && root.removing == MotionTiles.letter-bank[root.saved-index] {
                         MotionTiles.letter-action("delete", root.saved-index, root.removing);
-                        root.saved-index = 0;
+                        root.folder = 0; root.row-index = 0;
                         root.removing = "";
                     } else {
                         root.removing = MotionTiles.letter-bank[root.saved-index];

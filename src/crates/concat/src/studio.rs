@@ -68,6 +68,10 @@ mod backdrop;
 mod beats;
 mod caption_style;
 mod letter_bank;
+pub(crate) mod composer_packs;
+mod composer_cuts;
+mod spring_keys;
+mod key_transfer;
 mod consolidate;
 mod crop;
 pub(crate) mod trim_tools;
@@ -1194,6 +1198,7 @@ pub struct Studio {
     /// the pointer is elsewhere, or the axis is off, or the cut is playing.
     pub hover: Option<f32>,
     /// Stops the burst of sound a hover with audio plays.
+    key_transfer: Option<key_transfer::Transfer>,
     composer_trial: Option<crate::composer::Trial>,
     composer_timeout: slint::Timer,
     hover_hush: slint::Timer,
@@ -3206,6 +3211,7 @@ impl Studio {
             shuttle_reverse: false,
             transport: slint::Timer::default(),
             hover: None,
+            key_transfer: None,
             composer_trial: None,
             composer_timeout: slint::Timer::default(),
             hover_hush: slint::Timer::default(),

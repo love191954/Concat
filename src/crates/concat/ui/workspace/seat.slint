@@ -6,6 +6,8 @@ import { Payload } from "../util.slint";
 import { DockSide } from "../dock.slint";
 import { PaneScroll } from "pane.slint";
 import { ClipKind } from "../timeline/model.slint";
+import { CutTools, PackTools, SpringTools } from "../inspector/composer-tools.slint";
+import { SegmentedControl } from "../primitives/segmented-control.slint";
 import { AnimatePanel } from "../inspector/clip-inspector.slint";
 import { TextMotionPanel } from "../inspector/text-panel.slint";
 import { PaneGrip, PaneKind, PaneSwitcher } from "pane-switcher.slint";
@@ -286,6 +288,7 @@ export component Seat inherits Rectangle {
             save-frame => { Editor.save-frame(); }
         }
 
+    property <int> composer-page;
     property <bool> composer-visual: Editor.selected-clip.present && (Editor.selected-clip.kind == ClipKind.video
             || Editor.selected-clip.kind == ClipKind.image || Editor.selected-clip.kind == ClipKind.text
             || Editor.selected-clip.kind == ClipKind.shape);
@@ -318,16 +321,30 @@ export component Seat inherits Rectangle {
                 }
             }
         }
-        if !root.composer-visual: Text {
+        SegmentedControl {
+            options: ["动画", "转场", "扩展", "弹簧"];
+            current <=> root.composer-page;
+        }
+        if root.composer-page == 3: PaneScroll { SpringTools {} }
+        if root.composer-page == 1: PaneScroll { CutTools {} }
+        if root.composer-page == 2: PaneScroll { PackTools {} }
+        if root.composer-page == 0 && !root.composer-visual: Text {
             text: "请在时间线上选择视频、图片、文字或形状";
             color: Theme.fg-muted;
             wrap: word-wrap;
             horizontal-alignment: center;
             vertical-alignment: center;
         }
-        if root.composer-visual: PaneScroll {
+        if root.composer-page == 0 && root.composer-visual: PaneScroll {
             VerticalLayout {
-                AnimatePanel {
+                Text {
+                    text: Editor.selected-clip.kind == ClipKind.text ? "字幕动画 · 文字与唱词" : "素材物体动画 · 整体运动";
+                    color: Theme.fg;
+                    font-weight: 600;
+                    height: 32px;
+                    horizontal-alignment: center;
+                }
+                if Editor.selected-clip.kind != ClipKind.text: AnimatePanel {
                     live-composer: true;
                     selected: Editor.selected-clip;
                     set(field, value) => { Editor.clip-set(field, value); }

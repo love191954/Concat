@@ -1759,7 +1759,7 @@ pub struct TextBevel {
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct TextAnimator {
-    /// "typewriter", "pop", "wave", "rise", "bounce" or "emphasis".
+    /// "typewriter", "pop", "wave", "rise", "bounce", "emphasis", "karaoke", "cascade" or "stack".
     pub kind: String,
     /// "character", "word", "speech", "speechCharacter" or "keywords".
     pub unit: String,
@@ -3428,9 +3428,12 @@ pub fn to_doc(model: &Model, command: &Command) -> Result<doc::Command, String> 
                         "rise" => m::TextAnimKind::Rise,
                         "bounce" => m::TextAnimKind::Bounce,
                         "emphasis" => m::TextAnimKind::Emphasis,
+                        "karaoke" => m::TextAnimKind::Karaoke,
+                        "cascade" => m::TextAnimKind::Cascade,
+                        "stack" => m::TextAnimKind::Stack,
                         other => {
                             return Err(format!(
-                                "unknown text animation `{other}` (use typewriter, pop or wave)"
+                                "unknown text animation `{other}`"
                             ));
                         }
                     };

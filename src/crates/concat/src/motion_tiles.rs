@@ -61,10 +61,10 @@ fn looping(kind: Cycle) -> MotionTile {
 pub(crate) fn letters(app: &App, prefs: &crate::prefs::Preferences) {
     let tiles = app.global::<MotionTiles>();
     tiles.set_letter_favorites(ModelRc::new(VecModel::from(
-        (0..6).filter(|i| prefs.letter_stars.contains(i)).collect::<Vec<_>>(),
+        (0..9).filter(|i| prefs.letter_stars.contains(i)).collect::<Vec<_>>(),
     )));
     tiles.set_letter_stars(ModelRc::new(VecModel::from(
-        (0..6).map(|i| prefs.letter_stars.contains(&i)).collect::<Vec<_>>(),
+        (0..9).map(|i| prefs.letter_stars.contains(&i)).collect::<Vec<_>>(),
     )));
     tiles.set_letter_bank(ModelRc::new(VecModel::from(
         prefs.letter_bank.iter().map(|p| slint::SharedString::from(p.0.as_str())).collect::<Vec<_>>(),

@@ -76,6 +76,12 @@ pub enum TextAnimKind {
     Bounce,
     /// Keep the whole sentence visible, enlarging the active unit.
     Emphasis,
+    /// Highlight only the word being spoken.
+    Karaoke,
+    /// Alternating size and opposing vertical entrances.
+    Cascade,
+    /// Two-tier headline with a smaller introduction.
+    Stack,
     /// An entrance this build does not know.
     Unknown(Raw),
 }

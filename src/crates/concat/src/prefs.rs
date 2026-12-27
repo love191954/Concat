@@ -481,6 +481,9 @@ impl PlayheadStep {
     }
 }
 
+/// Stable id, display name, version, enabled and native animation records.
+pub(crate) type InstalledComposerPack = (String, String, u32, bool, Vec<(String, String, String)>);
+
 /// Remembered preferences.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -544,6 +547,7 @@ pub struct Preferences {
     pub(crate) composer_stars: Vec<String>,
     pub(crate) letter_stars: Vec<i32>,
     pub(crate) letter_bank: Vec<(String, String, String)>,
+    pub(crate) composer_plugins: Vec<InstalledComposerPack>,
     /// Starred families, newest first.
     pub(crate) font_stars: Vec<String>,
     /// Family choices ranked by count, recent first on ties.

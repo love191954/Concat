@@ -1,0 +1,72 @@
+{
+  "api": 1,
+  "id": "starter.titles",
+  "title": "标题入门",
+  "version": 1,
+  "presets": [
+    {
+      "name": "开场推近",
+      "animator": null,
+      "motion": {
+        "enter": {
+          "name": "zoom-in",
+          "len": 423360000
+        },
+        "exit": {
+          "name": "fade",
+          "len": 282240000
+        }
+      }
+    },
+    {
+      "name": "错落标题",
+      "animator": {
+        "kind": "cascade",
+        "unit": "character",
+        "duration": 0.28,
+        "stagger": 0.06,
+        "strength": 0.8,
+        "curve": 0,
+        "delay": 0,
+        "range_start": 0,
+        "range_end": 1
+      },
+      "motion": {
+        "exit": {
+          "name": "slide-up",
+          "len": 197568000
+        }
+      }
+    },
+    {
+      "name": "逐词跟读",
+      "animator": {
+        "kind": "karaoke",
+        "unit": "speech",
+        "duration": 0.28,
+        "stagger": 0.06,
+        "strength": 0.8,
+        "curve": 0,
+        "delay": 0,
+        "range_start": 0,
+        "range_end": 1
+      },
+      "motion": {}
+    },
+    {
+      "name": "双行标题",
+      "animator": {
+        "kind": "stack",
+        "unit": "character",
+        "duration": 0.28,
+        "stagger": 0.06,
+        "strength": 0.8,
+        "curve": 0,
+        "delay": 0,
+        "range_start": 0,
+        "range_end": 1
+      },
+      "motion": {}
+    }
+  ]
+}

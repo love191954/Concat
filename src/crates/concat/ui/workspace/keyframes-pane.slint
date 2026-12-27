@@ -84,6 +84,7 @@ export global KeyEditor {
     callback step-all(delta: int);
     /// Take every key off the clip.
     callback clear-all();
+    callback transfer(paste: bool);
 }
 
 /// The ease presets, matched within a hair; the fifth is whatever else.
@@ -396,6 +397,49 @@ export component KeyframesPane inherits Pane {
             }
         }
 
+        HorizontalLayout {
+            height: 32px;
+            spacing: 4px;
+            Button { label: "复制动画"; ghost: true; enabled: root.any; clicked => { KeyEditor.transfer(false); } }
+            Button { label: "粘贴动画"; ghost: true; clicked => { KeyEditor.transfer(true); } }
+            Rectangle { horizontal-stretch: 1; }
+        }
+        if root.any && root.ease-key >= 0 && root.view == 1: GridLayout {
+            padding: 4px;
+            spacing: 4px;
+            Param {
+                row: 0; col: 0;
+                label: "X1";
+                value: root.focus-row.keys[root.ease-key].ease-x1;
+                minimum: 0; maximum: 1; step: 0.01;
+                default-value: 0; fmt: ParamFormat.plain;
+                changed(v) => { KeyEditor.set-ease(root.focus-row.field, root.focus-row.param, root.focus-row.keys[root.ease-key].at, v, root.focus-row.keys[root.ease-key].ease-y1, root.focus-row.keys[root.ease-key].ease-x2, root.focus-row.keys[root.ease-key].ease-y2); }
+            }
+            Param {
+                row: 0; col: 1;
+                label: "Y1";
+                value: root.focus-row.keys[root.ease-key].ease-y1;
+                minimum: -2; maximum: 3; step: 0.01;
+                default-value: 0; fmt: ParamFormat.plain;
+                changed(v) => { KeyEditor.set-ease(root.focus-row.field, root.focus-row.param, root.focus-row.keys[root.ease-key].at, root.focus-row.keys[root.ease-key].ease-x1, v, root.focus-row.keys[root.ease-key].ease-x2, root.focus-row.keys[root.ease-key].ease-y2); }
+            }
+            Param {
+                row: 1; col: 0;
+                label: "X2";
+                value: root.focus-row.keys[root.ease-key].ease-x2;
+                minimum: 0; maximum: 1; step: 0.01;
+                default-value: 1; fmt: ParamFormat.plain;
+                changed(v) => { KeyEditor.set-ease(root.focus-row.field, root.focus-row.param, root.focus-row.keys[root.ease-key].at, root.focus-row.keys[root.ease-key].ease-x1, root.focus-row.keys[root.ease-key].ease-y1, v, root.focus-row.keys[root.ease-key].ease-y2); }
+            }
+            Param {
+                row: 1; col: 1;
+                label: "Y2";
+                value: root.focus-row.keys[root.ease-key].ease-y2;
+                minimum: -2; maximum: 3; step: 0.01;
+                default-value: 1; fmt: ParamFormat.plain;
+                changed(v) => { KeyEditor.set-ease(root.focus-row.field, root.focus-row.param, root.focus-row.keys[root.ease-key].at, root.focus-row.keys[root.ease-key].ease-x1, root.focus-row.keys[root.ease-key].ease-y1, root.focus-row.keys[root.ease-key].ease-x2, v); }
+            }
+        }
         // ── empty ───────────────────────────────────────────────────────
         if !root.any: Rectangle {
             vertical-stretch: 1;

@@ -3767,12 +3767,14 @@ export component AnimatePanel inherits VerticalLayout {
         I18n.t("motion.zoomOut"), I18n.t("motion.pop"), I18n.t("motion.drop"),
         I18n.t("motion.rise"), I18n.t("motion.spin"), I18n.t("motion.flip"),
         I18n.t("motion.swing"), I18n.t("motion.squash"),
+        "柔弹缩放", "回弹缩放", "阻尼缩放", "侧滑弹簧",
     ];
     /// The loops' names in Cycle::ALL's order.
     property <[string]> loops: [
         I18n.t("motion.pulse"), I18n.t("motion.heartbeat"), I18n.t("motion.float"),
         I18n.t("motion.wiggle"), I18n.t("motion.sway"), I18n.t("motion.jitter"),
         I18n.t("motion.spinLoop"), I18n.t("motion.flicker"), I18n.t("motion.breathe"),
+        "镜头推拉", "水平摇移", "垂直摇移", "手持镜头", "椭圆环移",
     ];
     /// An entrance or an exit longer than the clip would never finish.
     property <float> limit: Math.max(0.1, Math.min(10, root.selected.duration));
@@ -3838,7 +3840,7 @@ export component AnimatePanel inherits VerticalLayout {
             wrap: word-wrap;
         }
         Select {
-            options: ["全部组合", "滑动", "缩放", "弹跳与升降", "翻转与旋转", "淡入", "含循环", "我的收藏", "本地扩展"];
+            options: ["全部组合", "滑动", "缩放", "弹跳与升降", "翻转与旋转", "淡入", "含循环", "我的收藏", "本地扩展", "弹簧物理", "镜头运动"];
             current <=> root.group-index;
         }
         SearchField {
@@ -3922,7 +3924,7 @@ export component AnimatePanel inherits VerticalLayout {
     }
 
     if (root.page == 2 || root.page == 3) && root.selected.motion-loop >= 0: Param {
-        label: I18n.t("motion.lap");
+        label: root.selected.motion-loop >= 9 ? "镜头周期" : I18n.t("motion.lap");
         value <=> root.loop-seconds;
         minimum: 0.1;
         maximum: 20;
@@ -3933,7 +3935,7 @@ export component AnimatePanel inherits VerticalLayout {
     }
 
     if (root.page == 2 || root.page == 3) && root.selected.motion-loop >= 0: Param {
-        label: I18n.t("motion.amount");
+        label: root.selected.motion-loop >= 9 ? "镜头幅度" : I18n.t("motion.amount");
         value <=> root.loop-amount;
         minimum: 0;
         maximum: 2;

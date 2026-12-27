@@ -304,7 +304,8 @@ mod tests {
             seconds: None,
         };
         assert!(wrong.validate().unwrap_err().contains("只支持"));
-        let json = temp_file("anim.json", "{}");
+        // The parallel success case deletes anim.json when it finishes.
+        let json = temp_file("invalid-settings.json", "{}");
         let mut bad_fps = wrong.clone();
         bad_fps.file = json.to_string_lossy().into_owned();
         bad_fps.fps = "30/0".to_owned();

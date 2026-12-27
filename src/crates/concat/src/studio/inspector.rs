@@ -58,6 +58,9 @@ impl Studio {
                 continue;
             };
             let kind = self.kind(clip);
+            if field == ClipField::ComposerPreset && !object_animation_target(kind) {
+                continue;
+            }
             // The file's sound streams: a row of the Audio panel's list is a
             // stream of the file.
             let streams: Vec<u32> = if field == ClipField::AudioTrack {
@@ -180,6 +183,10 @@ impl Studio {
 
 /// Whether `field` is part of a title's look - what a caption shares with
 /// every caption on its lane - rather than its placement, timing or chain.
+fn object_animation_target(kind: Kind) -> bool {
+    matches!(kind, Kind::Video | Kind::Image | Kind::Shape)
+}
+
 fn text_style_field(field: ClipField) -> bool {
     matches!(
         field,
@@ -713,6 +720,9 @@ fn set_title(text: &mut Title, field: ClipField, value: f64) {
                 3 => (Kind::Rise, Unit::SpeechCharacter, 0.22, 0.08, 0.8),
                 4 => (Kind::Bounce, Unit::Speech, 0.22, 0.08, 0.8),
                 5 => (Kind::Emphasis, Unit::Word, 0.32, 0.14, 0.8),
+                6 => (Kind::Karaoke, Unit::Speech, 0.24, 0.24, 1.0),
+                7 => (Kind::Cascade, Unit::Character, 0.38, 0.06, 0.85),
+                8 => (Kind::Stack, Unit::Character, 0.35, 0.045, 0.75),
                 _ => return,
             };
             text.animator = Some(model::TextAnimator {
@@ -734,6 +744,9 @@ fn set_title(text: &mut Title, field: ClipField, value: f64) {
                     4 => model::TextAnimKind::Rise,
                     5 => model::TextAnimKind::Bounce,
                     6 => model::TextAnimKind::Emphasis,
+                    7 => model::TextAnimKind::Karaoke,
+                    8 => model::TextAnimKind::Cascade,
+                    9 => model::TextAnimKind::Stack,
                     _ => model::TextAnimKind::Wave,
                 };
             }
@@ -966,12 +979,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn object_presets_skip_captions_and_audio_in_mixed_selections() {
+        for kind in [Kind::Video, Kind::Image, Kind::Shape] {
+            assert!(object_animation_target(kind));
+        }
+        assert!(!object_animation_target(Kind::Text));
+        assert!(!object_animation_target(Kind::Audio));
+    }
+
+    #[test]
     fn text_presets_preserve_words_and_independent_moves() {
         let mut t = Title::default();
         t.content = "剪辑".into();
         t.words.push(model::TimedWord { from: 0, to: 2, start: 0.1, end: 0.5, keyword: true });
         let words = t.words.clone();
-        for index in 0..6 {
+        for index in 0..9 {
             set_title(&mut t, ClipField::TextAnimPreset, index as f64);
             let anim = t.animator.as_ref().unwrap();
             assert!(anim.duration > 0. && anim.stagger > 0.);

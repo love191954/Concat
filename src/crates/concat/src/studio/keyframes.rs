@@ -1569,6 +1569,9 @@ impl Studio {
                 Some(model::TextAnimKind::Rise) => 4,
                 Some(model::TextAnimKind::Bounce) => 5,
                 Some(model::TextAnimKind::Emphasis) => 6,
+                Some(model::TextAnimKind::Karaoke) => 7,
+                Some(model::TextAnimKind::Cascade) => 8,
+                Some(model::TextAnimKind::Stack) => 9,
                 _ => 0,
             },
             text_anim_unit: match anim.as_ref().map(|a| &a.unit) {

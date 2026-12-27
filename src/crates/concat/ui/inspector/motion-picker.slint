@@ -30,7 +30,14 @@ export struct MotionTile {
 
 /// Every move's card, set once at start: the entrances, the exits and the
 /// loops, each in its list's order.
+export struct LetterGroup {
+    names: [string],
+    indices: [int],
+}
+
 export global MotionTiles {
+    in property <[string]> folders;
+    in property <[LetterGroup]> groups;
     in property <[MotionTile]> combos;
     in property <[string]> combo-names;
     in property <bool> pack-error;
@@ -42,6 +49,12 @@ export global MotionTiles {
     in property <[int]> letter-favorites;
     in property <[string]> letter-bank;
     callback letter-action(string, int, string);
+    callback spring-keys(int, float, float, float, float, float);
+    callback apply-cuts(int, float);
+    callback pack-action(string, int, string);
+    in property <[string]> plugin-labels;
+    in property <[string]> plugin-ids;
+    in property <[string]> plugin-entries;
     in property <[MotionTile]> enter;
     in property <[MotionTile]> exit;
     in property <[MotionTile]> cycle;

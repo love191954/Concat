@@ -98,7 +98,7 @@ impl Studio {
             self.prefs.letter_bank.clone(),
         );
         match action {
-            "star" if i < 6 => {
+            "star" if i < 9 => {
                 let stars = &mut self.prefs.letter_stars;
                 if stars.contains(&index) {
                     stars.retain(|x| *x != index)
@@ -106,12 +106,15 @@ impl Studio {
                     stars.push(index)
                 }
             }
-            "save" => {
+            "save" | "update" => {
                 let name = name.trim();
+                if action == "update" && self.prefs.letter_bank.get(i).is_none_or(|p| p.0 != name) {
+                    return Err("请重新选择组合");
+                }
                 if name.is_empty() || name.chars().count() > 32 {
                     return Err("请输入 1 至 32 个字的组合名称");
                 }
-                if self.prefs.letter_bank.iter().any(|p| p.0 == name) {
+                if action == "save" && self.prefs.letter_bank.iter().any(|p| p.0 == name) {
                     return Err("组合已存在，请更换名称");
                 }
                 let ids = self.selected_ids();
@@ -124,7 +127,11 @@ impl Studio {
                     return Err("请先设置动画");
                 }
                 let (a, m) = write_text_motion(&title.animator, &item.picture.motion);
-                self.prefs.letter_bank.insert(0, (name.into(), a, m));
+                if action == "update" {
+                    self.prefs.letter_bank[i] = (name.into(), a, m)
+                } else {
+                    self.prefs.letter_bank.insert(0, (name.into(), a, m));
+                }
             }
             "delete" if self.prefs.letter_bank.get(i).is_some_and(|p| p.0 == name) => {
                 self.prefs.letter_bank.remove(i);
@@ -135,7 +142,7 @@ impl Studio {
             (self.prefs.letter_stars, self.prefs.letter_bank) = old;
             return Err("动画设置保存失败，请检查配置目录");
         }
-        if action == "save" {
+        if action == "save" || action == "update" {
             self.notify("已保存到我的动画组合", false);
         }
         Ok(())

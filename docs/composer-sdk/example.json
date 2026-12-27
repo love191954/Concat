@@ -1,0 +1,18 @@
+{
+  "api": 1,
+  "id": "demo.studio",
+  "title": "镜头与字幕示例",
+  "version": 1,
+  "presets": [
+    {
+      "name": "镜头轻推",
+      "animator": null,
+      "motion": {"enter":{"name":"zoom-in","len":352800000},"exit":{"name":"fade","len":211680000}}
+    },
+    {
+      "name": "轻柔字幕",
+      "animator": {"kind":"rise","unit":"speechCharacter","duration":0.3,"strength":0.8,"delay":0,"stagger":0.08,"range_start":0,"range_end":1,"curve":3},
+      "motion": {"exit":{"name":"fade","len":176400000}}
+    }
+  ]
+}
