@@ -203,6 +203,7 @@ fn text_style_field(field: ClipField) -> bool {
             | ClipField::BevelOn
             | ClipField::BevelDepth
             | ClipField::BevelAngle
+            | ClipField::TextAnimPreset
             | ClipField::TextAnimKind
             | ClipField::TextAnimUnit
             | ClipField::TextAnimDuration
@@ -697,6 +698,22 @@ fn set_title(text: &mut Title, field: ClipField, value: f64) {
         ClipField::BevelAngle => {
             text.bevel.get_or_insert_with(model::Bevel::default).angle = value.clamp(0.0, 360.0);
         }
+        ClipField::TextAnimPreset => {
+            use model::{TextAnimKind as Kind, TextUnit as Unit};
+            let (kind, unit, duration, stagger, strength) = match value as i32 {
+                0 => (Kind::Typewriter, Unit::Character, 0.12, 0.08, 1.0),
+                1 => (Kind::Pop, Unit::Character, 0.32, 0.06, 0.8),
+                2 => (Kind::Wave, Unit::Character, 0.45, 0.08, 0.7),
+                3 => (Kind::Rise, Unit::SpeechCharacter, 0.22, 0.08, 0.8),
+                4 => (Kind::Bounce, Unit::Speech, 0.22, 0.08, 0.8),
+                5 => (Kind::Emphasis, Unit::Word, 0.32, 0.14, 0.8),
+                _ => return,
+            };
+            text.animator = Some(model::TextAnimator {
+                kind, unit, duration, stagger, strength,
+                ..Default::default()
+            });
+        }
         ClipField::TextAnimKind => {
             let place = value.max(0.0) as i32;
             if place == 0 {
@@ -941,6 +958,34 @@ fn set_shape(shape: &mut model::ShapeStyle, field: ClipField, value: f64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn text_presets_preserve_words_and_independent_moves() {
+        let mut t = Title::default();
+        t.content = "剪辑".into();
+        t.words.push(model::TimedWord { from: 0, to: 2, start: 0.1, end: 0.5, keyword: true });
+        let words = t.words.clone();
+        for index in 0..6 {
+            set_title(&mut t, ClipField::TextAnimPreset, index as f64);
+            let anim = t.animator.as_ref().unwrap();
+            assert!(anim.duration > 0. && anim.stagger > 0.);
+            if index == 3 {
+                assert_eq!(anim.unit, model::TextUnit::SpeechCharacter);
+            }
+            assert_eq!(t.words, words);
+        }
+        let saved = t.animator.clone();
+        set_title(&mut t, ClipField::TextAnimPreset, 99.);
+        assert_eq!(t.animator, saved);
+        let mut motion = model::Motion::default();
+        set_motion(&mut motion, ClipField::MotionIn, 1.);
+        let enter = motion.enter.clone();
+        set_motion(&mut motion, ClipField::MotionOut, 6.);
+        assert!(motion.exit.is_some() && enter.is_some());
+        assert_eq!(motion.enter, enter);
+        set_motion(&mut motion, ClipField::MotionIn, -1.);
+        assert!(motion.enter.is_none() && motion.exit.is_some());
+    }
 
     #[test]
     fn text_motion_controls_retain_the_transcript() {

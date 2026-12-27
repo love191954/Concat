@@ -19,6 +19,52 @@ import {
     ClipField, ClipTextField, SelectedClipData, TextAlignment,
 } from "../timeline/model.slint";
 
+// Illustrative hover sample. Only a click changes the document.
+component LetterDemo inherits Rectangle {
+    in property <int> preset;
+    in property <string> label;
+    callback apply();
+    height: 55px;
+    horizontal-stretch: 1;
+    background: hit.has-hover ? #373940 : #25262b;
+    border-radius: 6px;
+    border-width: 1px;
+    border-color: hit.has-hover ? Theme.accent : Theme.line;
+    property <int> tick;
+    Timer {
+        interval: 33ms;
+        running: hit.has-hover;
+        triggered => { root.tick = Math.mod(root.tick + 1, 45); }
+    }
+    for letter[i] in ["剪", "辑", "师"]: Text {
+        property <float> p: hit.has-hover ? Math.clamp((root.tick - i * 5) / 11, 0, 1) : 1;
+        property <float> lift: 4 * self.p * (1 - self.p);
+        x: (parent.width - self.width) / 2 + (i - 1) * 17px;
+        y: 16px - self.height / 2 + (root.preset == 3 ? (1 - self.p) * 9px
+            : root.preset == 2 ? -6px * self.lift
+            : root.preset == 4 ? 9px * (1 - self.p) - 7px * self.lift : 0px);
+        opacity: root.preset == 0 ? (self.p > 0 ? 1 : 0) : root.preset == 5 || root.preset == 2 ? 1 : self.p;
+        font-size: 14px + (root.preset == 1 || root.preset == 5 ? 5px * self.lift : 0px);
+        font-weight: 600;
+        color: hit.has-hover && self.lift > 0.1 ? Theme.accent : Theme.fg;
+        text: letter;
+    }
+    Text {
+        y: 32px;
+        height: 18px;
+        text: root.label;
+        font-size: Theme.fs-sm;
+        color: Theme.fg-muted;
+        horizontal-alignment: center;
+        overflow: elide;
+    }
+    hit := TouchArea {
+        mouse-cursor: pointer;
+        changed has-hover => { root.tick = 0; }
+        clicked => { root.apply(); }
+    }
+}
+
 // One inspector shared by the text and animation tabs.
 export component TextMotionPanel inherits VerticalLayout {
     in property <SelectedClipData> selected;
@@ -26,6 +72,14 @@ export component TextMotionPanel inherits VerticalLayout {
     callback commit();
     property <[string]> effects: ["无", "打字机", "弹入", "波浪", "轻柔浮现", "弹跳", "放大强调"];
     property <[string]> steps: ["逐字", "逐词", "跟随语音", "仅关键词", "跟读逐字"];
+    property <[string]> demos: ["打字机", "逐字弹入", "文字波浪", "跟读浮现", "跟读弹跳", "逐词强调"];
+    // Move::ALL order, with a leading option to remove just one side.
+    property <[string]> moves: ["无", "淡化", "向左滑动", "向右滑动", "向上滑动", "向下滑动",
+        "放大", "缩小", "弹入", "下落", "上升", "旋转", "翻转", "摇摆", "挤压"];
+    property <int> entrance;
+    property <int> exit-index;
+    property <float> entrance-time;
+    property <float> exit-time;
     property <int> anim-kind;
     property <int> anim-unit;
     property <float> anim-delay;
@@ -34,6 +88,10 @@ export component TextMotionPanel inherits VerticalLayout {
     property <float> anim-strength;
     property <bool> sync-time: root.anim-unit >= 2 && root.selected.text-anim-timed;
     function seed() {
+        root.entrance = root.selected.motion-in + 1;
+        root.exit-index = root.selected.motion-out + 1;
+        root.entrance-time = root.selected.motion-in-seconds;
+        root.exit-time = root.selected.motion-out-seconds;
         root.anim-kind = root.selected.text-anim-kind;
         root.anim-unit = root.selected.text-anim-unit;
         root.anim-delay = root.selected.text-anim-delay;
@@ -50,6 +108,20 @@ export component TextMotionPanel inherits VerticalLayout {
             summary: root.effects[root.anim-kind];
         }
         if heading.open: SectionBody {
+            Text {
+                text: "悬停试看 · 点击替换文字动画参数";
+                wrap: word-wrap;
+                font-size: Theme.fs-sm;
+                color: Theme.fg-muted;
+            }
+            for row in [0, 1]: HorizontalLayout {
+                spacing: 4px;
+                for col in [0, 1, 2]: LetterDemo {
+                    preset: row * 3 + col;
+                    label: root.demos[self.preset];
+                    apply => { root.set(ClipField.text-anim-preset, row * 3 + col); root.commit(); }
+                }
+            }
             Select {
                 options: root.effects;
                 current <=> root.anim-kind;
@@ -132,6 +204,47 @@ export component TextMotionPanel inherits VerticalLayout {
                 unit: "%";
                 unit-scale: 100;
                 changed(v) => { root.set(ClipField.text-anim-strength, v); root.commit(); }
+            }
+        }
+    }
+    Section {
+        edges := SectionHeader {
+            title: "整段入场与出场";
+            collapsible: true;
+            summary: root.moves[root.entrance] + " → " + root.moves[root.exit-index];
+        }
+        if edges.open: SectionBody {
+            Text { text: "入场"; color: Theme.fg-muted; font-size: Theme.fs-sm; }
+            Select {
+                options: root.moves;
+                current <=> root.entrance;
+                changed(i) => { root.set(ClipField.motion-in, i - 1); root.commit(); }
+            }
+            if root.entrance > 0: Param {
+                label: "入场时长";
+                value <=> root.entrance-time;
+                minimum: 0.05;
+                maximum: Math.max(0.05, Math.min(60, root.selected.duration));
+                step: 0.05;
+                default-value: 0.5;
+                fmt: ParamFormat.seconds2;
+                changed(v) => { root.set(ClipField.motion-in-seconds, v); root.commit(); }
+            }
+            Text { text: "出场"; color: Theme.fg-muted; font-size: Theme.fs-sm; }
+            Select {
+                options: root.moves;
+                current <=> root.exit-index;
+                changed(i) => { root.set(ClipField.motion-out, i - 1); root.commit(); }
+            }
+            if root.exit-index > 0: Param {
+                label: "出场时长";
+                value <=> root.exit-time;
+                minimum: 0.05;
+                maximum: Math.max(0.05, Math.min(60, root.selected.duration));
+                step: 0.05;
+                default-value: 0.5;
+                fmt: ParamFormat.seconds2;
+                changed(v) => { root.set(ClipField.motion-out-seconds, v); root.commit(); }
             }
         }
     }
