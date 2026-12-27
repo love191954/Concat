@@ -14,11 +14,72 @@
 //! fields.
 
 use concat_core::Halt;
-use concat_doc::model::{ColorSpace, Frame};
+use concat_doc::commands::Command;
+use concat_doc::model::{ColorSpace, Frame, SequenceId};
 use concat_host::export::{self, ExportSpec};
 use concat_media::ColorRange;
+use std::collections::HashSet;
 
 use crate::doc_view;
+
+/// One timeline waiting in the batch export queue.
+#[derive(Clone, Debug)]
+struct BatchItem {
+    sequence: SequenceId,
+    /// Timeline name, shown in the batch progress line.
+    label: String,
+    /// Final output path, already made unique.
+    output: String,
+    width: u32,
+    height: u32,
+    rate: (i64, i64),
+    hdr: bool,
+    deep: bool,
+    codec: concat_media::VideoCodec,
+    bitrate_kbps: u32,
+}
+
+/// Turn a timeline name into a safe file stem, keeping Chinese names readable.
+fn safe_batch_stem(raw: &str) -> String {
+    let refused = |c: char| c.is_control() || r#"/\:*?"<>|"#.contains(c);
+    let cleaned: String = raw
+        .trim()
+        .chars()
+        .map(|c| if refused(c) { '_' } else { c })
+        .collect();
+    let cleaned = cleaned.trim_matches(|c| c == '.' || c == ' ').to_string();
+    if cleaned.is_empty() {
+        "时间线".to_owned()
+    } else {
+        cleaned.chars().take(80).collect()
+    }
+}
+
+/// Pick a filename stem not already used in this batch or on disk, appending
+/// `-2`, `-3` and so on instead of overwriting an existing export.
+fn unique_batch_stem(
+    raw: &str,
+    folder: &str,
+    extension: &str,
+    taken: &mut HashSet<String>,
+) -> (String, String) {
+    let base = safe_batch_stem(raw);
+    let mut number = 1u32;
+    loop {
+        let stem = if number == 1 {
+            base.clone()
+        } else {
+            format!("{base}-{number}")
+        };
+        let key = format!("{}.{}", stem.to_lowercase(), extension.to_lowercase());
+        let path = format!("{}/{stem}.{extension}", folder.trim_end_matches('/'));
+        if !taken.contains(&key) && !std::path::Path::new(&path).exists() {
+            taken.insert(key);
+            return (stem, path);
+        }
+        number += 1;
+    }
+}
 
 /// The frame of the sequence showing, as an export of it is made; HD when
 /// nothing is showing.
@@ -150,6 +211,8 @@ pub enum ExportMsg {
     HdrChanged(bool),
     /// Export only the timeline's in/out range (true) or the whole cut.
     RangeOnly(bool),
+    /// Export every non-empty timeline in the project as one queue.
+    BatchToggled(bool),
     /// The target bitrate field, in Mbps: the bitrate becomes a custom one.
     BitrateChanged(f32),
     /// Back to the form after a finished or failed render.
@@ -214,6 +277,17 @@ pub struct ExportPane {
     footage_bpp: Option<f32>,
     /// When the render started, for a real ETA.
     started_at: Option<std::time::Instant>,
+    /// Export every non-empty timeline in tab order instead of just the
+    /// timeline showing.
+    pub batch: bool,
+    /// The queued timelines of the running (or last finished) batch.
+    batch_queue: Vec<BatchItem>,
+    batch_index: usize,
+    batch_total: usize,
+    batch_done: usize,
+    batch_failed: usize,
+    batch_first_error: Option<String>,
+    batch_outputs: Vec<String>,
 }
 
 impl Default for ExportPane {
@@ -240,6 +314,14 @@ impl Default for ExportPane {
             written_bytes: 0,
             footage_bpp: None,
             started_at: None,
+            batch: false,
+            batch_queue: Vec::new(),
+            batch_index: 0,
+            batch_total: 0,
+            batch_done: 0,
+            batch_failed: 0,
+            batch_first_error: None,
+            batch_outputs: Vec::new(),
         }
     }
 }
@@ -309,13 +391,31 @@ impl ExportPane {
                 self.resolution = Self::own_rung(studio);
                 self.rate = 0;
                 self.range_only = studio.range_bounds().is_some();
+                self.batch = false;
+                self.reset_batch();
                 self.footage_bpp = footage_bpp(studio);
                 self.follow_canvas(studio);
             }
             ExportMsg::Close => self.open = false,
             ExportMsg::RangeOnly(on) => self.range_only = on,
+            ExportMsg::BatchToggled(on) => {
+                if self.phase == ExportPhase::Running {
+                    return;
+                }
+                self.batch = on && self.kind == ExportKind::Video;
+                self.phase = ExportPhase::Idle;
+                self.message.clear();
+                self.written.clear();
+                self.written_bytes = 0;
+                self.progress = 0.0;
+                self.reset_batch();
+            }
             ExportMsg::KindChanged(index) => {
                 self.kind = ExportKind::from_index(index);
+                if self.kind != ExportKind::Video {
+                    self.batch = false;
+                    self.reset_batch();
+                }
                 if self.phase == ExportPhase::Failed {
                     self.phase = ExportPhase::Idle;
                     self.message.clear();
@@ -345,6 +445,10 @@ impl ExportPane {
             ExportMsg::Again => {
                 self.phase = ExportPhase::Idle;
                 self.progress = 0.0;
+                self.message.clear();
+                self.written.clear();
+                self.written_bytes = 0;
+                self.reset_batch();
             }
             // The picker runs with the studio unborrowed and answers as a
             // message of its own; see `host::after_dialog`.
@@ -380,26 +484,65 @@ impl ExportPane {
                     studio.notify(&i18n::tf("export.couldNotShowFile", &[&error]), true);
                 }
             }
-            ExportMsg::Start => self.start(studio),
+            ExportMsg::Start => {
+                if self.batch {
+                    self.start_batch(studio);
+                } else {
+                    self.start(studio);
+                }
+            }
             ExportMsg::Overwrite => self.begin(studio, true),
             ExportMsg::Cancel => {
                 studio.host.exporter.cancel();
                 self.phase = ExportPhase::Idle;
                 self.progress = 0.0;
+                self.batch_done = 0;
+                self.batch_failed = 0;
+                self.reset_batch();
             }
             ExportMsg::Progress { fraction, stage } => {
                 if self.phase == ExportPhase::Running {
                     // Gone back: the export started again from its first
                     // frame on the slower encoder, and the time left is
                     // reckoned from there.
-                    if fraction < self.progress {
+                    if fraction < self.progress && !self.is_batch_running() {
                         self.started_at = Some(std::time::Instant::now());
                     }
-                    self.progress = fraction.clamp(0.0, 1.0);
-                    self.stage = stage;
+                    if self.is_batch_running() && self.batch_total > 0 {
+                        let item_fraction = fraction.clamp(0.0, 1.0);
+                        self.progress = ((self.batch_index as f32 + item_fraction)
+                            / self.batch_total as f32)
+                            .clamp(0.0, 1.0);
+                        let label = self
+                            .batch_queue
+                            .get(self.batch_index)
+                            .map(|item| item.label.as_str())
+                            .unwrap_or("");
+                        self.stage = format!(
+                            "批量 {}/{} · {label} · {stage}",
+                            self.batch_index + 1,
+                            self.batch_total
+                        );
+                    } else {
+                        self.progress = fraction.clamp(0.0, 1.0);
+                        self.stage = stage;
+                    }
                 }
             }
             ExportMsg::Finished(Ok(written)) => {
+                if self.is_batch_running() {
+                    self.written = written.clone();
+                    self.batch_outputs.push(written);
+                    self.batch_done += 1;
+                    self.batch_index += 1;
+                    if self.batch_index < self.batch_total {
+                        self.progress = self.batch_index as f32 / self.batch_total as f32;
+                        self.launch_next_batch(studio);
+                    } else {
+                        self.finish_batch(studio, true);
+                    }
+                    return;
+                }
                 self.phase = ExportPhase::Done;
                 self.progress = 1.0;
                 self.written_bytes = std::fs::metadata(&written).map_or(0, |meta| meta.len());
@@ -413,11 +556,26 @@ impl ExportPane {
                 if self.phase == ExportPhase::Running {
                     self.phase = ExportPhase::Idle;
                     self.progress = 0.0;
+                    self.reset_batch();
                 }
             }
             // A failure is said whatever the sheet shows: Cancel pressed
             // as an export was failing does not make its failure a cancel.
             ExportMsg::Finished(Err(Halt::Failed(error))) => {
+                if self.is_batch_running() {
+                    if self.batch_first_error.is_none() {
+                        self.batch_first_error = Some(error.clone());
+                    }
+                    self.batch_failed += 1;
+                    self.batch_index += 1;
+                    if self.batch_index < self.batch_total {
+                        self.progress = self.batch_index as f32 / self.batch_total as f32;
+                        self.launch_next_batch(studio);
+                    } else {
+                        self.finish_batch(studio, false);
+                    }
+                    return;
+                }
                 self.phase = ExportPhase::Failed;
                 self.message = error.clone();
                 studio.notify(&tf("export.exportFailed", &[&error]), true);
@@ -590,12 +748,20 @@ impl ExportPane {
         }
     }
 
+    /// The codec the sheet has chosen, before any HDR upgrade.
+    fn chosen_codec(&self) -> concat_media::VideoCodec {
+        concat_media::VideoCodec::ALL[self.codec.min(concat_media::VideoCodec::ALL.len() - 1)]
+    }
+
     /// The codec the sheet has chosen - HEVC for an HDR file where H.264
     /// was, since H.264 does not carry HDR.
     pub fn codec(&self, studio: &Studio) -> concat_media::VideoCodec {
-        let codec =
-            concat_media::VideoCodec::ALL[self.codec.min(concat_media::VideoCodec::ALL.len() - 1)];
-        if self.hdr(studio) && codec == concat_media::VideoCodec::H264 {
+        self.codec_for_frame(&showing_frame(studio))
+    }
+
+    fn codec_for_frame(&self, frame: &Frame) -> concat_media::VideoCodec {
+        let codec = self.chosen_codec();
+        if self.hdr_for_frame(frame) && codec == concat_media::VideoCodec::H264 {
             concat_media::VideoCodec::Hevc
         } else {
             codec
@@ -607,8 +773,11 @@ impl ExportPane {
     /// written in can be written at ten bits here - on a phone it cannot,
     /// and the file is tone-mapped rather than failing.
     pub fn hdr(&self, studio: &Studio) -> bool {
-        let chosen =
-            concat_media::VideoCodec::ALL[self.codec.min(concat_media::VideoCodec::ALL.len() - 1)];
+        self.hdr_for_frame(&showing_frame(studio))
+    }
+
+    fn hdr_for_frame(&self, frame: &Frame) -> bool {
+        let chosen = self.chosen_codec();
         let deep = match chosen {
             concat_media::VideoCodec::H264 => concat_media::VideoCodec::Hevc,
             codec => codec,
@@ -616,7 +785,7 @@ impl ExportPane {
         // An overlay that keeps its alpha is written SDR: the export
         // tone-maps an HDR timeline for it.
         !chosen.keeps_alpha()
-            && is_hdr(&showing_frame(studio).color)
+            && is_hdr(&frame.color)
             && !self.sdr
             && deep.ten_bit_available()
             && writable(deep)
@@ -625,7 +794,200 @@ impl ExportPane {
     /// Whether the file is written at ten bits: HDR always, SDR when the
     /// switch asks and the codec can be written that deep here.
     pub fn deep(&self, studio: &Studio) -> bool {
-        self.hdr(studio) || (self.ten_bit && self.codec(studio).ten_bit_available())
+        self.deep_for_frame(&showing_frame(studio))
+    }
+
+    fn deep_for_frame(&self, frame: &Frame) -> bool {
+        self.hdr_for_frame(frame)
+            || (self.ten_bit && self.codec_for_frame(frame).ten_bit_available())
+    }
+
+    fn is_batch_running(&self) -> bool {
+        self.batch
+            && self.phase == ExportPhase::Running
+            && !self.batch_queue.is_empty()
+            && self.batch_index < self.batch_total
+    }
+
+    fn reset_batch(&mut self) {
+        self.batch_queue.clear();
+        self.batch_index = 0;
+        self.batch_total = 0;
+        self.batch_done = 0;
+        self.batch_failed = 0;
+        self.batch_first_error = None;
+        self.batch_outputs.clear();
+    }
+
+    /// Count non-empty timelines in tab order: what a batch export will write.
+    fn non_empty_timelines(studio: &Studio) -> Vec<SequenceId> {
+        let doc = studio.committed();
+        doc.view
+            .tabs
+            .iter()
+            .copied()
+            .filter(|id| {
+                doc.sequences.contains(*id) && !doc_view::items_of(doc, *id).is_empty()
+            })
+            .collect()
+    }
+
+    /// Build the batch queue from the project's tabs, each timeline keeping
+    /// its own frame and (unless a non-default fps was picked) its own rate.
+    fn batch_items(&self, studio: &Studio) -> Vec<BatchItem> {
+        let doc = studio.committed();
+        let folder = self.folder.trim_end_matches('/');
+        let picked_rate = (self.rate != 0).then(|| self.rate(studio));
+        let mut taken: HashSet<String> = HashSet::new();
+        let mut items = Vec::new();
+        for sequence in Self::non_empty_timelines(studio) {
+            let Some(entry) = doc.sequences.get(sequence) else {
+                continue;
+            };
+            let frame = &entry.frame;
+            let width = frame.width.get().max(2);
+            let height = frame.height.get().max(2);
+            let hdr = self.hdr_for_frame(frame);
+            let deep = self.deep_for_frame(frame);
+            let codec = self.codec_for_frame(frame);
+            let rate = picked_rate.unwrap_or((
+                i64::from(frame.rate.num()),
+                i64::from(frame.rate.den()).max(1),
+            ));
+            let fps = rate.0 as f32 / rate.1.max(1) as f32;
+            let bitrate_kbps = if self.custom {
+                self.bitrate
+            } else {
+                recommended_kbps(
+                    (width, height),
+                    fps,
+                    codec.size_factor() * if deep { 1.25 } else { 1.0 },
+                    self.footage_bpp,
+                )
+            };
+            let extension = codec.container();
+            let (_, output) =
+                unique_batch_stem(&entry.name, folder, extension, &mut taken);
+            items.push(BatchItem {
+                sequence,
+                label: entry.name.clone(),
+                output,
+                width,
+                height,
+                rate,
+                hdr,
+                deep,
+                codec,
+                bitrate_kbps,
+            });
+        }
+        items
+    }
+
+    fn start_batch(&mut self, studio: &mut Studio) {
+        self.message.clear();
+        self.written.clear();
+        self.written_bytes = 0;
+        if self.kind != ExportKind::Video {
+            self.batch = false;
+            self.phase = ExportPhase::Failed;
+            self.message = "批量导出目前支持视频格式；请先切回视频。".into();
+            return;
+        }
+        if studio.session.is_none() {
+            return;
+        }
+        let items = self.batch_items(studio);
+        if items.is_empty() {
+            self.phase = ExportPhase::Failed;
+            self.message = "工程里没有可批量导出的非空时间线。".into();
+            return;
+        }
+        self.batch_queue = items;
+        self.batch_total = self.batch_queue.len();
+        self.batch_index = 0;
+        self.batch_done = 0;
+        self.batch_failed = 0;
+        self.batch_first_error = None;
+        self.batch_outputs.clear();
+        self.phase = ExportPhase::Running;
+        self.progress = 0.0;
+        self.started_at = Some(std::time::Instant::now());
+        self.launch_next_batch(studio);
+    }
+
+    fn launch_next_batch(&mut self, studio: &mut Studio) {
+        let Some(item) = self.batch_queue.get(self.batch_index).cloned() else {
+            self.finish_batch(studio, true);
+            return;
+        };
+        self.stage = format!(
+            "批量 {}/{} · {} · {}",
+            self.batch_index + 1,
+            self.batch_total,
+            item.label,
+            t("export.preparing")
+        );
+        // The queue names each file uniquely when it is built, so the
+        // overwrite confirmation is never needed for a batch item.
+        self.begin(studio, true);
+        if self.phase == ExportPhase::Failed {
+            // Could not even claim the exporter slot: count it and move on.
+            let error = self.message.clone();
+            if self.batch_first_error.is_none() {
+                self.batch_first_error = Some(error);
+            }
+            self.batch_failed += 1;
+            self.batch_index += 1;
+            if self.batch_index < self.batch_total {
+                self.phase = ExportPhase::Running;
+                self.progress = self.batch_index as f32 / self.batch_total as f32;
+                self.launch_next_batch(studio);
+            } else {
+                self.finish_batch(studio, false);
+            }
+        }
+    }
+
+    fn finish_batch(&mut self, studio: &mut Studio, all_ok: bool) {
+        self.written_bytes = self
+            .batch_outputs
+            .iter()
+            .filter_map(|path| std::fs::metadata(path).ok())
+            .map(|meta| meta.len())
+            .sum();
+        if let Some(first) = self.batch_outputs.first() {
+            self.written = first.clone();
+        } else {
+            self.written = self.folder.trim_end_matches('/').to_owned();
+        }
+        self.progress = 1.0;
+        let total = self.batch_total;
+        let done = self.batch_done;
+        let failed = self.batch_failed;
+        self.phase = if failed == 0 && all_ok {
+            ExportPhase::Done
+        } else if done == 0 {
+            ExportPhase::Failed
+        } else {
+            ExportPhase::Done
+        };
+        if self.phase == ExportPhase::Failed {
+            self.message = if let Some(error) = &self.batch_first_error {
+                format!("批量导出失败：0/{total} 条成功 · {error}")
+            } else {
+                format!("批量导出失败：0/{total} 条成功")
+            };
+            studio.notify(&self.message.clone(), true);
+        } else if failed > 0 {
+            studio.notify(
+                &format!("批量导出结束：成功 {done}/{total} 条，失败 {failed} 条"),
+                true,
+            );
+        } else {
+            studio.notify(&format!("批量导出完成：{done} 条时间线已导出"), false);
+        }
+        self.batch_index = total;
     }
 
     /// Starts the render on a worker, once the name is a file's and no
@@ -640,29 +1002,50 @@ impl ExportPane {
         if studio.session.is_none() {
             return;
         }
-        if doc_view::items(studio.committed()).is_empty() {
+        let batch_item = if self.is_batch_running() {
+            self.batch_queue.get(self.batch_index).cloned()
+        } else {
+            None
+        };
+        let has_items = match &batch_item {
+            Some(item) => !doc_view::items_of(studio.committed(), item.sequence).is_empty(),
+            None => !doc_view::items(studio.committed()).is_empty(),
+        };
+        if !has_items {
             self.phase = ExportPhase::Failed;
-            self.message = t("export.nothingTimelineExport");
+            self.message = if batch_item.is_some() {
+                "该时间线没有可导出的内容".into()
+            } else {
+                t("export.nothingTimelineExport")
+            };
             return;
         }
-        // The name is a file's, or the sheet says what is wrong with it: an
-        // empty one wrote a hidden `.mp4`, and a slash made folders (audit
-        // 2026-10-09, finding 7).
-        let Some(name) = file_name(&self.name) else {
-            self.phase = ExportPhase::Failed;
-            self.message = t("export.nameNeedsToBeAFileName");
-            return;
+        let extension = match &batch_item {
+            Some(item) => item.codec.container(),
+            None => match self.kind {
+                ExportKind::Video => self.codec(studio).container(),
+                other => other.extension(),
+            },
         };
-        let extension = match self.kind {
-            ExportKind::Video => self.codec(studio).container(),
-            other => other.extension(),
+        let output = if let Some(item) = &batch_item {
+            item.output.clone()
+        } else {
+            // The name is a file's, or the sheet says what is wrong with it: an
+            // empty one wrote a hidden `.mp4`, and a slash made folders (audit
+            // 2026-10-09, finding 7).
+            let Some(name) = file_name(&self.name) else {
+                self.phase = ExportPhase::Failed;
+                self.message = t("export.nameNeedsToBeAFileName");
+                return;
+            };
+            format!("{}/{name}.{extension}", self.folder.trim_end_matches('/'))
         };
-        let output = format!("{}/{name}.{extension}", self.folder.trim_end_matches('/'));
         // A file already there is replaced once the person has said so:
         // the confirmation sheet asks, and its answer comes back as
         // `Overwrite`. Nothing is written until then; the engine renders
-        // beside the file and renames over it at the end.
-        if !overwrite && std::path::Path::new(&output).exists() {
+        // beside the file and renames over it at the end. Batch items are
+        // given unique names when the queue is built, so they never ask.
+        if batch_item.is_none() && !overwrite && std::path::Path::new(&output).exists() {
             studio.confirm = Some(crate::studio::Confirm::ReplaceExport { path: output });
             return;
         }
@@ -674,18 +1057,18 @@ impl ExportPane {
                 return;
             }
         };
-        if self.range_only && studio.range_bounds().is_none() {
+        if batch_item.is_none() && self.range_only && studio.range_bounds().is_none() {
             drop(job);
             self.phase = ExportPhase::Failed;
             self.message = t("export.rangeNone");
             return;
         }
-        if matches!(self.kind, ExportKind::Srt | ExportKind::Txt) {
+        if batch_item.is_none() && matches!(self.kind, ExportKind::Srt | ExportKind::Txt) {
             drop(job);
             self.finish_text_export(studio, &output);
             return;
         }
-        if self.kind == ExportKind::Audio {
+        if batch_item.is_none() && self.kind == ExportKind::Audio {
             let spec = ExportSpec {
                 output: output.clone(),
                 crf: EXPORT_CRF,
@@ -700,7 +1083,7 @@ impl ExportPane {
             self.spawn_audio(studio, job, spec);
             return;
         }
-        if self.kind == ExportKind::Gif {
+        if batch_item.is_none() && self.kind == ExportKind::Gif {
             let (gif_width, gif_height) = self.gif_size(studio);
             let working = gif_working_path(&output);
             let spec = ExportSpec {
@@ -720,19 +1103,33 @@ impl ExportPane {
         let Some(session) = studio.session.as_ref() else {
             return;
         };
-        let spec = ExportSpec {
-            output: output.clone(),
-            // Unused at an average bitrate; the quality the encoder falls
-            // back on were it ever not given one.
-            crf: EXPORT_CRF,
-            preset: "veryfast".into(),
-            codec: self.codec(studio),
-            ten_bit: self.deep(studio),
-            rate_mode: concat_media::RateMode::Average,
-            bitrate_kbps: self.target_kbps(studio),
-            // Video range, what every player and every platform expects.
-            color_range: ColorRange::Limited,
-            hdr: self.hdr(studio),
+        let spec = if let Some(item) = &batch_item {
+            ExportSpec {
+                output: output.clone(),
+                crf: EXPORT_CRF,
+                preset: "veryfast".into(),
+                codec: item.codec,
+                ten_bit: item.deep,
+                rate_mode: concat_media::RateMode::Average,
+                bitrate_kbps: item.bitrate_kbps,
+                color_range: ColorRange::Limited,
+                hdr: item.hdr,
+            }
+        } else {
+            ExportSpec {
+                output: output.clone(),
+                // Unused at an average bitrate; the quality the encoder falls
+                // back on were it ever not given one.
+                crf: EXPORT_CRF,
+                preset: "veryfast".into(),
+                codec: self.codec(studio),
+                ten_bit: self.deep(studio),
+                rate_mode: concat_media::RateMode::Average,
+                bitrate_kbps: self.target_kbps(studio),
+                // Video range, what every player and every platform expects.
+                color_range: ColorRange::Limited,
+                hdr: self.hdr(studio),
+            }
         };
         // What the export's thread needs, taken here and nothing more: a
         // copy of the edit, its folder, the frame and the rate, and the
@@ -744,24 +1141,58 @@ impl ExportPane {
         // are seconds of painting on a phone, and Android closes an app
         // whose window does not answer a touch for five.
         let mut project = session.document();
-        if let Err(error) = trim_project_range(&mut project, studio, self.range_only) {
+        if let Some(item) = &batch_item {
+            // Each queued timeline is rendered from its own copy showing
+            // that sequence; the project open on screen never switches.
+            let switch = Command::SelectTimeline {
+                sequence: item.sequence,
+            };
+            match concat_doc::commands::run(&project, &switch, concat_doc::Origin(0)) {
+                Ok(outcome) => {
+                    if let Some(commit) = outcome.commit {
+                        project = commit.into_document();
+                    }
+                }
+                Err(error) => {
+                    self.phase = ExportPhase::Failed;
+                    self.message = error.to_string();
+                    return;
+                }
+            }
+        } else if let Err(error) = trim_project_range(&mut project, studio, self.range_only) {
             self.phase = ExportPhase::Failed;
             self.message = error;
             return;
         }
         let project_dir = std::path::PathBuf::from(session.path());
-        let (width, height) = self.size(studio);
-        let (num, den) = self.rate(studio);
+        let (width, height) = match &batch_item {
+            Some(item) => (item.width, item.height),
+            None => self.size(studio),
+        };
+        let (num, den) = match &batch_item {
+            Some(item) => item.rate,
+            None => self.rate(studio),
+        };
         let titles = std::sync::Arc::clone(&studio.host.titles);
         let monitor = studio.host.monitor.clone();
 
         studio.pause();
         self.phase = ExportPhase::Running;
-        self.progress = 0.0;
-        self.stage = t("export.preparing");
         self.message.clear();
-        self.written.clear();
-        self.started_at = Some(std::time::Instant::now());
+        if let Some(item) = &batch_item {
+            self.stage = format!(
+                "批量 {}/{} · {} · {}",
+                self.batch_index + 1,
+                self.batch_total,
+                item.label,
+                t("export.preparing")
+            );
+        } else {
+            self.progress = 0.0;
+            self.stage = t("export.preparing");
+            self.written.clear();
+            self.started_at = Some(std::time::Instant::now());
+        }
 
         spawn_export(
             move || {
@@ -1112,6 +1543,26 @@ impl ExportPane {
         } else {
             0
         };
+        let batch_count = if self.batch && self.batch_total > 0 {
+            self.batch_total
+        } else {
+            Self::non_empty_timelines(studio).len()
+        };
+        let batch_note = if !self.batch {
+            String::new()
+        } else if self.is_batch_running() {
+            format!(
+                "队列中：第 {}/{} 条 · 已成功 {} 条 · 失败 {} 条",
+                self.batch_index + 1,
+                self.batch_total,
+                self.batch_done,
+                self.batch_failed
+            )
+        } else {
+            format!(
+                "将按顶部时间线标签顺序逐条导出 {batch_count} 条非空时间线；文件名取自时间线名称，同名或已存在自动加序号，不覆盖旧文件。"
+            )
+        };
         let format_line: String = match kind {
             ExportKind::Video => format!("{width} × {height} · {rate:.2} fps"),
             ExportKind::Audio => "纯音频 · M4A".into(),
@@ -1183,17 +1634,36 @@ impl ExportPane {
             kind_hint: kind_hint.into(),
             show_estimate: matches!(kind, ExportKind::Video | ExportKind::Audio),
             done_line: if self.phase == ExportPhase::Done {
-                match kind {
-                    ExportKind::Video => String::new(),
-                    ExportKind::Audio | ExportKind::Gif => format!(
-                        "导出完成：{}，平均 {:.1} Mbps",
+                if self.batch {
+                    let seconds = self
+                        .started_at
+                        .map(|started| started.elapsed().as_secs())
+                        .unwrap_or(0);
+                    let failure = if self.batch_failed > 0 {
+                        format!("，失败 {} 条", self.batch_failed)
+                    } else {
+                        String::new()
+                    };
+                    format!(
+                        "批量导出完成：{}/{} 条成功{failure}，共 {}，用时 {}",
+                        self.batch_done,
+                        self.batch_total,
                         bytes(self.written_bytes as f32),
-                        self.written_bytes as f32 * 8.0
-                            / studio.duration().max(0.001)
-                            / 1_000_000.0
-                    ),
-                    ExportKind::Srt | ExportKind::Txt => {
-                        format!("导出完成：{}", bytes(self.written_bytes as f32))
+                        crate::format::running_time(seconds as f64)
+                    )
+                } else {
+                    match kind {
+                        ExportKind::Video => String::new(),
+                        ExportKind::Audio | ExportKind::Gif => format!(
+                            "导出完成：{}，平均 {:.1} Mbps",
+                            bytes(self.written_bytes as f32),
+                            self.written_bytes as f32 * 8.0
+                                / studio.duration().max(0.001)
+                                / 1_000_000.0
+                        ),
+                        ExportKind::Srt | ExportKind::Txt => {
+                            format!("导出完成：{}", bytes(self.written_bytes as f32))
+                        }
                     }
                 }
             } else {
@@ -1202,12 +1672,22 @@ impl ExportPane {
             .into(),
             name: self.name.as_str().into(),
             // The name as it will be written: trimmed, as `begin` trims it.
-            path: format!(
-                "{}/{}.{container}",
-                self.folder.trim_end_matches('/'),
-                self.name.trim()
-            )
+            path: if self.batch {
+                format!(
+                    "{}/ · {batch_count} 条时间线各导出一个文件",
+                    self.folder.trim_end_matches('/')
+                )
+            } else {
+                format!(
+                    "{}/{}.{container}",
+                    self.folder.trim_end_matches('/'),
+                    self.name.trim()
+                )
+            }
             .into(),
+            batch: self.batch,
+            batch_count: batch_count as i32,
+            batch_note: batch_note.into(),
             format: format_line.into(),
             duration: {
                 let whole = studio.duration().max(0.0) as i32;
@@ -1307,9 +1787,13 @@ impl ExportPane {
                 String::new()
             }
             .into(),
-            empty: match kind {
-                ExportKind::Srt | ExportKind::Txt => cue_count == 0,
-                _ => clips == 0,
+            empty: if self.batch {
+                batch_count == 0
+            } else {
+                match kind {
+                    ExportKind::Srt | ExportKind::Txt => cue_count == 0,
+                    _ => clips == 0,
+                }
             },
         }
     }
@@ -1613,6 +2097,35 @@ mod tests {
         assert_eq!(std::path::Path::new(&written), out);
         let raw = std::fs::read(&out).unwrap();
         assert_eq!(String::from_utf8(raw).unwrap(), "春天的第一场雨\n");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn batch_names_are_safe_unique_and_keep_chinese() {
+        assert_eq!(safe_batch_stem("切片1·开头"), "切片1·开头");
+        assert_eq!(safe_batch_stem("a/b:c?d"), "a_b_c_d");
+        assert_eq!(safe_batch_stem(" ... "), "时间线");
+
+        let dir = std::env::temp_dir().join(format!(
+            "concat-batch-stem-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let folder = dir.to_str().unwrap();
+        // An existing export with the same name is never overwritten.
+        std::fs::write(dir.join("切片1.mp4"), b"old").unwrap();
+        let mut taken = HashSet::new();
+        let (_, first) = unique_batch_stem("切片1", folder, "mp4", &mut taken);
+        assert!(first.ends_with("切片1-2.mp4"));
+        // Two timelines with the same name get distinct files.
+        let (_, second) = unique_batch_stem("切片1", folder, "mp4", &mut taken);
+        assert!(second.ends_with("切片1-3.mp4"));
+        let (_, other) = unique_batch_stem("切片2", folder, "mp4", &mut taken);
+        assert!(other.ends_with("切片2.mp4"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

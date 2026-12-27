@@ -2991,6 +2991,9 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     app.on_export_browse(on_window!(|state| {
         state.handle(Msg::Export(ExportMsg::Browse));
     }));
+    app.on_export_batch_toggled(on_window!(|state, on: bool| {
+        state.handle(Msg::Export(ExportMsg::BatchToggled(on)));
+    }));
     app.on_export_reveal(on_window!(|state| {
         state.handle(Msg::Export(ExportMsg::Reveal));
     }));

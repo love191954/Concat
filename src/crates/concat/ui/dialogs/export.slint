@@ -81,6 +81,13 @@ export struct ExportData {
     range-available: bool,
     range-only: bool,
     range-label: string,
+    /// Export every non-empty timeline in tab order instead of only the
+    /// timeline showing.
+    batch: bool,
+    /// How many non-empty timelines the batch would export.
+    batch-count: int,
+    /// What the batch queue will do, shown under the switch.
+    batch-note: string,
     /// The timeline is HDR, so the file can be written HDR or SDR.
     hdr-timeline: bool,
     /// It is being written HDR: ten bits, HEVC or AV1.
@@ -280,16 +287,48 @@ component DestinationSection inherits DialogSection {
 
     callback name-edited(name: string);
     callback browse();
+    callback batch-toggled(on: bool);
 
     title: I18n.t("export.destination");
 
-    DialogRow {
+    if root.data.export-kind == 0 && (root.data.batch-count > 1 || root.data.batch): DialogRow {
+        label: "批量导出全部时间线";
+        HorizontalLayout {
+            alignment: end;
+            VerticalLayout {
+                alignment: center;
+                Switch {
+                    checked: root.data.batch;
+                    enabled: root.data.phase != ExportPhase.running;
+                    toggled(on) => { root.batch-toggled(on); }
+                }
+            }
+        }
+    }
+
+    if root.data.batch: Text {
+        text: root.data.batch-note;
+        color: Theme.fg-muted;
+        font-size: Theme.fs-prose;
+        wrap: word-wrap;
+    }
+
+    if !root.data.batch: DialogRow {
         Field {
             value: root.data.name;
             technical: true;
             edited(text) => { root.name-edited(text); }
         }
 
+        Button {
+            label: I18n.t("export.browse");
+            glyph: Glyph.import;
+            clicked => { root.browse(); }
+        }
+    }
+
+    if root.data.batch: HorizontalLayout {
+        alignment: end;
         Button {
             label: I18n.t("export.browse");
             glyph: Glyph.import;
@@ -635,9 +674,11 @@ component ExportFooter inherits VerticalLayout {
         }
 
         Text {
-            text: root.data.export-kind == 0
-                ? I18n.t2("export.exportedAt", "\{root.data.done-size}", "\{root.data.done-mbps}")
-                : root.data.done-line;
+            text: root.data.batch
+                ? root.data.done-line
+                : root.data.export-kind == 0
+                    ? I18n.t2("export.exportedAt", "\{root.data.done-size}", "\{root.data.done-mbps}")
+                    : root.data.done-line;
             color: Theme.green;
             font-size: Theme.fs;
             font-weight: Theme.weight-title;
@@ -671,9 +712,10 @@ component ExportFooter inherits VerticalLayout {
             min-width: root.narrow ? 0px : 320px;
             glyph: Glyph.export;
             label: root.data.empty ? I18n.t("export.nothingToExport")
+                : root.data.batch ? ("批量导出 " + root.data.batch-count + " 条时间线")
                 : !root.data.show-estimate ? I18n.t("common.export")
                 : I18n.t("export.exportEstimate") + root.data.size-chosen;
-            enabled: !root.data.empty && root.data.name != "";
+            enabled: !root.data.empty && (root.data.batch || root.data.name != "");
             clicked => { root.begin(); }
         }
     }
@@ -713,6 +755,7 @@ export component ExportDialog inherits Rectangle {
     callback closed();
     callback name-edited(name: string);
     callback browse();
+    callback batch-toggled(on: bool);
     callback kind-changed(index: int);
     callback rate-changed(index: int);
     callback codec-changed(index: int);
@@ -847,6 +890,7 @@ export component ExportDialog inherits Rectangle {
                             data: root.data;
                             name-edited(name) => { root.name-edited(name); }
                             browse => { root.browse(); }
+                                batch-toggled(on) => { root.batch-toggled(on); }
                         }
                         if !root.running: OutputSection {
                             data: root.data;
@@ -883,6 +927,7 @@ export component ExportDialog inherits Rectangle {
                                 data: root.data;
                                 name-edited(name) => { root.name-edited(name); }
                                 browse => { root.browse(); }
+                                batch-toggled(on) => { root.batch-toggled(on); }
                             }
                         }
 
@@ -949,6 +994,7 @@ export component ExportDialog inherits Rectangle {
                                 data: root.data;
                                 name-edited(name) => { root.name-edited(name); }
                                 browse => { root.browse(); }
+                                batch-toggled(on) => { root.batch-toggled(on); }
                             }
                         }
                     }
