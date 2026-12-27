@@ -1,0 +1,20 @@
+# Colours in the working space: linear light, 1.0 the white of an SDR
+# picture. A solid colour is unchanged by the geometric reshape; these
+# probes pin the shader's identity at its default, minimum and maximum.
+
+[[probe]]
+name = "default"
+input = [0.3, 0.2, 0.12, 1]
+expect = [0.3, 0.2, 0.12, 1]
+
+[[probe]]
+name = "minimum"
+at = "min"
+input = [0.3, 0.2, 0.12, 1]
+expect = [0.3, 0.2, 0.12, 1]
+
+[[probe]]
+name = "maximum"
+at = "max"
+input = [0.3, 0.2, 0.12, 1]
+expect = [0.3, 0.2, 0.12, 1]

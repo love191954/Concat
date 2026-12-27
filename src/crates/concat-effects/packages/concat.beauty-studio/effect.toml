@@ -1,0 +1,178 @@
+format = 2
+
+[effect]
+id = "concat.beauty-studio"
+name = "Beauty Studio"
+kind = "effect"
+category = "Beauty"
+order = 2
+description = "A sculpted portrait preset: refined skin with face slimming, a tapered chin, bigger eyes, a slimmer nose and a smaller head."
+
+[[param]]
+key = "smoothing"
+label = "Skin smoothing"
+group = "Skin"
+min = 0
+max = 100
+default = 45
+step = 1
+unit = "%"
+animate = true
+
+[[param]]
+key = "whiten"
+label = "Whitening"
+group = "Skin"
+min = 0
+max = 100
+default = 20
+step = 1
+unit = "%"
+animate = true
+
+[[param]]
+key = "rosy"
+label = "Rosy glow"
+group = "Skin"
+min = 0
+max = 100
+default = 16
+step = 1
+unit = "%"
+animate = true
+
+[[param]]
+key = "skin_texture"
+label = "Texture"
+group = "Skin"
+min = 0
+max = 100
+default = 30
+step = 1
+unit = "%"
+animate = true
+
+[[param]]
+key = "clarity"
+label = "Clarity"
+group = "Skin"
+min = 0
+max = 100
+default = 6
+step = 1
+unit = "%"
+animate = true
+
+[[param]]
+key = "eyes"
+label = "Brighten eyes"
+group = "Eyes & Teeth"
+min = 0
+max = 100
+default = 25
+step = 1
+unit = "%"
+animate = true
+
+[[param]]
+key = "teeth"
+label = "Whiten teeth"
+group = "Eyes & Teeth"
+min = 0
+max = 100
+default = 15
+step = 1
+unit = "%"
+animate = true
+
+[[param]]
+key = "slim"
+label = "Face slimming"
+group = "Face shape"
+min = 0
+max = 100
+default = 28
+step = 1
+unit = "%"
+animate = true
+
+[[param]]
+key = "chin"
+label = "Chin taper"
+group = "Face shape"
+min = 0
+max = 100
+default = 15
+step = 1
+unit = "%"
+animate = true
+
+[[param]]
+key = "big_eyes"
+label = "Eye size"
+group = "Face shape"
+min = 0
+max = 100
+default = 22
+step = 1
+unit = "%"
+animate = true
+
+[[param]]
+key = "nose"
+label = "Nose slimming"
+group = "Face shape"
+min = 0
+max = 100
+default = 10
+step = 1
+unit = "%"
+animate = true
+
+[[param]]
+key = "head"
+label = "Head size"
+group = "Face shape"
+min = 0
+max = 100
+default = 12
+step = 1
+unit = "%"
+animate = true
+
+[[param]]
+key = "face_x"
+label = "Face centre X"
+group = "Face position"
+min = 20
+max = 80
+default = 50
+step = 1
+unit = "%"
+
+[[param]]
+key = "face_y"
+label = "Face centre Y"
+group = "Face position"
+min = 20
+max = 70
+default = 42
+step = 1
+unit = "%"
+
+[[param]]
+key = "face_size"
+label = "Face size"
+group = "Face position"
+min = 10
+max = 40
+default = 16
+step = 1
+unit = "%"
+
+[wgsl]
+entry = "effect.wgsl"
+space = "display"
+
+[card]
+params = { smoothing = 65, whiten = 28, rosy = 22, eyes = 45, teeth = 30, slim = 55, chin = 35, big_eyes = 45, nose = 25, head = 28, face_x = 42, face_y = 44, face_size = 16 }

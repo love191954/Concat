@@ -34,7 +34,8 @@
     "Glitch": "故障",
     "Black & White": "黑白",
     "Split & Mirror": "分割与镜像",
-    "Zoom": "缩放"
+    "Zoom": "缩放",
+    "Beauty": "美颜"
   },
   "acat": {
     "Tone": "音色",
@@ -166,7 +167,27 @@
     "Wear": "磨损",
     "Whites": "白色色阶",
     "Zoom": "缩放",
-    "Zoom Punch": "缩放冲击"
+    "Zoom Punch": "缩放冲击",
+    "Brighten eyes": "亮眼",
+    "Whiten teeth": "白牙",
+    "Skin smoothing": "磨皮",
+    "Whitening": "美白",
+    "Rosy glow": "红润",
+    "Texture": "质感",
+    "Face slimming": "瘦脸",
+    "Chin taper": "尖下巴",
+    "Eye size": "大眼",
+    "Nose slimming": "瘦鼻",
+    "Head size": "小头",
+    "Face centre X": "脸部水平位置",
+    "Face centre Y": "脸部垂直位置",
+    "Face size": "脸部大小",
+    "Body slimming": "瘦身",
+    "Waist": "瘦腰",
+    "Leg length": "长腿",
+    "Body centre X": "身体中心位置",
+    "Waist line": "腰线位置",
+    "Leg split": "长腿分界"
   },
   "fx": {
     "concat.blinds": "百叶窗",
@@ -480,7 +501,15 @@
     "Winter Cool": "冬凉",
     "Zoom Blur": "缩放模糊",
     "Zoom Pulse": "缩放脉冲",
-    "Zoom": "缩放转场"
+    "Zoom": "缩放转场",
+    "concat.beauty": "人像美颜",
+    "concat.beauty-fresh": "清透美颜",
+    "concat.beauty-studio": "精致美颜",
+    "concat.body-shape": "美体塑形",
+    "Portrait Beauty": "人像美颜",
+    "Beauty Fresh": "清透美颜",
+    "Beauty Studio": "精致美颜",
+    "Body Shape": "美体塑形"
   },
   "preset": {
     "concat.arabic": "阿拉伯文",

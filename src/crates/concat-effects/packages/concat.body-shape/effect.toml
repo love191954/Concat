@@ -1,0 +1,82 @@
+format = 2
+
+[effect]
+id = "concat.body-shape"
+name = "Body Shape"
+kind = "effect"
+category = "Beauty"
+order = 3
+description = "Portrait body shaping: slim the body, narrow the waist and lengthen the legs, with the body centre and split lines adjustable."
+
+# Local liquid-reshape maths weighted around the body centre. Subtle values
+# work best; the card shows a moderate reshape on the reference portrait.
+
+[[param]]
+key = "slim"
+label = "Body slimming"
+group = "Body"
+min = 0
+max = 100
+default = 0
+step = 1
+unit = "%"
+animate = true
+
+[[param]]
+key = "waist"
+label = "Waist"
+group = "Body"
+min = 0
+max = 100
+default = 0
+step = 1
+unit = "%"
+animate = true
+
+[[param]]
+key = "legs"
+label = "Leg length"
+group = "Body"
+min = 0
+max = 100
+default = 0
+step = 1
+unit = "%"
+animate = true
+
+[[param]]
+key = "body_x"
+label = "Body centre X"
+group = "Position"
+min = 30
+max = 70
+default = 50
+step = 1
+unit = "%"
+
+[[param]]
+key = "waist_y"
+label = "Waist line"
+group = "Position"
+min = 35
+max = 75
+default = 58
+step = 1
+unit = "%"
+
+[[param]]
+key = "leg_line"
+label = "Leg split"
+group = "Position"
+min = 40
+max = 80
+default = 58
+step = 1
+unit = "%"
+
+[wgsl]
+entry = "effect.wgsl"
+space = "display"
+
+[card]
+params = { slim = 70, waist = 65, legs = 50 }
