@@ -427,7 +427,11 @@ impl MonitorPane {
         // (see `spec.proxy` below) and a chunk must not quietly take their
         // place. A scrub reads the proxies at every quality, so it may.
         let trial = studio.active_trial();
-        let clips = if let Some(t) = trial {
+        let clips = if let Some(t) = trial
+            && let Some(scratch) = t.scratch_clips.clone()
+        {
+            scratch
+        } else if let Some(t) = trial {
             crate::composer::TrialCache::frame(&mut self.trial_cache, clips, t)
         } else {
             self.trial_cache = None;

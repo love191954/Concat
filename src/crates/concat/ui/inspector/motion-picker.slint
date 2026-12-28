@@ -46,6 +46,13 @@ export global MotionTiles {
     callback toggle-star(int);
     callback audition(int);
     callback focus-pull(bool);
+    callback focus-clear();
+    in-out property <bool> previewing;
+    in-out property <bool> looping-preview;
+    callback preview-cuts(int, float);
+    callback spring-preview(int, float, float, float, float, float);
+    callback preview-tick();
+    callback stop-preview();
     in property <[MotionTile]> saved-tiles;
     in property <[int]> saved-letters;
     in property <[bool]> letter-stars;

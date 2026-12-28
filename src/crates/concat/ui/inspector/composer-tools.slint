@@ -44,6 +44,11 @@ export component SpringTools inherits VerticalLayout {
     property <float> damping: 12;
     property <float> duration: 1;
     property <float> amount: 60;
+    Timer {
+        interval: 80ms;
+        running: MotionTiles.looping-preview;
+        triggered => { MotionTiles.preview-tick(); }
+    }
     Text { text: "弹簧关键帧"; color: Theme.fg; font-weight: 600; }
     Hint { text: "从片段开头弹回原位。较高的刚度增加振动频率，阻尼越大越快收稳。"; }
     Select { options: ["缩放", "水平位置", "垂直位置", "旋转"]; current <=> root.channel; }
@@ -82,10 +87,22 @@ export component SpringTools inherits VerticalLayout {
         default-value: 60; fmt: ParamFormat.steps;
         changed(v) => { root.amount = v; }
     }
-    Button {
-        label: "生成可编辑关键帧";
-        block: true; primary: true;
-        clicked => { MotionTiles.spring-keys(root.channel,root.mass,root.stiffness,root.damping,root.duration,root.amount); }
+    HorizontalLayout {
+        spacing: 6px;
+        Button {
+            label: MotionTiles.looping-preview ? "停止预览" : "预览弹簧";
+            block: true;
+            clicked => {
+                if (MotionTiles.looping-preview) { MotionTiles.stop-preview(); }
+                else { MotionTiles.spring-preview(root.channel,root.mass,root.stiffness,root.damping,root.duration,root.amount); }
+            }
+        }
+        Button {
+            label: "生成可编辑关键帧";
+            block: true; primary: true;
+            enabled: !MotionTiles.looping-preview;
+            clicked => { MotionTiles.spring-keys(root.channel,root.mass,root.stiffness,root.damping,root.duration,root.amount); }
+        }
     }
     Hint { text: "在关键帧面板继续调节。已有关键帧时不会覆盖，修改参数重试前先撤销。"; }
 }
@@ -96,6 +113,11 @@ export component CutTools inherits VerticalLayout {
     property <int> effect;
     property <float> seconds: 0.45;
     Text { text: "切点转场"; color: Theme.fg; font-weight: 600; }
+    Timer {
+        interval: 80ms;
+        running: MotionTiles.looping-preview;
+        triggered => { MotionTiles.preview-tick(); }
+    }
     Hint { text: "选择后一个片段，或框选同轨连续的视频和图片。转场会绑定到相邻切点，替换已有的绑定转场。"; }
     Select {
         options: ["叠化", "模糊叠化", "镜头变焦", "变焦模糊", "推移", "滑动", "线性擦除", "亮度擦除", "时钟擦除", "RGB 分离", "漏光", "闪白", "故障", "形状擦除", "甩镜"];
@@ -111,8 +133,19 @@ export component CutTools inherits VerticalLayout {
         fmt: ParamFormat.seconds2;
         changed(v) => { root.seconds = v; }
     }
-    Button { block: true; primary: true; label: "应用到所选切点"; clicked => { MotionTiles.apply-cuts(root.effect,root.seconds); } }
-    Button { block: true; label: "移除绑定转场"; clicked => { MotionTiles.apply-cuts(-1,root.seconds); } }
+    HorizontalLayout {
+        spacing: 6px;
+        Button {
+            block: true;
+            label: MotionTiles.looping-preview ? "停止预览" : "预览转场";
+            clicked => {
+                if (MotionTiles.looping-preview) { MotionTiles.stop-preview(); }
+                else { MotionTiles.preview-cuts(root.effect,root.seconds); }
+            }
+        }
+        Button { block: true; primary: true; label: "应用"; enabled: !MotionTiles.looping-preview; clicked => { MotionTiles.apply-cuts(root.effect,root.seconds); } }
+    }
+    Button { block: true; label: "移除绑定转场"; enabled: !MotionTiles.looping-preview; clicked => { MotionTiles.apply-cuts(-1,root.seconds); } }
     Hint { text: "时长会按两侧素材自动缩短。一次 Ctrl+Z 即可撤销整批操作。独立转场片段保持原样。"; }
 }
 

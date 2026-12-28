@@ -17,7 +17,7 @@ import { DockDivider, DockFold, DockSide, SeatBox } from "dock.slint";
 import { PaneKind } from "workspace/pane-switcher.slint";
 import { MenuItemData } from "primitives/context-menu.slint";
 import {
-    ClipData, ClipField, ClipTextField, DraftChoiceData, DropData, SearchHitData, SelectedClipData, SelectedTransitionData,
+    ClipData, ClipField, ClipTextField, DraftChoiceData, PasteAttrOption, DropData, SearchHitData, SelectedClipData, SelectedTransitionData,
     StageGuideData, StageItemData, TimelineTabData, TimelineTool, TrackData, MarkerMarkData,
     TrackSize,
 } from "timeline/model.slint";
@@ -537,6 +537,19 @@ export global Editor {
     callback draft-import-chosen(path: string);
     callback draft-import-browse();
     callback draft-import-closed();
+    /// Paste Attributes: a Jianying-style sheet listing only what the copied
+    /// clip actually uses, each option checkable, plus keyframe timing.
+    in-out property <bool> paste-attrs-open;
+    in property <[PasteAttrOption]> paste-attr-options;
+    in property <string> paste-attr-source;
+    in property <int> paste-attr-targets;
+    in property <bool> paste-attr-has-keys;
+    in property <bool> paste-attr-retime;
+    callback paste-attr-toggle(key: string);
+    callback paste-attr-all(on: bool);
+    callback paste-attr-retime-changed(on: bool);
+    callback paste-attr-confirm();
+    callback paste-attr-cancel();
     /// Incremented to start renaming the timeline tab at `rename-tab-index`
     /// in place: the strip button and F2 share this one request.
     in-out property <int> rename-tab-tick;

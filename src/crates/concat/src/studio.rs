@@ -811,6 +811,7 @@ pub struct Models {
     pub guides: Rc<VecModel<StageGuideData>>,
     pub search_hits: Rc<VecModel<SearchHitData>>,
     pub draft_choices: Rc<VecModel<DraftChoiceData>>,
+    pub paste_attrs: Rc<VecModel<PasteAttrOption>>,
     pub media: Rc<VecModel<MediaItemData>>,
     pub templates: Rc<VecModel<TemplateCardData>>,
     pub video_effects: Rc<VecModel<EffectData>>,
@@ -945,6 +946,7 @@ impl Models {
             guides: Rc::new(VecModel::default()),
             search_hits: Rc::new(VecModel::default()),
             draft_choices: Rc::new(VecModel::default()),
+            paste_attrs: Rc::new(VecModel::default()),
             media: Rc::new(VecModel::default()),
             templates: Rc::new(VecModel::default()),
             video_effects: Rc::new(VecModel::default()),
@@ -1203,6 +1205,9 @@ pub struct Studio {
     key_transfer: Option<key_transfer::Transfer>,
     composer_trial: Option<crate::composer::Trial>,
     composer_timeout: slint::Timer,
+    /// True while a transition or spring preview is looping and needs the
+    /// UI heartbeat; a motion-card hover keeps its own short audition.
+    composer_loop: bool,
     /// Stops the burst of sound a hover with audio plays.
     hover_hush: slint::Timer,
     /// One clip, held for Paste.
@@ -1211,6 +1216,8 @@ pub struct Studio {
     /// Paste Settings gives other clips. Apart from the clipboard, so
     /// copying settings never drops the clips copied.
     pub settings_held: Option<Item>,
+    /// The Paste Attributes sheet's source, targets and checked options.
+    pub(crate) paste_session: Option<paste_settings::PasteSession>,
     /// The colour statistics of the clip marked as the grading reference
     /// for Match Color, and the picture frame of reference it came from.
     pub colour_reference: Option<concat_host::scopes::ColorStats>,
@@ -3231,9 +3238,11 @@ impl Studio {
             key_transfer: None,
             composer_trial: None,
             composer_timeout: slint::Timer::default(),
+            composer_loop: false,
             hover_hush: slint::Timer::default(),
             clipboard: Vec::new(),
             settings_held: None,
+            paste_session: None,
             colour_reference: None,
             render_cache: concat_host::render_cache::RenderCache::new(),
             render_cache_key: None,

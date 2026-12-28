@@ -618,6 +618,40 @@ impl Studio {
         sync(&models.search_hits, self.search_hits.clone());
         sync(&models.draft_choices, self.draft_choices.clone());
         editor.set_draft_import_open(self.draft_import_open);
+        let paste_rows = self
+            .paste_session
+            .as_ref()
+            .map(|session| session.rows.clone())
+            .unwrap_or_default();
+        sync(&models.paste_attrs, paste_rows);
+        editor.set_paste_attrs_open(self.paste_session.is_some());
+        editor.set_paste_attr_source(
+            self.paste_session
+                .as_ref()
+                .map(|session| session.source.name.as_str())
+                .unwrap_or_default()
+                .into(),
+        );
+        editor.set_paste_attr_targets(
+            self.paste_session
+                .as_ref()
+                .map_or(0, |session| session.targets.len() as i32),
+        );
+        editor.set_paste_attr_has_keys(
+            self.paste_session
+                .as_ref()
+                .is_some_and(|session| session.has_keys),
+        );
+        editor.set_paste_attr_retime(
+            self.paste_session
+                .as_ref()
+                .is_some_and(|session| session.fit_keys),
+        );
+        let previewing = self.composer_trial.is_some();
+        let looping = self.composer_loop;
+        let motion = app.global::<MotionTiles>();
+        motion.set_previewing(previewing);
+        motion.set_looping_preview(looping);
         editor.set_search_query(self.search_query.as_str().into());
         let (path, width, erase) = self.stroke_overlay();
         editor.set_stroke_path(path.into());

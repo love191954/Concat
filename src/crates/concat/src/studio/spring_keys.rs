@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+use concat_doc::model::Effect;
 use super::*;
 
 fn bake(
@@ -56,6 +57,10 @@ fn bake(
         });
     }
     Ok(keys)
+}
+
+fn is_focus_blur(effect: &Effect) -> bool {
+    effect.package == "concat.gaussian-blur"
 }
 
 fn focus_patch(item: &Item, reveal: bool) -> Option<ItemPatch> {
@@ -141,7 +146,88 @@ impl Studio {
                 }
             }
         }
+        if self.composer_trial.is_some() {
+            self.stop_composer_preview();
+        }
         self.apply(Command::Batch { commands });
+    }
+
+    /// Clear the rack-focus blur added by 由虚转实 / 由实转虚 on the selected
+    /// picture clips, as one undo step.
+    pub(crate) fn focus_clear(&mut self) {
+        let ids = self.selected_ids();
+        if ids.is_empty() {
+            self.notify(&t("composer.focusClearNone"), true);
+            return;
+        }
+        let mut commands = Vec::new();
+        for id in ids {
+            let Some(item) = doc_view::item(self.committed(), id) else {
+                continue;
+            };
+            if self.lane_locked(item.lane) {
+                continue;
+            }
+            let known = doc_view::chain(&item.effects);
+            if known.len() != item.effects.len() {
+                continue;
+            }
+            let chain: Vec<Effect> = known
+                .into_iter()
+                .filter(|effect| !is_focus_blur(effect))
+                .cloned()
+                .collect();
+            if chain.len() == item.effects.len() {
+                continue;
+            }
+            commands.push(Command::UpdateClip {
+                item: id,
+                patch: ItemPatch {
+                    effects: Some(chain),
+                    ..Default::default()
+                },
+            });
+        }
+        if commands.is_empty() {
+            self.notify(&t("composer.focusClearNone"), true);
+            return;
+        }
+        self.apply(Command::Batch { commands });
+        self.notify(&t("composer.focusCleared"), false);
+    }
+
+    /// Preview the spring on the selected clip in the monitor without
+    /// writing any keyframes: a scratch document is flattened with the
+    /// same commands the apply button would run.
+    pub(crate) fn preview_spring(&mut self, channel: i32, knobs: [f32; 5]) {
+        let Some(id) = self.sole_selection() else {
+            self.notify(&t("composer.previewNeedsOne"), true);
+            return;
+        };
+        let Some(item) = self.clip(id.as_str()) else { return };
+        if self.lane_locked(item.lane)
+            || !matches!(self.kind(item), Kind::Video | Kind::Image | Kind::Text | Kind::Shape)
+        {
+            self.notify(&t("composer.previewNeedsOne"), true);
+            return;
+        }
+        let Some(item_id) = doc_view::parse::<ItemId>(&id) else { return };
+        let start = doc_view::start_s(item) as f32;
+        let duration = doc_view::len_s(item) as f32;
+        match bake(item_id, item, channel, knobs) {
+            Ok(commands) => {
+                if self.start_scratch_trial(
+                    id,
+                    2000 + channel.max(0) as usize,
+                    commands,
+                    start,
+                    start + duration.min(6.0),
+                ) {
+                    self.notify(&t("composer.previewing"), false);
+                }
+            }
+            Err(msg) => self.notify(msg, true),
+        }
     }
 }
 

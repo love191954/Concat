@@ -150,6 +150,11 @@ impl Studio {
         // folder included: that is what names a cutout's masks, and
         // without it the monitor would show every cutout as shot.
         let project_dir = std::path::PathBuf::from(session.path());
+        if let Some(trial) = self.active_trial()
+            && let Some(clips) = trial.scratch_clips.clone()
+        {
+            return Some((clips, session.frame()));
+        }
         let (width, height) = self.output_size();
         // The flattening is the document's, not the frame's: kept between
         // frames of an unchanged document and handed over by pointer, so
@@ -723,8 +728,80 @@ impl Studio {
         self.composer_trial.as_ref().filter(|trial| {
             !self.playing && !self.shuttle_reverse && self.source.is_none()
                 && self.echo.is_none() && self.speech_preview.is_none()
-                && self.selection.len() == 1 && self.selection[0] == trial.id
+                && self.selection.iter().any(|held| held == &trial.id)
         })
+    }
+
+    /// Loop a scratch preview (a transition or a spring) around `from..to`
+    /// without editing the document: the commands are applied to a copy of
+    /// the document and flattened once for the monitor.
+    pub(crate) fn start_scratch_trial(
+        &mut self,
+        id: String,
+        index: usize,
+        commands: Vec<Command>,
+        from: f32,
+        to: f32,
+    ) -> bool {
+        let Some(session) = self.session.as_ref() else { return false };
+        if self.playing || self.source.is_some() || self.echo.is_some() || self.speech_preview.is_some() {
+            return false;
+        }
+        let Ok((doc, _)) = concat_doc::commands::made(&self.document, &Command::Batch { commands }) else {
+            return false;
+        };
+        let project_dir = std::path::PathBuf::from(session.path());
+        let clips = std::sync::Arc::new(doc_view::flattened(&doc, Some(&project_dir)));
+        let (from, to) = (from.max(0.0), to.max(from + 0.02));
+        self.composer_trial = Some(crate::composer::Trial {
+            id,
+            index,
+            began: std::time::Instant::now(),
+            time: from,
+            motion: None,
+            scratch_clips: Some(clips),
+            span: Some((from, to)),
+        });
+        self.composer_loop = true;
+        self.composer_timeout.start(slint::TimerMode::SingleShot,
+            std::time::Duration::from_millis(220), || {
+                crate::host::Shell::with(|shell, _| {
+                    shell.studio.borrow_mut().stop_composer_preview();
+                });
+            });
+        self.trim_compare_on = false;
+        self.handle(crate::panes::Msg::Monitor(crate::panes::monitor::MonitorMsg::Request));
+        true
+    }
+
+    pub(crate) fn composer_preview_tick(&mut self) {
+        if !self.composer_loop {
+            return;
+        }
+        let (from, span) = {
+            let Some(trial) = self.composer_trial.as_mut() else { return };
+            let Some((from, to)) = trial.span else { return };
+            let span = (to - from).max(0.02);
+            let elapsed = trial.began.elapsed().as_secs_f64();
+            trial.time = from + elapsed.rem_euclid(f64::from(span)) as f32;
+            (from, span)
+        };
+        let _ = (from, span);
+        self.composer_timeout.start(slint::TimerMode::SingleShot,
+            std::time::Duration::from_millis(220), || {
+                crate::host::Shell::with(|shell, _| {
+                    shell.studio.borrow_mut().stop_composer_preview();
+                });
+            });
+        self.handle(crate::panes::Msg::Monitor(crate::panes::monitor::MonitorMsg::Request));
+    }
+
+    pub(crate) fn stop_composer_preview(&mut self) {
+        if self.composer_trial.take().is_some() || self.composer_loop {
+            self.composer_loop = false;
+            self.composer_timeout.stop();
+            self.request_preview();
+        }
     }
 
     pub(crate) fn audition_combo(&mut self, index: i32) {
@@ -753,6 +830,7 @@ impl Studio {
         let began = self.composer_trial.as_ref()
             .filter(|t| t.id == id && t.index == index as usize)
             .map_or_else(std::time::Instant::now, |t| t.began);
+        self.composer_loop = false;
         self.composer_trial = Some(crate::composer::Trial {
             id, index: index as usize, began,
             time: if (1100..1200).contains(&index) {
@@ -761,7 +839,9 @@ impl Studio {
             } else {
                 crate::composer::trial_time(start, duration, began.elapsed().as_secs_f64())
             },
-            motion,
+            motion: Some(motion),
+            scratch_clips: None,
+            span: None,
         });
         // A card can disappear during a page change without a pointer-leave event.
         self.composer_timeout.start(slint::TimerMode::SingleShot,

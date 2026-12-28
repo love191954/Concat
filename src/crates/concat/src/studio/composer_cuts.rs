@@ -103,6 +103,46 @@ fn plan(
 }
 
 impl Studio {
+    /// Preview a packaged transition on the selected cut in the monitor,
+    /// looping over the cut, without editing the document.
+    pub(crate) fn preview_cuts(&mut self, index: i32, seconds: f32) {
+        if index < 0 {
+            self.notify(&t("composer.pickCutFirst"), true);
+            return;
+        }
+        self.flush_commit();
+        let ids = self.selected_ids();
+        match plan(self.committed(), &ids, index, f64::from(seconds), |l| self.lane_locked(l)) {
+            Ok(commands) => {
+                let mut ordered: Vec<(String, &Item)> = ids
+                    .iter()
+                    .filter_map(|id| {
+                    doc_view::item(self.committed(), *id).map(|item| (id.to_string(), item))
+                })
+                    .collect();
+                ordered.sort_by_key(|(_, clip)| clip.start);
+                let Some((target_id, target)) = ordered
+                    .get(usize::from(ordered.len() > 1))
+                    .or_else(|| ordered.first())
+                    .cloned()
+                else {
+                    self.notify(&t("composer.pickCutFirst"), true);
+                    return;
+                };
+                let start = doc_view::start_s(target);
+                let clip_len = doc_view::len_s(target).min(doc_view::len_s(ordered[0].1));
+                let span = f64::from(seconds).max(0.05).min(clip_len).min(5.0);
+                let from = (start - span / 2.0).max(0.0) as f32;
+                let to = (start + span / 2.0) as f32;
+                let index = 3000 + index.max(0) as usize;
+                if self.start_scratch_trial(target_id, index, commands, from, to) {
+                    self.notify(&t("composer.previewing"), false);
+                }
+            }
+            Err(reason) => self.notify(reason, true),
+        }
+    }
+
     pub(crate) fn composer_cuts(&mut self, index: i32, seconds: f32) {
         match plan(
             self.committed(),

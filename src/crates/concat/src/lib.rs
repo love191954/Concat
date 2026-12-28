@@ -1356,6 +1356,21 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
         state.refresh_draft_choices();
         state.draft_import_open = true;
     }));
+    editor.on_paste_attr_toggle(on_window!(|state, key: SharedString| {
+        state.paste_attr_toggle(key.as_str());
+    }));
+    editor.on_paste_attr_all(on_window!(|state, on: bool| {
+        state.paste_attr_all(on);
+    }));
+    editor.on_paste_attr_retime_changed(on_window!(|state, on: bool| {
+        state.paste_attr_retime(on);
+    }));
+    editor.on_paste_attr_confirm(on_window!(|state| {
+        state.paste_attr_confirm();
+    }));
+    editor.on_paste_attr_cancel(on_window!(|state| {
+        state.paste_attr_cancel();
+    }));
     editor.on_draft_import_closed(on_window!(|state| {
         state.draft_import_open = false;
     }));
@@ -2030,6 +2045,21 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
         }));
         app.global::<MotionTiles>().on_focus_pull(on_window!(|state, reveal: bool| {
             state.focus_pull(reveal);
+        }));
+        app.global::<MotionTiles>().on_focus_clear(on_window!(|state| {
+            state.focus_clear();
+        }));
+        app.global::<MotionTiles>().on_preview_cuts(on_window!(|state, index: i32, seconds: f32| {
+            state.preview_cuts(index, seconds);
+        }));
+        app.global::<MotionTiles>().on_spring_preview(on_window!(|state, channel: i32, mass: f32, stiffness: f32, damping: f32, duration: f32, amount: f32| {
+            state.preview_spring(channel, [mass, stiffness, damping, duration, amount]);
+        }));
+        app.global::<MotionTiles>().on_preview_tick(on_window!(|state| {
+            state.composer_preview_tick();
+        }));
+        app.global::<MotionTiles>().on_stop_preview(on_window!(|state| {
+            state.stop_composer_preview();
         }));
         app.global::<MotionTiles>().on_spring_keys(on_window!(|state, channel: i32, mass: f32, stiffness: f32, damping: f32, duration: f32, amount: f32| {
             state.spring_keys(channel, [mass, stiffness, damping, duration, amount]);

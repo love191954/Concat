@@ -24,7 +24,12 @@ pub(crate) struct Trial {
     pub index: usize,
     pub began: std::time::Instant,
     pub time: f32,
-    pub motion: Motion,
+    pub motion: Option<Motion>,
+    /// A monitor-only flattened timeline for previewing a transition or a
+    /// spring without editing the document.
+    pub scratch_clips: Option<std::sync::Arc<Vec<concat_export::ExportClip>>>,
+    /// The span to loop over for a scratch preview, in timeline seconds.
+    pub span: Option<(f32, f32)>,
 }
 
 type Clips = std::sync::Arc<Vec<concat_export::ExportClip>>;
@@ -47,8 +52,10 @@ impl TrialCache {
         }
         let mut changed = original.as_ref().clone();
         for clip in &mut changed {
-            if clip.item_id.as_deref() == Some(trial.id.as_str()) {
-                clip.motion = Some(trial.motion);
+            if clip.item_id.as_deref() == Some(trial.id.as_str())
+                && let Some(motion) = &trial.motion
+            {
+                clip.motion = Some(motion.clone());
             }
         }
         let rendered = std::sync::Arc::new(changed);
@@ -260,7 +267,7 @@ mod tests {
         let original = Arc::new(vec![clip("a"), clip("b"), clip("a")]);
         let mut trial = Trial {
             id: "a".into(), index: 0, began: std::time::Instant::now(),
-            time: 0., motion: bank()[0].fit(4.),
+            time: 0., motion: Some(bank()[0].fit(4.)), scratch_clips: None, span: None,
         };
         let mut cache = None;
         let first = TrialCache::frame(&mut cache, original.clone(), &trial);

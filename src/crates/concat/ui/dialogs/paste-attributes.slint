@@ -1,0 +1,148 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Jareer Abdullah and Concat contributors
+
+import { I18n } from "../i18n.slint";
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "../theme/theme.slint";
+import { Glyph } from "../icons.slint";
+import { Button, Modal } from "../primitives/modal.slint";
+import { Editor } from "../editor.slint";
+import { Check } from "../inspector/controls.slint";
+
+/// Jianying-style Paste Attributes: only what the copied clip actually uses is
+/// listed, grouped into 画面 / 声音 / 文本, and every row (including each
+/// applied effect) can be checked or left out before pasting.
+export component PasteAttributesDialog inherits Modal {
+    open: Editor.paste-attrs-open;
+    title: I18n.t("pasteAttr.title");
+    glyph: Glyph.copy;
+    surface-width: 520px;
+    surface-height: 620px;
+
+    closed => { Editor.paste-attr-cancel(); }
+
+    VerticalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        padding-top: 12px;
+        padding-bottom: 14px;
+        spacing: 10px;
+
+        Text {
+            text: I18n.t1("pasteAttr.fromSource", Editor.paste-attr-source);
+            color: Theme.fg-muted;
+            font-size: Theme.fs-sm;
+            wrap: word-wrap;
+        }
+
+        ScrollView {
+            height: 390px;
+
+            VerticalLayout {
+                spacing: 3px;
+
+                for row[index] in Editor.paste-attr-options: Rectangle {
+                    height: row.header ? 30px : 36px;
+                    background: row.header ? Theme.panel
+                        : row-touch.has-hover ? Theme.field-hover
+                        : Colors.transparent;
+                    border-radius: Theme.r-sm;
+
+                    if row.header: Text {
+                        text: row.label;
+                        color: Theme.fg-muted;
+                        font-size: Theme.fs-sm;
+                        font-weight: Theme.weight-title;
+                        vertical-alignment: center;
+                        padding-left: 8px;
+                    }
+
+                    if !row.header: HorizontalLayout {
+                        padding-left: 10px;
+                        padding-right: 10px;
+                        spacing: 10px;
+                        alignment: center;
+
+                        Check {
+                            checked: row.checked;
+                            toggled => { Editor.paste-attr-toggle(row.key); }
+                        }
+
+                        Text {
+                            text: row.fx != "" ? I18n.dt("fx", row.fx, row.label) : row.label;
+                            color: Theme.fg;
+                            font-size: Theme.fs;
+                            horizontal-stretch: 1;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+
+                        if row.detail != "": Text {
+                            text: row.detail;
+                            color: Theme.fg-dim;
+                            font-size: Theme.fs-sm;
+                            vertical-alignment: center;
+                        }
+                    }
+
+                    row-touch := TouchArea {
+                        enabled: !row.header;
+                        mouse-cursor: pointer;
+                        clicked => { Editor.paste-attr-toggle(row.key); }
+                    }
+                }
+            }
+        }
+
+        Rectangle { height: 1px; background: Theme.line; }
+
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: center;
+            Text {
+                text: I18n.t("pasteAttr.keyframes");
+                color: Theme.fg;
+                font-size: Theme.fs-sm;
+            }
+            Rectangle { horizontal-stretch: 1; }
+            if Editor.paste-attr-has-keys: HorizontalLayout {
+                spacing: 4px;
+                Button {
+                    label: I18n.t("pasteAttr.keepPosition");
+                    primary: !Editor.paste-attr-retime;
+                    clicked => { Editor.paste-attr-retime-changed(false); }
+                }
+                Button {
+                    label: I18n.t("pasteAttr.fitDuration");
+                    primary: Editor.paste-attr-retime;
+                    clicked => { Editor.paste-attr-retime-changed(true); }
+                }
+            }
+            if !Editor.paste-attr-has-keys: Text {
+                text: I18n.t("pasteAttr.noKeys");
+                color: Theme.fg-dim;
+                font-size: Theme.fs-sm;
+            }
+        }
+
+        Rectangle { vertical-stretch: 1; min-height: 0px; }
+
+        HorizontalLayout {
+            spacing: 8px;
+
+            Button { label: I18n.t("pasteAttr.selectAll"); ghost: true; clicked => { Editor.paste-attr-all(true); } }
+            Button { label: I18n.t("pasteAttr.clearAll"); ghost: true; clicked => { Editor.paste-attr-all(false); } }
+            Rectangle { horizontal-stretch: 1; }
+
+            Button {
+                label: I18n.t("pasteAttr.confirm");
+                primary: true;
+                clicked => { Editor.paste-attr-confirm(); }
+            }
+            Button {
+                label: I18n.t("pasteAttr.cancel");
+                clicked => { Editor.paste-attr-cancel(); }
+            }
+        }
+    }
+}

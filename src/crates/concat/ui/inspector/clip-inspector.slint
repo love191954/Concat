@@ -3903,7 +3903,9 @@ export component AnimatePanel inherits VerticalLayout {
         HorizontalLayout {
             Button { label: "由虚转实"; clicked => { MotionTiles.focus-pull(true); } }
             Button { label: "由实转虚"; clicked => { MotionTiles.focus-pull(false); } }
+            Button { label: "清除转焦"; clicked => { MotionTiles.focus-clear(); } }
         }
+        Text { text: "「清除转焦」会移除所选素材上的高斯模糊转焦效果，可用 Ctrl+Z 撤销。"; color: Theme.fg-dim; wrap: word-wrap; font-size: Theme.fs-sm; }
     }
     if root.page == 2: MotionPicker {
         live: root.live-composer;

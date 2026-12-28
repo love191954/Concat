@@ -57,6 +57,17 @@ export struct DraftChoiceData {
     path: string,
 }
 
+/// One row of the Paste Attributes sheet: a group heading or an option.
+export struct PasteAttrOption {
+    key: string,
+    group: string,
+    label: string,
+    fx: string,
+    detail: string,
+    checked: bool,
+    header: bool,
+}
+
 /// How tall a lane is drawn.
 ///
 /// `auto` is the default, and the only one that thinks: a lane is as tall as
