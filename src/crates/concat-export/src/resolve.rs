@@ -342,6 +342,7 @@ pub(crate) fn build_timeline(
         }
         engine_clip.animation = animation_of(&clip.animation);
         engine_clip.motion = clip.motion.filter(|motion| !motion.is_empty());
+        engine_clip.motion_span = clip.motion_span;
         engine_clip.frozen = clip
             .frozen
             .map(|(local, length)| concat_core::timeline::Frozen { local, length });

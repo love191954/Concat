@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 Jareer Abdullah and Concat contributors
 
+import { BankTools } from "composer-tools.slint";
+import { MotionTiles, MotionCard } from "motion-picker.slint";
 import { ResizeBox } from "../primitives/resize-box.slint";
 import { SpeechCut } from "../workspace/speech-cut.slint";
 import { I18n } from "../i18n.slint";
@@ -13,11 +15,363 @@ import { FontPicker } from "font-picker.slint";
 import { NumberField } from "../primitives/number-field.slint";
 import { Button } from "../primitives/modal.slint";
 import {
-    ColourField, HelpButton, InspectorFmt, Param, ParamFormat, ResetButton, SwitchRow,
+    SearchField, ColourField, HelpButton, InspectorFmt, Param, ParamFormat, ResetButton, SwitchRow,
 } from "controls.slint";
 import {
     ClipField, ClipTextField, SelectedClipData, TextAlignment,
 } from "../timeline/model.slint";
+
+// Illustrative hover sample. Only a click changes the document.
+component LetterDemo inherits Rectangle {
+    in property <int> preset;
+    in property <string> label;
+    callback apply();
+    height: 55px;
+    horizontal-stretch: 1;
+    background: hit.has-hover ? #373940 : #25262b;
+    border-radius: 6px;
+    border-width: 1px;
+    border-color: hit.has-hover ? Theme.accent : Theme.line;
+    property <int> tick;
+    Timer {
+        interval: 33ms;
+        running: hit.has-hover;
+        triggered => { root.tick = Math.mod(root.tick + 1, 45); }
+    }
+    for letter[i] in ["剪", "辑", "师"]: Text {
+        property <float> p: hit.has-hover ? Math.clamp((root.tick - (root.preset == 11 ? Math.mod(i + 1, 3) : i) * 5) / 11, 0, 1) : 1;
+        property <float> lift: 4 * self.p * (1 - self.p);
+        x: (parent.width - self.width) / 2 + (root.preset == 8 ? (i == 0 ? 0px : (i - 1.5) * 15px) : (i - 1) * 17px) - (root.preset == 9 || root.preset == 10 ? (1 - self.p) * 16px : 0px);
+        y: 16px - self.height / 2 + (root.preset == 8 ? (i == 0 ? -7px : 6px) + 4px * (1 - self.p)
+            : root.preset == 7 ? (i == 1 ? -8px : 8px) * (1 - self.p)
+            : root.preset == 10 ? -8px * self.lift : root.preset == 11 ? 6px * (1 - self.p) : root.preset == 3 ? (1 - self.p) * 9px
+            : root.preset == 2 ? -6px * self.lift
+            : root.preset == 4 ? 9px * (1 - self.p) - 7px * self.lift : 0px);
+        opacity: root.preset == 0 ? (self.p > 0 ? 1 : 0) : root.preset == 5 || root.preset == 6 || root.preset == 2 ? 1 : self.p;
+        font-size: root.preset == 12 && i == 1 ? 17px + 4px * self.lift : root.preset == 8 ? (i == 0 ? 10px : 13px)
+            : root.preset == 7 ? (i == 1 ? 17px : 12px)
+            : 14px + (root.preset == 1 || root.preset == 5 ? 5px * self.lift : 0px);
+        font-weight: 600;
+        color: root.preset == 12 && i == 1 ? #ffda54 : root.preset == 6 ? ((hit.has-hover ? Math.mod(Math.floor(root.tick / 8), 3) == i : i == 1) ? #ffda54 : Theme.fg)
+            : root.preset == 8 && i > 0 ? #ffda54 : hit.has-hover && self.lift > 0.1 ? Theme.accent : Theme.fg;
+        text: letter;
+    }
+    Text {
+        y: 32px;
+        height: 18px;
+        text: root.label;
+        font-size: Theme.fs-sm;
+        color: Theme.fg-muted;
+        horizontal-alignment: center;
+        overflow: elide;
+    }
+    hit := TouchArea {
+        mouse-cursor: pointer;
+        changed has-hover => { root.tick = 0; }
+        clicked => { root.apply(); }
+    }
+    Rectangle {
+        x: parent.width - 20px;
+        width: 20px;
+        height: 20px;
+        Text {
+            text: MotionTiles.letter-stars[root.preset] ? "★" : "☆";
+            color: star.has-hover || MotionTiles.letter-stars[root.preset] ? Theme.accent : Theme.fg-muted;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            font-size: 14px;
+        }
+        star := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { MotionTiles.letter-action("star", root.preset, ""); }
+        }
+    }
+}
+
+// One inspector shared by the text and animation tabs.
+export component TextMotionPanel inherits VerticalLayout {
+    in property <SelectedClipData> selected;
+    callback set(field: ClipField, value: float);
+    callback commit();
+    property <[string]> effects: ["无", "打字机", "弹入", "波浪", "轻柔浮现", "弹跳", "放大强调", "逐词变色", "错落跳入", "双行标题", "横向滑入", "弧线飞入", "随机浮现", "关键词点亮"];
+    property <[string]> steps: ["逐字", "逐词", "跟随语音", "仅关键词", "跟读逐字"];
+    property <[string]> demos: ["打字机", "逐字弹入", "文字波浪", "跟读浮现", "跟读弹跳", "逐词强调", "逐词变色", "错落跳入", "双行标题", "横向滑入", "弧线飞入", "随机浮现", "关键词点亮"];
+    // Move::ALL order, with a leading option to remove just one side.
+    property <[string]> moves: ["无", "淡化", "向左滑动", "向右滑动", "向上滑动", "向下滑动",
+        "放大", "缩小", "弹入", "下落", "上升", "旋转", "翻转", "摇摆", "挤压", "柔弹缩放", "回弹缩放", "阻尼缩放", "侧滑弹簧"];
+    property <int> entrance;
+    property <int> exit-index;
+    property <float> entrance-time;
+    property <float> exit-time;
+    property <int> curve;
+    property <int> folder;
+    property <int> row-index;
+    property <int> group-index: root.folder > MotionTiles.groups.length ? 0 : root.folder;
+    property <[string]> visible-names: root.group-index == 0 ? MotionTiles.letter-bank : MotionTiles.groups[root.group-index - 1].names;
+    property <int> saved-index: root.group-index == 0 ? root.row-index : MotionTiles.groups[root.group-index - 1].indices[root.row-index];
+    changed visible-names => { if root.row-index >= root.visible-names.length {root.row-index = 0;} root.removing = ""; }
+    property <string> saved-name;
+    property <string> removing;
+    property <bool> favorites;
+    property <[int]> shown: root.favorites ? MotionTiles.letter-favorites : [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
+    property <int> anim-kind;
+    property <int> anim-unit;
+    property <float> anim-delay;
+    property <float> anim-duration;
+    property <float> anim-stagger;
+    property <float> anim-strength;
+    property <bool> sync-time: root.anim-unit >= 2 && root.selected.text-anim-timed;
+    function seed() {
+        root.entrance = root.selected.motion-in + 1;
+        root.exit-index = root.selected.motion-out + 1;
+        root.entrance-time = root.selected.motion-in-seconds;
+        root.exit-time = root.selected.motion-out-seconds;
+        root.curve = root.selected.text-anim-curve;
+        root.anim-kind = root.selected.text-anim-kind;
+        root.anim-unit = root.selected.text-anim-unit;
+        root.anim-delay = root.selected.text-anim-delay;
+        root.anim-duration = root.selected.text-anim-duration;
+        root.anim-stagger = root.selected.text-anim-stagger;
+        root.anim-strength = root.selected.text-anim-strength;
+    }
+    init => { root.seed(); }
+    changed selected => { root.seed(); }
+    Section {
+        heading := SectionHeader {
+            title: "文字动画";
+            collapsible: true;
+            summary: root.effects[root.anim-kind];
+        }
+        if heading.open: SectionBody {
+            Text {
+                text: "悬停试看 · 点击替换文字动画参数";
+                wrap: word-wrap;
+                font-size: Theme.fs-sm;
+                color: Theme.fg-muted;
+            }
+            Button {
+                label: root.favorites ? "显示全部预设" : "只看收藏";
+                clicked => { root.favorites = !root.favorites; }
+            }
+            if root.shown.length == 0: Text {
+                text: "暂无收藏 · 在全部预设中点星标";
+                wrap: word-wrap;
+                color: Theme.fg-muted;
+                font-size: Theme.fs-sm;
+            }
+            for row in Math.ceil(root.shown.length / 3): HorizontalLayout {
+                spacing: 4px;
+                for col in Math.min(3, root.shown.length - row * 3): LetterDemo {
+                    preset: root.shown[row * 3 + col];
+                    label: root.demos[self.preset];
+                    apply => { root.set(ClipField.text-anim-preset, root.shown[row * 3 + col]); root.commit(); }
+                }
+            }
+            Select {
+                options: root.effects;
+                current <=> root.anim-kind;
+                changed(i) => { root.set(ClipField.text-anim-kind, i); root.commit(); }
+            }
+            if root.anim-kind > 0: Select {
+                options: root.steps;
+                current <=> root.anim-unit;
+                changed(i) => { root.set(ClipField.text-anim-unit, i); root.commit(); }
+            }
+            if root.anim-kind > 0 && root.anim-kind != 7: Select {
+                options: ["曲线 · 预设默认", "曲线 · 线性", "曲线 · 缓入", "曲线 · 缓出", "曲线 · 缓入缓出"];
+                current <=> root.curve;
+                changed(i) => { root.set(ClipField.text-anim-curve, i); root.commit(); }
+            }
+            if root.anim-kind > 0: Text {
+                text: root.anim-unit == 3 && !root.selected.text-anim-marked ? "本句未标记关键词，保持原样"
+                    : root.anim-kind == 7 && root.sync-time ? "跟读变色 · 词间停顿恢复原色"
+                    : root.anim-kind == 7 ? "按固定间隔变色 · 短片段自动加速"
+                    : root.anim-kind == 9 ? "优先保留手动换行 · 自动分行只影响显示"
+                    : root.anim-unit >= 2 && !root.sync-time ? "本句没有词时间戳，按固定间隔播放"
+                    : root.anim-unit == 4 ? "跟读逐字 · 按词时长均分字间隔，保留停顿"
+                    : root.sync-time ? "跟随本句词时间戳 · 延迟可整体后移"
+                    : root.anim-unit == 1 && !root.selected.text-anim-timed ? "无词界时，中文逐字、英文按空格分词"
+                    : "作用于原文字，可与整段动画组合";
+                wrap: word-wrap;
+                color: Theme.fg-muted;
+                font-size: Theme.fs-sm;
+            }
+            if root.anim-kind > 0: Param {
+                label: "开始延迟";
+                value <=> root.anim-delay;
+                minimum: 0;
+                maximum: Math.max(0.05, Math.min(60, root.selected.duration));
+                step: 0.01;
+                default-value: 0;
+                fmt: ParamFormat.seconds2;
+                changed(v) => { root.set(ClipField.text-anim-delay, v); root.commit(); }
+            }
+            if root.anim-kind > 0 && root.anim-kind != 7 && !root.sync-time: VerticalLayout {
+                spacing: 3px;
+                Text {
+                    text: root.anim-delay >= root.selected.duration ? "延迟已超出字幕时长"
+                        : "首个动画在字幕中的位置";
+                    color: Theme.fg-muted;
+                    font-size: Theme.fs-sm;
+                    wrap: word-wrap;
+                }
+                Rectangle {
+                    height: 5px;
+                    background: Theme.line;
+                    clip: true;
+                    Rectangle {
+                        x: parent.width * root.anim-delay / Math.max(0.01, root.selected.duration);
+                        width: parent.width * root.anim-duration / Math.max(0.01, root.selected.duration);
+                        background: Theme.accent;
+                    }
+                }
+            }
+            if root.anim-kind > 0 && root.anim-kind != 7: Param {
+                label: root.anim-unit == 0 || root.anim-unit == 4 ? "单字时长" : "单词时长";
+                value <=> root.anim-duration;
+                minimum: 0.05;
+                maximum: 2;
+                step: 0.05;
+                default-value: 0.35;
+                fmt: ParamFormat.seconds2;
+                changed(v) => { root.set(ClipField.text-anim-duration, v); root.commit(); }
+            }
+            if root.anim-kind > 0 && !root.sync-time: Param {
+                label: "依次间隔";
+                value <=> root.anim-stagger;
+                minimum: 0;
+                maximum: 0.5;
+                step: 0.01;
+                default-value: 0.04;
+                fmt: ParamFormat.seconds2;
+                changed(v) => { root.set(ClipField.text-anim-stagger, v); root.commit(); }
+            }
+            if root.anim-kind > 1 && root.anim-kind != 7: Param {
+                label: "动画强度";
+                value <=> root.anim-strength;
+                minimum: 0;
+                maximum: 2;
+                step: 0.05;
+                default-value: 1;
+                fmt: ParamFormat.fraction;
+                unit: "%";
+                unit-scale: 100;
+                changed(v) => { root.set(ClipField.text-anim-strength, v); root.commit(); }
+            }
+        }
+    }
+    Section {
+        saved := SectionHeader {
+            title: "我的动画组合";
+            collapsible: true;
+        }
+        if saved.open: SectionBody {
+            SearchField {
+                text <=> root.saved-name;
+                placeholder: "名称或分类/名称";
+            }
+            Button {
+                label: "保存当前动画";
+                enabled: root.saved-name != "";
+                clicked => { MotionTiles.letter-action("save", 0, root.saved-name); root.folder = 0; root.row-index = 0; root.removing = ""; }
+            }
+            Text {
+                text: MotionTiles.letter-bank.length == 0 ? "选择一条文字，保存动画和整段动作"
+                    : "套用会替换文字动画、入场、出场和循环";
+                wrap: word-wrap;
+                color: Theme.fg-muted;
+                font-size: Theme.fs-sm;
+            }
+            if MotionTiles.letter-bank.length > 0: Select {
+                options: MotionTiles.folders;
+                current <=> root.folder;
+                changed(i) => { root.row-index = 0; root.removing = ""; }
+            }
+            if root.group-index > 0: Button {
+                label: "导出此分类";
+                clicked => { MotionTiles.pack-action("folder",0,MotionTiles.folders[root.group-index]); }
+            }
+            if MotionTiles.letter-bank.length > 0: Select {
+                options: root.visible-names;
+                current <=> root.row-index;
+                changed(i) => { root.removing = ""; }
+            }
+            if root.saved-index >= 0 && root.saved-index < MotionTiles.saved-tiles.length && MotionTiles.letter-bank.length > 0: HorizontalLayout {
+                spacing: 4px;
+                MotionCard {
+                    size: 62px;
+                    tile: MotionTiles.saved-tiles[root.saved-index];
+                    label: "整段示意";
+                    clicked => { MotionTiles.letter-action("selection", root.saved-index, ""); }
+                }
+                if MotionTiles.saved-letters[root.saved-index] >= 0: LetterDemo {
+                    preset: MotionTiles.saved-letters[root.saved-index];
+                    label: root.demos[self.preset];
+                    apply => { MotionTiles.letter-action("selection", root.saved-index, ""); }
+                }
+            }
+            if MotionTiles.letter-bank.length > 0: BankTools { index: root.saved-index; name: root.saved-name; }
+            if MotionTiles.letter-bank.length > 0: HorizontalLayout {
+                spacing: 4px;
+                Button { label: "应用所选"; clicked => { MotionTiles.letter-action("selection", root.saved-index, ""); } }
+                Button { label: "应用整轨"; clicked => { MotionTiles.letter-action("lane", root.saved-index, ""); } }
+            }
+            if MotionTiles.letter-bank.length > 0: Button {
+                label: root.removing == "" ? "删除组合" : "再次点击确认删除";
+                clicked => {
+                    if root.removing != "" && root.removing == MotionTiles.letter-bank[root.saved-index] {
+                        MotionTiles.letter-action("delete", root.saved-index, root.removing);
+                        root.folder = 0; root.row-index = 0;
+                        root.removing = "";
+                    } else {
+                        root.removing = MotionTiles.letter-bank[root.saved-index];
+                    }
+                }
+            }
+        }
+    }
+    Section {
+        edges := SectionHeader {
+            title: "整段入场与出场";
+            collapsible: true;
+            summary: root.moves[root.entrance] + " → " + root.moves[root.exit-index];
+        }
+        if edges.open: SectionBody {
+            Text { text: "入场"; color: Theme.fg-muted; font-size: Theme.fs-sm; }
+            Select {
+                options: root.moves;
+                current <=> root.entrance;
+                changed(i) => { root.set(ClipField.motion-in, i - 1); root.commit(); }
+            }
+            if root.entrance > 0: Param {
+                label: "入场时长";
+                value <=> root.entrance-time;
+                minimum: 0.05;
+                maximum: Math.max(0.05, Math.min(60, root.selected.duration));
+                step: 0.05;
+                default-value: 0.5;
+                fmt: ParamFormat.seconds2;
+                changed(v) => { root.set(ClipField.motion-in-seconds, v); root.commit(); }
+            }
+            Text { text: "出场"; color: Theme.fg-muted; font-size: Theme.fs-sm; }
+            Select {
+                options: root.moves;
+                current <=> root.exit-index;
+                changed(i) => { root.set(ClipField.motion-out, i - 1); root.commit(); }
+            }
+            if root.exit-index > 0: Param {
+                label: "出场时长";
+                value <=> root.exit-time;
+                minimum: 0.05;
+                maximum: Math.max(0.05, Math.min(60, root.selected.duration));
+                step: 0.05;
+                default-value: 0.5;
+                fmt: ParamFormat.seconds2;
+                changed(v) => { root.set(ClipField.motion-out-seconds, v); root.commit(); }
+            }
+        }
+    }
+}
 
 // The Text tab.
 //
@@ -80,11 +434,6 @@ export component TextPanel inherits VerticalLayout {
     property <float> glow-blur;
     property <float> bevel-depth;
     property <float> bevel-angle;
-    property <float> anim-duration;
-    property <float> anim-stagger;
-    property <float> anim-strength;
-    property <int> anim-kind;
-    property <int> anim-unit;
 
     property <float> plate-alpha;
     property <float> plate-radius;
@@ -129,11 +478,6 @@ export component TextPanel inherits VerticalLayout {
         root.glow-blur = root.selected.glow-blur;
         root.bevel-depth = root.selected.bevel-depth;
         root.bevel-angle = root.selected.bevel-angle;
-        root.anim-duration = root.selected.text-anim-duration;
-        root.anim-stagger = root.selected.text-anim-stagger;
-        root.anim-strength = root.selected.text-anim-strength;
-        root.anim-kind = root.selected.text-anim-kind;
-        root.anim-unit = root.selected.text-anim-unit;
 
         root.plate-alpha = root.selected.plate-opacity;
         root.plate-radius = root.selected.plate-radius;
@@ -407,6 +751,12 @@ export component TextPanel inherits VerticalLayout {
                 }
             }
         }
+    }
+
+    TextMotionPanel {
+        selected: root.selected;
+        set(f,v) => { root.set(f,v); }
+        commit => { root.commit(); }
     }
 
     // ── typography ───────────────────────────────────────────────────────
@@ -712,60 +1062,6 @@ export component TextPanel inherits VerticalLayout {
             default-value: 45;
             fmt: ParamFormat.degrees;
             changed(v) => { root.set(ClipField.bevel-angle, v); root.commit(); }
-        }
-
-        // 文字动画预设：打字机 / 弹入 / 波浪，逐字或逐词依次入场。
-        HorizontalLayout {
-            spacing: 8px;
-            Text {
-                text: "文字动画";
-                color: Theme.fg;
-                font-size: Theme.fs;
-                vertical-alignment: center;
-                horizontal-stretch: 1;
-            }
-            Select {
-                width: 130px;
-                options: ["无", "打字机", "弹入", "波浪"];
-                current <=> anim-kind;
-                changed(i) => { root.set(ClipField.text-anim-kind, i); root.commit(); }
-            }
-            Select {
-                width: 86px;
-                options: ["逐字", "逐词"];
-                current <=> anim-unit;
-                enabled: root.selected.text-anim-kind > 0;
-                changed(i) => { root.set(ClipField.text-anim-unit, i); root.commit(); }
-            }
-        }
-        if root.selected.text-anim-kind > 0: Param {
-            label: "单字时长";
-            value <=> root.anim-duration;
-            minimum: 0.05;
-            maximum: 2;
-            step: 0.05;
-            default-value: 0.35;
-            unit: "s";
-            changed(v) => { root.set(ClipField.text-anim-duration, v); root.commit(); }
-        }
-        if root.selected.text-anim-kind > 0: Param {
-            label: "依次间隔";
-            value <=> root.anim-stagger;
-            minimum: 0;
-            maximum: 0.5;
-            step: 0.01;
-            default-value: 0.04;
-            unit: "s";
-            changed(v) => { root.set(ClipField.text-anim-stagger, v); root.commit(); }
-        }
-        if root.selected.text-anim-kind > 0: Param {
-            label: "动画强度";
-            value <=> root.anim-strength;
-            minimum: 0;
-            maximum: 2;
-            step: 0.05;
-            default-value: 1;
-            changed(v) => { root.set(ClipField.text-anim-strength, v); root.commit(); }
         }
 
         // The background: the plate, to the painter and the document. A

@@ -3754,6 +3754,7 @@ export component AdjustPanel inherits VerticalLayout {
 /// (and a loop's lap and amount) under them. They move the whole picture
 /// where it is placed, over its keys.
 export component AnimatePanel inherits VerticalLayout {
+    in property <bool> live-composer;
     in property <SelectedClipData> selected;
 
     callback set(field: ClipField, value: float);
@@ -3766,19 +3767,28 @@ export component AnimatePanel inherits VerticalLayout {
         I18n.t("motion.zoomOut"), I18n.t("motion.pop"), I18n.t("motion.drop"),
         I18n.t("motion.rise"), I18n.t("motion.spin"), I18n.t("motion.flip"),
         I18n.t("motion.swing"), I18n.t("motion.squash"),
+        "柔弹缩放", "回弹缩放", "阻尼缩放", "侧滑弹簧",
     ];
     /// The loops' names in Cycle::ALL's order.
     property <[string]> loops: [
         I18n.t("motion.pulse"), I18n.t("motion.heartbeat"), I18n.t("motion.float"),
         I18n.t("motion.wiggle"), I18n.t("motion.sway"), I18n.t("motion.jitter"),
         I18n.t("motion.spinLoop"), I18n.t("motion.flicker"), I18n.t("motion.breathe"),
+        "镜头推拉", "水平摇移", "垂直摇移", "手持镜头", "椭圆环移", "惯性跟移", "视差前景", "视差远景",
     ];
     /// An entrance or an exit longer than the clip would never finish.
     property <float> limit: Math.max(0.1, Math.min(10, root.selected.duration));
 
-    // The page - In, Out or Loop - is the control's to write, so it is
-    // assigned, never bound.
-    property <int> page;
+    // Keep selection local to this inspector.
+    property <int> page: 3;
+    property <int> group-index: 0;
+    property <string> combo-query;
+    property <int> sheet: 0;
+    property <[int]> results: MotionTiles.filter-presets(root.group-index, root.combo-query, MotionTiles.stars);
+    property <int> pages: Math.max(1, Math.ceil(root.results.length / 12));
+    property <int> visible-sheet: Math.min(root.sheet, root.pages - 1);
+    changed group-index => { root.sheet = 0; }
+    changed combo-query => { root.sheet = 0; }
 
     // Seeded, not bound, for the reason FilterPanel's are.
     property <float> in-seconds;
@@ -3803,11 +3813,73 @@ export component AnimatePanel inherits VerticalLayout {
     spacing: 12px;
 
     SegmentedControl {
-        options: [I18n.t("motion.in"), I18n.t("motion.out"), I18n.t("motion.loop")];
+        options: [I18n.t("motion.in"), I18n.t("motion.out"), I18n.t("motion.loop"), "组合"];
         current <=> root.page;
     }
 
+    if root.page == 3: VerticalLayout {
+        spacing: 8px;
+        Text {
+            text: "Concat Composer   ·   \{root.results.length}";
+            font-size: 15px;
+            font-weight: 650;
+            color: Theme.fg;
+        }
+        Text {
+            text: root.selected.composer-index == -2 ? "当前为自定义动画 · 选择组合会替换原动画"
+                : root.live-composer ? "暂停后单选素材 · 悬停在监视器试播 · 移开取消 · 点击应用"
+                : "悬停预览 · 点击替换进场、出场和循环动画";
+            font-size: Theme.fs-sm;
+            color: Theme.fg-muted;
+            wrap: word-wrap;
+        }
+        if MotionTiles.pack-error: Text {
+            text: "自定义 composer.json 无效，已保留内置组合";
+            color: Theme.danger;
+            font-size: Theme.fs-sm;
+            wrap: word-wrap;
+        }
+        Select {
+            options: ["全部组合", "滑动", "缩放", "弹跳与升降", "翻转与旋转", "淡入", "含循环", "我的收藏", "本地扩展", "弹簧物理", "镜头运动"];
+            current <=> root.group-index;
+        }
+        SearchField {
+            text <=> root.combo-query;
+            placeholder: "搜索名称或动作，如弹跳、pulse";
+        }
+        if root.pages > 1: HorizontalLayout {
+            spacing: 4px;
+            Button {
+                label: "上一页";
+                enabled: root.visible-sheet > 0;
+                clicked => { root.sheet = root.visible-sheet - 1; }
+            }
+            Text {
+                text: "\{root.visible-sheet + 1} / \{root.pages}";
+                font-size: Theme.fs-sm;
+                color: Theme.fg;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+            }
+            Button {
+                label: "下一页";
+                enabled: root.visible-sheet + 1 < root.pages;
+                clicked => { root.sheet = root.visible-sheet + 1; }
+            }
+        }
+        if root.results.length == 0: Text {
+            text: root.combo-query != "" ? "本栏没有匹配的组合"
+                : root.group-index == 7 ? "点击卡片右上角的星号收藏"
+                : root.group-index == 8 ? "还没有加载本地组合包" : "暂无动画组合";
+            color: Theme.fg-muted;
+        }
+
+    }
+
     if root.page == 0: MotionPicker {
+        live: root.live-composer;
+        trial-base: 1000;
         tiles: MotionTiles.enter;
         labels: root.moves;
         none-label: I18n.t("common.none");
@@ -3816,6 +3888,8 @@ export component AnimatePanel inherits VerticalLayout {
     }
 
     if root.page == 1: MotionPicker {
+        live: root.live-composer;
+        trial-base: 1100;
         tiles: MotionTiles.exit;
         labels: root.moves;
         none-label: I18n.t("common.none");
@@ -3823,7 +3897,17 @@ export component AnimatePanel inherits VerticalLayout {
         picked(index) => { root.set(ClipField.motion-out, index); root.commit(); }
     }
 
+    if root.page == 2: VerticalLayout {
+        spacing: 4px;
+        Text { text: "模拟转焦 · 给当前层添加模糊关键帧"; color: Theme.fg-muted; wrap: word-wrap; font-size: Theme.fs-sm; }
+        HorizontalLayout {
+            Button { label: "由虚转实"; clicked => { MotionTiles.focus-pull(true); } }
+            Button { label: "由实转虚"; clicked => { MotionTiles.focus-pull(false); } }
+        }
+    }
     if root.page == 2: MotionPicker {
+        live: root.live-composer;
+        trial-base: 1200;
         tiles: MotionTiles.cycle;
         labels: root.loops;
         none-label: I18n.t("common.none");
@@ -3831,8 +3915,8 @@ export component AnimatePanel inherits VerticalLayout {
         picked(index) => { root.set(ClipField.motion-loop, index); root.commit(); }
     }
 
-    if root.page == 0 && root.selected.motion-in >= 0: Param {
-        label: I18n.t("motion.length");
+    if (root.page == 0 || root.page == 3) && root.selected.motion-in >= 0: Param {
+        label: root.page == 3 ? "入场时长" : I18n.t("motion.length");
         value <=> root.in-seconds;
         minimum: 0.05;
         maximum: root.limit;
@@ -3842,8 +3926,8 @@ export component AnimatePanel inherits VerticalLayout {
         changed(v) => { root.set(ClipField.motion-in-seconds, v); root.commit(); }
     }
 
-    if root.page == 1 && root.selected.motion-out >= 0: Param {
-        label: I18n.t("motion.length");
+    if (root.page == 1 || root.page == 3) && root.selected.motion-out >= 0: Param {
+        label: root.page == 3 ? "出场时长" : I18n.t("motion.length");
         value <=> root.out-seconds;
         minimum: 0.05;
         maximum: root.limit;
@@ -3853,8 +3937,8 @@ export component AnimatePanel inherits VerticalLayout {
         changed(v) => { root.set(ClipField.motion-out-seconds, v); root.commit(); }
     }
 
-    if root.page == 2 && root.selected.motion-loop >= 0: Param {
-        label: I18n.t("motion.lap");
+    if (root.page == 2 || root.page == 3) && root.selected.motion-loop >= 0: Param {
+        label: root.selected.motion-loop >= 9 ? "镜头周期" : I18n.t("motion.lap");
         value <=> root.loop-seconds;
         minimum: 0.1;
         maximum: 20;
@@ -3864,8 +3948,8 @@ export component AnimatePanel inherits VerticalLayout {
         changed(v) => { root.set(ClipField.motion-loop-seconds, v); root.commit(); }
     }
 
-    if root.page == 2 && root.selected.motion-loop >= 0: Param {
-        label: I18n.t("motion.amount");
+    if (root.page == 2 || root.page == 3) && root.selected.motion-loop >= 0: Param {
+        label: root.selected.motion-loop >= 9 ? "镜头幅度" : I18n.t("motion.amount");
         value <=> root.loop-amount;
         minimum: 0;
         maximum: 2;
@@ -3875,6 +3959,18 @@ export component AnimatePanel inherits VerticalLayout {
         unit: "%";
         unit-scale: 100;
         changed(v) => { root.set(ClipField.motion-loop-amount, v); root.commit(); }
+    }
+
+    if root.page == 3 && MotionTiles.combos.length > 0: MotionPicker {
+        composer: true;
+        live: root.live-composer;
+        indices: root.results;
+        first: root.visible-sheet * 12;
+        tiles: MotionTiles.combos;
+        labels: MotionTiles.combo-names;
+        none-label: "清除动画";
+        current: root.selected.composer-index;
+        picked(index) => { root.set(ClipField.composer-preset, index); root.commit(); }
     }
 }
 

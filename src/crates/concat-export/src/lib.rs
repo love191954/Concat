@@ -382,6 +382,9 @@ pub struct ExportClip {
     /// `Clip::motion`.
     #[serde(skip)]
     pub motion: Option<concat_core::motion::Motion>,
+    /// Start offset and duration on a sliced title’s original motion clock.
+    #[serde(skip)]
+    pub motion_span: Option<(f64, f64)>,
     /// A moment of the clip this one stands in for, held: `(seconds into
     /// it, its length)`. Set on a transition's stand-ins, never read from
     /// a request; see `concat_core::timeline::Clip::frozen`.
@@ -548,6 +551,7 @@ impl ExportClip {
             has_audio: None,
             cutout: None,
             motion: None,
+            motion_span: None,
             frozen: None,
             masks: Vec::new(),
             mask_dir: String::new(),

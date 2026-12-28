@@ -134,10 +134,10 @@ impl Studio {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use concat_doc::commands::{Cue, made};
-    fn captions() -> Command {
+    pub(in crate::studio) fn captions() -> Command {
         Command::PlaceCaptions {
             lane: None,
             look: model::CaptionLook::default(),

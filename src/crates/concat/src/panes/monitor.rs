@@ -118,6 +118,7 @@ const SCRUB_REST: std::time::Duration = std::time::Duration::from_millis(120);
 /// The monitor's state.
 #[derive(Default)]
 pub struct MonitorPane {
+    trial_cache: Option<crate::composer::TrialCache>,
     /// The last frame drawn.
     pub image: slint::Image,
     busy: bool,
@@ -209,7 +210,7 @@ impl MonitorPane {
                 // Shown only where the playhead still is: a scrub that went
                 // on meanwhile has a nearer picture up already, of where it
                 // is now.
-                if (spec.time - f64::from(studio.preview_time())).abs() < 1e-6 {
+                if (spec.time - f64::from(studio.monitor_time())).abs() < 1e-6 {
                     self.show(result, spec, studio);
                 }
                 if self.wanted && !self.busy {
@@ -280,6 +281,7 @@ impl MonitorPane {
     /// 2026-12-23, finding 5). The quality tiers are the window's own and
     /// stay.
     fn reset(&mut self) {
+        self.trial_cache = None;
         self.busy = false;
         self.wanted = false;
         self.refining = false;
@@ -376,7 +378,7 @@ impl MonitorPane {
     /// is somewhere new: a scrub, not a step.
     fn scrubbing(&self, studio: &Studio) -> bool {
         self.moved
-            .is_some_and(|(at, when)| at != studio.preview_time() && when.elapsed() < SCRUB_GAP)
+            .is_some_and(|(at, when)| at != studio.monitor_time() && when.elapsed() < SCRUB_GAP)
     }
 
     /// Asks the engine for the frame at the playhead - or under the pointer,
@@ -402,7 +404,7 @@ impl MonitorPane {
             self.wanted = true;
             return;
         }
-        let time = studio.preview_time();
+        let time = studio.monitor_time();
         let moving = studio.playing || studio.source.as_ref().is_some_and(|source| source.playing);
         let nearest = !refine && !moving && self.scrubbing(studio);
         if self.moved.is_none_or(|(at, _)| at != time) {
@@ -424,7 +426,14 @@ impl MonitorPane {
         // Preferred off, playback and the paused frame read the originals
         // (see `spec.proxy` below) and a chunk must not quietly take their
         // place. A scrub reads the proxies at every quality, so it may.
-        let allow_cache = nearest || quality > 0 || studio.prefs.prefer_proxies();
+        let trial = studio.active_trial();
+        let clips = if let Some(t) = trial {
+            crate::composer::TrialCache::frame(&mut self.trial_cache, clips, t)
+        } else {
+            self.trial_cache = None;
+            clips
+        };
+        let allow_cache = trial.is_none() && (nearest || quality > 0 || studio.prefs.prefer_proxies());
         let rendered = allow_cache
             .then(|| studio.render_cache_hit(f64::from(time), width, height))
             .flatten();

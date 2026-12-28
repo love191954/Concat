@@ -58,6 +58,9 @@ impl Studio {
                 continue;
             };
             let kind = self.kind(clip);
+            if field == ClipField::ComposerPreset && !object_animation_target(kind) {
+                continue;
+            }
             // The file's sound streams: a row of the Audio panel's list is a
             // stream of the file.
             let streams: Vec<u32> = if field == ClipField::AudioTrack {
@@ -180,6 +183,10 @@ impl Studio {
 
 /// Whether `field` is part of a title's look - what a caption shares with
 /// every caption on its lane - rather than its placement, timing or chain.
+fn object_animation_target(kind: Kind) -> bool {
+    matches!(kind, Kind::Video | Kind::Image | Kind::Shape)
+}
+
 fn text_style_field(field: ClipField) -> bool {
     matches!(
         field,
@@ -203,9 +210,12 @@ fn text_style_field(field: ClipField) -> bool {
             | ClipField::BevelOn
             | ClipField::BevelDepth
             | ClipField::BevelAngle
+            | ClipField::TextAnimCurve
+            | ClipField::TextAnimPreset
             | ClipField::TextAnimKind
             | ClipField::TextAnimUnit
             | ClipField::TextAnimDuration
+            | ClipField::TextAnimDelay
             | ClipField::TextAnimStagger
             | ClipField::TextAnimStrength
             | ClipField::LineHeight
@@ -334,6 +344,9 @@ fn set_field(clip: &mut Item, kind: Kind, field: ClipField, value: f64, at: Tick
                 mix.background = value.clamp(0.0, doc_view::VOICE_GAIN_MAX);
             }
         }
+        ClipField::ComposerPreset => crate::composer::apply(
+            &mut clip.picture.motion, value.round() as i32, doc_view::len_secs(clip.len),
+        ),
         ClipField::MotionIn
         | ClipField::MotionInSeconds
         | ClipField::MotionOut
@@ -456,6 +469,19 @@ fn tidy_crop(mut crop: model::Crop) -> Option<model::Crop> {
 /// One of the Animate cards' fields onto an item's motion: a move or a loop
 /// picked by its place in the card's list - none past it - or its length,
 /// or a loop's amount.
+// Single-action cards use separate ranges beyond the bundled and local catalogue.
+pub(super) fn trial_motion(original: &model::Motion, index: i32) -> Option<concat_core::motion::Motion> {
+    let field = match index / 100 {
+        10 => ClipField::MotionIn,
+        11 => ClipField::MotionOut,
+        12 => ClipField::MotionLoop,
+        _ => return None,
+    };
+    let mut copy = original.clone();
+    set_motion(&mut copy, field, f64::from(index % 100));
+    concat_export::flatten::motion(&copy)
+}
+
 fn set_motion(motion: &mut model::Motion, field: ClipField, value: f64) {
     let place = usize::try_from(value.round() as i64).ok();
     let length = |seconds: f64| doc_view::len(seconds.clamp(0.05, 60.0));
@@ -693,6 +719,34 @@ fn set_title(text: &mut Title, field: ClipField, value: f64) {
         ClipField::BevelAngle => {
             text.bevel.get_or_insert_with(model::Bevel::default).angle = value.clamp(0.0, 360.0);
         }
+        ClipField::TextAnimCurve => {
+            if let Some(animator) = text.animator.as_mut() {
+                animator.curve = value.clamp(0., 4.) as u32;
+            }
+        }
+        ClipField::TextAnimPreset => {
+            use model::{TextAnimKind as Kind, TextUnit as Unit};
+            let (kind, unit, duration, stagger, strength) = match value as i32 {
+                0 => (Kind::Typewriter, Unit::Character, 0.12, 0.08, 1.0),
+                1 => (Kind::Pop, Unit::Character, 0.32, 0.06, 0.8),
+                2 => (Kind::Wave, Unit::Character, 0.45, 0.08, 0.7),
+                3 => (Kind::Rise, Unit::SpeechCharacter, 0.22, 0.08, 0.8),
+                4 => (Kind::Bounce, Unit::Speech, 0.22, 0.08, 0.8),
+                5 => (Kind::Emphasis, Unit::Word, 0.32, 0.14, 0.8),
+                6 => (Kind::Karaoke, Unit::Speech, 0.24, 0.24, 1.0),
+                7 => (Kind::Cascade, Unit::Character, 0.38, 0.06, 0.85),
+                8 => (Kind::Stack, Unit::Character, 0.35, 0.045, 0.75),
+                9 => (Kind::Horizontal, Unit::Character, 0.48, 0.06, 0.9),
+                10 => (Kind::Arc, Unit::Character, 0.48, 0.06, 0.9),
+                11 => (Kind::Shuffle, Unit::Character, 0.48, 0.06, 0.9),
+                12 => (Kind::Highlight, Unit::Keywords, 0.48, 0.06, 0.9),
+                _ => return,
+            };
+            text.animator = Some(model::TextAnimator {
+                kind, unit, duration, stagger, strength,
+                ..Default::default()
+            });
+        }
         ClipField::TextAnimKind => {
             let place = value.max(0.0) as i32;
             if place == 0 {
@@ -704,17 +758,34 @@ fn set_title(text: &mut Title, field: ClipField, value: f64) {
                 held.kind = match place {
                     1 => model::TextAnimKind::Typewriter,
                     2 => model::TextAnimKind::Pop,
+                    4 => model::TextAnimKind::Rise,
+                    5 => model::TextAnimKind::Bounce,
+                    6 => model::TextAnimKind::Emphasis,
+                    7 => model::TextAnimKind::Karaoke,
+                    8 => model::TextAnimKind::Cascade,
+                    9 => model::TextAnimKind::Stack,
+                    10 => model::TextAnimKind::Horizontal,
+                    11 => model::TextAnimKind::Arc,
+                    12 => model::TextAnimKind::Shuffle,
+                    13 => model::TextAnimKind::Highlight,
                     _ => model::TextAnimKind::Wave,
                 };
             }
         }
         ClipField::TextAnimUnit => {
             if let Some(animator) = text.animator.as_mut() {
-                animator.unit = if value as i32 == 1 {
-                    model::TextUnit::Word
-                } else {
-                    model::TextUnit::Character
+                animator.unit = match value as i32 {
+                    1 => model::TextUnit::Word,
+                    2 => model::TextUnit::Speech,
+                    3 => model::TextUnit::Keywords,
+                    4 => model::TextUnit::SpeechCharacter,
+                    _ => model::TextUnit::Character,
                 };
+            }
+        }
+        ClipField::TextAnimDelay => {
+            if let Some(animator) = text.animator.as_mut() {
+                animator.delay = value.clamp(0.0, 60.0);
             }
         }
         ClipField::TextAnimDuration => {
@@ -927,6 +998,71 @@ fn set_shape(shape: &mut model::ShapeStyle, field: ClipField, value: f64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn card_trials_use_current_durations_and_do_not_commit() {
+        let mut source = model::Motion::default();
+        set_motion(&mut source, ClipField::MotionIn, 0.);
+        set_motion(&mut source, ClipField::MotionInSeconds, 1.25);
+        let saved = source.clone();
+        assert_eq!(trial_motion(&source, 1001).unwrap().enter.unwrap().seconds, 1.25);
+        assert!(trial_motion(&source, 1100).unwrap().exit.is_some());
+        assert!(trial_motion(&source, 1200).unwrap().cycle.is_some());
+        assert_eq!(source, saved);
+    }
+
+    #[test]
+    fn object_presets_skip_captions_and_audio_in_mixed_selections() {
+        for kind in [Kind::Video, Kind::Image, Kind::Shape] {
+            assert!(object_animation_target(kind));
+        }
+        assert!(!object_animation_target(Kind::Text));
+        assert!(!object_animation_target(Kind::Audio));
+    }
+
+    #[test]
+    fn text_presets_preserve_words_and_independent_moves() {
+        let mut t = Title::default();
+        t.content = "剪辑".into();
+        t.words.push(model::TimedWord { from: 0, to: 2, start: 0.1, end: 0.5, keyword: true });
+        let words = t.words.clone();
+        for index in 0..13 {
+            set_title(&mut t, ClipField::TextAnimPreset, index as f64);
+            let anim = t.animator.as_ref().unwrap();
+            assert!(anim.duration > 0. && anim.stagger > 0.);
+            if index == 3 {
+                assert_eq!(anim.unit, model::TextUnit::SpeechCharacter);
+            }
+            assert_eq!(t.words, words);
+        }
+        let saved = t.animator.clone();
+        set_title(&mut t, ClipField::TextAnimPreset, 99.);
+        assert_eq!(t.animator, saved);
+        let mut motion = model::Motion::default();
+        set_motion(&mut motion, ClipField::MotionIn, 1.);
+        let enter = motion.enter.clone();
+        set_motion(&mut motion, ClipField::MotionOut, 6.);
+        assert!(motion.exit.is_some() && enter.is_some());
+        assert_eq!(motion.enter, enter);
+        set_motion(&mut motion, ClipField::MotionIn, -1.);
+        assert!(motion.enter.is_none() && motion.exit.is_some());
+    }
+
+    #[test]
+    fn text_motion_controls_retain_the_transcript() {
+        let mut t = Title::default();
+        t.words.push(model::TimedWord { from: 0, to: 1, start: 0.1, end: 0.5, keyword: true });
+        t.content = "字".into();
+        for (field, value) in [(ClipField::TextAnimKind, 6.), (ClipField::TextAnimUnit, 3.), (ClipField::TextAnimDelay, 0.2)] {
+            set_title(&mut t, field, value);
+        }
+        let a = t.animator.as_ref().unwrap();
+        assert_eq!(a.kind, model::TextAnimKind::Emphasis);
+        assert_eq!(a.unit, model::TextUnit::Keywords);
+        assert_eq!(a.delay, 0.2);
+        set_title(&mut t, ClipField::TextAnimKind, 0.);
+        assert!(t.animator.is_none() && t.words[0].keyword);
+    }
 
     fn titled(words: &str, runs: &[(u32, u32)]) -> Title {
         Title {

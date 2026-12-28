@@ -67,6 +67,11 @@ pub(crate) mod auto_edit;
 mod backdrop;
 mod beats;
 mod caption_style;
+mod letter_bank;
+pub(crate) mod composer_packs;
+mod composer_cuts;
+mod spring_keys;
+mod key_transfer;
 mod consolidate;
 mod crop;
 pub(crate) mod trim_tools;
@@ -1195,6 +1200,9 @@ pub struct Studio {
     /// lanes, which the monitor shows instead of the playhead's. None when
     /// the pointer is elsewhere, or the axis is off, or the cut is playing.
     pub hover: Option<f32>,
+    key_transfer: Option<key_transfer::Transfer>,
+    composer_trial: Option<crate::composer::Trial>,
+    composer_timeout: slint::Timer,
     /// Stops the burst of sound a hover with audio plays.
     hover_hush: slint::Timer,
     /// One clip, held for Paste.
@@ -2182,6 +2190,7 @@ fn command_kind(command: &Command) -> &'static str {
         Command::RateStretch { .. } => "Rate stretch",
         Command::SplitClips { .. } => "Split",
         Command::DuplicateClips { .. } => "Duplicate",
+        Command::AppendCopies { .. } => "Paste",
         Command::ReplaceClipMedia { .. } => "Replace clip's file",
         Command::SetClipEnhanced { on: true, .. } => "Enhance on",
         Command::SetClipEnhanced { .. } => "Enhance off",
@@ -2419,6 +2428,7 @@ fn command_words(command: &Command) -> String {
         Command::FreezeFrame { at, .. } => format!("{kind} at {:.2} s", secs(at)),
         Command::MergeClips { items }
         | Command::RemoveClips { items, .. }
+        | Command::AppendCopies { items, .. }
         | Command::DuplicateClips { items } => {
             format!("{kind} {}", clips_of(items.len()))
         }
@@ -3218,6 +3228,9 @@ impl Studio {
             shuttle_reverse: false,
             transport: slint::Timer::default(),
             hover: None,
+            key_transfer: None,
+            composer_trial: None,
+            composer_timeout: slint::Timer::default(),
             hover_hush: slint::Timer::default(),
             clipboard: Vec::new(),
             settings_held: None,

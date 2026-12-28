@@ -131,6 +131,12 @@ export component SpeechCutPanel inherits Rectangle {
             Button { label: "应用剪辑"; clicked => { SpeechCut.sentence(-1,false); } }
             Button { label: "应用并加字幕"; primary: true; clicked => { SpeechCut.sentence(-1,true); } }
         }
+        if SpeechCut.words.length > 0: HorizontalLayout {
+            spacing: 4px;
+            Button { label: root.width < 270px ? "弹跳" : "跟读弹跳"; clicked => { SpeechCut.sentence(-4,true); } }
+            Button { label: root.width < 270px ? "浮现" : "逐字浮现"; clicked => { SpeechCut.sentence(-6,true); } }
+            Button { label: root.width < 270px ? "关键词" : "关键词强调"; clicked => { SpeechCut.sentence(-5,true); } }
+        }
     }
     if SpeechCut.open && !SpeechCut.script: ScrollView {
         y: 34px; height: root.height - 34px; width: root.width;

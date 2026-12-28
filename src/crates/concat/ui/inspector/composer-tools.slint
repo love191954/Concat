@@ -1,0 +1,163 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+import { Theme } from "../theme/theme.slint";
+import { Select } from "../primitives/select.slint";
+import { Button } from "../primitives/modal.slint";
+import { MotionTiles } from "motion-picker.slint";
+import { Param, ParamFormat } from "controls.slint";
+
+component Hint inherits Text {
+    color: Theme.fg-muted;
+    font-size: Theme.fs-sm;
+    wrap: word-wrap;
+}
+
+export component BankTools inherits VerticalLayout {
+    in property <int> index;
+    in property <string> name;
+    spacing: 5px;
+    HorizontalLayout {
+        spacing: 4px;
+        Button { label: "重命名"; enabled: root.name != ""; clicked => { MotionTiles.pack-action("rename", root.index, root.name); } }
+        Button { label: "另存副本"; enabled: root.name != ""; clicked => { MotionTiles.pack-action("copy", root.index, root.name); } }
+    }
+    property <string> overwrite;
+    changed index => { root.overwrite = ""; }
+    Button {
+        label: root.overwrite == "" ? "用当前动画更新" : "再次点击确认覆盖";
+        block: true;
+        clicked => {
+            if root.overwrite != "" && root.overwrite == MotionTiles.letter-bank[root.index] {
+                MotionTiles.letter-action("update",root.index,root.overwrite);
+                root.overwrite = "";
+            } else { root.overwrite = MotionTiles.letter-bank[root.index]; }
+        }
+    }
+    Button { label: "导出这个组合"; block: true; clicked => { MotionTiles.pack-action("export", root.index, ""); } }
+}
+
+export component SpringTools inherits VerticalLayout {
+    padding: 12px;
+    spacing: 10px;
+    property <int> channel;
+    property <float> mass: 1;
+    property <float> stiffness: 160;
+    property <float> damping: 12;
+    property <float> duration: 1;
+    property <float> amount: 60;
+    Text { text: "弹簧关键帧"; color: Theme.fg; font-weight: 600; }
+    Hint { text: "从片段开头弹回原位。较高的刚度增加振动频率，阻尼越大越快收稳。"; }
+    Select { options: ["缩放", "水平位置", "垂直位置", "旋转"]; current <=> root.channel; }
+    Param {
+        label: "质量";
+        value <=> root.mass;
+        minimum: 0.1; maximum: 5; step: 0.1;
+        default-value: 1; fmt: ParamFormat.rate;
+        changed(v) => { root.mass = v; }
+    }
+    Param {
+        label: "刚度";
+        value <=> root.stiffness;
+        minimum: 10; maximum: 500; step: 5;
+        default-value: 160; fmt: ParamFormat.steps;
+        changed(v) => { root.stiffness = v; }
+    }
+    Param {
+        label: "阻尼";
+        value <=> root.damping;
+        minimum: 1; maximum: 80; step: 1;
+        default-value: 12; fmt: ParamFormat.steps;
+        changed(v) => { root.damping = v; }
+    }
+    Param {
+        label: "时长";
+        value <=> root.duration;
+        minimum: 0.1; maximum: 5; step: 0.05;
+        default-value: 1; fmt: ParamFormat.seconds2;
+        changed(v) => { root.duration = v; }
+    }
+    Param {
+        label: "幅度";
+        value <=> root.amount;
+        minimum: -100; maximum: 100; step: 1;
+        default-value: 60; fmt: ParamFormat.steps;
+        changed(v) => { root.amount = v; }
+    }
+    Button {
+        label: "生成可编辑关键帧";
+        block: true; primary: true;
+        clicked => { MotionTiles.spring-keys(root.channel,root.mass,root.stiffness,root.damping,root.duration,root.amount); }
+    }
+    Hint { text: "在关键帧面板继续调节。已有关键帧时不会覆盖，修改参数重试前先撤销。"; }
+}
+
+export component CutTools inherits VerticalLayout {
+    padding: 12px;
+    spacing: 10px;
+    property <int> effect;
+    property <float> seconds: 0.45;
+    Text { text: "切点转场"; color: Theme.fg; font-weight: 600; }
+    Hint { text: "选择后一个片段，或框选同轨连续的视频和图片。转场会绑定到相邻切点，替换已有的绑定转场。"; }
+    Select {
+        options: ["叠化", "模糊叠化", "镜头变焦", "变焦模糊", "推移", "滑动", "线性擦除", "亮度擦除", "时钟擦除", "RGB 分离", "漏光", "闪白", "故障", "形状擦除", "甩镜"];
+        current <=> root.effect;
+    }
+    Param {
+        label: "转场时长";
+        value <=> root.seconds;
+        minimum: 0.05;
+        maximum: 5;
+        step: 0.05;
+        default-value: 0.45;
+        fmt: ParamFormat.seconds2;
+        changed(v) => { root.seconds = v; }
+    }
+    Button { block: true; primary: true; label: "应用到所选切点"; clicked => { MotionTiles.apply-cuts(root.effect,root.seconds); } }
+    Button { block: true; label: "移除绑定转场"; clicked => { MotionTiles.apply-cuts(-1,root.seconds); } }
+    Hint { text: "时长会按两侧素材自动缩短。一次 Ctrl+Z 即可撤销整批操作。独立转场片段保持原样。"; }
+}
+
+export component PackTools inherits VerticalLayout {
+    padding: 12px;
+    spacing: 10px;
+    property <int> plugin;
+    property <int> entry;
+    property <string> confirming;
+    Text { text: "我的动画组合"; color: Theme.fg; font-weight: 600; }
+    Hint { text: "导入后可在文字面板中使用，同名组合不会被覆盖。"; }
+    HorizontalLayout {
+        spacing: 4px;
+        Button { label: "导入组合"; clicked => { MotionTiles.pack-action("import",0,""); } }
+        Button { label: "全部导出"; enabled: MotionTiles.letter-bank.length > 0; clicked => { MotionTiles.pack-action("all",0,""); } }
+    }
+    Rectangle { height: 1px; background: Theme.line; }
+    Text { text: "第三方动画包"; color: Theme.fg; font-weight: 600; }
+    Hint { text: "支持 Composer API 1 的 JSON 参数包。停用或卸载不会改变已应用的动画。"; }
+    Button { label: "安装本地扩展"; block: true; clicked => { MotionTiles.pack-action("install",0,""); } }
+    if MotionTiles.plugin-labels.length > 0: VerticalLayout {
+        spacing: 6px;
+        Select { options: MotionTiles.plugin-labels; current <=> root.plugin; changed(i) => { root.confirming = ""; } }
+        Hint { text: MotionTiles.plugin-ids[root.plugin]; }
+        HorizontalLayout {
+            spacing: 4px;
+            Button { label: "启用 / 停用"; clicked => { MotionTiles.pack-action("toggle", root.plugin, ""); root.entry = 0; root.confirming = ""; } }
+            Button {
+                label: root.confirming == "" ? "卸载" : "确认卸载";
+                clicked => {
+                    if root.confirming != "" && root.confirming == MotionTiles.plugin-ids[root.plugin] {
+                        MotionTiles.pack-action("uninstall", root.plugin, root.confirming);
+                        root.confirming = ""; root.plugin = 0; root.entry = 0;
+                    } else {
+                        root.confirming = MotionTiles.plugin-ids[root.plugin];
+                    }
+                }
+            }
+        }
+    }
+    if MotionTiles.plugin-entries.length == 0: Hint { text: "暂无已启用的扩展组合"; }
+    if MotionTiles.plugin-entries.length > 0: VerticalLayout {
+        spacing: 6px;
+        Select { options: MotionTiles.plugin-entries; current <=> root.entry; }
+        Hint { text: "将替换所选片段的整段动作。含文字动效的组合仅可套用到文字。"; }
+        Button { block: true; primary: true; label: "应用到所选片段"; clicked => { MotionTiles.pack-action("use",root.entry,""); } }
+    }
+}

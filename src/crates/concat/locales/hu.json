@@ -557,7 +557,6 @@
   "monitor.previewFailed": "Az előnézet sikertelen: {0}",
   "monitor.previewMissing": "Az előnézet sikertelen: {0} hiányzik.",
   "motion.amount": "Mérték",
-  "motion.animate": "Animálás",
   "motion.breathe": "Lélegzés",
   "motion.drop": "Leesés",
   "motion.fade": "Áttűnés",

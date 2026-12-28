@@ -557,7 +557,6 @@
   "monitor.previewFailed": "Vorschau fehlgeschlagen: {0}",
   "monitor.previewMissing": "Vorschau fehlgeschlagen: {0} fehlt.",
   "motion.amount": "Stärke",
-  "motion.animate": "Animieren",
   "motion.breathe": "Atmen",
   "motion.drop": "Fallen",
   "motion.fade": "Blende",

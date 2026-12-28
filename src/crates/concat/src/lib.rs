@@ -53,6 +53,7 @@ mod lottie_bank;
 mod meters;
 mod motion_bank;
 mod motion_tiles;
+mod composer;
 mod multicam;
 mod platform;
 mod rough;
@@ -485,7 +486,19 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     }
     let dark = studio.prefs.dark.unwrap_or(true);
     app.global::<Theme>().set_dark(dark);
-    motion_tiles::install(&app);
+    let valid_pack = composer::load(&studio.host.dirs.config, safe);
+    motion_tiles::install(&app, valid_pack);
+    app.global::<MotionTiles>().on_audition(|index| {
+        Shell::with(|shell, _| {
+            if let Ok(mut studio) = shell.studio.try_borrow_mut() {
+                studio.audition_combo(index);
+            }
+        });
+    });
+    motion_tiles::stars(&app, &studio.prefs.composer_stars);
+    motion_tiles::letters(&app, &studio.prefs);
+    studio::composer_packs::publish(&app, &studio.prefs);
+    studio::composer_packs::groups(&app, &studio.prefs);
     // Windows puts a dialog's OK before its Cancel; macOS and Linux after.
     app.global::<Theme>().set_ok_first(cfg!(windows));
     // The accent is remembered by name and the names live on the Theme
@@ -1777,6 +1790,8 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     // The Keyframes panel's verbs; its rows go out with every publish.
     {
         let editor = app.global::<KeyEditor>();
+        editor.on_animation_file(on_lanes!(|state, save: bool| { state.animation_file(save); }));
+        editor.on_transfer(on_lanes!(|state, paste: bool| { state.transfer_keys(paste); }));
         editor.on_jump(on_lanes!(|state, at: f32| {
             state.jump_to_key(at);
         }));
@@ -2004,6 +2019,50 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
             state.font_index.tab = tab.clamp(0, 3);
             state.refresh_font_order();
         }));
+    {
+        let weak = app.as_weak();
+        app.global::<MotionTiles>().on_pack_action(on_window!(|state, action: SharedString, index: i32, name: SharedString| {
+            if let Some(window) = weak.upgrade()
+                && let Err(msg) = state.pack_action(&window, action.as_str(), index as usize, name.as_str())
+            {
+                state.notify(msg, true);
+            }
+        }));
+        app.global::<MotionTiles>().on_focus_pull(on_window!(|state, reveal: bool| {
+            state.focus_pull(reveal);
+        }));
+        app.global::<MotionTiles>().on_spring_keys(on_window!(|state, channel: i32, mass: f32, stiffness: f32, damping: f32, duration: f32, amount: f32| {
+            state.spring_keys(channel, [mass, stiffness, damping, duration, amount]);
+        }));
+        app.global::<MotionTiles>().on_apply_cuts(on_window!(|state, index: i32, seconds: f32| {
+            state.composer_cuts(index,seconds);
+        }));
+    }
+    {
+        let weak = app.as_weak();
+        app.global::<MotionTiles>().on_letter_action(on_window!(|state, action: SharedString, index: i32, name: SharedString| {
+            if let Err(message) = state.letter_action(action.as_str(), index, name.as_str()) {
+                state.notify(message, true);
+            } else if let Some(window) = weak.upgrade() {
+                motion_tiles::letters(&window, &state.prefs);
+                studio::composer_packs::groups(&window, &state.prefs);
+            }
+        }));
+    }
+    {
+        let weak = app.as_weak();
+        app.global::<MotionTiles>().on_toggle_star(on_window!(|state, index: i32| {
+            let before = state.prefs.composer_stars.clone();
+            composer::toggle(&mut state.prefs.composer_stars, index);
+            if !state.prefs.save_checked(&state.host.dirs) {
+                state.prefs.composer_stars = before;
+                state.notify("动画收藏保存失败，请检查配置目录", true);
+            }
+            if let Some(window) = weak.upgrade() {
+                motion_tiles::stars(&window, &state.prefs.composer_stars);
+            }
+        }));
+    }
     app.global::<FontSearch>()
         .on_star(on_window!(|state, family: SharedString| {
             state.font_preference(family.as_str(), true);

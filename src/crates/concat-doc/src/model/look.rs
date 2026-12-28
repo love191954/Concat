@@ -70,6 +70,22 @@ pub enum TextAnimKind {
     Pop,
     /// Units rise into place, then ride a gentle wave for the title's life.
     Wave,
+    /// Rise into position without a continuing wave.
+    Rise,
+    /// Bounce once and settle.
+    Bounce,
+    /// Keep the whole sentence visible, enlarging the active unit.
+    Emphasis,
+    /// Highlight only the word being spoken.
+    Karaoke,
+    /// Alternating size and opposing vertical entrances.
+    Cascade,
+    /// Two-tier headline with a smaller introduction.
+    Stack,
+    Horizontal,
+    Arc,
+    Shuffle,
+    Highlight,
     /// An entrance this build does not know.
     Unknown(Raw),
 }
@@ -81,6 +97,12 @@ pub enum TextUnit {
     Character,
     /// One word at a time, on the spaces.
     Word,
+    /// Follow the transcript's word starts.
+    Speech,
+    /// Animate only marked words at their recorded times.
+    Keywords,
+    /// Step through characters within each spoken word's time span.
+    SpeechCharacter,
     /// A unit this build does not know.
     Unknown(Raw),
 }
@@ -100,6 +122,8 @@ pub struct TextAnimator {
     pub stagger: f64,
     /// How strong the effect is, as a multiple; 1 is the preset's own.
     pub strength: f64,
+    /// 0 preset, 1 linear, 2 in, 3 out, 4 in-out.
+    pub curve: u32,
     /// The first share of units animated, 0 to 1.
     pub range_start: f64,
     /// The last share of units animated, 0 to 1.
@@ -115,6 +139,7 @@ impl Default for TextAnimator {
             duration: 0.35,
             stagger: 0.04,
             strength: 1.0,
+            curve: 0,
             range_start: 0.0,
             range_end: 1.0,
         }

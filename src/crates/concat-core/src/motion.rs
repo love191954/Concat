@@ -16,6 +16,39 @@
 //! "Zoom In" grows into place and grows on out of it. A loop runs the
 //! whole clip, under both.
 
+/// Unit step response of m*x'' + c*x' + k*x = k, from rest.
+/// Preserve overshoot but smoothly absorb residual displacement near the final key.
+pub fn spring_response(t: f64, mass: f64, stiffness: f64, damping: f64) -> f64 {
+    if !t.is_finite() || t <= 0.0 {
+        return 0.0;
+    }
+    if t >= 1.0 {
+        return 1.0;
+    }
+    let bounded = |v: f64, low: f64, high: f64, default: f64| {
+        if v.is_finite() { v.clamp(low, high) } else { default }
+    };
+    let m = bounded(mass, 0.01, 100.0, 1.0);
+    let k = bounded(stiffness, 0.01, 10000.0, 180.0);
+    let c = bounded(damping, 0.0, 1000.0, 16.0);
+    let decay = c / (2.0 * m);
+    let delta = k / m - decay * decay;
+    let error = if delta > 1e-8 {
+        let freq = delta.sqrt();
+        let (sin, cos) = (freq * t).sin_cos();
+        (-decay * t).exp() * (cos + decay * sin / freq)
+    } else if delta < -1e-8 {
+        let d = (-delta).sqrt();
+        let fast = decay + d;
+        let slow = k / (m * fast);
+        (fast * (-slow * t).exp() - slow * (-fast * t).exp()) / (2.0 * d)
+    } else {
+        (-decay * t).exp() * (1.0 + decay * t)
+    };
+    let tail = ((1.0 - t) * 4.0).min(1.0);
+    1.0 - error * tail * tail * (3.0 - 2.0 * tail)
+}
+
 /// How a clip comes on or goes off. Named for the way it moves.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 pub enum Move {
@@ -48,11 +81,19 @@ pub enum Move {
     Swing,
     /// Squashed flat and wide, springing back to shape.
     Squash,
+    /// A lightly overshooting scale.
+    SpringSoft,
+    /// A livelier bounce with several oscillations.
+    SpringBounce,
+    /// A critically damped scale.
+    SpringTight,
+    /// Horizontal travel with inertial overshoot.
+    SpringSlide,
 }
 
 impl Move {
     /// Every move, in the order the picker lists them.
-    pub const ALL: [Move; 14] = [
+    pub const ALL: [Move; 18] = [
         Move::Fade,
         Move::SlideLeft,
         Move::SlideRight,
@@ -67,6 +108,10 @@ impl Move {
         Move::Flip,
         Move::Swing,
         Move::Squash,
+        Move::SpringSoft,
+        Move::SpringBounce,
+        Move::SpringTight,
+        Move::SpringSlide,
     ];
 
     /// The move's name in documents and the API.
@@ -86,6 +131,10 @@ impl Move {
             Move::Flip => "flip",
             Move::Swing => "swing",
             Move::Squash => "squash",
+            Move::SpringSoft => "spring-soft",
+            Move::SpringBounce => "spring-bounce",
+            Move::SpringTight => "spring-tight",
+            Move::SpringSlide => "spring-slide",
         }
     }
 
@@ -158,6 +207,20 @@ impl Move {
                     pose.dy = gone.powi(3) * 1.3;
                 }
             }
+            Move::SpringSlide => {
+                let p = spring_response(1.0 - gone, 1.0, 144.0, 12.0);
+                pose.dx = s.signum() * (1.0 - p);
+            }
+            Move::SpringSoft | Move::SpringBounce | Move::SpringTight => {
+                let (k, c) = match self {
+                    Move::SpringBounce => (400.0, 10.0),
+                    Move::SpringTight => (121.0, 22.0),
+                    _ => (169.0, 15.0),
+                };
+                let p = spring_response(1.0 - gone, 1.0, k, c);
+                pose.scale = 0.32 + 0.68 * p;
+                pose.opacity = (p * 2.0).clamp(0.0, 1.0);
+            }
             Move::Squash => {
                 if s < 0.0 {
                     let p = elastic_out(1.0 - gone);
@@ -195,11 +258,24 @@ pub enum Cycle {
     Flicker,
     /// Fades a little and back, slowly.
     Breathe,
+    /// Ease into and back out of the scene.
+    Dolly,
+    /// Follow a horizontal arc.
+    Pan,
+    /// Follow a vertical arc.
+    Tilt,
+    /// Small continuous multi-frequency sway and roll.
+    Handheld,
+    /// Travel on a short elliptical path.
+    Orbit,
+    Inertia,
+    Near,
+    Far,
 }
 
 impl Cycle {
     /// Every loop, in the order the picker lists them.
-    pub const ALL: [Cycle; 9] = [
+    pub const ALL: [Cycle; 17] = [
         Cycle::Pulse,
         Cycle::Heartbeat,
         Cycle::Float,
@@ -209,6 +285,14 @@ impl Cycle {
         Cycle::Spin,
         Cycle::Flicker,
         Cycle::Breathe,
+        Cycle::Dolly,
+        Cycle::Pan,
+        Cycle::Tilt,
+        Cycle::Handheld,
+        Cycle::Orbit,
+        Cycle::Inertia,
+        Cycle::Near,
+        Cycle::Far,
     ];
 
     /// The loop's name in documents and the API.
@@ -223,6 +307,14 @@ impl Cycle {
             Cycle::Spin => "spin",
             Cycle::Flicker => "flicker",
             Cycle::Breathe => "breathe",
+            Cycle::Dolly => "dolly",
+            Cycle::Pan => "pan",
+            Cycle::Tilt => "tilt",
+            Cycle::Handheld => "handheld",
+            Cycle::Orbit => "orbit",
+            Cycle::Inertia => "inertia",
+            Cycle::Near => "parallax-near",
+            Cycle::Far => "parallax-far",
         }
     }
 
@@ -267,6 +359,39 @@ impl Cycle {
                 if unit(step, 4) > 0.65 {
                     pose.opacity = (1.0 - 0.6 * a).clamp(0.0, 1.0);
                 }
+            }
+            Cycle::Dolly => pose.scale = 1.0 + 0.095 * a * (1.0 - turn.cos()),
+            Cycle::Pan | Cycle::Tilt => {
+                // Overfill provides room for travel on full-frame media.
+                pose.scale = 1.0 + 0.16 * a;
+                let offset = 0.074 * a * turn.sin();
+                if self == Cycle::Pan {
+                    pose.dx = offset;
+                } else {
+                    pose.dy = offset;
+                }
+            }
+            Cycle::Handheld => {
+                pose.scale = 1.0 + 0.06 * a;
+                pose.dx = a * (0.006 * turn.sin() + 0.002 * (5.0 * turn).sin());
+                pose.dy = a * (0.004 * (2.0 * turn).cos() + 0.001 * (7.0 * turn).sin());
+                pose.rotation = a * (0.35 * (3.0 * turn).sin() + 0.1 * turn.cos());
+            }
+            Cycle::Near | Cycle::Far => {
+                let travel = if self == Cycle::Near { 0.085 } else { 0.024 };
+                pose.scale = 1.0 + 2.1 * travel * a;
+                pose.dx = travel * a * turn.sin();
+            }
+            Cycle::Inertia => {
+                // The second harmonic delays the return after each change of direction.
+                pose.scale = 1.0 + 0.19 * a;
+                pose.dx = 0.072 * a * (turn.sin() - 0.24 * (2.0 * turn).sin());
+                pose.dy = 0.012 * a * (turn - 0.4).sin();
+            }
+            Cycle::Orbit => {
+                pose.scale = 1.0 + a * (0.16 + 0.03 * turn.sin());
+                pose.dx = 0.045 * a * turn.cos();
+                pose.dy = 0.027 * a * turn.sin();
             }
             Cycle::Breathe => {
                 pose.opacity = (1.0 - 0.35 * a * (0.5 - 0.5 * turn.cos())).clamp(0.0, 1.0);
@@ -462,6 +587,35 @@ mod tests {
 
     fn close(a: f64, b: f64) -> bool {
         (a - b).abs() < 1e-9
+    }
+
+    #[test]
+    fn springs_settle_and_preserve_physical_overshoot() {
+        for damping in [0., 8., 20., 40., 1000.] {
+            let response = |t| spring_response(t, 1., 100., damping);
+            assert_eq!(response(0.), 0.);
+            assert_eq!(response(1.), 1.);
+            assert!(close(response(1. - 1e-7), 1.));
+            assert_eq!(response(0.34) > 1., damping < 20.);
+        }
+        assert!(spring_response(0.5, 0., f64::NAN, 1000.).is_finite());
+        assert!(Move::SpringSlide.pose(-0.7).dx > 0.);
+        assert_eq!(Move::SpringTight.pose(-1.).opacity, 0.);
+    }
+
+    #[test]
+    fn camera_moves_are_continuous_repeatable_and_adjustable() {
+        for kind in [Cycle::Dolly, Cycle::Pan, Cycle::Tilt, Cycle::Handheld, Cycle::Orbit, Cycle::Inertia, Cycle::Near, Cycle::Far] {
+            for i in 0..100 {
+                let phase = i as f64 / 100.;
+                assert_eq!(kind.pose(phase, 0.), Pose::REST);
+                let p = kind.pose(phase, 1.);
+                let q = kind.pose(phase + 1., 1.);
+                assert!(close(p.dx, q.dx) && close(p.dy, q.dy));
+                assert!(close(p.rotation, q.rotation) && close(p.scale, q.scale));
+                assert!(p.scale >= 1. + 2. * p.dx.abs().max(p.dy.abs()));
+            }
+        }
     }
 
     #[test]

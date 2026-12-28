@@ -637,7 +637,7 @@ impl Titles {
             let slot = (
                 id,
                 match (word, anim) {
-                    (Some(word), _) => 3 * word.index + word.layer as usize,
+                    (Some(word), _) => word.cache_slot(),
                     (_, Some(anim)) => 4 + anim.index * 2 + usize::from(anim.backdrop),
                     _ => 0,
                 },
@@ -1202,6 +1202,9 @@ struct Placed<'a> {
 /// One unit's layer of a title drawn by its animator.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct AnimPart {
+    /// Time in the trimmed clip, when a transcript supplies the rhythm.
+    cue: Option<f64>,
+    animate: bool,
     /// Which character or word, in order.
     index: usize,
     /// How many units the title has.
@@ -1223,6 +1226,17 @@ struct WordPart {
     layer: Layer,
     /// The spoken colour from its lane's variety.
     tint: Option<Color>,
+}
+
+impl WordPart {
+    fn cache_slot(self) -> usize {
+        // A pause paints the unhighlighted title. Never scale its sentinel.
+        if self.index == usize::MAX {
+            usize::MAX
+        } else {
+            3 * self.index + self.layer as usize
+        }
+    }
 }
 
 /// The shares of `item`'s time a title with timed words and looks for
@@ -1282,13 +1296,56 @@ fn word_parts(item: &Item, title: &Title, tint: Option<Color>) -> Vec<WordPart> 
 
 /// The layers an animator draws a title in: one per unit (character or
 /// word), plus one for the plate alone when the title has one. Empty when
-/// the title has no animator, has timed-word looks (which take priority),
+/// the title has no applicable animator,
 /// or has no units to animate.
-fn animator_parts(title: &Title) -> Vec<AnimPart> {
+// Karaoke shares the existing spoken-word painter. The blank spans keep
+// pauses and trimmed leading/trailing silence in the source colour.
+fn karaoke_parts(title: &Title, offset: f64, length: f64) -> Vec<WordPart> {
+    let Some(a) = &title.animator else { return vec![] };
+    if length <= 0.0 { return vec![] }
+    let units = animator_parts(title, offset);
+    let chars = if a.unit == TextUnit::SpeechCharacter { unit_ranges(title, &a.unit) } else { Vec::new() };
+    let count = units.iter().filter(|p| !p.backdrop).count();
+    let step = a.stagger.max(0.01).min((length - a.delay).max(0.) / count.max(1) as f64);
+    let blank = usize::MAX;
+    let mut spans = Vec::new();
+    let mut cursor = 0.0;
+    let mut push = |index, from, to| {
+        if to > from + 1e-9 {
+            spans.push(WordPart { index, from, to, said: from, layer: Layer::Whole, tint: None });
+        }
+    };
+    for (i, part) in units.iter().take(count).enumerate() {
+        let position = i as f64 / count.saturating_sub(1).max(1) as f64;
+        if !part.animate || position < a.range_start || position > a.range_end { continue }
+        let start = part.cue.unwrap_or(i as f64 * step) + a.delay;
+        let end = if part.cue.is_some() {
+            if a.unit == TextUnit::SpeechCharacter {
+                let pos = chars[i].0;
+                let index = title.words.partition_point(|w| w.to <= pos);
+                let Some(word) = title.words.get(index).filter(|w| w.from <= pos && pos < w.to) else { continue };
+                start + (word.end - word.start) / f64::from(word.to - word.from)
+            } else {
+                title.words[i].end - offset + a.delay
+            }
+        } else {
+            start + step
+        };
+        let from = (start / length).clamp(cursor, 1.);
+        let to = (end / length).clamp(from, 1.);
+        push(blank, cursor, from);
+        push(i, from, to);
+        cursor = to;
+    }
+    push(blank, cursor, 1.);
+    spans
+}
+
+fn animator_parts(title: &Title, offset: f64) -> Vec<AnimPart> {
     let Some(animator) = &title.animator else {
         return Vec::new();
     };
-    if !title.words.is_empty() || title.word_looks.is_some() {
+    if animator.unit == TextUnit::Keywords && !title.words.iter().any(|w| w.keyword) {
         return Vec::new();
     }
     if matches!(animator.kind, TextAnimKind::Unknown(_))
@@ -1296,20 +1353,44 @@ fn animator_parts(title: &Title) -> Vec<AnimPart> {
     {
         return Vec::new();
     }
-    let ranges = unit_ranges(&title.content, &animator.unit);
+    let ranges = unit_ranges(title, &animator.unit);
     if ranges.is_empty() {
         return Vec::new();
     }
     let total = ranges.len();
+    let sync = matches!(animator.unit, TextUnit::Speech | TextUnit::Keywords);
+    let keywords = matches!(animator.unit, TextUnit::Keywords);
+    // Keep untimed punctuation with the preceding word. Without any timing
+    // data the renderer uses its normal character stagger.
+    let mut word_index = 0;
     let mut parts: Vec<AnimPart> = (0..total)
-        .map(|index| AnimPart {
-            index,
-            total,
-            backdrop: false,
+        .map(|index| {
+            let word = title.words.get(index).filter(|w| sync && (w.from == ranges[index].0 || index == 0));
+            AnimPart {
+                cue: if animator.unit == TextUnit::SpeechCharacter {
+                    let pos = ranges[index].0;
+                    while title.words.get(word_index + 1).is_some_and(|w| w.from <= pos) {
+                        word_index += 1;
+                    }
+                    title.words.get(word_index).map(|w| {
+                        let span = w.to.saturating_sub(w.from).max(1);
+                        let fraction = f64::from(pos.saturating_sub(w.from).min(span)) / f64::from(span);
+                        w.start + (w.end - w.start) * fraction - offset
+                    })
+                } else {
+                    word.map(|w| w.start - offset)
+                },
+                animate: !keywords || word.is_some_and(|w| w.keyword),
+                index,
+                total,
+                backdrop: false,
+            }
         })
         .collect();
     if title.plate.is_some() {
         parts.push(AnimPart {
+            cue: None,
+            animate: false,
             index: 0,
             total,
             backdrop: true,
@@ -1318,36 +1399,40 @@ fn animator_parts(title: &Title) -> Vec<AnimPart> {
     parts
 }
 
-/// The character index ranges of a title's animation units. Characters
-/// skip whitespace; words are runs of non-whitespace characters.
-fn unit_ranges(content: &str, unit: &TextUnit) -> Vec<(u32, u32)> {
-    match unit {
-        TextUnit::Character => content
-            .chars()
-            .enumerate()
-            .filter(|(_, ch)| !ch.is_whitespace())
-            .map(|(at, _)| (at as u32, at as u32 + 1))
-            .collect(),
-        TextUnit::Word => {
-            let mut out = Vec::new();
-            let mut start: Option<u32> = None;
-            for (at, ch) in content.chars().enumerate() {
-                match (ch.is_whitespace(), start) {
-                    (false, None) => start = Some(at as u32),
-                    (true, Some(from)) => {
-                        out.push((from, at as u32));
-                        start = None;
-                    }
-                    _ => {}
-                }
-            }
-            if let Some(from) = start {
-                out.push((from, content.chars().count() as u32));
-            }
-            out
-        }
-        TextUnit::Unknown(_) => Vec::new(),
+/// Transcript offsets are Unicode scalar positions. Keep punctuation and
+/// unaligned characters with the adjacent word rather than dropping them.
+fn unit_ranges(title: &Title, unit: &TextUnit) -> Vec<(u32, u32)> {
+    let content = &title.content;
+    let count = content.chars().count() as u32;
+    let words = &title.words;
+    if matches!(unit, TextUnit::Word | TextUnit::Speech | TextUnit::Keywords)
+        && !words.is_empty()
+        && words.iter().all(|w| w.from < w.to && w.to <= count)
+        && words.windows(2).all(|w| w[0].to <= w[1].from)
+    {
+        return words.iter().enumerate().map(|(i,w)| {
+            let start = if i == 0 { 0 } else { w.from };
+            (start, words.get(i+1).map_or(count, |next| next.from))
+        }).collect();
     }
+    if matches!(unit, TextUnit::Unknown(_) | TextUnit::Keywords) {
+        return Vec::new();
+    }
+    let mut ranges = Vec::new();
+    let mut start = None;
+    for (i, ch) in content.chars().enumerate() {
+        let i = i as u32;
+        let separate = matches!(unit, TextUnit::Character | TextUnit::SpeechCharacter)
+            || matches!(ch, '㐀'..='䶿' | '一'..='鿿' | '𠀀'..='𲎯');
+        if separate || ch.is_whitespace() {
+            if let Some(from) = start.take() { ranges.push((from, i)); }
+            if !ch.is_whitespace() { ranges.push((i,i+1)); }
+        } else {
+            start.get_or_insert(i);
+        }
+    }
+    if let Some(from) = start { ranges.push((from,count)); }
+    ranges
 }
 
 /// A window in a sequence's own time mapped onto the timeline that shows
@@ -1516,6 +1601,14 @@ fn placed_in<'a>(
                 Cow::Owned(shown)
             };
             let (parts, anims) = match &adjusted.content {
+                Content::Title(title) if title.animator.as_ref().is_some_and(|a| a.kind == TextAnimKind::Karaoke) => (
+                    karaoke_parts(
+                        title,
+                        adjusted.offset.display_seconds(),
+                        concat_doc::TickDur::from(adjusted.len).display_seconds(),
+                    ),
+                    Vec::new(),
+                ),
                 Content::Title(title) => {
                     let variety = title
                         .word_looks
@@ -1528,9 +1621,9 @@ fn placed_in<'a>(
                         before = Some(pick);
                         variety.colors.get(pick).copied()
                     });
-                    let words = word_parts(adjusted.as_ref(), title, tint);
-                    let anims = if words.is_empty() {
-                        animator_parts(title)
+                    let anims = animator_parts(title, adjusted.offset.display_seconds());
+                    let words = if anims.is_empty() {
+                        word_parts(adjusted.as_ref(), title, tint)
                     } else {
                         Vec::new()
                     };
@@ -1912,6 +2005,23 @@ fn title_style(style: &Title) -> TitleStyle {
 /// spoken word's run among the style's runs. A word past the title's, or
 /// a title with no looks for its words, is the title as it is.
 fn spoken_style(title: &Title, moment: Moment) -> (TitleStyle, Option<usize>) {
+    if let Some(a) = &title.animator && a.kind == TextAnimKind::Karaoke {
+        if moment.word == usize::MAX { return (title_style(title), None); }
+        let Some(&(from, to)) = unit_ranges(title, &a.unit).get(moment.word) else {
+            return (title_style(title), None);
+        };
+        // Reuse the normal run compositor; change just the active fill.
+        let mut shown = title.clone();
+        shown.animator = None;
+        shown.words = vec![concat_doc::model::TimedWord {
+            from, to, start: 0., end: 1., keyword: false,
+        }];
+        let mut looks = concat_doc::model::WordLooks::default();
+        let yellow = Color::rgb(255, 218, 84);
+        looks.spoken.color = Some(if title.color == yellow { Color::rgb(74, 230, 255) } else { yellow });
+        shown.word_looks = Some(Box::new(looks));
+        return spoken_style(&shown, Moment { word: 0, layer: Layer::Whole, tint: None });
+    }
     let (Some(looks), Some(said)) = (&title.word_looks, title.words.get(moment.word)) else {
         return (title_style(title), None);
     };
@@ -2058,12 +2168,38 @@ fn spoken_style(title: &Title, moment: Moment) -> (TitleStyle, Option<usize>) {
 /// layer, with all units hidden, so overlapping unit layers never stack
 /// translucent plates on each other. Returns the painter's style and the
 /// index of the visible unit's run among its runs, for centring a pop.
+// Choose a balanced boundary, preferring transcript words or whitespace.
+// Offsets in the document stay untouched; only the rendered text gets a break.
+fn headline_break(title: &Title) -> Option<u32> {
+    let chars: Vec<char> = title.content.chars().collect();
+    if let Some(i) = chars.iter().position(|&c| c == '\n') {
+        return Some(i as u32 + 1);
+    }
+    if chars.len() < 4 { return None; }
+    let middle = chars.len() / 2;
+    let best = title.words.iter().skip(1).map(|w| w.from as usize)
+        .filter(|&i| i > 0 && i < chars.len())
+        .min_by_key(|i| i.abs_diff(middle));
+    best.or_else(|| (1..chars.len()).filter(|&i| {
+        !chars[i].is_whitespace()
+            && !(chars[i - 1].is_ascii_alphanumeric() && chars[i].is_ascii_alphanumeric())
+    }).min_by_key(|i| i.abs_diff(middle))).map(|i| i as u32)
+}
+
 fn animator_style(title: &Title, moment: AnimMoment) -> (TitleStyle, Option<usize>) {
     let Some(animator) = &title.animator else {
         return (title_style(title), None);
     };
-    let ranges = unit_ranges(&title.content, &animator.unit);
+    let ranges = unit_ranges(title, &animator.unit);
     let active = (!moment.backdrop && moment.unit < ranges.len()).then_some(moment.unit);
+    let mut content = title.content.clone();
+    let line = if animator.kind == TextAnimKind::Stack { headline_break(title) } else { None };
+    let inserted = line.filter(|_| !content.contains('\n'));
+    if let Some(split) = inserted
+        && let Some((at, _)) = content.char_indices().nth(split as usize)
+    {
+        content.insert(at, '\n');
+    }
     let mut runs: Vec<TextRun> = Vec::with_capacity(ranges.len());
     for (index, &(start, end)) in ranges.iter().enumerate() {
         let own = title
@@ -2072,11 +2208,30 @@ fn animator_style(title: &Title, moment: AnimMoment) -> (TitleStyle, Option<usiz
             .find(|run| run.start < end && run.end > start)
             .cloned()
             .unwrap_or_default();
-        let _ = index;
-        runs.push(TextRun { start, end, ..own });
+        let lower = line.is_some_and(|at| start >= at);
+        let mut run = TextRun { start, end, ..own };
+        let size = run.font_scale.unwrap_or(1.);
+        if animator.kind == TextAnimKind::Highlight && title.words.iter().any(|w| w.keyword && start < w.to && end > w.from) {
+            run.color = Some(Color::rgb(255, 218, 84));
+            run.font_weight = Some(700.);
+        } else if animator.kind == TextAnimKind::Cascade {
+            run.font_scale = Some((size * if index % 2 == 0 { 0.90 } else { 1.11 }).clamp(0.1, 10.));
+        } else if line.is_some() {
+            run.font_scale = Some((size * if lower { 1.12 } else { 0.78 }).clamp(0.1, 10.));
+            if lower {
+                run.color = Some(Color::rgb(255, 218, 84));
+                run.font_weight = Some(700.);
+            }
+            if let Some(at) = inserted {
+                run.start += u32::from(start >= at);
+                run.end += u32::from(end > at);
+            }
+        }
+        runs.push(run);
     }
     let mut style = title_style(&Title {
-        runs: runs.clone(),
+        content,
+        runs,
         words: Vec::new(),
         word_looks: None,
         ..title.clone()
@@ -2109,6 +2264,19 @@ struct Piece {
 /// bobbing) over `share`, the title's whole length. Units outside the
 /// animator's range stay still. The focus box centres a pop about the
 /// unit rather than the frame.
+// A stable permutation keeps scrubbing and offline export in sync.
+fn shuffle_rank(index: usize, total: usize) -> usize {
+    if total < 2 { return 0; }
+    let mut step = total / 2 + 1;
+    while step > 1 {
+        let (mut a, mut b) = (total, step);
+        while b != 0 { (a, b) = (b, a % b); }
+        if a == 1 { break; }
+        step -= 1;
+    }
+    (index * step + total / 2) % total
+}
+
 fn animator_keys(
     animator: &TextAnimator,
     part: &AnimPart,
@@ -2117,7 +2285,7 @@ fn animator_keys(
     canvas: (u32, u32),
     frame: (u32, u32),
 ) -> Vec<concat_export::ExportKey> {
-    if share.duration <= 0.0 || part.backdrop || part.total == 0 {
+    if share.duration <= 0.0 || part.backdrop || !part.animate || part.total == 0 {
         return Vec::new();
     }
     let position = if part.total > 1 {
@@ -2141,11 +2309,30 @@ fn animator_keys(
         property: property.to_owned(),
         at: at.clamp(0.0, 1.0),
         value,
-        ease,
+        ease: match animator.curve {
+            1 => LINEAR,
+            2 => [0.42, 0.0, 1.0, 1.0],
+            3 => EASE_OUT,
+            4 => EASE,
+            _ => ease,
+        },
     };
     let strength = animator.strength.clamp(0.0, 3.0);
-    let begin = (animator.delay + part.index as f64 * animator.stagger).clamp(0.0, duration);
-    let end = (begin + animator.duration.max(0.02)).min(duration);
+    let span = animator.duration.max(0.02);
+    let (begin, end) = if let Some(cue) = part.cue {
+        let begin = cue + animator.delay;
+        if begin < 0.0 || begin >= duration { return Vec::new(); }
+        (begin, (begin + span).min(duration))
+    } else {
+        // Fit short captions as a whole so the final letters never appear first.
+        let total = animator.delay + (part.total - 1) as f64 * animator.stagger + span;
+        let fit = (duration * 0.95 / total).min(1.0);
+        let order = if animator.kind == TextAnimKind::Shuffle {
+            shuffle_rank(part.index, part.total)
+        } else { part.index };
+        let begin = (animator.delay + order as f64 * animator.stagger) * fit;
+        (begin, begin + span * fit)
+    };
     if end <= begin + 1e-6 {
         return Vec::new();
     }
@@ -2161,13 +2348,50 @@ fn animator_keys(
     });
     let mut keys = Vec::new();
     match animator.kind {
-        TextAnimKind::Typewriter => {
+        TextAnimKind::Karaoke => {}
+        TextAnimKind::Typewriter | TextAnimKind::Rise | TextAnimKind::Bounce
+        | TextAnimKind::Stack | TextAnimKind::Cascade | TextAnimKind::Shuffle
+        | TextAnimKind::Horizontal | TextAnimKind::Arc => {
             if !keyed("opacity") {
-                if begin > 0.0 {
-                    keys.push(key("opacity", 0.0, 0.0, LINEAR));
-                    keys.push(key("opacity", begin / duration, 0.0, LINEAR));
+                if begin > 0.0 { keys.push(key("opacity", 0.0, 0.0, LINEAR)); }
+                keys.push(key("opacity", begin / duration, 0.0, LINEAR));
+                let fade = if animator.kind == TextAnimKind::Typewriter { end } else { begin + (end-begin)*0.42 };
+                keys.push(key("opacity", fade / duration, 1.0, EASE_OUT));
+            }
+            if matches!(animator.kind, TextAnimKind::Horizontal | TextAnimKind::Arc) {
+                if !keyed("offsetX") {
+                    let x = -1.5 * strength * tall / frame_w;
+                    keys.push(key("offsetX", begin / duration, x, LINEAR));
+                    keys.push(key("offsetX", end / duration, 0., EASE_OUT));
                 }
-                keys.push(key("opacity", end / duration, 1.0, EASE_OUT));
+                if animator.kind == TextAnimKind::Arc && !keyed("offsetY") {
+                    for n in 0..=8 {
+                        let t = n as f64 / 8.;
+                        keys.push(key("offsetY", (begin + t * (end - begin)) / duration,
+                            -3.2 * t * (1. - t) * strength * tall / frame_h, LINEAR));
+                    }
+                }
+            } else if animator.kind != TextAnimKind::Typewriter && !keyed("offsetY") {
+                let direction = if animator.kind == TextAnimKind::Cascade && part.index % 2 == 1 { -1.0 } else { 1.0 };
+                let lift = direction * 0.56 * strength * tall / frame_h;
+                if begin > 0.0 { keys.push(key("offsetY", 0.0, lift, LINEAR)); }
+                keys.push(key("offsetY", begin / duration, lift, LINEAR));
+                if matches!(animator.kind, TextAnimKind::Bounce | TextAnimKind::Cascade) {
+                    for (t, y) in [(0.43,-0.42), (0.71,0.15), (0.88,-0.055)] {
+                        keys.push(key("offsetY", (begin+t*(end-begin))/duration, lift*y, EASE));
+                    }
+                }
+                keys.push(key("offsetY", end / duration, 0.0, EASE_OUT));
+            }
+        }
+        TextAnimKind::Emphasis | TextAnimKind::Highlight => {
+            if !keyed("scale") && !keyed("offsetX") && !keyed("offsetY") {
+                for (t, bump) in [(0.0,0.0),(0.32,0.24*strength),(1.0,0.0)] {
+                    let at = (begin + t*(end-begin))/duration;
+                    keys.push(key("scale", at, 1.0+bump, EASE));
+                    keys.push(key("offsetX", at, -dx*bump/frame_w, EASE));
+                    keys.push(key("offsetY", at, -dy*bump/frame_h, EASE));
+                }
             }
         }
         TextAnimKind::Pop => {
@@ -2382,11 +2606,7 @@ fn cut_to(clip: ExportClip, from: f64, to: f64) -> ExportClip {
             .collect(),
         fade_in: if first { clip.fade_in } else { 0.0 },
         fade_out: if last { clip.fade_out } else { 0.0 },
-        motion: clip.motion.map(|motion| concat_core::motion::Motion {
-            enter: motion.enter.filter(|_| first),
-            exit: motion.exit.filter(|_| last),
-            cycle: motion.cycle,
-        }),
+        motion_span: Some((from * length, length)),
         ..clip
     }
 }
@@ -2502,6 +2722,93 @@ mod tests {
     use crate::test_doc::{Doc, at, long};
     use concat_doc::commands::{Command, KeyProperty, RunStyle};
     use concat_doc::model::{Ease, TextCase};
+
+    #[test]
+    fn shuffled_letters_are_a_stable_permutation() {
+        for n in 2..100 {
+            let mut ranks: Vec<_> = (0..n).map(|i| shuffle_rank(i, n)).collect();
+            assert_ne!(ranks[0], 0);
+            ranks.sort_unstable();
+            assert_eq!(ranks, (0..n).collect::<Vec<_>>());
+        }
+    }
+
+    #[test]
+    fn karaoke_preserves_silence_trim_and_original_word_data() {
+        let t = Title {
+            content: "春风十里".into(),
+            words: vec![timed(0.2, 0, 2), timed(0.8, 2, 4)],
+            animator: Some(TextAnimator {
+                kind: TextAnimKind::Karaoke, unit: TextUnit::Speech, ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let parts = karaoke_parts(&t, 0.3, 1.);
+        assert_eq!(parts.iter().map(|p| p.index).collect::<Vec<_>>(), vec![0, usize::MAX, 1, usize::MAX]);
+        assert_eq!(parts[1].cache_slot(), parts[3].cache_slot());
+        assert_ne!(parts[1].cache_slot(), parts[0].cache_slot());
+        assert_ne!(parts[1].cache_slot(), parts[2].cache_slot());
+        assert!((parts[0].to - 0.2).abs() < 1e-6 && (parts[2].from - 0.5).abs() < 1e-6);
+        let (style, index) = spoken_style(&t, spoken_at(1, Layer::Whole));
+        let run = &style.runs[index.unwrap()];
+        assert_eq!((run.start, run.end, run.color.as_deref()), (2, 4, Some("#ffda54")));
+        assert_eq!(spoken_style(&t, spoken_at(usize::MAX, Layer::Whole)).0, title_style(&t));
+        assert!(t.word_looks.is_none() && t.words.len() == 2);
+        let plain = Title { words: vec![], ..t };
+        assert_eq!(karaoke_parts(&plain, 0., 0.12).len(), 4);
+    }
+
+    #[test]
+    fn headline_and_cascade_are_paint_only() {
+        let mut t = Title {
+            content: "春风十里".into(),
+            animator: Some(TextAnimator { kind: TextAnimKind::Stack, ..Default::default() }),
+            ..Default::default()
+        };
+        let moment = AnimMoment { unit: 2, backdrop: false };
+        let (stack, active) = animator_style(&t, moment);
+        assert_eq!(stack.content, "春风\n十里");
+        assert_eq!(stack.runs[active.unwrap()].start, 3);
+        assert_eq!(stack.runs[2].font_scale, Some(1.12));
+        assert_eq!(t.content, "春风十里");
+        t.animator.as_mut().unwrap().kind = TextAnimKind::Cascade;
+        let (cascade, _) = animator_style(&t, moment);
+        assert_eq!(cascade.content, t.content);
+        assert_ne!(cascade.runs[0].font_scale, cascade.runs[1].font_scale);
+        t.content = "Composer".into();
+        assert_eq!(headline_break(&t), None);
+        t.content = "第一行\n第二行".into();
+        t.animator.as_mut().unwrap().kind = TextAnimKind::Stack;
+        assert_eq!(animator_style(&t, moment).0.content, t.content);
+    }
+
+    #[test]
+    fn composer_mixed_text_and_timed_words() {
+        let mut t=Title { content:"中文 AE 26".into(), ..Default::default() };
+        assert_eq!(unit_ranges(&t,&TextUnit::Word),vec![(0,1),(1,2),(3,5),(6,8)]);
+        assert_eq!(unit_ranges(&t,&TextUnit::Speech),unit_ranges(&t,&TextUnit::Word));
+        t.words=vec![
+            concat_doc::model::TimedWord{from:0,to:2,start:0.2,end:0.6,keyword:false},
+            concat_doc::model::TimedWord{from:3,to:8,start:0.85,end:1.4,keyword:true}
+        ];
+        t.animator=Some(TextAnimator{kind:TextAnimKind::Emphasis,unit:TextUnit::Keywords,..Default::default()});
+        t.word_looks=Some(Box::default());
+        let parts=animator_parts(&t,0.25);
+        assert_eq!(parts.len(),2);
+        assert!(!parts[0].animate && parts[1].animate);
+        assert!((parts[1].cue.unwrap()-0.6).abs()<1e-6);
+        t.animator.as_mut().unwrap().unit = TextUnit::SpeechCharacter;
+        let parts = animator_parts(&t, 0.1);
+        assert_eq!(parts.len(), 6);
+        for (part, expected) in parts.iter().zip([0.1, 0.3, 0.75, 0.86, 1.08, 1.19]) {
+            assert!((part.cue.unwrap() - expected).abs() < 1e-6);
+        }
+        t.words.clear();
+        assert!(animator_parts(&t, 0.).iter().all(|p| p.cue.is_none()));
+        t.animator.as_mut().unwrap().unit=TextUnit::Character;
+        assert_eq!(animator_parts(&t,0.).len(),6);
+        assert!(animator_parts(&t,0.).iter().all(|p|p.cue.is_none()));
+    }
 
     fn scratch(name: &str) -> AppDirs {
         let dir =
@@ -3047,6 +3354,7 @@ mod tests {
         };
         let middle = cut_to(clip.clone(), 0.25, 0.5);
         assert_eq!((middle.start, middle.duration), (2.0, 1.0));
+        assert_eq!(middle.motion_span, Some((1.0, 4.0)));
         assert_eq!((middle.fade_in, middle.fade_out), (0.0, 0.0));
         let first = cut_to(clip.clone(), 0.0, 0.25);
         assert_eq!((first.fade_in, first.fade_out), (0.3, 0.0));

@@ -22,6 +22,20 @@ use crate::doc_view::{self, bench::Bench};
 /// microsecond.
 const CLOSE: f64 = 1e-6;
 
+#[test]
+fn tail_paste_keeps_spacing_and_rejects_overlapping_destinations() {
+    let mut copier = Copier::new(MediaKind::Video, 1.);
+    let ids: Vec<_> = (0..100).map(|n| copier.lay(n as f64 * 2.)).collect();
+    let cmd = |t| Command::AppendCopies {items:ids.clone(),at:doc_view::tick(t)};
+    assert!(concat_doc::commands::made(&copier.bench.document,&cmd(198.)).is_err());
+    let (doc, result) = concat_doc::commands::made(&copier.bench.document,&cmd(200.)).unwrap();
+    let copies = result.selection.unwrap();
+    assert_eq!(copies.len(), 100);
+    for (n,id) in copies.into_iter().enumerate() {
+        assert_eq!(doc_view::item(&doc,id).unwrap().start,doc_view::tick(200. + 2. * n as f64));
+    }
+}
+
 struct Copier {
     bench: Bench,
     media: MediaId,

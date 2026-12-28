@@ -58,10 +58,74 @@ fn looping(kind: Cycle) -> MotionTile {
     tile(frames, kind.pose(0.3, 1.0))
 }
 
+pub(crate) fn letters(app: &App, prefs: &crate::prefs::Preferences) {
+    let tiles = app.global::<MotionTiles>();
+    tiles.set_letter_favorites(ModelRc::new(VecModel::from(
+        (0..13).filter(|i| prefs.letter_stars.contains(i)).collect::<Vec<_>>(),
+    )));
+    tiles.set_letter_stars(ModelRc::new(VecModel::from(
+        (0..13).map(|i| prefs.letter_stars.contains(&i)).collect::<Vec<_>>(),
+    )));
+    let mut saved = Vec::new();
+    let mut kinds = Vec::new();
+    for (_, animator, motion) in &prefs.letter_bank {
+        use concat_doc::model::TextAnimKind::*;
+        let (a, m) = concat_doc::file::read_text_motion(animator, motion).unwrap_or_default();
+        kinds.push(match a.map(|a|a.kind) {
+            Some(Typewriter)=>0,Some(Pop)=>1,Some(Wave)=>2,Some(Rise)=>3,Some(Bounce)=>4,
+            Some(Emphasis)=>5,Some(Karaoke)=>6,Some(Cascade)=>7,Some(Stack)=>8,Some(Horizontal)=>9,
+            Some(Arc)=>10,Some(Shuffle)=>11,Some(Highlight)=>12,_=>-1
+        });
+        let m = concat_export::flatten::motion(&m).unwrap_or_default();
+        let frames = (0..90).map(|i|m.pose_at(i as f64/30.,3.)).collect();
+        saved.push(tile(frames,m.pose_at(0.15,3.)));
+    }
+    tiles.set_saved_letters(ModelRc::new(VecModel::from(kinds)));
+    tiles.set_saved_tiles(ModelRc::new(VecModel::from(saved)));
+    tiles.set_letter_bank(ModelRc::new(VecModel::from(
+        prefs.letter_bank.iter().map(|p| slint::SharedString::from(p.0.as_str())).collect::<Vec<_>>(),
+    )));
+}
+
+pub(crate) fn stars(app: &App, names: &[String]) {
+    app.global::<MotionTiles>()
+        .set_stars(ModelRc::new(VecModel::from(
+            crate::composer::bank()
+                .iter()
+                .map(|c| names.contains(&c.name))
+                .collect::<Vec<_>>(),
+        )));
+}
+
 /// Gives the panel its cards; once, at start.
-pub(crate) fn install(app: &App) {
+pub(crate) fn install(app: &App, valid_pack: bool) {
     let tiles = app.global::<MotionTiles>();
     let list = |cards: Vec<MotionTile>| ModelRc::new(VecModel::from(cards));
+    let bank = crate::composer::bank();
+    tiles.set_pack_error(!valid_pack);
+    tiles.on_filter_presets(|group, query, stars| {
+        use slint::Model;
+        ModelRc::new(VecModel::from(crate::composer::matches(
+            group,
+            query.as_str(),
+            |i| stars.row_data(i).unwrap_or(false),
+        )))
+    });
+    tiles.set_combo_names(ModelRc::new(VecModel::from(
+        bank.iter()
+            .map(|c| c.name.as_str().into())
+            .collect::<Vec<slint::SharedString>>(),
+    )));
+    tiles.set_combos(list(
+        bank.iter()
+            .map(|c| {
+                let m = c.fit(3.0);
+                let frames = (0..90).map(|i| m.pose_at(i as f64 / 30.0, 3.0)).collect();
+                let sample = m.enter.map_or(0.32, |a| a.seconds * 0.28);
+                tile(frames, m.pose_at(sample, 3.0))
+            })
+            .collect(),
+    ));
     tiles.set_enter(list(Move::ALL.into_iter().map(entering).collect()));
     tiles.set_exit(list(Move::ALL.into_iter().map(leaving).collect()));
     tiles.set_cycle(list(Cycle::ALL.into_iter().map(looping).collect()));

@@ -557,7 +557,6 @@
   "monitor.previewFailed": "Pregled nije uspio: {0}",
   "monitor.previewMissing": "Pregled nije uspio: {0} nedostaje.",
   "motion.amount": "Jačina",
-  "motion.animate": "Animacija",
   "motion.breathe": "Disanje",
   "motion.drop": "Pad",
   "motion.fade": "Pretapanje",

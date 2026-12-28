@@ -98,6 +98,8 @@ pub struct Clip {
     /// How it comes on, goes off and moves in between, over its keys; see
     /// [`Motion`]. None for none.
     pub motion: Option<Motion>,
+    /// Elapsed time at this slice and duration of the unsliced title, in seconds.
+    pub motion_span: Option<(f64, f64)>,
     /// One moment of another clip, held for this one's whole span: every
     /// key, move and keyed mask or effect number reads that moment, not
     /// this clip's own time. A transition's stand-in holds the clip it
@@ -263,6 +265,7 @@ impl Clip {
             retime: None,
             animation: None,
             motion: None,
+            motion_span: None,
             frozen: None,
             blend: Blend::Normal,
             hold: false,
@@ -306,9 +309,13 @@ impl Clip {
     /// Where the clip's moves have it at `time`; None for a clip with none.
     pub fn pose_at(&self, time: Rational) -> Option<Pose> {
         let motion = self.motion.as_ref().filter(|motion| !motion.is_empty())?;
-        Some(match self.frozen {
-            Some(frozen) => motion.pose_at(frozen.local, frozen.length),
-            None => motion.pose_at((time - self.start).as_f64(), self.duration.as_f64()),
+        let (local, length) = match self.frozen {
+            Some(frozen) => (frozen.local, frozen.length),
+            None => ((time - self.start).as_f64(), self.duration.as_f64()),
+        };
+        Some(match self.motion_span {
+            Some((elapsed, whole)) => motion.pose_at(elapsed + local, whole),
+            None => motion.pose_at(local, length),
         })
     }
 
@@ -608,6 +615,24 @@ mod tests {
 
     fn seconds(value: i64) -> Rational {
         Rational::from_int(value)
+    }
+
+    #[test]
+    fn sliced_subtitles_keep_whole_motion_clock() {
+        use crate::motion::{Cycle, Looping, Move, Moving};
+        let mut whole = Clip::new(MediaRef::new("title"), seconds(0), seconds(4));
+        whole.motion = Some(Motion {
+            enter: Some(Moving { kind: Move::Fade, seconds: 1.5 }),
+            exit: Some(Moving { kind: Move::ZoomOut, seconds: 1.5 }),
+            cycle: Some(Looping { kind: Cycle::Pulse, seconds: 1.3, amount: 0.5 }),
+        });
+        for i in 0..4 {
+            let mut slice = Clip::new(MediaRef::new("word"), seconds(i), seconds(1));
+            slice.motion = whole.motion;
+            slice.motion_span = Some((i as f64, 4.0));
+            let at = Rational::new(i * 4 + 1, 4);
+            assert_eq!(slice.pose_at(at), whole.pose_at(at));
+        }
     }
 
     fn fixture() -> (Timeline, TrackId, ClipId) {

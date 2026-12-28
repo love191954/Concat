@@ -797,6 +797,13 @@ pub enum Command {
         /// The clips.
         items: Vec<ItemId>,
     },
+    /// Append an unchanged clipboard selection on its original lanes in one edit.
+    AppendCopies {
+        /// Source clips, in selection order.
+        items: Vec<ItemId>,
+        /// Absolute start of the earliest copy.
+        at: Tick,
+    },
     /// `replaceClipMedia`: a clip pointed at another file, added to the
     /// bin when it is not there. With `enhanced` the file is the clip's
     /// Enhance and the clip keeps its own as the original.
@@ -1214,6 +1221,7 @@ impl Command {
             Command::RateStretch { .. } => "Rate stretch",
             Command::SplitClips { .. } => "Split clip",
             Command::DuplicateClips { .. } => "Duplicate",
+            Command::AppendCopies { .. } => "Paste",
             Command::ReplaceClipMedia { .. } => "Replace file",
             Command::SetClipEnhanced { .. } => "Enhance",
             Command::FreezeFrame { .. } => "Freeze frame",
@@ -1607,6 +1615,7 @@ impl Ed<'_> {
             } => self.rate_stretch(*item, *delta, *ripple),
             C::SplitClips { items, at } => self.split_clips(items, *at),
             C::DuplicateClips { items } => self.duplicate(items),
+            C::AppendCopies { items, at } => self.append_copies(items, *at),
             C::ReplaceClipMedia {
                 item,
                 file,

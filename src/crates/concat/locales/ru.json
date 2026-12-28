@@ -557,7 +557,6 @@
   "monitor.previewFailed": "Просмотр не удался: {0}",
   "monitor.previewMissing": "Просмотр не удался: файл {0} отсутствует.",
   "motion.amount": "Сила",
-  "motion.animate": "Анимация",
   "motion.breathe": "Дыхание",
   "motion.drop": "Падение",
   "motion.fade": "Растворение",

@@ -230,10 +230,10 @@ export enum ClipField {
     /// text bevel (highlight/shadow chisel): on, depth in em, light angle
     bevel-on, bevel-depth, bevel-angle,
     /// text animator preset: 0 none, 1 typewriter, 2 pop, 3 wave
-    text-anim-kind,
+    text-anim-kind, text-anim-preset, text-anim-curve,
     /// animator unit: 0 per character, 1 per word
     text-anim-unit,
-    text-anim-duration, text-anim-stagger, text-anim-strength,
+    text-anim-delay, text-anim-duration, text-anim-stagger, text-anim-strength,
     stroke-opacity,
     /// the background's opacity is its colour's alpha, as the stroke's is;
     /// its corner radius is a fraction of frame height
@@ -271,7 +271,7 @@ export enum ClipField {
     mask-add, mask-select, mask-remove, mask-move,
     /// the moves: an entrance, an exit and a loop as places in their lists,
     /// below zero for none, and their seconds; the loop's amount 0..2
-    motion-in, motion-in-seconds, motion-out, motion-out-seconds,
+    composer-preset, motion-in, motion-in-seconds, motion-out, motion-out-seconds,
     motion-loop, motion-loop-seconds, motion-loop-amount,
     mask-x, mask-y, mask-width, mask-height, mask-rotation, mask-roundness, mask-feather,
     mask-expand, mask-opacity,
@@ -537,6 +537,7 @@ export struct SelectedClipData {
     /// out, pop, drop, rise, spin, flip, swing, squash) and the loop's in
     /// the loop list (pulse, heartbeat, float, wiggle, sway, jitter, spin,
     /// flicker, breathe), -1 for none; their seconds, and the loop's amount
+    composer-index: int,
     motion-in: int,
     motion-in-seconds: float,
     motion-out: int,
@@ -730,9 +731,13 @@ export struct SelectedClipData {
     /// text animator preset: 0 none, 1 typewriter, 2 pop, 3 wave
     text-anim-kind: int,
     text-anim-unit: int,
+    text-anim-timed: bool,
+    text-anim-marked: bool,
+    text-anim-delay: float,
     text-anim-duration: float,
     text-anim-stagger: float,
     text-anim-strength: float,
+    text-anim-curve: int,
 
     /// the background behind the words - the plate, to the painter; fully
     /// transparent means none

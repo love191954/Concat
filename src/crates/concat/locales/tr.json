@@ -557,7 +557,6 @@
   "monitor.previewFailed": "Önizleme başarısız: {0}",
   "monitor.previewMissing": "Önizleme başarısız: {0} eksik.",
   "motion.amount": "Miktar",
-  "motion.animate": "Canlandır",
   "motion.breathe": "Nefes",
   "motion.drop": "Düşme",
   "motion.fade": "Solma",

@@ -557,7 +557,6 @@
   "monitor.previewFailed": "L'aperçu a échoué : {0}",
   "monitor.previewMissing": "L'aperçu a échoué : {0} est manquant.",
   "motion.amount": "Intensité",
-  "motion.animate": "Animer",
   "motion.breathe": "Respiration",
   "motion.drop": "Chute",
   "motion.fade": "Fondu",

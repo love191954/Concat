@@ -1170,6 +1170,23 @@ impl Studio {
             lanes.get(row).is_some_and(|lane| self.lane_locked(*lane))
         });
         self.flush_commit();
+        // At the tail the original lane spacing already guarantees a free destination.
+        // Avoid two document commits and preview invalidations per clip.
+        if held.len() > 1 && shift == 0
+            && lanes.iter().all(|&lane| self.doc().items.index().on_lane(lane).all(|(_, _, end)| end <= base))
+        {
+            let items: Option<Vec<_>> = held.iter().zip(&plan).map(|(h, place)| {
+                let (row, _) = (*place)?;
+                if lanes[row] != h.clip.lane || h.clip.group.is_some() || h.clip.link.is_some() {
+                    return None;
+                }
+                doc_view::id_of(self.doc(), &h.clip)
+            }).collect();
+            if let Some(items) = items {
+                self.apply(Command::AppendCopies {items, at: base});
+                return;
+            }
+        }
         let mut created = Vec::new();
         for (held, place) in held.iter().zip(plan) {
             let Some((row, start)) = place else {
