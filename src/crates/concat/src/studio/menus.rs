@@ -876,7 +876,7 @@ impl Studio {
         self.remove_selected(true);
     }
 
-    pub(super) fn remove_selected(&mut self, ripple: bool) {
+    pub(super) fn remove_selected(&mut self, ripple: bool) -> super::edit::EditOutcome {
         let doomed: Vec<ItemId> = self
             .selection
             .iter()
@@ -886,13 +886,18 @@ impl Studio {
             })
             .filter_map(|id| doc_view::parse(id))
             .collect();
-        if !doomed.is_empty() {
-            self.apply(Command::RemoveClips {
-                items: doomed,
-                ripple,
-            });
+        if doomed.is_empty() {
+            return super::edit::EditOutcome::Refused(t("studio.cutNothing"));
         }
-        self.selection.clear();
+        let outcome = self.apply_result(Command::RemoveClips {
+            items: doomed,
+            ripple,
+        });
+        if let super::edit::EditOutcome::Refused(error) = &outcome {
+            let error = error.clone();
+            self.notify(&error, true);
+        }
+        outcome
     }
 
     /// A freeze frame at the playhead on a picture clip.

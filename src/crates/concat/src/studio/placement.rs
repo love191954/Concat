@@ -612,15 +612,20 @@ impl Studio {
         }
     }
     pub(super) fn ripple_locked(&self, cmd: &Command) -> bool {
-        if !matches!(
-            cmd,
-            Command::RemoveClips { ripple: true, .. }
+        fn ripples(cmd: &Command) -> bool {
+            match cmd {
+                Command::RemoveClips { ripple: true, .. }
                 | Command::RemoveRange { ripple: true, .. }
                 | Command::TrimClip { ripple: true, .. }
                 | Command::AddClip { ripple: true, .. }
                 | Command::AddClipRange { ripple: true, .. }
                 | Command::AddClipsInSequence { ripple: true, .. }
-        ) {
+                | Command::SetClipSpeed { ripple: true, .. } => true,
+                Command::Batch { commands } => commands.iter().any(ripples),
+                _ => false,
+            }
+        }
+        if !ripples(cmd) {
             return false;
         }
         if !v::lanes(&self.document)

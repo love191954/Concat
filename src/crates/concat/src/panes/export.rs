@@ -14,8 +14,9 @@
 //! fields.
 
 use concat_core::Halt;
+use concat_doc::Document;
 use concat_doc::commands::Command;
-use concat_doc::model::{ColorSpace, Frame, SequenceId};
+use concat_doc::model::{ColorSpace, Frame, Model, SequenceId};
 use concat_host::export::{self, ExportSpec};
 use concat_media::ColorRange;
 use std::collections::HashSet;
@@ -26,6 +27,10 @@ use crate::doc_view;
 #[derive(Clone, Debug)]
 struct BatchItem {
     sequence: SequenceId,
+    /// The project snapshot taken when the batch was submitted, already
+    /// switched to this item's timeline. Later edits or switches cannot
+    /// change what a queued item renders.
+    document: Document<Model>,
     /// Timeline name, shown in the batch progress line.
     label: String,
     /// Final output path, already made unique.
@@ -92,20 +97,9 @@ fn is_hdr(color: &ColorSpace) -> bool {
     matches!(color, ColorSpace::Hlg | ColorSpace::Pq)
 }
 
-/// Cut the project down to the timeline's in/out range on a scratch copy
-/// before an export, so the written file holds only that stretch and the
-/// live timeline is untouched.
-fn trim_project_range(
-    project: &mut concat_doc::Document<concat_doc::model::Model>,
-    studio: &Studio,
-    range_only: bool,
-) -> Result<(), String> {
-    if !range_only {
-        return Ok(());
-    }
-    let Some((a, b)) = studio.range_bounds() else {
-        return Err(t("export.rangeNone"));
-    };
+/// Cut a scratch copy down to `[a, b)` seconds and verify it still holds
+/// something. The live document is never touched.
+fn trim_document_range(project: &mut Document<Model>, a: f32, b: f32) -> Result<(), String> {
     let command = concat_doc::commands::Command::KeepRange {
         from: doc_view::tick(f64::from(a)),
         to: doc_view::tick(f64::from(b)),
@@ -119,6 +113,23 @@ fn trim_project_range(
         return Err(t("export.rangeEmpty"));
     }
     Ok(())
+}
+
+/// Cut the project down to the timeline's in/out range on a scratch copy
+/// before an export, so the written file holds only that stretch and the
+/// live timeline is untouched.
+fn trim_project_range(
+    project: &mut concat_doc::Document<concat_doc::model::Model>,
+    studio: &Studio,
+    range_only: bool,
+) -> Result<(), String> {
+    if !range_only {
+        return Ok(());
+    }
+    let Some((a, b)) = studio.valid_range_bounds() else {
+        return Err(t("export.rangeInvalid"));
+    };
+    trim_document_range(project, a, b)
 }
 
 use crate::format::{bytes, eta};
@@ -268,6 +279,13 @@ pub struct ExportPane {
     /// open of the sheet. Until they do, marks that appear while the
     /// sheet is open default to range-only on their own.
     range_choice_made: bool,
+    /// The timeline this sheet's range and settings belong to. Switching
+    /// tabs invalidates the old form so a stale Submit cannot export the
+    /// wrong timeline's range.
+    bound_sequence: Option<SequenceId>,
+    /// Set when a switch reset the form under an open sheet: the next
+    /// Submit is refused once so the person confirms the new timeline.
+    needs_confirm: bool,
     /// The typed bitrate in kbps, the one written when `custom`.
     pub bitrate: u32,
     pub phase: ExportPhase,
@@ -314,6 +332,8 @@ impl Default for ExportPane {
             sdr: false,
             range_only: false,
             range_choice_made: false,
+            bound_sequence: None,
+            needs_confirm: false,
             bitrate: 8000,
             phase: ExportPhase::Idle,
             progress: 0.0,
@@ -381,6 +401,36 @@ impl ExportPane {
         self.sdr = true;
     }
 
+    /// Tell an open sheet that the shown timeline may have changed. When it
+    /// has, the old form is invalidated: range defaults are recomputed for
+    /// the new timeline and the next Submit asks the person to confirm.
+    pub fn sync_timeline(
+        &mut self,
+        current: Option<SequenceId>,
+        valid_range: bool,
+        timeline_name: &str,
+    ) {
+        if !self.open || self.batch || self.is_batch_running() || self.phase == ExportPhase::Running
+        {
+            return;
+        }
+        if self.bound_sequence == current {
+            return;
+        }
+        let had_bound = self.bound_sequence.is_some();
+        self.bound_sequence = current;
+        self.range_only = valid_range;
+        self.range_choice_made = false;
+        self.needs_confirm = had_bound;
+        self.progress = 0.0;
+        self.phase = ExportPhase::Idle;
+        self.message.clear();
+        if had_bound {
+            self.phase = ExportPhase::Failed;
+            self.message = tf("export.timelineChanged", &[&timeline_name]);
+        }
+    }
+
     /// Applies one message. The studio is the rest of the window, for
     /// what the sheet needs to know and to start; the pane's own state is
     /// `self`, and while this runs the studio's copy of it is a blank the
@@ -399,8 +449,10 @@ impl ExportPane {
                 // project folder, or a Browse pick remembered for it.
                 self.resolution = Self::own_rung(studio);
                 self.rate = 0;
+                self.bound_sequence = doc_view::showing(studio.committed());
                 self.range_only = studio.range_bounds().is_some();
                 self.range_choice_made = false;
+                self.needs_confirm = false;
                 self.batch = false;
                 self.reset_batch();
                 self.footage_bpp = footage_bpp(studio);
@@ -410,6 +462,7 @@ impl ExportPane {
             ExportMsg::RangeOnly(on) => {
                 self.range_only = on;
                 self.range_choice_made = true;
+                self.needs_confirm = false;
             }
             ExportMsg::BatchToggled(on) => {
                 if self.phase == ExportPhase::Running {
@@ -425,6 +478,7 @@ impl ExportPane {
             }
             ExportMsg::KindChanged(index) => {
                 self.kind = ExportKind::from_index(index);
+                self.needs_confirm = false;
                 if self.kind != ExportKind::Video {
                     self.batch = false;
                     self.reset_batch();
@@ -727,28 +781,36 @@ impl ExportPane {
         )
     }
 
-    /// Whether this sheet will actually export only the timeline's in/out
-    /// range: the person has not chosen the whole timeline and a range is
-    /// marked. Batch exports every timeline whole, so the range does not
-    /// apply in batch mode.
+    /// Whether this sheet intends to export only a marked range. Once range
+    /// export was chosen (or defaulted while a valid range exists), a range
+    /// that becomes invalid is an error, never a silent fallback to whole.
     fn range_effective(&self, studio: &Studio) -> bool {
         !self.batch
-            && (self.range_only || !self.range_choice_made)
-            && studio.range_bounds().is_some()
+            && (self.range_only || (!self.range_choice_made && studio.range_bounds().is_some()))
+    }
+
+    /// Why a range export cannot be written now, if it cannot.
+    fn range_problem(&self, studio: &Studio) -> Option<String> {
+        if !self.range_effective(studio) {
+            return None;
+        }
+        if studio.valid_range_bounds().is_some() {
+            return None;
+        }
+        Some(t("export.rangeInvalid"))
     }
 
     /// The stretch this export will actually write, in seconds: the in/out
     /// range when range export is on, otherwise the whole timeline. The
-    /// marks are clamped to the timeline's own length so the estimate and
-    /// the summary match what KeepRange can keep.
+    /// marks are validated against the timeline's own length so the
+    /// estimate and the summary match what KeepRange can keep.
     fn export_duration(&self, studio: &Studio) -> f32 {
         let duration = studio.duration().max(0.0);
-        if self.range_effective(studio)
-            && let Some((a, b)) = studio.range_bounds()
-        {
-            let a = a.clamp(0.0, duration);
-            let b = b.clamp(a, duration);
-            return (b - a).max(0.0);
+        if self.range_effective(studio) {
+            if let Some((a, b)) = studio.valid_range_bounds() {
+                return (b - a).max(0.0);
+            }
+            return 0.0;
         }
         duration
     }
@@ -891,7 +953,11 @@ impl ExportPane {
     /// Build the batch queue from the project's tabs, each timeline keeping
     /// its own frame and (unless a non-default fps was picked) its own rate.
     fn batch_items(&self, studio: &Studio) -> Vec<BatchItem> {
-        let doc = studio.committed();
+        let Some(session) = studio.session.as_ref() else {
+            return Vec::new();
+        };
+        let base = session.document();
+        let doc = &base;
         let folder = self.folder.trim_end_matches('/');
         let picked_rate = (self.rate != 0).then(|| self.rate(studio));
         let mut taken: HashSet<String> = HashSet::new();
@@ -923,8 +989,20 @@ impl ExportPane {
             };
             let extension = codec.container();
             let (_, output) = unique_batch_stem(&entry.name, folder, extension, &mut taken);
+            // Snapshot the project now, with this sequence showing, so
+            // edits or timeline switches made while the batch runs cannot
+            // change a queued item.
+            let mut snapshot = base.clone();
+            let switch = Command::SelectTimeline { sequence };
+            if let Ok(outcome) =
+                concat_doc::commands::run(&snapshot, &switch, concat_doc::Origin(0))
+                && let Some(commit) = outcome.commit
+            {
+                snapshot = commit.into_document();
+            }
             items.push(BatchItem {
                 sequence,
+                document: snapshot,
                 label: entry.name.clone(),
                 output,
                 width,
@@ -1062,6 +1140,29 @@ impl ExportPane {
         } else {
             None
         };
+        if batch_item.is_none() {
+            let showing = doc_view::showing(studio.committed());
+            if self.bound_sequence != showing {
+                self.bound_sequence = showing;
+                self.range_only = studio.range_bounds().is_some();
+                self.range_choice_made = false;
+                self.needs_confirm = false;
+                self.phase = ExportPhase::Failed;
+                self.message = t("export.timelineChangedConfirm");
+                return;
+            }
+            if self.needs_confirm {
+                self.needs_confirm = false;
+                self.phase = ExportPhase::Failed;
+                self.message = t("export.timelineChangedConfirm");
+                return;
+            }
+            if let Some(problem) = self.range_problem(studio) {
+                self.phase = ExportPhase::Failed;
+                self.message = problem;
+                return;
+            }
+        }
         let has_items = match &batch_item {
             Some(item) => !doc_view::items_of(studio.committed(), item.sequence).is_empty(),
             None => !doc_view::items(studio.committed()).is_empty(),
@@ -1112,12 +1213,6 @@ impl ExportPane {
                 return;
             }
         };
-        if batch_item.is_none() && self.range_only && studio.range_bounds().is_none() {
-            drop(job);
-            self.phase = ExportPhase::Failed;
-            self.message = t("export.rangeNone");
-            return;
-        }
         if batch_item.is_none() && matches!(self.kind, ExportKind::Srt | ExportKind::Txt) {
             drop(job);
             self.finish_text_export(studio, &output);
@@ -1155,6 +1250,22 @@ impl ExportPane {
             self.spawn_gif(studio, job, spec, output, working, gif_width, gif_height);
             return;
         }
+        let project = if let Some(item) = &batch_item {
+            item.document.clone()
+        } else {
+            let Some(session) = studio.session.as_ref() else {
+                return;
+            };
+            let mut project = session.document();
+            if let Err(error) =
+                trim_project_range(&mut project, studio, self.range_effective(studio))
+            {
+                self.phase = ExportPhase::Failed;
+                self.message = error;
+                return;
+            }
+            project
+        };
         let Some(session) = studio.session.as_ref() else {
             return;
         };
@@ -1186,41 +1297,6 @@ impl ExportPane {
                 hdr: self.hdr(studio),
             }
         };
-        // What the export's thread needs, taken here and nothing more: a
-        // copy of the edit, its folder, the frame and the rate, and the
-        // handles on the painter and the monitor. Everything that takes
-        // time is done on that thread - the titles painted, which waits
-        // on the fonts a preview worker holds for the whole of its batch;
-        // the edit flattened; the preview's decoders closed; the GPU
-        // chosen - and the window goes on answering: hundreds of captions
-        // are seconds of painting on a phone, and Android closes an app
-        // whose window does not answer a touch for five.
-        let mut project = session.document();
-        if let Some(item) = &batch_item {
-            // Each queued timeline is rendered from its own copy showing
-            // that sequence; the project open on screen never switches.
-            let switch = Command::SelectTimeline {
-                sequence: item.sequence,
-            };
-            match concat_doc::commands::run(&project, &switch, concat_doc::Origin(0)) {
-                Ok(outcome) => {
-                    if let Some(commit) = outcome.commit {
-                        project = commit.into_document();
-                    }
-                }
-                Err(error) => {
-                    self.phase = ExportPhase::Failed;
-                    self.message = error.to_string();
-                    return;
-                }
-            }
-        } else if let Err(error) =
-            trim_project_range(&mut project, studio, self.range_effective(studio))
-        {
-            self.phase = ExportPhase::Failed;
-            self.message = error;
-            return;
-        }
         let project_dir = std::path::PathBuf::from(session.path());
         let (width, height) = match &batch_item {
             Some(item) => (item.width, item.height),
@@ -1592,6 +1668,9 @@ impl ExportPane {
             .filter(|(_, item)| doc_view::title(item).is_some())
             .count();
         let frame = showing_frame(studio);
+        let timeline_name = doc_view::sequence(studio.doc())
+            .map(|sequence| sequence.name.clone())
+            .unwrap_or_default();
         let container = match kind {
             ExportKind::Video => self.codec(studio).container(),
             other => other.extension(),
@@ -1728,6 +1807,7 @@ impl ExportPane {
             }
             .into(),
             name: self.name.as_str().into(),
+            timeline: timeline_name.into(),
             // The name as it will be written: trimmed, as `begin` trims it.
             path: if self.batch {
                 format!(
@@ -1793,13 +1873,16 @@ impl ExportPane {
             keeps_alpha: self.codec(studio).keeps_alpha(),
             rate_controlled: self.codec(studio).rate_controlled(),
             ten_bit: self.ten_bit,
-            range_available: studio.range_bounds().is_some() && !self.batch,
+            range_available: !self.batch
+                && (studio.valid_range_bounds().is_some() || self.range_only),
             range_only: self.range_effective(studio),
-            range_label: studio
-                .range_bounds()
-                .map(|(a, b)| format!("{a:.2}s – {b:.2}s"))
-                .unwrap_or_default()
-                .into(),
+            range_label: if let Some((a, b)) = studio.valid_range_bounds() {
+                format!("{a:.2}s – {b:.2}s").into()
+            } else if self.range_only {
+                t("export.rangeInvalidShort").into()
+            } else {
+                String::new().into()
+            },
             hdr_timeline: is_hdr(&frame.color),
             hdr: self.hdr(studio),
             deep_available: concat_media::VideoCodec::ALL
@@ -2184,5 +2267,27 @@ mod tests {
         let (_, other) = unique_batch_stem("切片2", folder, "mp4", &mut taken);
         assert!(other.ends_with("切片2.mp4"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn trimming_to_a_range_keeps_only_that_stretch_and_does_not_touch_the_source() {
+        use crate::doc_view::bench::Bench;
+        use concat_doc::model::MediaKind;
+
+        let mut bench = Bench::new();
+        let media = bench.add_media("a.mov", MediaKind::Video, 60.0);
+        let lane = bench.main_lane();
+        bench.add_clip(media, lane, 0.0);
+        let source = bench.document.clone();
+        let mut project = source.clone();
+        trim_document_range(&mut project, 10.0, 30.0).expect("valid range trims");
+        let kept = doc_view::items(&project);
+        assert_eq!(kept.len(), 1);
+        assert!((doc_view::len_s(kept[0].1) - 20.0).abs() < 1e-3);
+        assert!((doc_view::start_s(kept[0].1)).abs() < 1e-3);
+        let original = doc_view::items(&source);
+        assert_eq!(original.len(), 1);
+        assert!((doc_view::len_s(original[0].1) - 60.0).abs() < 1e-3);
+        assert!(trim_document_range(&mut project, 30.0, 10.0).is_err());
     }
 }

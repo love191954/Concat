@@ -196,6 +196,8 @@ impl Studio {
                 self.transition_selected = None;
                 self.range_in = None;
                 self.range_out = None;
+                self.clear_timeline_states();
+                self.sync_export_timeline();
                 self.media.selected.clear();
                 self.playhead = 0.0;
                 self.handle(crate::panes::Msg::Timeline(
@@ -495,6 +497,8 @@ impl Studio {
         self.transition_selected = None;
         self.range_in = None;
         self.range_out = None;
+        self.clear_timeline_states();
+        self.sync_export_timeline();
         self.gesture = Gesture::None;
         self.handle(crate::panes::Msg::Monitor(
             crate::panes::monitor::MonitorMsg::Closed,

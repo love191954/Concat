@@ -33,7 +33,8 @@ use concat_doc::commands::{
     ClipMove, Command, Edge as TrimEdge, Framing, ItemPatch, KeyProperty, LaneFlag,
 };
 use concat_doc::model::{
-    self, Content, Effect, Item, ItemId, LaneId, MediaId, Model as Doc, TextAlign, Title,
+    self, Content, Effect, Item, ItemId, LaneId, MediaId, Model as Doc, SequenceId, TextAlign,
+    Title,
 };
 use concat_doc::{AnyId, Document, Tick, TickDur, TickLen};
 use concat_effects::Catalogue;
@@ -106,6 +107,7 @@ mod speech;
 mod speed_curve_tests;
 mod stage;
 mod text;
+mod timeline_state;
 mod toast;
 pub(crate) mod tracks;
 pub use toast::ToastState;
@@ -1311,6 +1313,10 @@ pub struct Studio {
     /// are a range selection for the sitting, not part of the project.
     pub range_in: Option<f32>,
     pub range_out: Option<f32>,
+    /// Per-timeline view state (selection, playhead, in/out marks), keyed
+    /// by the stable timeline id within the open project. Cleared when the
+    /// project opens or closes; never keyed by display name or tab index.
+    timeline_states: HashMap<SequenceId, timeline_state::TimelineViewState>,
     /// The smart search box and its rows; see [`crate::smart_search`].
     pub search_query: String,
     pub search_hits: Vec<SearchHitData>,
@@ -3289,6 +3295,7 @@ impl Studio {
             rate_tip: String::new(),
             range_in: None,
             range_out: None,
+            timeline_states: HashMap::new(),
             search_query: String::new(),
             search_hits: Vec::new(),
             draft_choices: Vec::new(),
@@ -3507,12 +3514,11 @@ impl Studio {
             }
         };
         if self
-            .apply(Command::ImportTimeline {
+            .apply_timeline_change(Command::ImportTimeline {
                 timeline: Box::new(imported),
             })
-            .is_some()
+            .is_committed()
         {
-            self.selection.clear();
             self.check_missing_media();
         }
     }

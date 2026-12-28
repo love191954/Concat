@@ -416,7 +416,6 @@
   "export.presetDouyin": "Douyin",
   "export.presetXiaohongshu": "Xiaohongshu",
   "export.presetYoutube": "YouTube",
-  "export.rangeNone": "Set both in and out points on the timeline first",
   "export.rangeOnly": "Export in/out range only",
   "export.renderingInSoftware": "Đang kết xuất lại bằng bộ mã hóa chậm hơn",
   "export.renderingVideo": "Đang kết xuất video",
@@ -1606,6 +1605,20 @@
   "studio.layoutWide": "Widescreen 16:9",
   "studio.renameTimeline": "Rename timeline",
   "studio.toggleDisabled": "Disable / Enable Clips",
-  "timeline.disabled": "Disabled"
+  "timeline.disabled": "Disabled",
+  "export.rangeInvalid": "The in/out range is invalid or falls outside this timeline — reset the marks or choose the whole timeline.",
+  "export.rangeInvalidShort": "Invalid range",
+  "export.timeline": "Timeline",
+  "export.timelineChanged": "Timeline switched to “{0}”. Export settings were reset to the new timeline; confirm and submit again.",
+  "export.timelineChangedConfirm": "The timeline changed. Confirm the export settings for the current timeline and submit again.",
+  "studio.cutFailed": "Nothing was cut: {0}",
+  "studio.cutNothing": "Nothing was cut: the selected clips are locked or unavailable",
+  "studio.rangeFailed": "Range operation failed: {0}",
+  "studio.rangeGroupLocked": "The range touches a linked or grouped clip that cannot be split safely (or lives on a locked track); unlock that track or adjust the selection first.",
+  "studio.rangeInvalid": "The in/out range is invalid or outside this timeline — set two different marks inside the timeline.",
+  "studio.rangeNoChange": "No clips changed in this range.",
+  "studio.settingsPasteFailed": "Paste attributes failed: {0}",
+  "studio.settingsPasteSkipped": "Pasted to {0} clip(s); skipped {1} locked, {2} incompatible, {3} unchanged.",
+  "studio.timelineGone": "That timeline no longer exists.",
+  "studio.timelineSwitchFailed": "Could not switch timeline: {0}"
 }
-

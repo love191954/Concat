@@ -1327,8 +1327,7 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
         let Some(sequence) = state.doc().view.tabs.get(index.max(0) as usize).copied() else {
             return;
         };
-        state.selection.clear();
-        state.apply(Command::SelectTimeline { sequence });
+        state.switch_timeline(sequence);
     }));
     editor.on_tab_renamed(on_window!(|state, index: i32, name: SharedString| {
         let trimmed = name.trim().to_string();
@@ -1347,10 +1346,8 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     }));
     editor.on_tab_added(on_window!(|state| {
         // The new timeline is shown in a tab of its own by the edit that
-        // makes it.
-        if state.apply(Command::AddTimeline).is_some() {
-            state.selection.clear();
-        }
+        // makes it, and gets its own empty view state.
+        let _ = state.apply_timeline_change(Command::AddTimeline);
     }));
     // The Import draft sheet: the saved projects this machine knows, listed
     // so a draft can be chosen and its shown timeline imported as a new
@@ -1404,8 +1401,7 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
         let Some(sequence) = state.doc().view.tabs.get(index.max(0) as usize).copied() else {
             return;
         };
-        state.selection.clear();
-        state.apply(Command::RemoveTimeline { sequence });
+        let _ = state.apply_timeline_change(Command::RemoveTimeline { sequence });
     }));
 
     // ── the tray ──

@@ -420,7 +420,6 @@
   "export.rangeEmpty": "出入点区间内没有可导出的内容，请调整入点/出点。",
   "export.rangeHintOff": "将忽略出入点，导出整条时间线。",
   "export.rangeHintOn": "只导出选中的出入点区间，时间线内容不会被修改；字幕、音频、GIF 同样按此范围导出。",
-  "export.rangeNone": "请先在时间线上设置入点和出点",
   "export.rangeOnly": "仅导出入出点范围",
   "export.rangeSection": "导出范围",
   "export.renderingInSoftware": "正在用较慢的编码器重新渲染",
@@ -1606,6 +1605,20 @@
   "trackHeader.bulkHint": "点击轨道名称可多选；默认作用于全部轨道",
   "trackHeader.bulkAll": "全部轨道",
   "trackHeader.bulkSelected": "已选 {0} 条",
-  "trackHeader.tidyTracks": "整理轨道（清理空轨/合并音轨）"
+  "trackHeader.tidyTracks": "整理轨道（清理空轨/合并音轨）",
+  "export.rangeInvalid": "出入点区间无效或超出当前时间线范围，请重新设置标记或选择全片时间线。",
+  "export.rangeInvalidShort": "区间无效",
+  "export.timeline": "时间线",
+  "export.timelineChanged": "已切换到时间线「{0}」，导出设置已按新时间线重置；请确认后重新提交。",
+  "export.timelineChangedConfirm": "时间线已切换，请确认当前时间线的导出设置后重新提交。",
+  "studio.cutFailed": "未剪切：{0}",
+  "studio.cutNothing": "未剪切：选中的片段已锁定或不可删除",
+  "studio.rangeFailed": "范围操作未完成：{0}",
+  "studio.rangeGroupLocked": "选区涉及无法安全拆开的链接/编组片段，或其中有锁定轨道上的片段；请先解除锁定或调整选区。",
+  "studio.rangeInvalid": "出入点区间无效或超出当前时间线范围，请设置两个不同且位于时间线内的入点和出点。",
+  "studio.rangeNoChange": "该区间内没有片段发生变化。",
+  "studio.settingsPasteFailed": "粘贴属性未完成：{0}",
+  "studio.settingsPasteSkipped": "已粘贴到 {0} 个片段；跳过锁定 {1}、不兼容 {2}、无变化 {3}。",
+  "studio.timelineGone": "该时间线已不存在。",
+  "studio.timelineSwitchFailed": "切换时间线失败：{0}"
 }
-

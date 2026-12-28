@@ -41,6 +41,8 @@ export struct ExportData {
     name: string,
     /// the whole path, already shortened for display by whoever owns it
     path: string,
+    /// The timeline this export belongs to.
+    timeline: string,
     /// "1920 x 1080 · 30.00 fps"
     format: string,
     duration: string,
@@ -275,6 +277,7 @@ component SummarySection inherits DialogSection {
         VerticalLayout {
             spacing: 1px;
 
+            Fact { label: I18n.t("export.timeline"); value: root.data.timeline; }
             Fact { label: I18n.t("export.format"); value: root.data.format + " · " + root.data.encoding; }
             Fact { label: I18n.t("common.duration"); value: root.data.duration; }
             Fact { label: I18n.t("export.contents"); value: root.data.contents; }

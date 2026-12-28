@@ -641,10 +641,7 @@ impl Studio {
             }
             "open-compound" => {
                 if let Content::Nest(nest) = &clip.content {
-                    self.flush_commit();
-                    self.apply(Command::SelectTimeline {
-                        sequence: nest.sequence,
-                    });
+                    self.switch_timeline(nest.sequence);
                 }
             }
             // A clip that is part of the selection takes the selection with
