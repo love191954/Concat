@@ -1620,5 +1620,7 @@
   "studio.settingsPasteFailed": "粘贴属性未完成：{0}",
   "studio.settingsPasteSkipped": "已粘贴到 {0} 个片段；跳过锁定 {1}、不兼容 {2}、无变化 {3}。",
   "studio.timelineGone": "该时间线已不存在。",
-  "studio.timelineSwitchFailed": "切换时间线失败：{0}"
+  "studio.timelineSwitchFailed": "切换时间线失败：{0}",
+  "export.batchSnapshotFailed": "无法为批量导出准备时间线「{0}」的快照：{1}",
+  "export.batchSnapshotWrongTimeline": "排队快照未指向该时间线"
 }

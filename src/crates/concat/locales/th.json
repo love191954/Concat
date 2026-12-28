@@ -1620,5 +1620,7 @@
   "studio.settingsPasteFailed": "Paste attributes failed: {0}",
   "studio.settingsPasteSkipped": "Pasted to {0} clip(s); skipped {1} locked, {2} incompatible, {3} unchanged.",
   "studio.timelineGone": "That timeline no longer exists.",
-  "studio.timelineSwitchFailed": "Could not switch timeline: {0}"
+  "studio.timelineSwitchFailed": "Could not switch timeline: {0}",
+  "export.batchSnapshotFailed": "Could not prepare timeline “{0}” for batch export: {1}",
+  "export.batchSnapshotWrongTimeline": "the queued snapshot does not show this timeline"
 }

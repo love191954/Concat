@@ -44,6 +44,69 @@ struct BatchItem {
     bitrate_kbps: u32,
 }
 
+/// Why a queued timeline could not get a trustworthy snapshot. The
+/// timeline name is kept separately from the reason so the sheet can
+/// name the target in every locale.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct BatchSnapshotError {
+    timeline: String,
+    reason: String,
+}
+
+/// Build a queued item's document snapshot and prove the snapshot really
+/// shows `sequence`. A timeline already showing needs no switch; any
+/// other target must produce a real commit, and the resulting document's
+/// showing id must equal the requested sequence. A silent no-op or a
+/// refused command is an error, never a reason to queue the old view.
+fn snapshot_timeline_with<F>(
+    base: &Document<Model>,
+    sequence: SequenceId,
+    timeline: &str,
+    switch: F,
+) -> Result<Document<Model>, BatchSnapshotError>
+where
+    F: FnOnce(&Document<Model>, SequenceId) -> Result<Option<Document<Model>>, String>,
+{
+    let fail = |reason: String| BatchSnapshotError {
+        timeline: timeline.to_owned(),
+        reason,
+    };
+    if !base.sequences.contains(sequence) {
+        return Err(fail("the timeline no longer exists".into()));
+    }
+    if doc_view::showing(base) == Some(sequence) {
+        return Ok(base.clone());
+    }
+    let switched = switch(base, sequence).map_err(&fail)?;
+    let Some(snapshot) = switched else {
+        return Err(fail(
+            "the switch was refused or made no change while another timeline was showing".into(),
+        ));
+    };
+    if !snapshot.sequences.contains(sequence) || doc_view::showing(&snapshot) != Some(sequence) {
+        return Err(fail("the snapshot still shows another timeline".into()));
+    }
+    Ok(snapshot)
+}
+
+/// Snapshot `sequence` using the document's real `SelectTimeline` command.
+fn snapshot_timeline(
+    base: &Document<Model>,
+    sequence: SequenceId,
+    timeline: &str,
+) -> Result<Document<Model>, BatchSnapshotError> {
+    snapshot_timeline_with(base, sequence, timeline, |doc, target| {
+        match concat_doc::commands::run(
+            doc,
+            &Command::SelectTimeline { sequence: target },
+            concat_doc::Origin(0),
+        ) {
+            Ok(outcome) => Ok(outcome.commit.map(|commit| commit.into_document())),
+            Err(error) => Err(error.to_string()),
+        }
+    })
+}
+
 /// Turn a timeline name into a safe file stem, keeping Chinese names readable.
 fn safe_batch_stem(raw: &str) -> String {
     let refused = |c: char| c.is_control() || r#"/\:*?"<>|"#.contains(c);
@@ -940,8 +1003,7 @@ impl ExportPane {
     }
 
     /// Count non-empty timelines in tab order: what a batch export will write.
-    fn non_empty_timelines(studio: &Studio) -> Vec<SequenceId> {
-        let doc = studio.committed();
+    fn non_empty_timelines_in(doc: &Model) -> Vec<SequenceId> {
         doc.view
             .tabs
             .iter()
@@ -950,20 +1012,29 @@ impl ExportPane {
             .collect()
     }
 
+    fn non_empty_timelines(studio: &Studio) -> Vec<SequenceId> {
+        Self::non_empty_timelines_in(studio.committed())
+    }
+
     /// Build the batch queue from the project's tabs, each timeline keeping
     /// its own frame and (unless a non-default fps was picked) its own rate.
-    fn batch_items(&self, studio: &Studio) -> Vec<BatchItem> {
+    /// Every item's snapshot comes from the same committed document the
+    /// queue was listed from, and its showing id is verified before it is
+    /// queued.
+    fn batch_items(&self, studio: &Studio) -> Result<Vec<BatchItem>, BatchSnapshotError> {
         let Some(session) = studio.session.as_ref() else {
-            return Vec::new();
+            return Err(BatchSnapshotError {
+                timeline: String::new(),
+                reason: "no project is open".into(),
+            });
         };
         let base = session.document();
-        let doc = &base;
         let folder = self.folder.trim_end_matches('/');
         let picked_rate = (self.rate != 0).then(|| self.rate(studio));
         let mut taken: HashSet<String> = HashSet::new();
         let mut items = Vec::new();
-        for sequence in Self::non_empty_timelines(studio) {
-            let Some(entry) = doc.sequences.get(sequence) else {
+        for sequence in Self::non_empty_timelines_in(&base) {
+            let Some(entry) = base.sequences.get(sequence) else {
                 continue;
             };
             let frame = &entry.frame;
@@ -989,16 +1060,12 @@ impl ExportPane {
             };
             let extension = codec.container();
             let (_, output) = unique_batch_stem(&entry.name, folder, extension, &mut taken);
-            // Snapshot the project now, with this sequence showing, so
-            // edits or timeline switches made while the batch runs cannot
-            // change a queued item.
-            let mut snapshot = base.clone();
-            let switch = Command::SelectTimeline { sequence };
-            if let Ok(outcome) =
-                concat_doc::commands::run(&snapshot, &switch, concat_doc::Origin(0))
-                && let Some(commit) = outcome.commit
-            {
-                snapshot = commit.into_document();
+            let snapshot = snapshot_timeline(&base, sequence, &entry.name)?;
+            if doc_view::showing(&snapshot) != Some(sequence) {
+                return Err(BatchSnapshotError {
+                    timeline: entry.name.clone(),
+                    reason: "the snapshot still shows another timeline".into(),
+                });
             }
             items.push(BatchItem {
                 sequence,
@@ -1014,7 +1081,7 @@ impl ExportPane {
                 bitrate_kbps,
             });
         }
-        items
+        Ok(items)
     }
 
     fn start_batch(&mut self, studio: &mut Studio) {
@@ -1030,7 +1097,18 @@ impl ExportPane {
         if studio.session.is_none() {
             return;
         }
-        let items = self.batch_items(studio);
+        let items = match self.batch_items(studio) {
+            Ok(items) => items,
+            Err(error) => {
+                self.reset_batch();
+                self.phase = ExportPhase::Failed;
+                self.message = tf(
+                    "export.batchSnapshotFailed",
+                    &[&error.timeline, &error.reason],
+                );
+                return;
+            }
+        };
         if items.is_empty() {
             self.phase = ExportPhase::Failed;
             self.message = "工程里没有可批量导出的非空时间线。".into();
@@ -1163,8 +1241,18 @@ impl ExportPane {
                 return;
             }
         }
+        if let Some(item) = &batch_item
+            && doc_view::showing(&item.document) != Some(item.sequence)
+        {
+            self.phase = ExportPhase::Failed;
+            self.message = tf(
+                "export.batchSnapshotFailed",
+                &[&item.label, &t("export.batchSnapshotWrongTimeline")],
+            );
+            return;
+        }
         let has_items = match &batch_item {
-            Some(item) => !doc_view::items_of(studio.committed(), item.sequence).is_empty(),
+            Some(item) => !doc_view::items_of(&item.document, item.sequence).is_empty(),
             None => !doc_view::items(studio.committed()).is_empty(),
         };
         if !has_items {
@@ -2289,5 +2377,176 @@ mod tests {
         assert_eq!(original.len(), 1);
         assert!((doc_view::len_s(original[0].1) - 60.0).abs() < 1e-3);
         assert!(trim_document_range(&mut project, 30.0, 10.0).is_err());
+    }
+
+    fn apply_export_test(doc: &Document<Model>, command: Command) -> Document<Model> {
+        let outcome = concat_doc::commands::run(doc, &command, concat_doc::Origin(0))
+            .expect("test command is accepted");
+        outcome
+            .commit
+            .expect("test command changes the document")
+            .into_document()
+    }
+
+    /// A and B differ in footage, audio, duration and frame size; A is
+    /// left showing.
+    fn two_timeline_export_fixture() -> (Document<Model>, SequenceId, SequenceId) {
+        use crate::doc_view::bench::Bench;
+        use concat_doc::model::MediaKind;
+
+        let mut bench = Bench::new();
+        let a = doc_view::showing(bench.doc()).expect("timeline A");
+        bench.apply(&Command::RenameTimeline {
+            sequence: a,
+            name: "A".into(),
+        });
+        let a_video = bench.add_media("A-picture.mov", MediaKind::Video, 60.0);
+        bench.add_clip(a_video, bench.main_lane(), 0.0);
+        let a_audio = bench.add_media("A-sound.wav", MediaKind::Audio, 60.0);
+        bench.add_clip(a_audio, bench.lane(1), 0.0);
+        bench.apply(&Command::SetTimelineVideo {
+            sequence: a,
+            frame: Frame::hd(),
+        });
+
+        bench.apply(&Command::AddTimeline);
+        let b = doc_view::showing(bench.doc()).expect("timeline B");
+        assert_ne!(a, b);
+        bench.apply(&Command::RenameTimeline {
+            sequence: b,
+            name: "B".into(),
+        });
+        let b_video = bench.add_media("B-picture.mov", MediaKind::Video, 45.0);
+        bench.add_clip(b_video, bench.main_lane(), 0.0);
+        let b_audio = bench.add_media("B-sound.wav", MediaKind::Audio, 45.0);
+        bench.add_clip(b_audio, bench.lane(1), 0.0);
+        let mut b_frame = Frame::hd();
+        b_frame.width = std::num::NonZeroU32::new(1280).expect("non-zero width");
+        b_frame.height = std::num::NonZeroU32::new(720).expect("non-zero height");
+        bench.apply(&Command::SetTimelineVideo {
+            sequence: b,
+            frame: b_frame,
+        });
+        bench.apply(&Command::SelectTimeline { sequence: a });
+        (bench.document, a, b)
+    }
+
+    fn clip_lengths(doc: &Document<Model>, sequence: SequenceId) -> Vec<f64> {
+        doc_view::items_of(doc, sequence)
+            .iter()
+            .map(|(_, item)| doc_view::len_s(item))
+            .collect()
+    }
+
+    #[test]
+    fn a_queued_snapshot_keeps_its_timeline_after_later_edits_and_deletion() {
+        let (base, a, b) = two_timeline_export_fixture();
+        assert_eq!(doc_view::showing(&base), Some(a));
+        assert_eq!(doc_view::items_of(&base, b).len(), 2);
+        assert!(clip_lengths(&base, b).iter().all(|length| (length - 45.0).abs() < 1e-3));
+
+        // Queued while A is showing: the snapshot must be a real B view,
+        // not the live A document carrying B's name.
+        let snapshot_b = snapshot_timeline(&base, b, "B").expect("B snapshot");
+        assert_eq!(doc_view::showing(&snapshot_b), Some(b));
+        assert_eq!(doc_view::items_of(&snapshot_b, b).len(), 2);
+        assert!(clip_lengths(&snapshot_b, b).iter().all(|length| (length - 45.0).abs() < 1e-3));
+        assert_eq!(doc_view::items_of(&snapshot_b, a).len(), 2);
+        assert_eq!(snapshot_b.sequences.get(b).expect("B entry").name, "B");
+
+        // Clear B's clips in the live project after queueing.
+        let b_items: Vec<_> = doc_view::items_of(&base, b)
+            .iter()
+            .map(|(id, _)| *id)
+            .collect();
+        let cleared_b = apply_export_test(
+            &base,
+            Command::RemoveClips {
+                items: b_items.clone(),
+                ripple: false,
+            },
+        );
+        assert!(doc_view::items_of(&cleared_b, b).is_empty());
+        assert_eq!(doc_view::showing(&snapshot_b), Some(b));
+        assert_eq!(doc_view::items_of(&snapshot_b, b).len(), 2);
+        assert!(clip_lengths(&snapshot_b, b).iter().all(|length| (length - 45.0).abs() < 1e-3));
+
+        // Delete B entirely from a live project copy.
+        let deleted_b = apply_export_test(
+            &base,
+            Command::RemoveTimeline { sequence: b },
+        );
+        assert!(!deleted_b.sequences.contains(b));
+        assert_eq!(doc_view::showing(&deleted_b), Some(a));
+        assert_eq!(doc_view::showing(&snapshot_b), Some(b));
+        assert_eq!(doc_view::items_of(&snapshot_b, b).len(), 2);
+        assert!(clip_lengths(&snapshot_b, b).iter().all(|length| (length - 45.0).abs() < 1e-3));
+
+        // Switch the live project back to A and shorten B to 20 seconds.
+        let on_b = apply_export_test(&base, Command::SelectTimeline { sequence: b });
+        let shortened_b = apply_export_test(
+            &on_b,
+            Command::RemoveRange {
+                items: b_items,
+                from: doc_view::tick(20.0),
+                to: doc_view::tick(45.0),
+                ripple: false,
+            },
+        );
+        assert!(
+            clip_lengths(&shortened_b, b)
+                .iter()
+                .all(|length| (length - 20.0).abs() < 1e-3),
+            "live B was shortened: {:?}",
+            clip_lengths(&shortened_b, b)
+        );
+        let switched_a = apply_export_test(
+            &shortened_b,
+            Command::SelectTimeline { sequence: a },
+        );
+        assert_eq!(doc_view::showing(&switched_a), Some(a));
+        assert_eq!(doc_view::showing(&snapshot_b), Some(b));
+        assert_eq!(doc_view::items_of(&snapshot_b, b).len(), 2);
+        assert!(clip_lengths(&snapshot_b, b).iter().all(|length| (length - 45.0).abs() < 1e-3));
+    }
+
+    #[test]
+    fn a_batch_snapshot_rejects_missing_refused_and_wrong_timeline_results() {
+        let (base, a, b) = two_timeline_export_fixture();
+
+        // Already showing A: allowed without a commit (SelectTimeline is a view command).
+        let current = snapshot_timeline(&base, a, "A").expect("already showing A");
+        assert_eq!(doc_view::showing(&current), Some(a));
+
+        // A real switch to B must produce a B-showing snapshot.
+        let other = snapshot_timeline(&base, b, "B").expect("switch to B");
+        assert_eq!(doc_view::showing(&other), Some(b));
+
+        // A missing target is refused with the target name and reason.
+        let missing: SequenceId = "tl99999".parse().expect("a well-formed id");
+        assert!(!base.sequences.contains(missing));
+        let error = snapshot_timeline(&base, missing, "Missing").expect_err("missing timeline");
+        assert_eq!(error.timeline, "Missing");
+        assert!(error.reason.contains("no longer exists"), "{error:?}");
+
+        // The command itself refuses the switch.
+        let refused = snapshot_timeline_with(&base, b, "B", |_, _| {
+            Err("locked by test".into())
+        })
+        .expect_err("refused switch");
+        assert_eq!(refused.timeline, "B");
+        assert!(refused.reason.contains("locked by test"), "{refused:?}");
+
+        // SelectTimeline returns Ok but no commit while A is showing.
+        let no_op = snapshot_timeline_with(&base, b, "B", |_, _| Ok(None))
+            .expect_err("silent no-op");
+        assert_eq!(no_op.timeline, "B");
+        assert!(no_op.reason.contains("no change"), "{no_op:?}");
+
+        // A command returns a document that still shows A: must be rejected.
+        let wrong = snapshot_timeline_with(&base, b, "B", |doc, _| Ok(Some(doc.clone())))
+            .expect_err("wrong showing timeline");
+        assert_eq!(wrong.timeline, "B");
+        assert!(wrong.reason.contains("still shows another timeline"), "{wrong:?}");
     }
 }
