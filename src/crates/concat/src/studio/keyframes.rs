@@ -2887,6 +2887,13 @@ impl Studio {
         }
         let audible = kind != Kind::Image;
         rows.push(check(
+            "toggle-disabled",
+            &t("studio.toggleDisabled"),
+            &keymap::label(&self.prefs, "toggle-disabled"),
+            clip.disabled,
+            true,
+        ));
+        rows.push(check(
             "mute",
             &t("studio.mute"),
             &keymap::label(&self.prefs, "mute"),

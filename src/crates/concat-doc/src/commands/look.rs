@@ -264,6 +264,9 @@ impl Ed<'_> {
             {
                 cut.stream = stream;
             }
+            if let Some(disabled) = p.disabled {
+                item.disabled = disabled;
+            }
             if let Some(background) = p.background {
                 item.picture.background = background.as_ref().map(tidy_background);
             }

@@ -270,6 +270,8 @@ impl RunStyle {
 pub struct ItemPatch {
     /// The sound stream it plays; `Some(None)` is the file's first.
     pub stream: Option<Option<u32>>,
+    /// Left out of the picture, the sound and exports while kept on the lane.
+    pub disabled: Option<bool>,
     /// Its own background; `Some(None)` follows the sequence's.
     pub background: Option<Option<Background>>,
     /// How its colour meets what is beneath.

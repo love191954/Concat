@@ -95,6 +95,17 @@ pub(crate) fn drive(clip: PathBuf) -> slint::Timer {
                         })
                     }
                     Step::Export => (!doc_view::items(studio.doc()).is_empty()).then(|| {
+                        // CI's range-export check: mark an in/out range
+                        // before opening the sheet, so the same default
+                        // "range only" path a person gets is exercised.
+                        if let Ok(spec) = std::env::var("CONCAT_SMOKE_RANGE")
+                            && let Some((a, b)) = spec.split_once(',')
+                            && let (Ok(a), Ok(b)) = (a.trim().parse::<f32>(), b.trim().parse::<f32>())
+                        {
+                            studio.range_in = Some(a);
+                            studio.range_out = Some(b);
+                            log::info!("smoke: in/out range {a}..{b}");
+                        }
                         studio.handle(Msg::Export(ExportMsg::Open));
                         studio.handle(Msg::Export(ExportMsg::Start));
                         // Left from a run before on the same device.

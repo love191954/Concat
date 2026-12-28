@@ -2840,6 +2840,7 @@ fn entry(item: &m::Item, entry: usize) -> Option<m::EffectId> {
 /// The patch as the document's.
 fn patch(item: &m::Item, model: &Model, patch: &ClipPatch) -> Result<doc::ItemPatch, String> {
     Ok(doc::ItemPatch {
+        disabled: None,
         stream: patch.audio_stream,
         background: patch
             .background

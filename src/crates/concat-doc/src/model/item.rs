@@ -64,6 +64,10 @@ pub struct Item {
     pub offset: Tick,
     /// What it shows.
     pub content: Content,
+    /// Whether the clip is disabled: kept on the timeline for later, but
+    /// left out of the picture, the sound and exports, as Jianying's
+    /// disable-clip does.
+    pub disabled: bool,
     /// What the lane calls it.
     pub name: String,
     /// How its picture is placed and treated.
@@ -112,6 +116,7 @@ impl Item {
             len,
             offset: Tick::ZERO,
             content,
+            disabled: false,
             name: String::new(),
             picture: Picture::default(),
             sound: Sound::default(),

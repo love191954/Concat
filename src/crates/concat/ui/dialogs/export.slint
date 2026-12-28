@@ -386,6 +386,33 @@ component PresetChip inherits Rectangle {
     }
 }
 
+component RangeChip inherits Rectangle {
+    in property <string> label;
+    in property <bool> active;
+    callback clicked();
+
+    height: 28px;
+    width: label-text.preferred-width + 24px;
+    border-radius: Theme.r-sm;
+    background: root.active
+        ? Theme.accent-soft
+        : (touch.has-hover ? Theme.field-hover : Theme.field);
+    border-width: 1px;
+    border-color: root.active ? Theme.accent : Theme.line;
+
+    label-text := Text {
+        text: root.label;
+        color: root.active ? Theme.accent : Theme.fg;
+        font-size: Theme.fs-sm;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
 component OutputSection inherits DialogSection {
     in property <ExportData> data;
 
@@ -399,6 +426,60 @@ component OutputSection inherits DialogSection {
     callback preset-picked(index: int);
 
     title: I18n.t("export.output");
+
+    // In/out points mean "export this stretch": put the choice at the very
+    // top of the sheet, default to the marked range, and spell out that
+    // the timeline itself is left alone.
+    if root.data.range-available: Rectangle {
+        background: Theme.field;
+        border-radius: Theme.r-sm;
+        border-width: 1px;
+        border-color: root.data.range-only ? Theme.accent : Theme.line;
+
+        VerticalLayout {
+            padding: 10px;
+            spacing: 6px;
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+                Text {
+                    text: I18n.t("export.rangeSection");
+                    color: Theme.fg;
+                    font-size: Theme.fs-prose;
+                    vertical-alignment: center;
+                }
+                Text {
+                    text: root.data.range-label;
+                    color: Theme.accent;
+                    font-family: Theme.font-technical;
+                    font-size: Theme.fs-sm;
+                    vertical-alignment: center;
+                }
+            }
+            HorizontalLayout {
+                spacing: 6px;
+                alignment: start;
+                RangeChip {
+                    label: I18n.t("export.rangeOnly") + " · " + root.data.range-label;
+                    active: root.data.range-only;
+                    clicked => { root.range-only-changed(true); }
+                }
+                RangeChip {
+                    label: I18n.t("export.rangeAll") + " · " + root.data.duration;
+                    active: !root.data.range-only;
+                    clicked => { root.range-only-changed(false); }
+                }
+            }
+            Text {
+                text: root.data.range-only
+                    ? I18n.t("export.rangeHintOn")
+                    : I18n.t("export.rangeHintOff");
+                color: Theme.fg-muted;
+                font-size: Theme.fs-sm;
+                wrap: word-wrap;
+            }
+        }
+    }
 
     if root.data.export-kind == 0: VerticalLayout {
         padding-bottom: 6px;
@@ -497,24 +578,6 @@ component OutputSection inherits DialogSection {
         }
     }
 
-    // A transparent timeline in a format that keeps no alpha: said before
-    // Export rather than found in the file.
-    if root.data.range-available && root.data.export-kind != 2 && root.data.export-kind != 3: DialogRow {
-        label: I18n.t("export.rangeOnly") + " · " + root.data.range-label;
-        HorizontalLayout {
-            alignment: end;
-            VerticalLayout {
-                alignment: center;
-                Switch {
-                    checked: root.data.range-only;
-                    toggled(on) => { root.range-only-changed(on); }
-                }
-            }
-        }
-    }
-
-    // A transparent timeline in a format that keeps no alpha: said before
-    // Export rather than found in the file.
     if root.data.export-kind == 0 && root.data.see-through && !root.data.keeps-alpha: Text {
         text: I18n.t("export.noTransparency");
         color: Theme.fg-muted;

@@ -328,6 +328,12 @@ pub const ACTIONS: &[Action] = &[
         id: "lock",
         defaults: &["ctrl+l"],
     },
+    // Shift+D: hide the selected clips from the picture, the sound and the
+    // export without deleting them, as Jianying's disable-clip does.
+    Action {
+        id: "toggle-disabled",
+        defaults: &["shift+d"],
+    },
     // Sound and picture helpers.
     Action {
         id: "duck-audio",
@@ -538,6 +544,7 @@ pub fn name(id: &str) -> String {
         "make-compound" => i18n::t("studio.makeCompound"),
         "open-compound" => i18n::t("studio.openCompound"),
         "lock" => i18n::t("studio.lockTrack"),
+        "toggle-disabled" => i18n::t("studio.toggleDisabled"),
         "duck-audio" => i18n::t("studio.duckAudio"),
         "auto-reframe-vertical" => i18n::t("studio.autoReframeVertical"),
         "auto-reframe-square" => i18n::t("studio.autoReframeSquare"),

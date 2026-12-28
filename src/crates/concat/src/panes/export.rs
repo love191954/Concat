@@ -115,6 +115,9 @@ fn trim_project_range(
     if let Some(commit) = outcome.commit {
         *project = commit.into_document();
     }
+    if doc_view::items(project).is_empty() {
+        return Err(t("export.rangeEmpty"));
+    }
     Ok(())
 }
 
@@ -258,8 +261,13 @@ pub struct ExportPane {
     /// An HDR timeline written tone-mapped to SDR rather than as it is.
     pub sdr: bool,
     /// Write only the timeline's in/out range. Opened true whenever the
-    /// timeline has both marks; the export sheet's switch can turn it off.
+    /// timeline has both marks; the export sheet's range chips can switch
+    /// to the whole timeline.
     pub range_only: bool,
+    /// Whether the person has explicitly picked a range option on this
+    /// open of the sheet. Until they do, marks that appear while the
+    /// sheet is open default to range-only on their own.
+    range_choice_made: bool,
     /// The typed bitrate in kbps, the one written when `custom`.
     pub bitrate: u32,
     pub phase: ExportPhase,
@@ -305,6 +313,7 @@ impl Default for ExportPane {
             ten_bit: false,
             sdr: false,
             range_only: false,
+            range_choice_made: false,
             bitrate: 8000,
             phase: ExportPhase::Idle,
             progress: 0.0,
@@ -391,13 +400,17 @@ impl ExportPane {
                 self.resolution = Self::own_rung(studio);
                 self.rate = 0;
                 self.range_only = studio.range_bounds().is_some();
+                self.range_choice_made = false;
                 self.batch = false;
                 self.reset_batch();
                 self.footage_bpp = footage_bpp(studio);
                 self.follow_canvas(studio);
             }
             ExportMsg::Close => self.open = false,
-            ExportMsg::RangeOnly(on) => self.range_only = on,
+            ExportMsg::RangeOnly(on) => {
+                self.range_only = on;
+                self.range_choice_made = true;
+            }
             ExportMsg::BatchToggled(on) => {
                 if self.phase == ExportPhase::Running {
                     return;
@@ -714,12 +727,57 @@ impl ExportPane {
         )
     }
 
+    /// Whether this sheet will actually export only the timeline's in/out
+    /// range: the person has not chosen the whole timeline and a range is
+    /// marked. Batch exports every timeline whole, so the range does not
+    /// apply in batch mode.
+    fn range_effective(&self, studio: &Studio) -> bool {
+        !self.batch
+            && (self.range_only || !self.range_choice_made)
+            && studio.range_bounds().is_some()
+    }
+
+    /// The stretch this export will actually write, in seconds: the in/out
+    /// range when range export is on, otherwise the whole timeline. The
+    /// marks are clamped to the timeline's own length so the estimate and
+    /// the summary match what KeepRange can keep.
+    fn export_duration(&self, studio: &Studio) -> f32 {
+        let duration = studio.duration().max(0.0);
+        if self.range_effective(studio)
+            && let Some((a, b)) = studio.range_bounds()
+        {
+            let a = a.clamp(0.0, duration);
+            let b = b.clamp(a, duration);
+            return (b - a).max(0.0);
+        }
+        duration
+    }
+
+    /// The subtitles a text export will write. With range export on they
+    /// come from a scratch trimmed copy, so cues outside the range are
+    /// dropped and times inside it are shifted to start at zero, matching
+    /// the video/audio export.
+    fn text_cues(&self, studio: &Studio) -> Result<Vec<crate::srt::Cue>, String> {
+        if !self.range_effective(studio) {
+            return Ok(export_cues(studio));
+        }
+        let Some(session) = studio.session.as_ref() else {
+            return Ok(export_cues(studio));
+        };
+        let mut project = session.document();
+        trim_project_range(&mut project, studio, true)?;
+        Ok(match crate::panes::captions::export_lane(studio) {
+            Some(lane) => crate::srt::title_cues(&project, Some(lane.lane)),
+            None => Vec::new(),
+        })
+    }
+
     /// The file's size, in bytes, before it is written: the bitrate is an
     /// average the encoder holds to, and comes in under on footage too
     /// calm to need it, so this is the most it should come to, about.
     pub fn size_bytes(&self, studio: &Studio) -> f32 {
         let video = self.target_kbps(studio) as f32 * 1000.0;
-        (video + AUDIO_BPS) * studio.duration().max(1.0) / 8.0
+        (video + AUDIO_BPS) * self.export_duration(studio).max(1.0) / 8.0
     }
 
     /// The codec a sheet opens on follows the canvas (#456): a timeline
@@ -1159,7 +1217,7 @@ impl ExportPane {
                     return;
                 }
             }
-        } else if let Err(error) = trim_project_range(&mut project, studio, self.range_only) {
+        } else if let Err(error) = trim_project_range(&mut project, studio, self.range_effective(studio)) {
             self.phase = ExportPhase::Failed;
             self.message = error;
             return;
@@ -1294,19 +1352,20 @@ impl ExportPane {
     /// of UTF-8 text, so no worker is needed; the sheet still reports Done or
     /// Failed through the same fields as a rendered export.
     fn finish_text_export(&mut self, studio: &mut Studio, output: &str) {
-        let cues = export_cues(studio);
-        let result = if cues.is_empty() {
-            Err("时间线里没有可导出的文字或字幕".to_owned())
-        } else {
-            let text = match self.kind {
-                ExportKind::Srt => crate::srt::write(&cues),
-                ExportKind::Txt => txt_text(&cues),
-                _ => String::new(),
-            };
-            if text.trim().is_empty() {
-                Err("字幕内容为空，没有可导出的文字".to_owned())
-            } else {
-                write_export_text(output, &text)
+        let result = match self.text_cues(studio) {
+            Err(error) => Err(error),
+            Ok(cues) if cues.is_empty() => Err("时间线里没有可导出的文字或字幕".to_owned()),
+            Ok(cues) => {
+                let text = match self.kind {
+                    ExportKind::Srt => crate::srt::write(&cues),
+                    ExportKind::Txt => txt_text(&cues),
+                    _ => String::new(),
+                };
+                if text.trim().is_empty() {
+                    Err("字幕内容为空，没有可导出的文字".to_owned())
+                } else {
+                    write_export_text(output, &text)
+                }
             }
         };
         self.progress = 0.0;
@@ -1338,7 +1397,7 @@ impl ExportPane {
             return;
         };
         let mut project = session.document();
-        if let Err(error) = trim_project_range(&mut project, studio, self.range_only) {
+        if let Err(error) = trim_project_range(&mut project, studio, self.range_effective(studio)) {
             self.phase = ExportPhase::Failed;
             self.message = error;
             return;
@@ -1395,7 +1454,7 @@ impl ExportPane {
             return;
         };
         let mut project = session.document();
-        if let Err(error) = trim_project_range(&mut project, studio, self.range_only) {
+        if let Err(error) = trim_project_range(&mut project, studio, self.range_effective(studio)) {
             self.phase = ExportPhase::Failed;
             self.message = error;
             return;
@@ -1539,10 +1598,11 @@ impl ExportPane {
             other => other.extension(),
         };
         let cue_count = if matches!(kind, ExportKind::Srt | ExportKind::Txt) {
-            export_cues(studio).len()
+            self.text_cues(studio).map_or(0, |cues| cues.len())
         } else {
             0
         };
+        let export_secs = self.export_duration(studio);
         let batch_count = if self.batch && self.batch_total > 0 {
             self.batch_total
         } else {
@@ -1658,7 +1718,7 @@ impl ExportPane {
                             "导出完成：{}，平均 {:.1} Mbps",
                             bytes(self.written_bytes as f32),
                             self.written_bytes as f32 * 8.0
-                                / studio.duration().max(0.001)
+                                / export_secs.max(0.001)
                                 / 1_000_000.0
                         ),
                         ExportKind::Srt | ExportKind::Txt => {
@@ -1690,7 +1750,7 @@ impl ExportPane {
             batch_note: batch_note.into(),
             format: format_line.into(),
             duration: {
-                let whole = studio.duration().max(0.0) as i32;
+                let whole = export_secs.max(0.0) as i32;
                 format!("{}:{:02}", whole / 60, whole % 60).into()
             },
             contents: match kind {
@@ -1736,8 +1796,8 @@ impl ExportPane {
             keeps_alpha: self.codec(studio).keeps_alpha(),
             rate_controlled: self.codec(studio).rate_controlled(),
             ten_bit: self.ten_bit,
-            range_available: studio.range_bounds().is_some(),
-            range_only: self.range_only && studio.range_bounds().is_some(),
+            range_available: studio.range_bounds().is_some() && !self.batch,
+            range_only: self.range_effective(studio),
             range_label: studio
                 .range_bounds()
                 .map(|(a, b)| format!("{a:.2}s – {b:.2}s"))
@@ -1757,7 +1817,7 @@ impl ExportPane {
             encoding: encoding_line.into(),
             size_chosen: match kind {
                 ExportKind::Video => bytes(self.size_bytes(studio)),
-                ExportKind::Audio => bytes(AUDIO_BPS * studio.duration().max(1.0) / 8.0),
+                ExportKind::Audio => bytes(AUDIO_BPS * export_secs.max(1.0) / 8.0),
                 _ => String::new(),
             }
             .into(),
@@ -1781,7 +1841,7 @@ impl ExportPane {
             done_mbps: if self.written_bytes > 0 {
                 format!(
                     "{:.1}",
-                    self.written_bytes as f32 * 8.0 / studio.duration().max(0.001) / 1_000_000.0
+                    self.written_bytes as f32 * 8.0 / export_secs.max(0.001) / 1_000_000.0
                 )
             } else {
                 String::new()

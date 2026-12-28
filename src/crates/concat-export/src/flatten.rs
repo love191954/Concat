@@ -102,6 +102,7 @@ fn virtual_lanes_of(model: &Model, sequence: SequenceId, chain: &mut Vec<Sequenc
         total += 1;
         for (id, _, _) in model.items.index().on_lane(lane) {
             if let Some(item) = model.items.get(id)
+                && !item.disabled
                 && let Content::Nest(nest) = &item.content
             {
                 total += virtual_lanes_of(model, nest.sequence, chain);
@@ -168,7 +169,7 @@ fn flatten_sequence(
                 && model
                     .items
                     .get(id)
-                    .is_some_and(|item| is_picture(model, item))
+                    .is_some_and(|item| !item.disabled && is_picture(model, item))
         })
     });
     let mut next = base_track;
@@ -179,7 +180,11 @@ fn flatten_sequence(
         let lane_track = next;
         next += 1;
         for (id, _, _) in model.items.index().on_lane(*lane_id) {
-            let Some(item) = model.items.get(id).filter(|_| wanted(id)) else {
+            let Some(item) = model
+                .items
+                .get(id)
+                .filter(|item| wanted(id) && !item.disabled)
+            else {
                 continue;
             };
             if let Content::Nest(nest) = &item.content {
@@ -1075,6 +1080,33 @@ mod tests {
         assert_eq!(clip.media_width, Some(1920));
         assert_eq!(clip.has_audio, Some(true));
         assert!((clip.speed - 1.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_disabled_clip_is_left_out_of_the_flattened_clips_until_it_is_enabled_again() {
+        let (mut document, sequence) = one_clip();
+        let item = document.items.ids().next().expect("an item");
+        let patch = |disabled| concat_doc::commands::ItemPatch {
+            disabled: Some(disabled),
+            ..Default::default()
+        };
+        run(
+            &mut document,
+            Command::UpdateClip {
+                item,
+                patch: patch(true),
+            },
+        );
+        assert!(document.items.get(item).is_some_and(|clip| clip.disabled));
+        assert!(clips(&document, sequence, None).is_empty());
+        run(
+            &mut document,
+            Command::UpdateClip {
+                item,
+                patch: patch(false),
+            },
+        );
+        assert_eq!(clips(&document, sequence, None).len(), 1);
     }
 
     #[test]

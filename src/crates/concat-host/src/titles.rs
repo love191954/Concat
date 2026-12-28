@@ -1439,6 +1439,9 @@ fn placed_in<'a>(
             let Some(item) = model.items.get(id) else {
                 continue;
             };
+            if item.disabled {
+                continue;
+            }
             if let Content::Nest(nest) = &item.content {
                 let nested_base = next;
                 next += concat_export::flatten::virtual_lanes(model, nest.sequence);

@@ -413,6 +413,7 @@ pub(super) fn match_commands(source: &Item, copy: ItemId, shift: TickDur) -> Vec
     }];
     let title = doc_view::title(source).cloned();
     let patch = ItemPatch {
+        disabled: None,
         stream: match &source.content {
             Content::Media(cut) => Some(cut.stream),
             _ => None,
@@ -502,12 +503,23 @@ pub(super) fn swap_on_lane(doc: &Doc, a: ItemId, b: ItemId) -> Option<Command> {
     }
     let shift = right.len.dur() - left.len.dur();
     let mut moves = vec![
-        ClipMove { item: b, start: left.start, lane: None },
-        ClipMove { item: a, start: right.start + shift, lane: None },
+        ClipMove {
+            item: b,
+            start: left.start,
+            lane: None,
+        },
+        ClipMove {
+            item: a,
+            start: right.start + shift,
+            lane: None,
+        },
     ];
     for (id, clip) in doc_view::items(doc) {
-        if id == a || id == b || clip.lane != left.lane
-            || doc_view::end(clip) <= left.start || clip.start >= doc_view::end(right)
+        if id == a
+            || id == b
+            || clip.lane != left.lane
+            || doc_view::end(clip) <= left.start
+            || clip.start >= doc_view::end(right)
         {
             continue;
         }
@@ -515,7 +527,11 @@ pub(super) fn swap_on_lane(doc: &Doc, a: ItemId, b: ItemId) -> Option<Command> {
             return None;
         }
         if shift != TickDur::ZERO {
-            moves.push(ClipMove { item: id, start: clip.start + shift, lane: None });
+            moves.push(ClipMove {
+                item: id,
+                start: clip.start + shift,
+                lane: None,
+            });
         }
     }
     Some(Command::MoveClips { moves })
@@ -1040,14 +1056,10 @@ impl Studio {
         doc_view::items(doc)
             .into_iter()
             .filter(|(_, item)| {
-                super::placement::linkage_follows(
-                    doc,
-                    item,
-                    main,
-                    &self.prefs.linkage_kinds,
-                ) && spans
-                    .iter()
-                    .any(|(a, b)| item.start < *b && doc_view::end(item) > *a)
+                super::placement::linkage_follows(doc, item, main, &self.prefs.linkage_kinds)
+                    && spans
+                        .iter()
+                        .any(|(a, b)| item.start < *b && doc_view::end(item) > *a)
             })
             .map(|(id, _)| id.to_string())
             .filter(|id| !ids.iter().any(|held| held == id))
@@ -1073,12 +1085,15 @@ impl Studio {
         };
         let selected = self.selection.clone();
         // MoveClips does not mint an id. Verify the actual landing instead.
-        let Command::MoveClips { moves } = &command else { return };
+        let Command::MoveClips { moves } = &command else {
+            return;
+        };
         let expected: Vec<_> = moves.iter().map(|m| (m.item, m.start)).collect();
         self.apply(command);
-        if expected.iter().all(|(id, at)| {
-            doc_view::item(self.committed(), *id).is_some_and(|c| c.start == *at)
-        }) {
+        if expected
+            .iter()
+            .all(|(id, at)| doc_view::item(self.committed(), *id).is_some_and(|c| c.start == *at))
+        {
             self.selection = selected;
             self.notify(&t("shortcuts.swapped"), false);
         }
@@ -1465,7 +1480,15 @@ mod tests {
             .expect("a second title");
         let at = doc_view::tick(2.0);
         let kinds = crate::prefs::LinkageKinds::default();
-        let commands = linkage_after_cut(bench.doc(), &[clip], at, PlayheadSide::Left, true, main, &kinds);
+        let commands = linkage_after_cut(
+            bench.doc(),
+            &[clip],
+            at,
+            PlayheadSide::Left,
+            true,
+            main,
+            &kinds,
+        );
         // The title inside [0, 2] is taken out; the one after it moves left
         // by the span the cut removed.
         assert!(commands.iter().any(|c| matches!(
@@ -1481,8 +1504,16 @@ mod tests {
         let mut quiet = kinds;
         quiet.titles = false;
         assert!(
-            linkage_after_cut(bench.doc(), &[clip], at, PlayheadSide::Left, true, main, &quiet)
-                .is_empty()
+            linkage_after_cut(
+                bench.doc(),
+                &[clip],
+                at,
+                PlayheadSide::Left,
+                true,
+                main,
+                &quiet
+            )
+            .is_empty()
         );
     }
 }

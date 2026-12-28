@@ -608,6 +608,42 @@ component Clip inherits Rectangle {
         background: Theme.lane.with-alpha(0.45);
     }
 
+    // ── disabled ─────────────────────────────────────────────────────────
+    //
+    // A disabled clip stays where it is and stays editable, but takes no
+    // part in the picture, the mix or the export. A heavier veil than a
+    // locked lane's, diagonal stripes over it and the word itself, so it
+    // cannot be mistaken for a clip that merely looks dark.
+    if root.item.disabled: Rectangle {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: parent.height;
+        border-radius: Theme.r-sm;
+        background: Theme.lane.with-alpha(0.66);
+    }
+    if root.item.disabled: Path {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: parent.height;
+        viewbox-width: 1;
+        viewbox-height: 1;
+        stroke: Theme.fg.with-alpha(0.28);
+        stroke-width: 1px;
+        commands: "M 0 1 L 1 0 M 0 0.5 L 0.5 0 M 0.5 1 L 1 0.5";
+    }
+    if root.item.disabled: Text {
+        x: 6px;
+        y: root.all-strip ? Math.max(0px, (root.height - self.height) / 2) : 2px;
+        text: I18n.t("timeline.disabled");
+        color: Theme.fg;
+        font-size: Theme.fs-xs;
+        font-weight: 600;
+        overflow: elide;
+        width: max(0px, parent.width - 12px);
+    }
+
     // ── the gesture ──────────────────────────────────────────────────────
     //
     // The delta is taken in window coordinates — `absolute-position + mouse-x`

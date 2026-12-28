@@ -15,7 +15,7 @@ pub use concat_host::srt::{Cue, parse, write};
 pub fn title_cues(doc: &Model, lane: Option<LaneId>) -> Vec<Cue> {
     let mut cues: Vec<Cue> = doc_view::items(doc)
         .into_iter()
-        .filter(|(_, item)| lane.is_none_or(|lane| item.lane == lane))
+        .filter(|(_, item)| !item.disabled && lane.is_none_or(|lane| item.lane == lane))
         .filter_map(|(_, item)| {
             let title = doc_view::title(item)?;
             Some(Cue {

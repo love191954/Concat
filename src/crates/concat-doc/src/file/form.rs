@@ -1649,6 +1649,7 @@ impl Form for Item {
         always(out, obj, "len", &self.len);
         field(out, obj, "offset", &self.offset, &Tick::ZERO);
         always(out, obj, "content", &self.content);
+        field(out, obj, "disabled", &self.disabled, &false);
         field(out, obj, "name", &self.name, &String::new());
         if self.picture != Picture::default() || out.holds_under("picture") {
             out.part(obj, "picture", |out| self.picture.put(out));
@@ -1671,6 +1672,7 @@ impl Form for Item {
     fn get(node: &Node<'_>, cx: &mut Cx) -> R<Self> {
         let (mut lane, mut start, mut len, mut content) = (None, None, None, None);
         let mut offset = Tick::ZERO;
+        let mut disabled = false;
         let mut name = String::new();
         let mut picture = Picture::default();
         let mut sound = Sound::default();
@@ -1687,6 +1689,7 @@ impl Form for Item {
                 "len" => len = Some(<TickLen as Form>::get(node, cx)?),
                 "offset" => offset = <Tick as Form>::get(node, cx)?,
                 "content" => content = Some(Content::get(node, cx)?),
+                "disabled" => disabled = bool::get(node, cx)?,
                 "name" => name = String::get(node, cx)?,
                 "picture" => picture = Picture::get(node, cx)?,
                 "sound" => sound = Sound::get(node, cx)?,
@@ -1710,6 +1713,7 @@ impl Form for Item {
             len: need(len, "len")?,
             offset,
             content: need(content, "content")?,
+            disabled,
             name,
             picture,
             sound,

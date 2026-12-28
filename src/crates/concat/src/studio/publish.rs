@@ -547,6 +547,7 @@ impl Studio {
                         start: doc_view::start_s(clip) as f32,
                         duration: doc_view::len_s(clip) as f32,
                         selected: self.selection.contains(&id),
+                        disabled: clip.disabled,
                         transition_selected: picked.as_deref() == Some(id.as_str()),
                         fx: doc_view::chain(&clip.effects)
                             .iter()

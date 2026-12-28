@@ -104,6 +104,10 @@ impl Studio {
                     self.clip_action(&id, action);
                 }
             }
+            // Shift+D: the selected clips stop taking part in the picture,
+            // the mix and the export, without leaving the lane; pressed
+            // again they come back.
+            "toggle-disabled" => self.toggle_disabled_selected(),
             // The tray's picture verbs. Mirror is the flip the H key does,
             // without the setting that gates the key: a button on the tray
             // is not a key someone might press by accident.
@@ -385,6 +389,39 @@ impl Studio {
     /// One of the clip menu's verbs on clip `id`. The menu's rows and the
     /// keyboard's chords both land here, so a shortcut and the row that
     /// advertises it cannot disagree.
+    /// Disables or re-enables the selected clips as one edit: when every
+    /// one of them is already disabled they all come back, otherwise they
+    /// all go quiet. The clips stay on their lanes where they were.
+    pub fn toggle_disabled_selected(&mut self) {
+        let items: Vec<ItemId> = self.selected_ids();
+        self.toggle_disabled(&items);
+    }
+
+    /// [`Self::toggle_disabled_selected`] for a stated set of clips.
+    fn toggle_disabled(&mut self, items: &[ItemId]) {
+        if items.is_empty() {
+            return;
+        }
+        let turn_off = !items
+            .iter()
+            .all(|id| self.doc().items.get(*id).is_some_and(|item| item.disabled));
+        let commands: Vec<Command> = items
+            .iter()
+            .map(|item| Command::UpdateClip {
+                item: *item,
+                patch: ItemPatch {
+                    disabled: Some(turn_off),
+                    ..Default::default()
+                },
+            })
+            .collect();
+        self.apply(if commands.len() == 1 {
+            commands.into_iter().next().unwrap()
+        } else {
+            Command::Batch { commands }
+        });
+    }
+
     pub fn clip_action(&mut self, id: &str, action: &str) {
         log::debug!("clip menu: {action} on {id}");
         // The edits this makes say they came from the clip's menu, unless a
@@ -489,6 +526,13 @@ impl Studio {
                 });
             }
             "lock" => self.toggle_lock(&clip.lane.to_string()),
+            "toggle-disabled" => {
+                if self.selection.iter().any(|s| s == id) {
+                    self.toggle_disabled_selected();
+                } else {
+                    self.toggle_disabled(&[item_id]);
+                }
+            }
             "group" => {
                 let mut items = self.selected_ids();
                 if !items.contains(&item_id) {
