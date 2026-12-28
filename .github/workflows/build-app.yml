@@ -244,7 +244,7 @@ jobs:
         id: version
         shell: bash
         run: |
-          version=$(sed -n 's/^version = "\(.*\)"/\1/p' src/Cargo.toml | head -1)
+          version=$(bash scripts/ci/workspace-version.sh < src/Cargo.toml)
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "Building Concat $version for ${{ matrix.target }}"
 

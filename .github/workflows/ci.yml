@@ -50,6 +50,7 @@ jobs:
         with:
           toolchain: ${{ steps.toolchain.outputs.channel }}
           components: rustfmt
+      - run: bash scripts/ci/test-workspace-version.sh
       - run: cargo fmt --check
         working-directory: src
       # Every string the interface shows is a key in a locale file; this
