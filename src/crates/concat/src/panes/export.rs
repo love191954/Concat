@@ -95,16 +95,19 @@ fn snapshot_timeline(
     sequence: SequenceId,
     timeline: &str,
 ) -> Result<Document<Model>, BatchSnapshotError> {
-    snapshot_timeline_with(base, sequence, timeline, |doc, target| {
-        match concat_doc::commands::run(
+    snapshot_timeline_with(
+        base,
+        sequence,
+        timeline,
+        |doc, target| match concat_doc::commands::run(
             doc,
             &Command::SelectTimeline { sequence: target },
             concat_doc::Origin(0),
         ) {
             Ok(outcome) => Ok(outcome.commit.map(|commit| commit.into_document())),
             Err(error) => Err(error.to_string()),
-        }
-    })
+        },
+    )
 }
 
 /// Turn a timeline name into a safe file stem, keeping Chinese names readable.
@@ -2443,14 +2446,22 @@ mod tests {
         let (base, a, b) = two_timeline_export_fixture();
         assert_eq!(doc_view::showing(&base), Some(a));
         assert_eq!(doc_view::items_of(&base, b).len(), 2);
-        assert!(clip_lengths(&base, b).iter().all(|length| (length - 45.0).abs() < 1e-3));
+        assert!(
+            clip_lengths(&base, b)
+                .iter()
+                .all(|length| (length - 45.0).abs() < 1e-3)
+        );
 
         // Queued while A is showing: the snapshot must be a real B view,
         // not the live A document carrying B's name.
         let snapshot_b = snapshot_timeline(&base, b, "B").expect("B snapshot");
         assert_eq!(doc_view::showing(&snapshot_b), Some(b));
         assert_eq!(doc_view::items_of(&snapshot_b, b).len(), 2);
-        assert!(clip_lengths(&snapshot_b, b).iter().all(|length| (length - 45.0).abs() < 1e-3));
+        assert!(
+            clip_lengths(&snapshot_b, b)
+                .iter()
+                .all(|length| (length - 45.0).abs() < 1e-3)
+        );
         assert_eq!(doc_view::items_of(&snapshot_b, a).len(), 2);
         assert_eq!(snapshot_b.sequences.get(b).expect("B entry").name, "B");
 
@@ -2469,18 +2480,23 @@ mod tests {
         assert!(doc_view::items_of(&cleared_b, b).is_empty());
         assert_eq!(doc_view::showing(&snapshot_b), Some(b));
         assert_eq!(doc_view::items_of(&snapshot_b, b).len(), 2);
-        assert!(clip_lengths(&snapshot_b, b).iter().all(|length| (length - 45.0).abs() < 1e-3));
+        assert!(
+            clip_lengths(&snapshot_b, b)
+                .iter()
+                .all(|length| (length - 45.0).abs() < 1e-3)
+        );
 
         // Delete B entirely from a live project copy.
-        let deleted_b = apply_export_test(
-            &base,
-            Command::RemoveTimeline { sequence: b },
-        );
+        let deleted_b = apply_export_test(&base, Command::RemoveTimeline { sequence: b });
         assert!(!deleted_b.sequences.contains(b));
         assert_eq!(doc_view::showing(&deleted_b), Some(a));
         assert_eq!(doc_view::showing(&snapshot_b), Some(b));
         assert_eq!(doc_view::items_of(&snapshot_b, b).len(), 2);
-        assert!(clip_lengths(&snapshot_b, b).iter().all(|length| (length - 45.0).abs() < 1e-3));
+        assert!(
+            clip_lengths(&snapshot_b, b)
+                .iter()
+                .all(|length| (length - 45.0).abs() < 1e-3)
+        );
 
         // Switch the live project back to A and shorten B to 20 seconds.
         let on_b = apply_export_test(&base, Command::SelectTimeline { sequence: b });
@@ -2500,14 +2516,15 @@ mod tests {
             "live B was shortened: {:?}",
             clip_lengths(&shortened_b, b)
         );
-        let switched_a = apply_export_test(
-            &shortened_b,
-            Command::SelectTimeline { sequence: a },
-        );
+        let switched_a = apply_export_test(&shortened_b, Command::SelectTimeline { sequence: a });
         assert_eq!(doc_view::showing(&switched_a), Some(a));
         assert_eq!(doc_view::showing(&snapshot_b), Some(b));
         assert_eq!(doc_view::items_of(&snapshot_b, b).len(), 2);
-        assert!(clip_lengths(&snapshot_b, b).iter().all(|length| (length - 45.0).abs() < 1e-3));
+        assert!(
+            clip_lengths(&snapshot_b, b)
+                .iter()
+                .all(|length| (length - 45.0).abs() < 1e-3)
+        );
     }
 
     #[test]
@@ -2530,16 +2547,14 @@ mod tests {
         assert!(error.reason.contains("no longer exists"), "{error:?}");
 
         // The command itself refuses the switch.
-        let refused = snapshot_timeline_with(&base, b, "B", |_, _| {
-            Err("locked by test".into())
-        })
-        .expect_err("refused switch");
+        let refused = snapshot_timeline_with(&base, b, "B", |_, _| Err("locked by test".into()))
+            .expect_err("refused switch");
         assert_eq!(refused.timeline, "B");
         assert!(refused.reason.contains("locked by test"), "{refused:?}");
 
         // SelectTimeline returns Ok but no commit while A is showing.
-        let no_op = snapshot_timeline_with(&base, b, "B", |_, _| Ok(None))
-            .expect_err("silent no-op");
+        let no_op =
+            snapshot_timeline_with(&base, b, "B", |_, _| Ok(None)).expect_err("silent no-op");
         assert_eq!(no_op.timeline, "B");
         assert!(no_op.reason.contains("no change"), "{no_op:?}");
 
@@ -2547,6 +2562,9 @@ mod tests {
         let wrong = snapshot_timeline_with(&base, b, "B", |doc, _| Ok(Some(doc.clone())))
             .expect_err("wrong showing timeline");
         assert_eq!(wrong.timeline, "B");
-        assert!(wrong.reason.contains("still shows another timeline"), "{wrong:?}");
+        assert!(
+            wrong.reason.contains("still shows another timeline"),
+            "{wrong:?}"
+        );
     }
 }
