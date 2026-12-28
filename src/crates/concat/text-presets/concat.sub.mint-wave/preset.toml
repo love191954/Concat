@@ -1,0 +1,34 @@
+id = "concat.sub.mint-wave"
+name = "Vlog·清新微风"
+language = "Chinese"
+category = "subtitle"
+group = "Vlog·情感"
+order = 160
+fallbackFont = "Microsoft YaHei"
+
+[style]
+content = "慢慢来就好"
+fontFamily = "Noto Sans CJK SC"
+fontWeight = 700
+fontSize = 0.102
+color = "#f2fffb"
+align = "center"
+lineHeight = 1.2
+tracking = 0.015
+maxWidth = 0.86
+strokeColor = "#0d3b32"
+strokeWidth = 0.008
+shadow = true
+shadowColor = "#00000080"
+shadowAngle = 90
+shadowDistance = 0.045
+shadowBlur = 0.06
+
+[style.animator]
+kind = "wave"
+unit = "character"
+delay = 0.0
+duration = 0.36
+stagger = 0.05
+strength = 1.0
+curve = 0

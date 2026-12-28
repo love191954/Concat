@@ -1,0 +1,40 @@
+id = "concat.sub.sweet-bounce"
+name = "Vlog·甜心弹跳"
+language = "Chinese"
+category = "subtitle"
+group = "Vlog·情感"
+order = 161
+fallbackFont = "Microsoft YaHei"
+
+[style]
+content = "今天也开心"
+fontFamily = "Noto Sans CJK SC"
+fontWeight = 900
+fontSize = 0.108
+color = "#ffffff"
+align = "center"
+lineHeight = 1.18
+tracking = 0.012
+maxWidth = 0.86
+strokeColor = "#8a2c68"
+strokeWidth = 0.01
+stroke2Color = "#ffe1f3"
+stroke2Width = 0.018
+shadow = true
+shadowColor = "#00000080"
+shadowAngle = 90
+shadowDistance = 0.05
+shadowBlur = 0.06
+
+[style.gradient]
+colors = ["#fff0f8", "#ffb4dd", "#ff7ab8"]
+angle = 90
+
+[style.animator]
+kind = "bounce"
+unit = "character"
+delay = 0.0
+duration = 0.40
+stagger = 0.055
+strength = 1.0
+curve = 0

@@ -1,0 +1,38 @@
+id = "concat.sub.reveal-neon"
+name = "标题·霓虹揭幕"
+language = "Chinese"
+category = "subtitle"
+group = "标题片头"
+order = 143
+fallbackFont = "Microsoft YaHei"
+
+[style]
+content = "全新上线"
+fontFamily = "Noto Sans CJK SC"
+fontWeight = 900
+fontSize = 0.12
+color = "#e8ffff"
+align = "center"
+lineHeight = 1.12
+tracking = 0.02
+maxWidth = 0.86
+strokeColor = "#06121f"
+strokeWidth = 0.01
+stroke2Color = "#0b2a45"
+stroke2Width = 0.016
+shadow = false
+glowColor = "#22e6ffcc"
+glowBlur = 0.16
+
+[style.gradient]
+colors = ["#d8ffff", "#35e7ff", "#ff6be6"]
+angle = 90
+
+[style.animator]
+kind = "rise"
+unit = "character"
+delay = 0.0
+duration = 0.36
+stagger = 0.05
+strength = 1.0
+curve = 0

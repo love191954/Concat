@@ -1,0 +1,27 @@
+id = "concat.hz.soft-glow"
+name = "柔光白粉"
+language = "Chinese"
+category = "art"
+group = "发光霓虹"
+order = 87
+fallbackFont = "Microsoft YaHei"
+
+[style]
+content = "温柔发光"
+fontFamily = "Noto Sans CJK SC"
+fontWeight = 800
+fontSize = 0.115
+color = "#fff5fb"
+align = "center"
+lineHeight = 1.15
+tracking = 0.02
+maxWidth = 0.86
+strokeColor = "#5a1744"
+strokeWidth = 0.009
+shadow = false
+glowColor = "#ff8ad8bb"
+glowBlur = 0.18
+
+[style.gradient]
+colors = ["#ffffff", "#ffd9f2", "#ff9ad8"]
+angle = 90

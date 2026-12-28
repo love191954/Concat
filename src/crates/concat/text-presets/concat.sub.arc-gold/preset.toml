@@ -1,0 +1,45 @@
+id = "concat.sub.arc-gold"
+name = "标题·鎏金弧入"
+language = "Chinese"
+category = "subtitle"
+group = "标题片头"
+order = 142
+fallbackFont = "Microsoft YaHei"
+
+[style]
+content = "年度总结"
+fontFamily = "Noto Sans CJK SC"
+fontWeight = 900
+fontSize = 0.12
+color = "#ffd24a"
+align = "center"
+lineHeight = 1.12
+tracking = 0.015
+maxWidth = 0.86
+strokeColor = "#3a1d00"
+strokeWidth = 0.01
+stroke2Color = "#fff0b0"
+stroke2Width = 0.016
+shadow = true
+shadowColor = "#00000088"
+shadowAngle = 90
+shadowDistance = 0.06
+shadowBlur = 0.08
+
+[style.gradient]
+colors = ["#fff6c2", "#ffd24a", "#b87400", "#ffe27a"]
+angle = 90
+
+[style.extrude]
+color = "#5b2b00"
+depth = 0.09
+angle = 45
+
+[style.animator]
+kind = "arc"
+unit = "character"
+delay = 0.0
+duration = 0.38
+stagger = 0.045
+strength = 1.0
+curve = 0

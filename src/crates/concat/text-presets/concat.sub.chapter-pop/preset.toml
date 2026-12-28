@@ -1,0 +1,34 @@
+id = "concat.sub.chapter-pop"
+name = "章节·编号弹出"
+language = "Chinese"
+category = "subtitle"
+group = "人名条·章节"
+order = 152
+fallbackFont = "Microsoft YaHei"
+
+[style]
+content = "壹"
+fontFamily = "Noto Sans CJK SC"
+fontWeight = 900
+fontSize = 0.16
+color = "#ffd24a"
+align = "center"
+lineHeight = 1.05
+tracking = 0.02
+maxWidth = 0.6
+strokeColor = "#201400"
+strokeWidth = 0.012
+shadow = true
+shadowColor = "#00000088"
+shadowAngle = 90
+shadowDistance = 0.06
+shadowBlur = 0.08
+
+[style.animator]
+kind = "pop"
+unit = "character"
+delay = 0.0
+duration = 0.34
+stagger = 0.08
+strength = 1.25
+curve = 0

@@ -1134,6 +1134,61 @@ component PresetCard inherits Rectangle {
     /// that a stroke and a face are told apart at a glance.
     property <length> sample-size: root.width * 0.36;
 
+    // A 字幕模板 carries a real animator, so its card loops a motion
+    // preview on its own; a 花字 is a static look and stays still.
+    property <bool> plays: root.preset.animated && root.preset.previewed;
+    property <duration> since: animation-tick();
+    property <int> cycle;
+    changed plays => {
+        root.since = animation-tick();
+        root.cycle = root.cycle + 1;
+    }
+    Timer {
+        interval: 1700ms;
+        running: root.plays;
+        triggered => {
+            root.since = animation-tick();
+            root.cycle = root.cycle + 1;
+        }
+    }
+    property <float> phase: Math.clamp((animation-tick() - root.since) / 1700ms + root.cycle * 0.0, 0, 1);
+    pure function ease-out(x: float) -> float { return 1 - (1 - x) * (1 - x); }
+    property <float> enter: Math.clamp(root.phase / 0.42, 0, 1);
+    property <float> e: root.ease-out(root.enter);
+    property <float> ramp: Math.clamp((root.phase - 0.25) / 0.5, 0, 1);
+    property <float> pulse: 4 * root.ramp * (1 - root.ramp);
+    property <string> motion: root.preset.motion;
+    property <float> grow: root.motion == "pop"
+        ? (root.enter < 1 ? 0.72 + 0.36 * root.e : 1.0)
+        : root.motion == "bounce" || root.motion == "cascade" || root.motion == "shuffle"
+            ? 0.94 + 0.06 * root.e
+        : root.motion == "emphasis" || root.motion == "highlight"
+            ? 1.0 + 0.09 * root.pulse
+        : 1.0;
+    property <length> drop: root.motion == "rise"
+        ? (1 - root.e) * 22px
+        : root.motion == "bounce"
+            ? (root.enter < 0.55
+                ? -18px * 4 * (root.enter / 0.55) * (1 - root.enter / 0.55)
+                : (root.enter < 0.8
+                    ? 6px * 4 * ((root.enter - 0.55) / 0.25) * (1 - (root.enter - 0.55) / 0.25)
+                    : 0px))
+        : root.motion == "cascade" || root.motion == "stack"
+            ? (1 - root.e) * 16px
+        : root.motion == "wave"
+            ? (1 - 4 * (Math.mod(root.phase * 3, 1) - 0.5) * (Math.mod(root.phase * 3, 1) - 0.5)) * 4px * root.e
+        : root.motion == "arc"
+            ? -14px * 4 * root.enter * (1 - root.enter)
+        : 0px;
+    property <length> slide: root.motion == "horizontal"
+        ? -(1 - root.e) * 30px
+        : root.motion == "arc"
+            ? -(1 - root.e) * 26px
+        : root.motion == "shuffle"
+            ? (Math.mod(Math.floor(root.phase * 10), 2) == 0 ? -5px : 5px) * (1 - root.e)
+        : 0px;
+    property <float> alpha: root.motion == "typewriter" ? 1.0 : Math.clamp(root.enter * 2.4, 0, 1);
+
     drag := DragArea {
         data: Payload.of("text:\{root.preset.id}:\{root.preset.name}");
         drag-image: Payload.preview("text:\{root.preset.id}:\{root.preset.name}");
@@ -1157,14 +1212,21 @@ component PresetCard inherits Rectangle {
 
                 // A template's real look, painted by the same title painter
                 // the timeline and export use, so gradients, glow, extrude
-                // and plates show as they will on the video.
+                // and plates show as they will on the video. A 字幕模板's
+                // still then plays its entrance motion on the card.
                 if root.preset.previewed: Image {
-                    x: 0;
-                    y: 0;
-                    width: parent.width;
-                    height: parent.height;
-                    source: root.preset.preview;
+                    property <length> shown-w: parent.width * root.grow;
+                    property <length> shown-h: parent.height * root.grow;
+                    x: (parent.width - self.shown-w) / 2 + root.slide;
+                    y: (parent.height - self.shown-h) / 2 + root.drop;
+                    width: self.shown-w;
+                    height: self.shown-h;
+                    source: root.preset.animated && root.preset.frames.length > 0
+                        ? root.preset.frames[Math.min(root.preset.frames.length - 1,
+                            Math.floor(root.phase * 0.72 * root.preset.frames.length))]
+                        : root.preset.preview;
                     image-fit: contain;
+                    opacity: root.alpha;
                 }
 
                 if !root.preset.previewed && root.preset.plated: Rectangle {
@@ -1191,6 +1253,26 @@ component PresetCard inherits Rectangle {
                     stroke-width: root.preset.stroke-width > 0 ? 1px : 0px;
                     horizontal-alignment: center;
                     overflow: elide;
+                }
+
+                if root.preset.animated: Rectangle {
+                    x: 4px;
+                    y: 4px;
+                    width: 34px;
+                    height: 16px;
+                    border-radius: Theme.r-xs;
+                    background: #1c1c1ecc;
+                    border-width: 1px;
+                    border-color: #ffffff33;
+                    Text {
+                        width: parent.width;
+                        height: parent.height;
+                        text: "动态";
+                        color: #ffffffdd;
+                        font-size: 9px;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
                 }
 
                 if touch.has-hover: Rectangle {
@@ -2254,9 +2336,21 @@ export component MediaPane inherits Rectangle {
                         }
                         if root.text-open: CategoryRow {
                             height: 24px;
-                            label: "模板";
+                            label: "花字";
+                            current: root.text-category == 8;
+                            clicked => { root.text-category = 8; TemplateShelf.group = 100; TemplateShelf.refresh(); }
+                        }
+                        if root.text-open: CategoryRow {
+                            height: 24px;
+                            label: "字幕模板";
+                            current: root.text-category == 9;
+                            clicked => { root.text-category = 9; TemplateShelf.group = 200; TemplateShelf.refresh(); }
+                        }
+                        if root.text-open: CategoryRow {
+                            height: 24px;
+                            label: "文字模板";
                             current: root.text-category == 4;
-                            clicked => { root.text-category = 4; TemplateShelf.refresh(); }
+                            clicked => { root.text-category = 4; TemplateShelf.group = 0; TemplateShelf.refresh(); }
                         }
                         if root.text-open: CategoryRow {
                             height: 24px;
@@ -2835,9 +2929,9 @@ export component MediaPane inherits Rectangle {
                     spacing: 7px;
 
                     Select {
-                        options: ["全部模板", "花字", "标题", "人名条", "口播强调", "章节", "已收藏"];
-                        current: TemplateShelf.group;
-                        changed(i) => { TemplateShelf.group = i; TemplateShelf.refresh(); }
+                        options: ["全部文字模板", "标题", "人名条", "口播强调", "章节", "已收藏"];
+                        current: TemplateShelf.group == 6 ? 5 : Math.clamp(TemplateShelf.group, 0, 4);
+                        changed(i) => { TemplateShelf.group = i == 5 ? 6 : i; TemplateShelf.refresh(); }
                     }
                     // One slider sizes every template card together, so
                     // comparing looks at a glance and reading ornate
@@ -2873,6 +2967,118 @@ export component MediaPane inherits Rectangle {
                         text: TemplateShelf.group == 6
                             ? "还没有收藏的模板。点模板卡片右上角的星标即可收藏。"
                             : "这个分类暂无模板。";
+                        color: Theme.fg-muted;
+                        font-size: Theme.fs-sm;
+                        wrap: word-wrap;
+                    }
+                    PresetGrid {
+                        horizontal-stretch: 1;
+                        wide: true;
+                        scale: TemplateShelf.scale;
+                        items: TemplateShelf.entries;
+                        favoritable: true;
+                        applied(id) => { root.add-text(id); }
+                        favorite(id) => { TemplateShelf.favorite(id); }
+                    }
+                }
+                // 花字: static styled lettering (no animator). Its cards are
+                // stills; clicking places one in the look it shows.
+                if root.tab == 1 && root.text-category == 8: VerticalLayout {
+                    padding: 8px;
+                    spacing: 7px;
+
+                    Select {
+                        options: ["全部花字", "综艺爆款", "描边大字", "渐变质感", "发光霓虹", "甜美可爱", "极简高级", "已收藏"];
+                        current: TemplateShelf.group == 107 ? 7 : Math.clamp(TemplateShelf.group - 100, 0, 6);
+                        changed(i) => { TemplateShelf.group = i == 7 ? 107 : 100 + i; TemplateShelf.refresh(); }
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Text {
+                            text: I18n.t("templateShelf.previewSize");
+                            color: Theme.fg-muted;
+                            font-size: Theme.fs-sm;
+                            vertical-alignment: center;
+                        }
+                        Rail {
+                            horizontal-stretch: 1;
+                            value <=> TemplateShelf.scale;
+                            minimum: 0.75;
+                            maximum: 2.0;
+                            step: 0.05;
+                            default-value: 1.0;
+                            changed(v) => { TemplateShelf.scale-changed(v); }
+                        }
+                        Text {
+                            width: 38px;
+                            text: "\{round(TemplateShelf.scale * 100)}%";
+                            color: Theme.fg-muted;
+                            font-size: Theme.fs-sm;
+                            horizontal-alignment: right;
+                            vertical-alignment: center;
+                        }
+                    }
+                    if TemplateShelf.entries.length == 0: Text {
+                        width: parent.width;
+                        text: TemplateShelf.group == 107
+                            ? "还没有收藏的花字。点卡片右上角的星标即可收藏。"
+                            : "这个分类暂无花字。";
+                        color: Theme.fg-muted;
+                        font-size: Theme.fs-sm;
+                        wrap: word-wrap;
+                    }
+                    PresetGrid {
+                        horizontal-stretch: 1;
+                        wide: true;
+                        scale: TemplateShelf.scale;
+                        items: TemplateShelf.entries;
+                        favoritable: true;
+                        applied(id) => { root.add-text(id); }
+                        favorite(id) => { TemplateShelf.favorite(id); }
+                    }
+                }
+                // 字幕模板: a 花字 look plus a real animator. Its cards play
+                // the motion in a loop, and clicking places the animated title.
+                if root.tab == 1 && root.text-category == 9: VerticalLayout {
+                    padding: 8px;
+                    spacing: 7px;
+
+                    Select {
+                        options: ["全部字幕模板", "口播重点", "综艺动效", "标题片头", "人名条·章节", "Vlog·情感", "已收藏"];
+                        current: TemplateShelf.group == 206 ? 6 : Math.clamp(TemplateShelf.group - 200, 0, 5);
+                        changed(i) => { TemplateShelf.group = i == 6 ? 206 : 200 + i; TemplateShelf.refresh(); }
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Text {
+                            text: I18n.t("templateShelf.previewSize");
+                            color: Theme.fg-muted;
+                            font-size: Theme.fs-sm;
+                            vertical-alignment: center;
+                        }
+                        Rail {
+                            horizontal-stretch: 1;
+                            value <=> TemplateShelf.scale;
+                            minimum: 0.75;
+                            maximum: 2.0;
+                            step: 0.05;
+                            default-value: 1.0;
+                            changed(v) => { TemplateShelf.scale-changed(v); }
+                        }
+                        Text {
+                            width: 38px;
+                            text: "\{round(TemplateShelf.scale * 100)}%";
+                            color: Theme.fg-muted;
+                            font-size: Theme.fs-sm;
+                            horizontal-alignment: right;
+                            vertical-alignment: center;
+                        }
+                    }
+                    if TemplateShelf.entries.length == 0: Text {
+                        width: parent.width;
+                        text: TemplateShelf.group == 206
+                            ? "还没有收藏的字幕模板。点卡片右上角的星标即可收藏。"
+                            : "这个分类暂无字幕模板。";
                         color: Theme.fg-muted;
                         font-size: Theme.fs-sm;
                         wrap: word-wrap;

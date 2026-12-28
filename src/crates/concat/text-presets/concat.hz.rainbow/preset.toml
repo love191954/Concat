@@ -2,6 +2,7 @@ id = "concat.hz.rainbow"
 name = "彩虹糖果"
 language = "Chinese"
 category = "art"
+group = "渐变质感"
 order = 80
 fallbackFont = "Microsoft YaHei"
 

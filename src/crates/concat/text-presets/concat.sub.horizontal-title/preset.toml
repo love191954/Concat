@@ -1,0 +1,36 @@
+id = "concat.sub.horizontal-title"
+name = "标题·横向滑入"
+language = "Chinese"
+category = "subtitle"
+group = "标题片头"
+order = 141
+fallbackFont = "Microsoft YaHei"
+
+[style]
+content = "三分钟看懂"
+fontFamily = "Noto Sans CJK SC"
+fontWeight = 900
+fontSize = 0.115
+color = "#f4fbff"
+align = "center"
+lineHeight = 1.15
+tracking = 0.015
+maxWidth = 0.86
+strokeColor = "#061a33"
+strokeWidth = 0.01
+stroke2Color = "#66d9ff"
+stroke2Width = 0.016
+shadow = true
+shadowColor = "#00000088"
+shadowAngle = 90
+shadowDistance = 0.05
+shadowBlur = 0.07
+
+[style.animator]
+kind = "horizontal"
+unit = "character"
+delay = 0.0
+duration = 0.34
+stagger = 0.05
+strength = 1.0
+curve = 0

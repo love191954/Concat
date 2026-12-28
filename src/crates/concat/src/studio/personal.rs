@@ -482,23 +482,58 @@ pub(crate) fn bind(app: &App) {
     });
 }
 
-/// The templates shown on the template shelf for `group`: 0 all, 1 art
-/// text (花字), 2 title, 3 nameplate, 4 emphasis, 5 chapter, 6 favourites.
+/// The cards a shelf shows for `group`:
+/// - 0/1/2/3/4/6: the original 文字模板 shelf — all, title, nameplate,
+///   emphasis, chapter, favourites (static, no 花字/字幕模板 here).
+/// - 100..=107: the static 花字 shelf — all, 综艺爆款, 描边大字, 渐变质感,
+///   发光霓虹, 甜美可爱, 极简高级, favourites. No animator.
+/// - 200..=206: the dynamic 字幕模板 shelf — all, 口播重点, 综艺动效,
+///   标题片头, 人名条·章节, Vlog·情感, favourites. Each carries an animator.
 fn template_cards(studio: &Studio, group: i32) -> Vec<TextPresetData> {
-    let category = match group {
-        1 => Some(presets::TemplateCategory::ArtText),
-        2 => Some(presets::TemplateCategory::Title),
-        3 => Some(presets::TemplateCategory::Nameplate),
-        4 => Some(presets::TemplateCategory::Emphasis),
-        5 => Some(presets::TemplateCategory::Chapter),
+    use presets::TemplateCategory as Category;
+    let art_groups = ["", "综艺爆款", "描边大字", "渐变质感", "发光霓虹", "甜美可爱", "极简高级"];
+    let subtitle_groups = ["", "口播重点", "综艺动效", "标题片头", "人名条·章节", "Vlog·情感"];
+    let wanted_category = match group {
+        1 => Some(Category::Title),
+        2 => Some(Category::Nameplate),
+        3 => Some(Category::Emphasis),
+        4 => Some(Category::Chapter),
         _ => None,
+    };
+    let favourites_only = group == 6 || group == 107 || group == 206;
+    let subgroup = match group {
+        101..=106 => art_groups.get((group - 100) as usize).copied(),
+        201..=205 => subtitle_groups.get((group - 200) as usize).copied(),
+        _ => None,
+    };
+    let in_shelf = |preset: &presets::TextPreset| -> bool {
+        let category = preset.category;
+        let animated = preset.style.animator.is_some();
+        match group {
+            100..=107 => {
+                category == Some(Category::ArtText)
+                    && !animated
+                    && subgroup.is_none_or(|name| preset.group.as_deref() == Some(name))
+            }
+            200..=206 => {
+                category == Some(Category::Subtitle)
+                    && animated
+                    && subgroup.is_none_or(|name| preset.group.as_deref() == Some(name))
+            }
+            _ => {
+                let legacy = matches!(
+                    category,
+                    Some(Category::Title | Category::Nameplate | Category::Emphasis | Category::Chapter)
+                );
+                legacy && wanted_category.is_none_or(|wanted| category == Some(wanted))
+            }
+        }
     };
     studio
         .text_presets
         .iter()
-        .filter(|preset| preset.category.is_some())
-        .filter(|preset| category.is_none_or(|wanted| preset.category == Some(wanted)))
-        .filter(|preset| group != 6 || studio.has_template(&preset.id))
+        .filter(|preset| in_shelf(preset))
+        .filter(|preset| !favourites_only || studio.has_template(&preset.id))
         .map(|preset| {
             let mut card = super::keyframes::preset_card(preset, studio.has_template(&preset.id));
             // Every template card shows the look as it will be painted:
@@ -513,6 +548,27 @@ fn template_cards(studio: &Studio, group: i32) -> Vec<TextPresetData> {
             {
                 card.preview = image;
                 card.previewed = true;
+            }
+            // A dynamic 字幕模板 plays its entrance on the card. Typewriter
+            // steps through painted frames; the other kinds move the still
+            // in the interface, driven by the animator kind `motion` names.
+            if card.animated && card.motion == "typewriter" {
+                let frames: Vec<slint::Image> = studio
+                    .host
+                    .titles
+                    .preset_frames(
+                        &preset.id,
+                        &preset.style,
+                        TEMPLATE_CARD.0,
+                        TEMPLATE_CARD.1,
+                        TEMPLATE_CARD_GROUND,
+                    )
+                    .ok()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|path| slint::Image::load_from_path(&path).ok())
+                    .collect();
+                card.frames = std::rc::Rc::new(slint::VecModel::from(frames)).into();
             }
             card
         })

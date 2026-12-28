@@ -1,0 +1,27 @@
+id = "concat.hz.classic-white"
+name = "经典白字黑边"
+language = "Chinese"
+category = "art"
+group = "描边大字"
+order = 80
+fallbackFont = "Microsoft YaHei"
+
+[style]
+content = "口播字幕"
+fontFamily = "Noto Sans CJK SC"
+fontWeight = 900
+fontSize = 0.108
+color = "#ffffff"
+align = "center"
+lineHeight = 1.15
+tracking = 0.005
+maxWidth = 0.86
+strokeColor = "#080808"
+strokeWidth = 0.012
+stroke2Color = "#000000"
+stroke2Width = 0.018
+shadow = true
+shadowColor = "#00000099"
+shadowAngle = 90
+shadowDistance = 0.05
+shadowBlur = 0.06

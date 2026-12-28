@@ -1,0 +1,40 @@
+id = "concat.sub.cascade-red"
+name = "综艺·层叠登场"
+language = "Chinese"
+category = "subtitle"
+group = "综艺动效"
+order = 132
+fallbackFont = "Microsoft YaHei"
+
+[style]
+content = "高能预警"
+fontFamily = "Noto Sans CJK SC"
+fontWeight = 900
+fontSize = 0.122
+color = "#fff4d0"
+align = "center"
+lineHeight = 1.12
+tracking = 0.012
+maxWidth = 0.86
+strokeColor = "#4a0b0b"
+strokeWidth = 0.012
+stroke2Color = "#ffd76a"
+stroke2Width = 0.02
+shadow = true
+shadowColor = "#00000099"
+shadowAngle = 90
+shadowDistance = 0.06
+shadowBlur = 0.08
+
+[style.gradient]
+colors = ["#fff6c9", "#ffcb3d", "#ff5a36"]
+angle = 90
+
+[style.animator]
+kind = "cascade"
+unit = "character"
+delay = 0.0
+duration = 0.38
+stagger = 0.06
+strength = 1.05
+curve = 0

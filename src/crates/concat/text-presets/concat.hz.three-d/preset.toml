@@ -2,6 +2,7 @@ id = "concat.hz.three-d"
 name = "立体橙光"
 language = "Chinese"
 category = "art"
+group = "综艺爆款"
 order = 74
 fallbackFont = "Microsoft YaHei"
 

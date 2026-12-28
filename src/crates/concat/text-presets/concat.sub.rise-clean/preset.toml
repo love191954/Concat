@@ -1,0 +1,34 @@
+id = "concat.sub.rise-clean"
+name = "口播·优雅上浮"
+language = "Chinese"
+category = "subtitle"
+group = "口播重点"
+order = 123
+fallbackFont = "Microsoft YaHei"
+
+[style]
+content = "先收藏再看"
+fontFamily = "Noto Sans CJK SC"
+fontWeight = 700
+fontSize = 0.102
+color = "#ffffff"
+align = "center"
+lineHeight = 1.2
+tracking = 0.01
+maxWidth = 0.86
+strokeColor = "#000000"
+strokeWidth = 0.006
+shadow = true
+shadowColor = "#000000b0"
+shadowAngle = 90
+shadowDistance = 0.045
+shadowBlur = 0.06
+
+[style.animator]
+kind = "rise"
+unit = "character"
+delay = 0.0
+duration = 0.34
+stagger = 0.045
+strength = 1.0
+curve = 0

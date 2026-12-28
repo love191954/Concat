@@ -2,6 +2,7 @@ id = "concat.hz.sweet"
 name = "甜心粉"
 language = "Chinese"
 category = "art"
+group = "甜美可爱"
 order = 78
 fallbackFont = "Microsoft YaHei"
 

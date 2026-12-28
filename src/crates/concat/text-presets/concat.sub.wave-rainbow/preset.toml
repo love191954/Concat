@@ -1,0 +1,40 @@
+id = "concat.sub.wave-rainbow"
+name = "综艺·彩虹波浪"
+language = "Chinese"
+category = "subtitle"
+group = "综艺动效"
+order = 131
+fallbackFont = "Microsoft YaHei"
+
+[style]
+content = "快乐加倍"
+fontFamily = "Noto Sans CJK SC"
+fontWeight = 900
+fontSize = 0.118
+color = "#ffffff"
+align = "center"
+lineHeight = 1.15
+tracking = 0.012
+maxWidth = 0.86
+strokeColor = "#1b1b3a"
+strokeWidth = 0.012
+stroke2Color = "#ffffff"
+stroke2Width = 0.018
+shadow = true
+shadowColor = "#00000088"
+shadowAngle = 90
+shadowDistance = 0.055
+shadowBlur = 0.07
+
+[style.gradient]
+colors = ["#ff5f6d", "#ffc371", "#5ee7df", "#8f7bff"]
+angle = 90
+
+[style.animator]
+kind = "wave"
+unit = "character"
+delay = 0.0
+duration = 0.36
+stagger = 0.05
+strength = 1.0
+curve = 0

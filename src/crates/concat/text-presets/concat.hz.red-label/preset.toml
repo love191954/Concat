@@ -1,0 +1,29 @@
+id = "concat.hz.red-label"
+name = "红底白字标签"
+language = "Chinese"
+category = "art"
+group = "描边大字"
+order = 83
+fallbackFont = "Microsoft YaHei"
+
+[style]
+content = "必看重点"
+fontFamily = "Noto Sans CJK SC"
+fontWeight = 900
+fontSize = 0.098
+color = "#fff8ec"
+align = "center"
+lineHeight = 1.15
+tracking = 0.008
+maxWidth = 0.84
+background = "#e02424f2"
+backgroundRadius = 0.02
+backgroundPaddingX = 0.055
+backgroundPaddingY = 0.03
+strokeColor = "#7a0b0b"
+strokeWidth = 0.004
+shadow = true
+shadowColor = "#00000080"
+shadowAngle = 90
+shadowDistance = 0.05
+shadowBlur = 0.06

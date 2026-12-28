@@ -2,6 +2,7 @@ id = "concat.hz.red-gold"
 name = "红金新春"
 language = "Chinese"
 category = "art"
+group = "综艺爆款"
 order = 76
 fallbackFont = "Microsoft YaHei"
 

@@ -1,0 +1,29 @@
+id = "concat.hz.news-blue"
+name = "资讯蓝白标题"
+language = "Chinese"
+category = "art"
+group = "描边大字"
+order = 82
+fallbackFont = "Microsoft YaHei"
+
+[style]
+content = "今日热点速览"
+fontFamily = "Noto Sans CJK SC"
+fontWeight = 800
+fontSize = 0.102
+color = "#ffffff"
+align = "center"
+lineHeight = 1.15
+tracking = 0.004
+maxWidth = 0.86
+strokeColor = "#0a4d9e"
+strokeWidth = 0.008
+shadow = true
+shadowColor = "#00000080"
+shadowAngle = 90
+shadowDistance = 0.045
+shadowBlur = 0.05
+
+[style.gradient]
+colors = ["#ffffff", "#d7ecff", "#9fd0ff"]
+angle = 90

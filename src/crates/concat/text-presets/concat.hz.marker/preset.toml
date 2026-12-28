@@ -2,6 +2,7 @@ id = "concat.hz.marker"
 name = "荧光笔高亮"
 language = "Chinese"
 category = "art"
+group = "发光霓虹"
 order = 77
 fallbackFont = "Microsoft YaHei"
 

@@ -472,6 +472,72 @@ impl Titles {
         Ok(path)
     }
 
+    /// A typewriter template's card frames: the preset's words revealed a
+    /// few characters at a time, painted by the same painter as the still.
+    /// Only the text is cut short; the look, plate and runs stay intact, so
+    /// the card visibly types itself out and then holds the finished line.
+    pub fn preset_frames(
+        &self,
+        id: &str,
+        title: &Title,
+        width: u32,
+        height: u32,
+        ground: &str,
+    ) -> Result<Vec<PathBuf>, String> {
+        const STEPS: usize = 10;
+        let style = title_style(title);
+        let mut bytes = format!("preset-frames:{id}:{style:?}:{ground}").into_bytes();
+        bytes.extend_from_slice(&width.to_le_bytes());
+        bytes.extend_from_slice(&height.to_le_bytes());
+        bytes.extend_from_slice(&(STEPS as u32).to_le_bytes());
+        // 1: the first frame set.
+        bytes.extend_from_slice(&1u32.to_le_bytes());
+        let folder = self
+            .previews
+            .join(format!("preset-frames-{:016x}", crate::media::fnv1a(&bytes)));
+        let paths: Vec<PathBuf> = (0..STEPS)
+            .map(|step| folder.join(format!("{step:02}.png")))
+            .collect();
+        if paths.iter().all(|path| path.is_file()) {
+            return Ok(paths);
+        }
+        let chars: Vec<char> = title.content.chars().collect();
+        if chars.is_empty() {
+            return Ok(Vec::new());
+        }
+        {
+            let mut fonts = self.fonts.lock().unwrap_or_else(|e| e.into_inner());
+            let fonts = fonts.get_or_insert_with(Fonts::new);
+            std::fs::create_dir_all(&folder).map_err(|error| error.to_string())?;
+            for (step, path) in paths.iter().enumerate() {
+                let shown = ((step + 1) * chars.len()).div_ceil(STEPS).min(chars.len());
+                let mut frame = title.clone();
+                frame.content = chars[..shown].iter().collect();
+                frame.runs = title
+                    .runs
+                    .iter()
+                    .cloned()
+                    .filter_map(|mut run| {
+                        run.start = run.start.min(shown as u32);
+                        run.end = run.end.min(shown as u32);
+                        (run.start < run.end).then_some(run)
+                    })
+                    .collect();
+                frame.animator = None;
+                let png = concat_text::render_over(
+                    fonts,
+                    &title_style(&frame),
+                    width,
+                    height,
+                    ground,
+                )
+                .map_err(|error| error.to_string())?;
+                std::fs::write(path, png).map_err(|error| error.to_string())?;
+            }
+        }
+        Ok(paths)
+    }
+
     /// Caption style `package` playing `line` on its card, word by word:
     /// the line cut into captions as the style cuts them, and a frame for
     /// each word as it is said - the whole caption, or for a style whose

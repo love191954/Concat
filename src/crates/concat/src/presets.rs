@@ -47,7 +47,8 @@
 use std::path::{Path, PathBuf};
 
 use concat_doc::model::{
-    Color, Extrude, ShapeShadow, TextAlign, TextCase, TextGradient, TextRun, Title,
+    Color, Extrude, ShapeShadow, TextAlign, TextAnimKind, TextAnimator, TextCase, TextGradient,
+    TextRun, TextUnit, Title,
 };
 use concat_host::AppDirs;
 use serde::Deserialize;
@@ -66,7 +67,12 @@ pub enum TemplateCategory {
     /// A chapter or section card.
     Chapter,
     /// A styled display word ("花字"): 综艺花字, 渐变霓虹, 3D 立体, 描边大字.
+    /// 花字 is a static look: no animation of its own.
     ArtText,
+    /// A dynamic subtitle template ("字幕模板"): a 花字 look plus a
+    /// `TextAnimator` entrance, so the card plays it and the placed title
+    /// carries the animation into the picture.
+    Subtitle,
 }
 
 impl TemplateCategory {
@@ -78,6 +84,7 @@ impl TemplateCategory {
             "emphasis" => Some(TemplateCategory::Emphasis),
             "chapter" => Some(TemplateCategory::Chapter),
             "art" => Some(TemplateCategory::ArtText),
+            "subtitle" | "sub" | "motion" => Some(TemplateCategory::Subtitle),
             _ => None,
         }
     }
@@ -90,7 +97,29 @@ impl TemplateCategory {
             TemplateCategory::Emphasis => "口播强调",
             TemplateCategory::Chapter => "章节",
             TemplateCategory::ArtText => "花字",
+            TemplateCategory::Subtitle => "字幕模板",
         }
+    }
+}
+
+/// The stable key of an animator kind, as an interface preview script
+/// reads it to pick the motion it plays on a card.
+pub fn animator_name(kind: &TextAnimKind) -> &'static str {
+    match kind {
+        TextAnimKind::Typewriter => "typewriter",
+        TextAnimKind::Pop => "pop",
+        TextAnimKind::Wave => "wave",
+        TextAnimKind::Rise => "rise",
+        TextAnimKind::Bounce => "bounce",
+        TextAnimKind::Emphasis => "emphasis",
+        TextAnimKind::Karaoke => "karaoke",
+        TextAnimKind::Cascade => "cascade",
+        TextAnimKind::Stack => "stack",
+        TextAnimKind::Horizontal => "horizontal",
+        TextAnimKind::Arc => "arc",
+        TextAnimKind::Shuffle => "shuffle",
+        TextAnimKind::Highlight => "highlight",
+        TextAnimKind::Unknown(_) => "",
     }
 }
 
@@ -116,6 +145,9 @@ pub struct TextPreset {
     pub sample: String,
     /// Which original-template shelf it belongs to; none for a plain style.
     pub category: Option<TemplateCategory>,
+    /// The subcategory heading inside its shelf, e.g. "综艺爆款" for a 花字
+    /// or "口播重点" for a 字幕模板.
+    pub group: Option<String>,
     /// The family to use when the one the style names is not on this machine.
     pub fallback_font: Option<String>,
 }
@@ -140,6 +172,9 @@ struct PresetFile {
     /// Which template shelf it belongs to; absent for a plain style.
     #[serde(default)]
     category: Option<String>,
+    /// The subcategory heading inside the 花字 / 字幕模板 shelf.
+    #[serde(default)]
+    group: Option<String>,
     /// The family to fall back on when the named one is missing.
     #[serde(default)]
     fallback_font: Option<String>,
@@ -193,6 +228,72 @@ struct PresetStyle {
     max_height: Option<f64>,
     /// Some of the words in a look of their own; see `Title::runs`.
     runs: Option<Vec<PresetRun>>,
+    /// A dynamic subtitle template's entrance, written as
+    /// `[style.animator] kind = "pop" ...`.
+    animator: Option<PresetAnimator>,
+}
+
+/// A preset's animated entrance, as a preset file writes it.
+#[derive(Deserialize, Clone, Default)]
+#[serde(rename_all = "camelCase")]
+struct PresetAnimator {
+    kind: Option<String>,
+    unit: Option<String>,
+    delay: Option<f64>,
+    duration: Option<f64>,
+    stagger: Option<f64>,
+    strength: Option<f64>,
+    curve: Option<u32>,
+    range_start: Option<f64>,
+    range_end: Option<f64>,
+}
+
+impl PresetAnimator {
+    fn animator(self) -> Option<TextAnimator> {
+        let kind = match self.kind.as_deref()?.trim().to_ascii_lowercase().as_str() {
+            "typewriter" => TextAnimKind::Typewriter,
+            "pop" => TextAnimKind::Pop,
+            "wave" => TextAnimKind::Wave,
+            "rise" => TextAnimKind::Rise,
+            "bounce" => TextAnimKind::Bounce,
+            "emphasis" => TextAnimKind::Emphasis,
+            "karaoke" => TextAnimKind::Karaoke,
+            "cascade" => TextAnimKind::Cascade,
+            "stack" => TextAnimKind::Stack,
+            "horizontal" => TextAnimKind::Horizontal,
+            "arc" => TextAnimKind::Arc,
+            "shuffle" => TextAnimKind::Shuffle,
+            "highlight" => TextAnimKind::Highlight,
+            _ => return None,
+        };
+        let unit = match self
+            .unit
+            .as_deref()
+            .unwrap_or("character")
+            .trim()
+            .to_ascii_lowercase()
+            .as_str()
+        {
+            "character" | "char" => TextUnit::Character,
+            "word" => TextUnit::Word,
+            "speech" => TextUnit::Speech,
+            "keywords" => TextUnit::Keywords,
+            "speechcharacter" | "speech-character" => TextUnit::SpeechCharacter,
+            _ => return None,
+        };
+        let base = TextAnimator::default();
+        Some(TextAnimator {
+            kind,
+            unit,
+            delay: self.delay.unwrap_or(base.delay).clamp(0.0, 10.0),
+            duration: self.duration.unwrap_or(base.duration).clamp(0.02, 10.0),
+            stagger: self.stagger.unwrap_or(base.stagger).clamp(0.0, 10.0),
+            strength: self.strength.unwrap_or(base.strength).clamp(0.0, 3.0),
+            curve: self.curve.unwrap_or(base.curve),
+            range_start: self.range_start.unwrap_or(base.range_start).clamp(0.0, 1.0),
+            range_end: self.range_end.unwrap_or(base.range_end).clamp(0.0, 1.0),
+        })
+    }
 }
 
 /// A preset's gradient fill, as a preset file writes it.
@@ -378,7 +479,7 @@ impl PresetStyle {
                 blur: self.glow_blur.unwrap_or(0.12).clamp(0.0, 0.5),
             }),
             bevel: None,
-            animator: None,
+            animator: self.animator.and_then(PresetAnimator::animator),
             plate: self.background.as_deref().and_then(doc_view::parse_hex),
             plate_radius: self.background_radius.unwrap_or(base.plate_radius).max(0.0),
             plate_padding_x: self
@@ -490,6 +591,10 @@ fn parse(text: &str, folder: Option<&Path>) -> Option<(i64, TextPreset)> {
             }
         });
     let category = file.category.as_deref().and_then(TemplateCategory::parse);
+    let group = file
+        .group
+        .map(|name| name.trim().to_owned())
+        .filter(|name| !name.is_empty());
     let fallback_font = file
         .fallback_font
         .map(|family| family.trim().trim_matches('"').to_owned())
@@ -509,6 +614,7 @@ fn parse(text: &str, folder: Option<&Path>) -> Option<(i64, TextPreset)> {
             language,
             sample,
             category,
+            group,
             fallback_font,
         },
     ))
@@ -765,25 +871,35 @@ mod tests {
         assert_eq!(style.case, TextCase::Upper);
     }
 
-    /// R8 ships twelve original Chinese templates, three on each shelf, and
-    /// the 花字 shelf adds fourteen styled display templates. Every one of
-    /// them wraps long lines, carries a fallback face, and keeps its styled
-    /// runs inside its own words.
+    /// The original Chinese templates (three on each of title, nameplate,
+    /// emphasis and chapter), the curated static 花字 shelf and the dynamic
+    /// 字幕模板 shelf. Every one of them wraps long lines, carries a
+    /// fallback face, and keeps its styled runs inside its own words; 花字
+    /// carry no animator and 字幕模板 always carry one.
     #[test]
     fn r8_chinese_templates_are_complete_and_well_formed() {
         let templates: Vec<TextPreset> = builtin()
             .into_iter()
             .filter(|preset| preset.category.is_some())
             .collect();
-        assert_eq!(templates.len(), 26);
-        assert_eq!(
-            templates
-                .iter()
-                .filter(|preset| preset.category == Some(TemplateCategory::ArtText))
-                .count(),
-            14,
-            "art text templates"
-        );
+        assert_eq!(templates.len(), 51);
+        let art: Vec<&TextPreset> = templates
+            .iter()
+            .filter(|preset| preset.category == Some(TemplateCategory::ArtText))
+            .collect();
+        assert_eq!(art.len(), 22, "art text templates");
+        let subtitles: Vec<&TextPreset> = templates
+            .iter()
+            .filter(|preset| preset.category == Some(TemplateCategory::Subtitle))
+            .collect();
+        assert_eq!(subtitles.len(), 17, "dynamic subtitle templates");
+        for preset in &art {
+            assert!(preset.style.animator.is_none(), "{} is 花字 but animated", preset.id);
+        }
+        for preset in &subtitles {
+            assert!(preset.style.animator.is_some(), "{} is 字幕模板 but static", preset.id);
+            assert!(preset.group.is_some(), "{} has no subtitle group", preset.id);
+        }
         for category in [
             TemplateCategory::Title,
             TemplateCategory::Nameplate,
@@ -802,7 +918,9 @@ mod tests {
         }
         for preset in &templates {
             assert!(
-                preset.id.starts_with("concat.zh.") || preset.id.starts_with("concat.hz."),
+                preset.id.starts_with("concat.zh.")
+                    || preset.id.starts_with("concat.hz.")
+                    || preset.id.starts_with("concat.sub."),
                 "{}",
                 preset.id
             );
@@ -855,7 +973,45 @@ mod tests {
             TemplateCategory::parse("chapter"),
             Some(TemplateCategory::Chapter)
         );
+        assert_eq!(
+            TemplateCategory::parse("subtitle"),
+            Some(TemplateCategory::Subtitle)
+        );
         assert_eq!(TemplateCategory::parse("caption"), None);
+    }
+
+    #[test]
+    fn a_subtitle_template_reads_its_animator() {
+        let file: PresetFile = toml::from_str(
+            r##"
+            id = "t.motion"
+            name = "Motion"
+            category = "subtitle"
+            group = "口播重点"
+            [style]
+            content = "重点"
+            [style.animator]
+            kind = "pop"
+            unit = "word"
+            delay = 0.1
+            duration = 0.3
+            stagger = 0.05
+            strength = 1.2
+            curve = 3
+            "##,
+        )
+        .expect("parses");
+        let style = file.style.over(&file.name);
+        let animator = style.animator.expect("animator");
+        assert_eq!(animator.kind, TextAnimKind::Pop);
+        assert_eq!(animator.unit, TextUnit::Word);
+        assert_eq!((animator.delay, animator.duration, animator.stagger), (0.1, 0.3, 0.05));
+        assert_eq!(animator.curve, 3);
+        let static_file: PresetFile = toml::from_str(
+            "id = \"t.static\"\nname = \"Static\"\ncategory = \"art\"\n[style]\ncontent = \"花字\"\n",
+        )
+        .expect("parses");
+        assert!(static_file.style.over("Static").animator.is_none());
     }
 
     #[test]
@@ -872,6 +1028,7 @@ mod tests {
             language: "Chinese".into(),
             sample: "字".into(),
             category: Some(TemplateCategory::Title),
+            group: None,
             fallback_font: Some("Noto Sans CJK SC".into()),
         };
         let only_noto = |family: &str| family == "Noto Sans CJK SC";

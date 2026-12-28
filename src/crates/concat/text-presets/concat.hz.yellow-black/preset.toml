@@ -1,0 +1,27 @@
+id = "concat.hz.yellow-black"
+name = "醒目黄字黑边"
+language = "Chinese"
+category = "art"
+group = "综艺爆款"
+order = 81
+fallbackFont = "Microsoft YaHei"
+
+[style]
+content = "千万别错过"
+fontFamily = "Noto Sans CJK SC"
+fontWeight = 900
+fontSize = 0.112
+color = "#ffe600"
+align = "center"
+lineHeight = 1.15
+tracking = 0.008
+maxWidth = 0.86
+strokeColor = "#111111"
+strokeWidth = 0.014
+stroke2Color = "#ffffff"
+stroke2Width = 0.022
+shadow = true
+shadowColor = "#000000aa"
+shadowAngle = 90
+shadowDistance = 0.06
+shadowBlur = 0.07

@@ -2,6 +2,7 @@ id = "concat.hz.ice"
 name = "冰蓝科技"
 language = "Chinese"
 category = "art"
+group = "渐变质感"
 order = 79
 fallbackFont = "Microsoft YaHei"
 

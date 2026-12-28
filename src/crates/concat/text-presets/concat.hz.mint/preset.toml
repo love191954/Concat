@@ -2,6 +2,7 @@ id = "concat.hz.mint"
 name = "清爽薄荷"
 language = "Chinese"
 category = "art"
+group = "渐变质感"
 order = 82
 fallbackFont = "Microsoft YaHei"
 

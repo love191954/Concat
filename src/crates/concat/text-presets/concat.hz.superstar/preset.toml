@@ -2,6 +2,7 @@ id = "concat.hz.superstar"
 name = "综艺爆款"
 language = "Chinese"
 category = "art"
+group = "综艺爆款"
 order = 70
 fallbackFont = "Microsoft YaHei"
 

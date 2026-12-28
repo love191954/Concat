@@ -2,6 +2,7 @@ id = "concat.hz.comic"
 name = "漫画粗描边"
 language = "Chinese"
 category = "art"
+group = "描边大字"
 order = 75
 fallbackFont = "Microsoft YaHei"
 

@@ -1,0 +1,36 @@
+id = "concat.sub.pop-white"
+name = "口播·逐字弹入"
+language = "Chinese"
+category = "subtitle"
+group = "口播重点"
+order = 120
+fallbackFont = "Microsoft YaHei"
+
+[style]
+content = "一句顶一万句"
+fontFamily = "Noto Sans CJK SC"
+fontWeight = 900
+fontSize = 0.105
+color = "#ffffff"
+align = "center"
+lineHeight = 1.18
+tracking = 0.008
+maxWidth = 0.86
+strokeColor = "#0b0b0b"
+strokeWidth = 0.012
+stroke2Color = "#000000"
+stroke2Width = 0.018
+shadow = true
+shadowColor = "#00000099"
+shadowAngle = 90
+shadowDistance = 0.05
+shadowBlur = 0.06
+
+[style.animator]
+kind = "pop"
+unit = "character"
+delay = 0.0
+duration = 0.30
+stagger = 0.055
+strength = 1.1
+curve = 0

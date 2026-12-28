@@ -1,0 +1,23 @@
+id = "concat.hz.black-plate"
+name = "黑底白字"
+language = "Chinese"
+category = "art"
+group = "极简高级"
+order = 84
+fallbackFont = "Microsoft YaHei"
+
+[style]
+content = "一句实在话"
+fontFamily = "Noto Sans CJK SC"
+fontWeight = 700
+fontSize = 0.095
+color = "#f7f7f7"
+align = "center"
+lineHeight = 1.2
+tracking = 0.006
+maxWidth = 0.84
+background = "#111111e6"
+backgroundRadius = 0.016
+backgroundPaddingX = 0.05
+backgroundPaddingY = 0.028
+shadow = false

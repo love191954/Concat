@@ -1,0 +1,40 @@
+id = "concat.sub.name-slide"
+name = "人名条·资讯滑入"
+language = "Chinese"
+category = "subtitle"
+group = "人名条·章节"
+order = 150
+fallbackFont = "Microsoft YaHei"
+
+[style]
+content = "李明\n资深媒体人 · 现场观察"
+fontFamily = "Noto Sans CJK SC"
+fontWeight = 700
+fontSize = 0.07
+color = "#ffffff"
+align = "center"
+lineHeight = 1.28
+tracking = 0.001
+maxWidth = 0.86
+background = "#0b3a67f2"
+backgroundRadius = 0.008
+backgroundPaddingX = 0.04
+backgroundPaddingY = 0.026
+strokeColor = "#ffffff"
+strokeWidth = 0.002
+shadow = false
+
+[[style.runs]]
+start = 3
+end = 15
+color = "#cfe6ff"
+fontScale = 0.58
+
+[style.animator]
+kind = "rise"
+unit = "character"
+delay = 0.0
+duration = 0.30
+stagger = 0.03
+strength = 1.0
+curve = 0

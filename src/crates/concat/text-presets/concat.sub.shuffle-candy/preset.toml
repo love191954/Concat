@@ -1,0 +1,40 @@
+id = "concat.sub.shuffle-candy"
+name = "综艺·惊喜乱入"
+language = "Chinese"
+category = "subtitle"
+group = "综艺动效"
+order = 133
+fallbackFont = "Microsoft YaHei"
+
+[style]
+content = "惊喜登场"
+fontFamily = "Noto Sans CJK SC"
+fontWeight = 900
+fontSize = 0.116
+color = "#ffffff"
+align = "center"
+lineHeight = 1.15
+tracking = 0.012
+maxWidth = 0.86
+strokeColor = "#7a2f6a"
+strokeWidth = 0.012
+stroke2Color = "#ffe6f6"
+stroke2Width = 0.02
+shadow = true
+shadowColor = "#00000088"
+shadowAngle = 90
+shadowDistance = 0.05
+shadowBlur = 0.07
+
+[style.gradient]
+colors = ["#ffe3f4", "#ff9ed2", "#b48cff"]
+angle = 90
+
+[style.animator]
+kind = "shuffle"
+unit = "character"
+delay = 0.0
+duration = 0.34
+stagger = 0.055
+strength = 1.0
+curve = 0

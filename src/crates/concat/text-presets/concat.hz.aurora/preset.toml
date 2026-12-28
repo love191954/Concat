@@ -1,0 +1,33 @@
+id = "concat.hz.aurora"
+name = "极光渐变"
+language = "Chinese"
+category = "art"
+group = "渐变质感"
+order = 85
+fallbackFont = "Microsoft YaHei"
+
+[style]
+content = "未来已来"
+fontFamily = "Noto Sans CJK SC"
+fontWeight = 900
+fontSize = 0.12
+color = "#c9fbff"
+align = "center"
+lineHeight = 1.12
+tracking = 0.02
+maxWidth = 0.86
+strokeColor = "#0a1226"
+strokeWidth = 0.012
+stroke2Color = "#122a52"
+stroke2Width = 0.02
+shadow = true
+shadowColor = "#00000099"
+shadowAngle = 90
+shadowDistance = 0.06
+shadowBlur = 0.08
+glowColor = "#57d7ff88"
+glowBlur = 0.12
+
+[style.gradient]
+colors = ["#f6fbff", "#63f0ff", "#7f8cff", "#ff7be5"]
+angle = 90

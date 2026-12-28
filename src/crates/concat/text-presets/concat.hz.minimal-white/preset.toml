@@ -1,0 +1,25 @@
+id = "concat.hz.minimal-white"
+name = "极简细白字"
+language = "Chinese"
+category = "art"
+group = "极简高级"
+order = 86
+fallbackFont = "Microsoft YaHei"
+
+[style]
+content = "慢慢说 认真听"
+fontFamily = "Noto Sans CJK SC"
+fontWeight = 600
+fontSize = 0.09
+color = "#ffffff"
+align = "center"
+lineHeight = 1.25
+tracking = 0.02
+maxWidth = 0.84
+strokeColor = "#000000"
+strokeWidth = 0.004
+shadow = true
+shadowColor = "#000000cc"
+shadowAngle = 90
+shadowDistance = 0.035
+shadowBlur = 0.07

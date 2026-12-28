@@ -46,6 +46,15 @@ export struct TextPresetData {
     /// Whether `preview` carries a painted still to show instead of the
     /// plain sample drawn in Slint's own text.
     previewed: bool,
+    /// A 字幕模板 carries a real animator; its card plays a motion preview
+    /// while a 花字 card stays still.
+    animated: bool,
+    /// The animator kind ("pop", "rise", "typewriter"...), empty for a
+    /// static 花字 or plain style.
+    motion: string,
+    /// Painted frames for a template whose preview steps through text
+    /// (typewriter); empty for the rest.
+    frames: [image],
 }
 
 /// A preset's sample in its look, set straight on the field or the list it

@@ -2,6 +2,7 @@ id = "concat.hz.gold"
 name = "鎏金标题"
 language = "Chinese"
 category = "art"
+group = "综艺爆款"
 order = 73
 fallbackFont = "Microsoft YaHei"
 

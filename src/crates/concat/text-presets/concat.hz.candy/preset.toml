@@ -2,6 +2,7 @@ id = "concat.hz.candy"
 name = "糖果泡泡"
 language = "Chinese"
 category = "art"
+group = "甜美可爱"
 order = 71
 fallbackFont = "Microsoft YaHei"
 

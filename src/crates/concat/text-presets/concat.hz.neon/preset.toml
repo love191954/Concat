@@ -2,6 +2,7 @@ id = "concat.hz.neon"
 name = "霓虹夜"
 language = "Chinese"
 category = "art"
+group = "发光霓虹"
 order = 72
 fallbackFont = "Microsoft YaHei"
 

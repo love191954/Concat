@@ -1,0 +1,36 @@
+id = "concat.sub.emphasis-yellow"
+name = "口播·重点放大"
+language = "Chinese"
+category = "subtitle"
+group = "口播重点"
+order = 121
+fallbackFont = "Microsoft YaHei"
+
+[style]
+content = "重点来了"
+fontFamily = "Noto Sans CJK SC"
+fontWeight = 900
+fontSize = 0.112
+color = "#ffe600"
+align = "center"
+lineHeight = 1.15
+tracking = 0.01
+maxWidth = 0.86
+strokeColor = "#111111"
+strokeWidth = 0.014
+stroke2Color = "#ffffff"
+stroke2Width = 0.022
+shadow = true
+shadowColor = "#00000099"
+shadowAngle = 90
+shadowDistance = 0.055
+shadowBlur = 0.06
+
+[style.animator]
+kind = "emphasis"
+unit = "character"
+delay = 0.0
+duration = 0.48
+stagger = 0.07
+strength = 1.1
+curve = 0

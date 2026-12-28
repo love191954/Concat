@@ -2,6 +2,7 @@ id = "concat.hz.hollow"
 name = "荧光空心字"
 language = "Chinese"
 category = "art"
+group = "描边大字"
 order = 81
 fallbackFont = "Microsoft YaHei"
 

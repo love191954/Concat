@@ -1,0 +1,32 @@
+id = "concat.sub.typewriter"
+name = "口播·打字机"
+language = "Chinese"
+category = "subtitle"
+group = "口播重点"
+order = 122
+fallbackFont = "Microsoft YaHei"
+
+[style]
+content = "干货都在这里"
+fontFamily = "Noto Sans CJK SC"
+fontWeight = 700
+fontSize = 0.098
+color = "#f7f7f7"
+align = "center"
+lineHeight = 1.2
+tracking = 0.02
+maxWidth = 0.86
+background = "#111111cc"
+backgroundRadius = 0.016
+backgroundPaddingX = 0.045
+backgroundPaddingY = 0.026
+shadow = false
+
+[style.animator]
+kind = "typewriter"
+unit = "character"
+delay = 0.0
+duration = 0.10
+stagger = 0.075
+strength = 1.0
+curve = 1

@@ -3806,6 +3806,14 @@ fn look_card(id: &str, name: &str, language: &str, sample: &str, style: &Title) 
         favorited: false,
         preview: slint::Image::default(),
         previewed: false,
+        animated: style.animator.is_some(),
+        motion: style
+            .animator
+            .as_ref()
+            .map(|animator| crate::presets::animator_name(&animator.kind).to_owned())
+            .unwrap_or_default()
+            .into(),
+        frames: std::rc::Rc::new(slint::VecModel::default()).into(),
     }
 }
 

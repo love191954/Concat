@@ -1,0 +1,40 @@
+id = "concat.sub.stack-double"
+name = "标题·双行大标题"
+language = "Chinese"
+category = "subtitle"
+group = "标题片头"
+order = 140
+fallbackFont = "Microsoft YaHei"
+
+[style]
+content = "今天聊点什么\n三个重点讲清楚"
+fontFamily = "Noto Sans CJK SC"
+fontWeight = 900
+fontSize = 0.088
+color = "#ffffff"
+align = "center"
+lineHeight = 1.22
+tracking = 0.004
+maxWidth = 0.84
+strokeColor = "#0b0b0b"
+strokeWidth = 0.01
+shadow = true
+shadowColor = "#00000099"
+shadowAngle = 90
+shadowDistance = 0.055
+shadowBlur = 0.07
+
+[[style.runs]]
+start = 7
+end = 14
+color = "#ffe14d"
+fontScale = 1.1
+
+[style.animator]
+kind = "stack"
+unit = "character"
+delay = 0.0
+duration = 0.36
+stagger = 0.045
+strength = 1.0
+curve = 0
