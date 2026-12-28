@@ -1019,6 +1019,36 @@ mod tests {
     }
 
     #[test]
+    fn r2b_plain_delete_protects_the_locked_audio_dependency() {
+        let mut f = edit_fixture();
+        copy_independent_as_old_clipboard(&mut f);
+        f.studio.prefs.set_magnetic(false);
+        f.studio.toggle_lock(&f.sound_lane.to_string());
+        assert!(f.studio.lane_locked(f.sound_lane));
+        select_ids(&mut f.studio, &[f.video]);
+        f.studio.flush_commit();
+        let before = edit_state(&f.studio);
+        f.studio.delete_selected();
+        assert_refused_unchanged(&f.studio, &before, "plain delete");
+        assert!(linked_audio_intact(&f.studio, &f));
+    }
+
+    #[test]
+    fn r2b_clip_menu_delete_protects_the_locked_audio_dependency() {
+        let mut f = edit_fixture();
+        copy_independent_as_old_clipboard(&mut f);
+        f.studio.prefs.set_magnetic(false);
+        f.studio.toggle_lock(&f.sound_lane.to_string());
+        assert!(f.studio.lane_locked(f.sound_lane));
+        select_ids(&mut f.studio, &[f.video]);
+        f.studio.flush_commit();
+        let before = edit_state(&f.studio);
+        f.studio.clip_action(&f.video.to_string(), "delete");
+        assert_refused_unchanged(&f.studio, &before, "clip menu delete");
+        assert!(linked_audio_intact(&f.studio, &f));
+    }
+
+    #[test]
     fn l4_unlocked_linked_pair_cuts_once_and_undo_redo_restore_the_relation() {
         let mut f = edit_fixture();
         select_ids(&mut f.studio, &[f.video, f.sound]);
@@ -1090,8 +1120,8 @@ mod tests {
             f.studio.selection, f.studio.toast.message
         );
         assert!(
-            pasted_count >= 1,
-            "L4 the held clips still paste: selection={:?} toast={}",
+            pasted_count == 2,
+            "L4 expected two clips, got {pasted_count}: selection={:?} toast={}",
             f.studio.selection,
             f.studio.toast.message
         );
