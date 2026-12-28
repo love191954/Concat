@@ -135,8 +135,8 @@ impl Dock {
     }
 
     /// Whether two arrangements have the same views in the same tree with
-/// the same split directions and (near-)equal ratios. Used to highlight
-/// which built-in preset the current dock still matches.
+    /// the same split directions and (near-)equal ratios. Used to highlight
+    /// which built-in preset the current dock still matches.
     pub fn matches_shape(&self, other: &Dock) -> bool {
         match (self, other) {
             (Dock::Leaf(a), Dock::Leaf(b)) => a == b,
@@ -153,7 +153,9 @@ impl Dock {
                     first: f2,
                     second: s2,
                 },
-            ) => c1 == c2 && (r1 - r2).abs() < 0.002 && f1.matches_shape(f2) && s1.matches_shape(s2),
+            ) => {
+                c1 == c2 && (r1 - r2).abs() < 0.002 && f1.matches_shape(f2) && s1.matches_shape(s2)
+            }
             _ => false,
         }
     }
@@ -565,7 +567,12 @@ impl LayoutPreset {
                     true,
                     0.18,
                     leaf(PaneKind::Media),
-                    split(true, 0.72, leaf(PaneKind::Preview), leaf(PaneKind::Inspector)),
+                    split(
+                        true,
+                        0.72,
+                        leaf(PaneKind::Preview),
+                        leaf(PaneKind::Inspector),
+                    ),
                 ),
                 leaf(PaneKind::Timeline),
             ),
@@ -578,7 +585,12 @@ impl LayoutPreset {
                     true,
                     0.15,
                     leaf(PaneKind::Media),
-                    split(true, 0.72, leaf(PaneKind::Preview), leaf(PaneKind::Inspector)),
+                    split(
+                        true,
+                        0.72,
+                        leaf(PaneKind::Preview),
+                        leaf(PaneKind::Inspector),
+                    ),
                 ),
                 leaf(PaneKind::Timeline),
             ),

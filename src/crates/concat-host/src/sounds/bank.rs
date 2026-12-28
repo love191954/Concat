@@ -95,7 +95,7 @@ fn get(url: &str) -> Result<ureq::Response, String> {
 /// Reads an HTML page as text, refusing anything unreasonably large.
 fn page_text(encoded: &str) -> Result<String, String> {
     let mut text = String::new();
-    get_in(&encoded.to_string(), Duration::from_secs(6), Duration::from_secs(12))?
+    get_in(encoded, Duration::from_secs(6), Duration::from_secs(12))?
         .into_reader()
         .take(4 * 1024 * 1024)
         .read_to_string(&mut text)
@@ -145,7 +145,8 @@ fn clock(text: &str) -> Option<f64> {
 /// player data, including the preview URL that the cache already knows how
 /// to verify.
 fn freesound_search(encoded: &str) -> Result<Vec<Listed>, String> {
-    let url = format!("https://freesound.org/search/?q={encoded}&f=license%3A%22Creative+Commons+0%22");
+    let url =
+        format!("https://freesound.org/search/?q={encoded}&f=license%3A%22Creative+Commons+0%22");
     let html = page_text(&url)?;
     let mut rows = Vec::new();
     let mut rest = html.as_str();
@@ -153,15 +154,16 @@ fn freesound_search(encoded: &str) -> Result<Vec<Listed>, String> {
         rest = &rest[at + "class=\"bw-player\"".len()..];
         // One player's attributes run until the next player starts.
         let block = rest.split("class=\"bw-player\"").next().unwrap_or(rest);
-        let Some(id) = attr(block, "data-sound-id").filter(|s| {
-            !s.is_empty() && s.len() <= 12 && s.bytes().all(|b| b.is_ascii_digit())
-        }) else {
+        let Some(id) = attr(block, "data-sound-id")
+            .filter(|s| !s.is_empty() && s.len() <= 12 && s.bytes().all(|b| b.is_ascii_digit()))
+        else {
             continue;
         };
         let Some(user) = attr(block, "data-username").filter(|s| {
             !s.is_empty()
                 && s.len() <= 60
-                && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+                && s.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
         }) else {
             continue;
         };
@@ -233,10 +235,9 @@ fn fma_search(encoded: &str) -> Result<Vec<Listed>, String> {
         if fma_stream_handle(playback) != Some(handle) {
             continue;
         }
-        let Some(page) = info["url"]
-            .as_str()
-            .filter(|u| u.starts_with("https://freemusicarchive.org/music/") && !u.contains(char::is_whitespace))
-        else {
+        let Some(page) = info["url"].as_str().filter(|u| {
+            u.starts_with("https://freemusicarchive.org/music/") && !u.contains(char::is_whitespace)
+        }) else {
             continue;
         };
         let title = info["title"].as_str().map(clean).unwrap_or_default();
@@ -342,7 +343,8 @@ pub fn search(query: &str) -> Result<Vec<Listed>, String> {
         let a = scope.spawn(|| freesound_search(&encoded));
         let b = scope.spawn(|| fma_search(&encoded));
         (
-            a.join().unwrap_or_else(|_| Err("Freesound 搜索异常".into())),
+            a.join()
+                .unwrap_or_else(|_| Err("Freesound 搜索异常".into())),
             b.join()
                 .unwrap_or_else(|_| Err("Free Music Archive 搜索异常".into())),
         )
@@ -461,8 +463,15 @@ mod tests {
         let cancel = AtomicBool::new(false);
         let rows = search("piano").expect("search");
         let mut picked = Vec::new();
-        if let Some(r) = rows.iter().find(|r| r.id.starts_with("online-") && !r.id.starts_with("online-fma-")) { picked.push(r.clone()); }
-        if let Some(r) = rows.iter().find(|r| r.id.starts_with("online-fma-")) { picked.push(r.clone()); }
+        if let Some(r) = rows
+            .iter()
+            .find(|r| r.id.starts_with("online-") && !r.id.starts_with("online-fma-"))
+        {
+            picked.push(r.clone());
+        }
+        if let Some(r) = rows.iter().find(|r| r.id.starts_with("online-fma-")) {
+            picked.push(r.clone());
+        }
         assert_eq!(picked.len(), 2, "both engines should answer");
         for pick in &picked {
             println!("fetching {} ({})", pick.id, pick.name);

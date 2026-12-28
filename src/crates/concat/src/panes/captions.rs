@@ -677,7 +677,10 @@ impl CaptionsPane {
                     self.open_on(studio, selected, false);
                     self.open = false;
                 }
-                if shown && !self.shown && let Some(id) = studio.sole_selection() {
+                if shown
+                    && !self.shown
+                    && let Some(id) = studio.sole_selection()
+                {
                     self.follow_clip(studio, &id);
                 }
                 self.shown = shown;
@@ -1372,9 +1375,7 @@ impl CaptionsPane {
                 self.keyword_look = match self.keyword_look {
                     at if at == removed => 0,
                     at if at > removed && at >= SAVED_KEYWORD_LOOK_BASE => at - 1,
-                    at if at >= SAVED_KEYWORD_LOOK_BASE
-                        && at - SAVED_KEYWORD_LOOK_BASE >= left =>
-                    {
+                    at if at >= SAVED_KEYWORD_LOOK_BASE && at - SAVED_KEYWORD_LOOK_BASE >= left => {
                         0
                     }
                     at => at,
@@ -1405,11 +1406,13 @@ impl CaptionsPane {
                 let active = caption_tools::active_fillers(&self.fillers_off);
                 let mut cuts_applied = 0usize;
                 if cut_media {
-                    use concat_doc::model::{TimeMap, Content as PieceContent};
+                    use concat_doc::model::{Content as PieceContent, TimeMap};
                     let ticks = concat_doc::TICKS_PER_SECOND as f64;
                     let mut cut_commands: Vec<Command> = Vec::new();
-                    let mut cut_spans_by_clip: std::collections::BTreeMap<ItemId, Vec<concat_doc::commands::CutSpan>> =
-                        std::collections::BTreeMap::new();
+                    let mut cut_spans_by_clip: std::collections::BTreeMap<
+                        ItemId,
+                        Vec<concat_doc::commands::CutSpan>,
+                    > = std::collections::BTreeMap::new();
                     for row in &rows {
                         let Some(clip_id) = row.heard_in else {
                             continue;
@@ -1437,7 +1440,8 @@ impl CaptionsPane {
                             {
                                 return;
                             }
-                            let content_from = clip.offset.get() as f64 + (start - clip_start) * ticks;
+                            let content_from =
+                                clip.offset.get() as f64 + (start - clip_start) * ticks;
                             let content_to = clip.offset.get() as f64 + (end - clip_start) * ticks;
                             let from = src_in.get() as f64 + content_from * speed_f;
                             let to = src_in.get() as f64 + content_to * speed_f;
@@ -1519,17 +1523,15 @@ impl CaptionsPane {
                     edit_captions(studio, edits);
                 }
                 self.recount_fillers(studio);
-                if cut_media {
-                    if cuts_applied > 0 {
-                        studio.notify(
-                            &tf(
-                                "captions.fillersCutApplied",
-                                &[&cuts_applied.to_string(), &removed.to_string()],
-                            ),
-                            false,
-                        );
-                        return;
-                    }
+                if cut_media && cuts_applied > 0 {
+                    studio.notify(
+                        &tf(
+                            "captions.fillersCutApplied",
+                            &[&cuts_applied.to_string(), &removed.to_string()],
+                        ),
+                        false,
+                    );
+                    return;
                 }
                 studio.notify(
                     &tf("captions.fillersRemoved", &[&removed.to_string()]),
@@ -1909,7 +1911,7 @@ impl CaptionsPane {
             return;
         };
         let mut looks = look.title.word_looks.clone().unwrap_or_default();
-        looks.keyword = word.clone();
+        looks.keyword = *word;
         look.title.word_looks = Some(looks);
         studio.apply(Command::SetCaptionLook {
             lane,
@@ -2127,7 +2129,7 @@ impl CaptionsPane {
         let Some(item) = doc_view::item(studio.doc(), target) else {
             return;
         };
-        if !doc_view::lane(studio.doc(), item.lane).is_some_and(|lane| lane.captions.is_some()) {
+        if doc_view::lane(studio.doc(), item.lane).is_none_or(|lane| lane.captions.is_none()) {
             if studio.selection.len() == 1 {
                 self.list_selected.clear();
                 self.list_anchor = None;
@@ -2143,8 +2145,12 @@ impl CaptionsPane {
         let Some(index) = rows.iter().position(|row| row.id == target) else {
             return;
         };
-        self.list_selected = studio.selection.iter().filter_map(|s| doc_view::parse(s))
-            .filter(|id| rows.iter().any(|row| row.id == *id)).collect();
+        self.list_selected = studio
+            .selection
+            .iter()
+            .filter_map(|s| doc_view::parse(s))
+            .filter(|id| rows.iter().any(|row| row.id == *id))
+            .collect();
         self.list_anchor = Some(index);
         self.focus_row = -1;
         self.reveal_row = index as i32;
@@ -2271,10 +2277,7 @@ impl CaptionsPane {
         };
         let mut edits = Vec::new();
         if !text.trim().is_empty() && text != old {
-            edits.push(CaptionEdit::SetText {
-                item: row_id,
-                text,
-            });
+            edits.push(CaptionEdit::SetText { item: row_id, text });
         }
         edits.push(CaptionEdit::Merge { item: prev_id });
         edit_captions(studio, edits);
@@ -2306,7 +2309,9 @@ impl CaptionsPane {
         }
         let next_start = rows
             .iter()
-            .filter(|other| other.lane == row.lane && other.id != row.id && other.start > row.end + 0.05)
+            .filter(|other| {
+                other.lane == row.lane && other.id != row.id && other.start > row.end + 0.05
+            })
             .map(|other| other.start)
             .fold(f64::INFINITY, f64::min);
         let (start, len) = if next_start.is_finite() && next_start - row.end >= 0.4 {

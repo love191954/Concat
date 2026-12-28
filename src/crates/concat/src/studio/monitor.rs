@@ -37,11 +37,7 @@ impl Studio {
     /// are there to compare without a second monitor. Playback and a source
     /// preview hide the cards.
     fn refresh_trim_compare(&mut self) {
-        if self.playing
-            || self.shuttle_reverse
-            || self.source.is_some()
-            || self.session.is_none()
-        {
+        if self.playing || self.shuttle_reverse || self.source.is_some() || self.session.is_none() {
             if self.trim_compare_on {
                 self.trim_compare_on = false;
             }
@@ -104,8 +100,8 @@ impl Studio {
             return None;
         }
         let width = 320u32;
-        let height = ((width as f64 * f64::from(out_h) / f64::from(out_w)).round() as u32)
-            .clamp(2, 720);
+        let height =
+            ((width as f64 * f64::from(out_h) / f64::from(out_w)).round() as u32).clamp(2, 720);
         let spec = concat_host::preview::FrameSpec {
             time,
             width,
@@ -126,9 +122,8 @@ impl Studio {
             .monitor
             .frame_pixels(std::sync::Arc::clone(clips), settings, spec)
             .ok()?;
-        let buffer = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(
-            &bytes, width, height,
-        );
+        let buffer =
+            slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(&bytes, width, height);
         Some(slint::Image::from_rgba8(buffer))
     }
 
@@ -552,10 +547,7 @@ impl Studio {
                             // The engine decodes forwards only, so backing
                             // up is the transport timer walking the playhead
                             // back while the audio device stays paused.
-                            let dt = now
-                                .duration_since(last)
-                                .as_secs_f32()
-                                .clamp(0.0, 0.1);
+                            let dt = now.duration_since(last).as_secs_f32().clamp(0.0, 0.1);
                             last = now;
                             (studio.playhead - dt * studio.play_rate).max(0.0)
                         } else {
@@ -721,13 +713,17 @@ impl Studio {
     /// The instant the monitor shows: the pointer's while it crosses the
     /// lanes with the preview axis on, else the playhead's.
     pub(crate) fn monitor_time(&self) -> f32 {
-        self.active_trial().map_or_else(|| self.preview_time(), |trial| trial.time)
+        self.active_trial()
+            .map_or_else(|| self.preview_time(), |trial| trial.time)
     }
 
     pub(crate) fn active_trial(&self) -> Option<&crate::composer::Trial> {
         self.composer_trial.as_ref().filter(|trial| {
-            !self.playing && !self.shuttle_reverse && self.source.is_none()
-                && self.echo.is_none() && self.speech_preview.is_none()
+            !self.playing
+                && !self.shuttle_reverse
+                && self.source.is_none()
+                && self.echo.is_none()
+                && self.speech_preview.is_none()
                 && self.selection.iter().any(|held| held == &trial.id)
         })
     }
@@ -743,11 +739,18 @@ impl Studio {
         from: f32,
         to: f32,
     ) -> bool {
-        let Some(session) = self.session.as_ref() else { return false };
-        if self.playing || self.source.is_some() || self.echo.is_some() || self.speech_preview.is_some() {
+        let Some(session) = self.session.as_ref() else {
+            return false;
+        };
+        if self.playing
+            || self.source.is_some()
+            || self.echo.is_some()
+            || self.speech_preview.is_some()
+        {
             return false;
         }
-        let Ok((doc, _)) = concat_doc::commands::made(&self.document, &Command::Batch { commands }) else {
+        let Ok((doc, _)) = concat_doc::commands::made(&self.document, &Command::Batch { commands })
+        else {
             return false;
         };
         let project_dir = std::path::PathBuf::from(session.path());
@@ -763,14 +766,19 @@ impl Studio {
             span: Some((from, to)),
         });
         self.composer_loop = true;
-        self.composer_timeout.start(slint::TimerMode::SingleShot,
-            std::time::Duration::from_millis(220), || {
+        self.composer_timeout.start(
+            slint::TimerMode::SingleShot,
+            std::time::Duration::from_millis(220),
+            || {
                 crate::host::Shell::with(|shell, _| {
                     shell.studio.borrow_mut().stop_composer_preview();
                 });
-            });
+            },
+        );
         self.trim_compare_on = false;
-        self.handle(crate::panes::Msg::Monitor(crate::panes::monitor::MonitorMsg::Request));
+        self.handle(crate::panes::Msg::Monitor(
+            crate::panes::monitor::MonitorMsg::Request,
+        ));
         true
     }
 
@@ -779,7 +787,9 @@ impl Studio {
             return;
         }
         let (from, span) = {
-            let Some(trial) = self.composer_trial.as_mut() else { return };
+            let Some(trial) = self.composer_trial.as_mut() else {
+                return;
+            };
             let Some((from, to)) = trial.span else { return };
             let span = (to - from).max(0.02);
             let elapsed = trial.began.elapsed().as_secs_f64();
@@ -787,13 +797,18 @@ impl Studio {
             (from, span)
         };
         let _ = (from, span);
-        self.composer_timeout.start(slint::TimerMode::SingleShot,
-            std::time::Duration::from_millis(220), || {
+        self.composer_timeout.start(
+            slint::TimerMode::SingleShot,
+            std::time::Duration::from_millis(220),
+            || {
                 crate::host::Shell::with(|shell, _| {
                     shell.studio.borrow_mut().stop_composer_preview();
                 });
-            });
-        self.handle(crate::panes::Msg::Monitor(crate::panes::monitor::MonitorMsg::Request));
+            },
+        );
+        self.handle(crate::panes::Msg::Monitor(
+            crate::panes::monitor::MonitorMsg::Request,
+        ));
     }
 
     pub(crate) fn stop_composer_preview(&mut self) {
@@ -812,29 +827,43 @@ impl Studio {
             }
             return;
         };
-        if self.playing || self.shuttle_reverse || self.source.is_some()
-            || self.echo.is_some() || self.speech_preview.is_some() || self.session.is_none()
+        if self.playing
+            || self.shuttle_reverse
+            || self.source.is_some()
+            || self.echo.is_some()
+            || self.speech_preview.is_some()
+            || self.session.is_none()
         {
             return;
         }
-        let Some(id) = self.sole_selection() else { return };
+        let Some(id) = self.sole_selection() else {
+            return;
+        };
         let Some(item) = self.clip(&id) else { return };
         let start = doc_view::start_s(item);
         let duration = doc_view::len_s(item);
-        if !matches!(self.kind(item), Kind::Video | Kind::Image | Kind::Shape) { return; }
+        if !matches!(self.kind(item), Kind::Video | Kind::Image | Kind::Shape) {
+            return;
+        }
         let motion = if let Some(combo) = crate::composer::bank().get(index as usize) {
             combo.fit(duration)
         } else if let Some(m) = super::inspector::trial_motion(&item.picture.motion, index) {
             m
-        } else { return };
-        let began = self.composer_trial.as_ref()
+        } else {
+            return;
+        };
+        let began = self
+            .composer_trial
+            .as_ref()
             .filter(|t| t.id == id && t.index == index as usize)
             .map_or_else(std::time::Instant::now, |t| t.began);
         self.composer_loop = false;
         self.composer_trial = Some(crate::composer::Trial {
-            id, index: index as usize, began,
+            id,
+            index: index as usize,
+            began,
             time: if (1100..1200).contains(&index) {
-                let span = duration.min(2.).max(0.001);
+                let span = duration.clamp(0.001, 2.);
                 (start + duration - span + began.elapsed().as_secs_f64().rem_euclid(span)) as f32
             } else {
                 crate::composer::trial_time(start, duration, began.elapsed().as_secs_f64())
@@ -844,14 +873,19 @@ impl Studio {
             span: None,
         });
         // A card can disappear during a page change without a pointer-leave event.
-        self.composer_timeout.start(slint::TimerMode::SingleShot,
-            std::time::Duration::from_millis(220), || {
+        self.composer_timeout.start(
+            slint::TimerMode::SingleShot,
+            std::time::Duration::from_millis(220),
+            || {
                 crate::host::Shell::with(|shell, _| {
                     shell.studio.borrow_mut().audition_combo(-1);
                 });
-            });
+            },
+        );
         self.trim_compare_on = false;
-        self.handle(crate::panes::Msg::Monitor(crate::panes::monitor::MonitorMsg::Request));
+        self.handle(crate::panes::Msg::Monitor(
+            crate::panes::monitor::MonitorMsg::Request,
+        ));
     }
 
     pub fn preview_time(&self) -> f32 {
@@ -920,9 +954,7 @@ fn follow_playhead(studio: &mut Studio) {
     if let Some((low, high)) = studio.lanes.published_span() {
         let screen = (high - low) / 3.0;
         let left = studio.lanes.scroll_left;
-        if screen > 0.0
-            && (studio.playhead > left + screen * 0.95 || studio.playhead < left)
-        {
+        if screen > 0.0 && (studio.playhead > left + screen * 0.95 || studio.playhead < left) {
             studio.lanes.scroll_left = (studio.playhead - screen * 0.05).max(0.0);
         }
     }

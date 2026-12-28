@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-use concat_doc::model::Effect;
 use super::*;
+use concat_doc::model::Effect;
 
 fn bake(
     id: ItemId,
@@ -204,14 +204,21 @@ impl Studio {
             self.notify(&t("composer.previewNeedsOne"), true);
             return;
         };
-        let Some(item) = self.clip(id.as_str()) else { return };
+        let Some(item) = self.clip(id.as_str()) else {
+            return;
+        };
         if self.lane_locked(item.lane)
-            || !matches!(self.kind(item), Kind::Video | Kind::Image | Kind::Text | Kind::Shape)
+            || !matches!(
+                self.kind(item),
+                Kind::Video | Kind::Image | Kind::Text | Kind::Shape
+            )
         {
             self.notify(&t("composer.previewNeedsOne"), true);
             return;
         }
-        let Some(item_id) = doc_view::parse::<ItemId>(&id) else { return };
+        let Some(item_id) = doc_view::parse::<ItemId>(&id) else {
+            return;
+        };
         let start = doc_view::start_s(item) as f32;
         let duration = doc_view::len_s(item) as f32;
         match bake(item_id, item, channel, knobs) {

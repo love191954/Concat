@@ -154,7 +154,7 @@ impl Ed<'_> {
         if sound_only && let Content::Media(cut) = &mut item.content {
             cut.take = Take::Sound;
         }
-        item.offset = item.offset + TickDur::new(from);
+        item.offset += TickDur::new(from);
         item.len = len;
         if !is_free(self.d, lane, start, item.len, &[]) {
             if ripple {
@@ -207,7 +207,7 @@ impl Ed<'_> {
         if sound_only && let Content::Media(cut) = &mut item.content {
             cut.take = Take::Sound;
         }
-        item.offset = item.offset + TickDur::new(from);
+        item.offset += TickDur::new(from);
         item.len = len;
         if !is_free(self.d, lane, start, item.len, &[]) {
             if ripple {
@@ -260,16 +260,14 @@ impl Ed<'_> {
             .iter()
             .copied()
             .find(|lane| self.audio_only_lane(*lane) && is_free(self.d, *lane, start, len, &[]));
-        let empty_audio = all
-            .iter()
-            .position(|lane| self.lane_has_picture(*lane))
-            .and_then(|picture| {
-                all[..picture]
-                    .iter()
-                    .rev()
-                    .copied()
-                    .find(|lane| self.lane_empty(*lane) && is_free(self.d, *lane, start, len, &[]))
-            });
+        let empty_audio =
+            all.iter()
+                .position(|lane| self.lane_has_picture(*lane))
+                .and_then(|picture| {
+                    all[..picture].iter().rev().copied().find(|lane| {
+                        self.lane_empty(*lane) && is_free(self.d, *lane, start, len, &[])
+                    })
+                });
         let lane = match reused.or(empty_audio) {
             Some(lane) => lane,
             None => self.new_lane(sequence, Stack::Bottom)?,
@@ -900,16 +898,30 @@ impl Ed<'_> {
         let mut lanes = BTreeSet::new();
         let mut sources = Vec::with_capacity(ids.len());
         for &id in ids {
-            let item = self.d.items.get(id).cloned()
+            let item = self
+                .d
+                .items
+                .get(id)
+                .cloned()
                 .ok_or_else(|| CommandError::Refused("Source clip no longer exists".into()))?;
-            if !seen.insert(id) || (lanes.insert(item.lane)
-                && self.d.items.index().on_lane(item.lane).any(|(_, _, end)| end > at))
+            if !seen.insert(id)
+                || (lanes.insert(item.lane)
+                    && self
+                        .d
+                        .items
+                        .index()
+                        .on_lane(item.lane)
+                        .any(|(_, _, end)| end > at))
             {
-                return Err(CommandError::Refused("Paste needs empty space at the end".into()));
+                return Err(CommandError::Refused(
+                    "Paste needs empty space at the end".into(),
+                ));
             }
             sources.push(item);
         }
-        let Some(origin) = sources.iter().map(|c| c.start).min() else { return Ok(()) };
+        let Some(origin) = sources.iter().map(|c| c.start).min() else {
+            return Ok(());
+        };
         let mut selection = Vec::with_capacity(sources.len());
         for source in sources {
             let mut copy = self.copy_of(&source)?;

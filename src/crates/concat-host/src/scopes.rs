@@ -297,7 +297,9 @@ mod tests {
 
     #[test]
     fn color_stats_measure_channel_means_and_luma() {
-        let pixels = [255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 128, 128, 128, 255];
+        let pixels = [
+            255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 128, 128, 128, 255,
+        ];
         let stats = analyze_color(2, 2, &pixels).unwrap();
         assert!((stats.red_mean - 0.375).abs() < 0.01);
         assert!((stats.green_mean - 0.375).abs() < 0.01);

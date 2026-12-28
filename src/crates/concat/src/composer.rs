@@ -55,7 +55,7 @@ impl TrialCache {
             if clip.item_id.as_deref() == Some(trial.id.as_str())
                 && let Some(motion) = &trial.motion
             {
-                clip.motion = Some(motion.clone());
+                clip.motion = Some(*motion);
             }
         }
         let rendered = std::sync::Arc::new(changed);
@@ -209,8 +209,14 @@ fn category(kind: Move) -> i32 {
     match kind {
         Move::SlideLeft | Move::SlideRight | Move::SlideUp | Move::SlideDown => 1,
         Move::ZoomIn | Move::ZoomOut => 2,
-        Move::Pop | Move::Squash | Move::Drop | Move::Rise
-        | Move::SpringSoft | Move::SpringBounce | Move::SpringTight | Move::SpringSlide => 3,
+        Move::Pop
+        | Move::Squash
+        | Move::Drop
+        | Move::Rise
+        | Move::SpringSoft
+        | Move::SpringBounce
+        | Move::SpringTight
+        | Move::SpringSlide => 3,
         Move::Spin | Move::Flip | Move::Swing => 4,
         Move::Fade => 5,
     }
@@ -230,8 +236,21 @@ pub fn matches(group: i32, query: &str, starred: impl Fn(usize) -> bool) -> Vec<
                 6 => m.cycle.is_some(),
                 7 => starred(i),
                 8 => i >= BUILTINS,
-                9 => enter.kind.name().starts_with("spring-") || exit.kind.name().starts_with("spring-"),
-                10 => matches!(cycle, "dolly" | "pan" | "tilt" | "handheld" | "orbit" | "inertia" | "parallax-near" | "parallax-far"),
+                9 => {
+                    enter.kind.name().starts_with("spring-")
+                        || exit.kind.name().starts_with("spring-")
+                }
+                10 => matches!(
+                    cycle,
+                    "dolly"
+                        | "pan"
+                        | "tilt"
+                        | "handheld"
+                        | "orbit"
+                        | "inertia"
+                        | "parallax-near"
+                        | "parallax-far"
+                ),
                 g => category(enter.kind) == g,
             };
             (show
@@ -266,8 +285,13 @@ mod tests {
         };
         let original = Arc::new(vec![clip("a"), clip("b"), clip("a")]);
         let mut trial = Trial {
-            id: "a".into(), index: 0, began: std::time::Instant::now(),
-            time: 0., motion: Some(bank()[0].fit(4.)), scratch_clips: None, span: None,
+            id: "a".into(),
+            index: 0,
+            began: std::time::Instant::now(),
+            time: 0.,
+            motion: Some(bank()[0].fit(4.)),
+            scratch_clips: None,
+            span: None,
         };
         let mut cache = None;
         let first = TrialCache::frame(&mut cache, original.clone(), &trial);

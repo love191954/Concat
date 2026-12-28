@@ -235,8 +235,7 @@ fn analyse_activity(document: &Model, project: &str, report: &Report) -> (Vec<f6
             sentences
                 .iter()
                 .map(|sentence| {
-                    let (low, high) =
-                        peaks.extremes(sentence.start as f32, sentence.end as f32);
+                    let (low, high) = peaks.extremes(sentence.start as f32, sentence.end as f32);
                     f64::from(high.abs().max(low.abs()))
                 })
                 .collect()

@@ -491,8 +491,23 @@ pub(crate) fn bind(app: &App) {
 ///   标题片头, 人名条·章节, Vlog·情感, favourites. Each carries an animator.
 fn template_cards(studio: &Studio, group: i32) -> Vec<TextPresetData> {
     use presets::TemplateCategory as Category;
-    let art_groups = ["", "综艺爆款", "描边大字", "渐变质感", "发光霓虹", "甜美可爱", "极简高级"];
-    let subtitle_groups = ["", "口播重点", "综艺动效", "标题片头", "人名条·章节", "Vlog·情感"];
+    let art_groups = [
+        "",
+        "综艺爆款",
+        "描边大字",
+        "渐变质感",
+        "发光霓虹",
+        "甜美可爱",
+        "极简高级",
+    ];
+    let subtitle_groups = [
+        "",
+        "口播重点",
+        "综艺动效",
+        "标题片头",
+        "人名条·章节",
+        "Vlog·情感",
+    ];
     let wanted_category = match group {
         1 => Some(Category::Title),
         2 => Some(Category::Nameplate),
@@ -523,7 +538,12 @@ fn template_cards(studio: &Studio, group: i32) -> Vec<TextPresetData> {
             _ => {
                 let legacy = matches!(
                     category,
-                    Some(Category::Title | Category::Nameplate | Category::Emphasis | Category::Chapter)
+                    Some(
+                        Category::Title
+                            | Category::Nameplate
+                            | Category::Emphasis
+                            | Category::Chapter
+                    )
                 );
                 legacy && wanted_category.is_none_or(|wanted| category == Some(wanted))
             }

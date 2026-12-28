@@ -437,7 +437,8 @@ impl MonitorPane {
             self.trial_cache = None;
             clips
         };
-        let allow_cache = trial.is_none() && (nearest || quality > 0 || studio.prefs.prefer_proxies());
+        let allow_cache =
+            trial.is_none() && (nearest || quality > 0 || studio.prefs.prefer_proxies());
         let rendered = allow_cache
             .then(|| studio.render_cache_hit(f64::from(time), width, height))
             .flatten();

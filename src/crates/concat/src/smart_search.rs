@@ -151,9 +151,11 @@ pub(crate) fn score(query: &str, haystack: &str) -> Option<u32> {
         if pairs.len() < 2 {
             return None;
         }
-        let found = pairs.iter().filter(|pair| hay.contains(pair.as_str())).count();
-        (found >= 2 && found * 2 >= pairs.len())
-            .then(|| 40 + (found * 40 / pairs.len()) as u32)
+        let found = pairs
+            .iter()
+            .filter(|pair| hay.contains(pair.as_str()))
+            .count();
+        (found >= 2 && found * 2 >= pairs.len()).then(|| 40 + (found * 40 / pairs.len()) as u32)
     };
     chunks(&cleaned).max(chunks(&query))
 }
@@ -186,8 +188,8 @@ impl crate::studio::Studio {
             let id_text = id.to_string();
             let title = doc_view::title(item);
             let media = doc_view::media_of(doc, item);
-            let lane_caption = doc_view::lane(doc, item.lane)
-                .is_some_and(|lane| lane.captions.is_some());
+            let lane_caption =
+                doc_view::lane(doc, item.lane).is_some_and(|lane| lane.captions.is_some());
             let (kind, haystack, label, snippet) = match title {
                 Some(title) => {
                     let words = title.content.as_str();

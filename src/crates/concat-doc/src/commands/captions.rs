@@ -421,7 +421,11 @@ impl Ed<'_> {
         let dur = seconds(item.len.dur());
         let share = dur * f64::from(cut) / f64::from(chars);
         let said = char_time(&item, &title, cut);
-        let said = if said > 0.0 && said < dur { said } else { share };
+        let said = if said > 0.0 && said < dur {
+            said
+        } else {
+            share
+        };
         self.split_caption_at_seconds(id, cut, said)
     }
 

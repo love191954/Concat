@@ -112,13 +112,15 @@ impl Studio {
         }
         self.flush_commit();
         let ids = self.selected_ids();
-        match plan(self.committed(), &ids, index, f64::from(seconds), |l| self.lane_locked(l)) {
+        match plan(self.committed(), &ids, index, f64::from(seconds), |l| {
+            self.lane_locked(l)
+        }) {
             Ok(commands) => {
                 let mut ordered: Vec<(String, &Item)> = ids
                     .iter()
                     .filter_map(|id| {
-                    doc_view::item(self.committed(), *id).map(|item| (id.to_string(), item))
-                })
+                        doc_view::item(self.committed(), *id).map(|item| (id.to_string(), item))
+                    })
                     .collect();
                 ordered.sort_by_key(|(_, clip)| clip.start);
                 let Some((target_id, target)) = ordered

@@ -26,7 +26,11 @@ pub fn spring_response(t: f64, mass: f64, stiffness: f64, damping: f64) -> f64 {
         return 1.0;
     }
     let bounded = |v: f64, low: f64, high: f64, default: f64| {
-        if v.is_finite() { v.clamp(low, high) } else { default }
+        if v.is_finite() {
+            v.clamp(low, high)
+        } else {
+            default
+        }
     };
     let m = bounded(mass, 0.01, 100.0, 1.0);
     let k = bounded(stiffness, 0.01, 10000.0, 180.0);
@@ -268,8 +272,11 @@ pub enum Cycle {
     Handheld,
     /// Travel on a short elliptical path.
     Orbit,
+    /// Sway with a delayed return at each turn.
     Inertia,
+    /// Foreground parallax with wider travel.
     Near,
+    /// Background parallax with shorter travel.
     Far,
 }
 
@@ -605,7 +612,16 @@ mod tests {
 
     #[test]
     fn camera_moves_are_continuous_repeatable_and_adjustable() {
-        for kind in [Cycle::Dolly, Cycle::Pan, Cycle::Tilt, Cycle::Handheld, Cycle::Orbit, Cycle::Inertia, Cycle::Near, Cycle::Far] {
+        for kind in [
+            Cycle::Dolly,
+            Cycle::Pan,
+            Cycle::Tilt,
+            Cycle::Handheld,
+            Cycle::Orbit,
+            Cycle::Inertia,
+            Cycle::Near,
+            Cycle::Far,
+        ] {
             for i in 0..100 {
                 let phase = i as f64 / 100.;
                 assert_eq!(kind.pose(phase, 0.), Pose::REST);

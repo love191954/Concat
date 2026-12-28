@@ -36,6 +36,7 @@ mod batch_volume;
 mod child;
 mod chips;
 mod cinetic_bank;
+mod composer;
 mod copilot;
 mod data_i18n;
 mod director;
@@ -53,7 +54,6 @@ mod lottie_bank;
 mod meters;
 mod motion_bank;
 mod motion_tiles;
-mod composer;
 mod multicam;
 mod platform;
 mod rough;
@@ -1821,8 +1821,12 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     // The Keyframes panel's verbs; its rows go out with every publish.
     {
         let editor = app.global::<KeyEditor>();
-        editor.on_animation_file(on_lanes!(|state, save: bool| { state.animation_file(save); }));
-        editor.on_transfer(on_lanes!(|state, paste: bool| { state.transfer_keys(paste); }));
+        editor.on_animation_file(on_lanes!(|state, save: bool| {
+            state.animation_file(save);
+        }));
+        editor.on_transfer(on_lanes!(|state, paste: bool| {
+            state.transfer_keys(paste);
+        }));
         editor.on_jump(on_lanes!(|state, at: f32| {
             state.jump_to_key(at);
         }));
@@ -2052,62 +2056,91 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
         }));
     {
         let weak = app.as_weak();
-        app.global::<MotionTiles>().on_pack_action(on_window!(|state, action: SharedString, index: i32, name: SharedString| {
-            if let Some(window) = weak.upgrade()
-                && let Err(msg) = state.pack_action(&window, action.as_str(), index as usize, name.as_str())
-            {
-                state.notify(msg, true);
+        app.global::<MotionTiles>().on_pack_action(on_window!(
+            |state, action: SharedString, index: i32, name: SharedString| {
+                if let Some(window) = weak.upgrade()
+                    && let Err(msg) =
+                        state.pack_action(&window, action.as_str(), index as usize, name.as_str())
+                {
+                    state.notify(msg, true);
+                }
             }
-        }));
-        app.global::<MotionTiles>().on_focus_pull(on_window!(|state, reveal: bool| {
-            state.focus_pull(reveal);
-        }));
-        app.global::<MotionTiles>().on_focus_clear(on_window!(|state| {
-            state.focus_clear();
-        }));
-        app.global::<MotionTiles>().on_preview_cuts(on_window!(|state, index: i32, seconds: f32| {
-            state.preview_cuts(index, seconds);
-        }));
-        app.global::<MotionTiles>().on_spring_preview(on_window!(|state, channel: i32, mass: f32, stiffness: f32, damping: f32, duration: f32, amount: f32| {
-            state.preview_spring(channel, [mass, stiffness, damping, duration, amount]);
-        }));
-        app.global::<MotionTiles>().on_preview_tick(on_window!(|state| {
-            state.composer_preview_tick();
-        }));
-        app.global::<MotionTiles>().on_stop_preview(on_window!(|state| {
-            state.stop_composer_preview();
-        }));
-        app.global::<MotionTiles>().on_spring_keys(on_window!(|state, channel: i32, mass: f32, stiffness: f32, damping: f32, duration: f32, amount: f32| {
-            state.spring_keys(channel, [mass, stiffness, damping, duration, amount]);
-        }));
-        app.global::<MotionTiles>().on_apply_cuts(on_window!(|state, index: i32, seconds: f32| {
-            state.composer_cuts(index,seconds);
-        }));
+        ));
+        app.global::<MotionTiles>()
+            .on_focus_pull(on_window!(|state, reveal: bool| {
+                state.focus_pull(reveal);
+            }));
+        app.global::<MotionTiles>()
+            .on_focus_clear(on_window!(|state| {
+                state.focus_clear();
+            }));
+        app.global::<MotionTiles>().on_preview_cuts(on_window!(
+            |state, index: i32, seconds: f32| {
+                state.preview_cuts(index, seconds);
+            }
+        ));
+        app.global::<MotionTiles>().on_spring_preview(on_window!(
+            |state,
+             channel: i32,
+             mass: f32,
+             stiffness: f32,
+             damping: f32,
+             duration: f32,
+             amount: f32| {
+                state.preview_spring(channel, [mass, stiffness, damping, duration, amount]);
+            }
+        ));
+        app.global::<MotionTiles>()
+            .on_preview_tick(on_window!(|state| {
+                state.composer_preview_tick();
+            }));
+        app.global::<MotionTiles>()
+            .on_stop_preview(on_window!(|state| {
+                state.stop_composer_preview();
+            }));
+        app.global::<MotionTiles>().on_spring_keys(on_window!(
+            |state,
+             channel: i32,
+             mass: f32,
+             stiffness: f32,
+             damping: f32,
+             duration: f32,
+             amount: f32| {
+                state.spring_keys(channel, [mass, stiffness, damping, duration, amount]);
+            }
+        ));
+        app.global::<MotionTiles>()
+            .on_apply_cuts(on_window!(|state, index: i32, seconds: f32| {
+                state.composer_cuts(index, seconds);
+            }));
     }
     {
         let weak = app.as_weak();
-        app.global::<MotionTiles>().on_letter_action(on_window!(|state, action: SharedString, index: i32, name: SharedString| {
-            if let Err(message) = state.letter_action(action.as_str(), index, name.as_str()) {
-                state.notify(message, true);
-            } else if let Some(window) = weak.upgrade() {
-                motion_tiles::letters(&window, &state.prefs);
-                studio::composer_packs::groups(&window, &state.prefs);
+        app.global::<MotionTiles>().on_letter_action(on_window!(
+            |state, action: SharedString, index: i32, name: SharedString| {
+                if let Err(message) = state.letter_action(action.as_str(), index, name.as_str()) {
+                    state.notify(message, true);
+                } else if let Some(window) = weak.upgrade() {
+                    motion_tiles::letters(&window, &state.prefs);
+                    studio::composer_packs::groups(&window, &state.prefs);
+                }
             }
-        }));
+        ));
     }
     {
         let weak = app.as_weak();
-        app.global::<MotionTiles>().on_toggle_star(on_window!(|state, index: i32| {
-            let before = state.prefs.composer_stars.clone();
-            composer::toggle(&mut state.prefs.composer_stars, index);
-            if !state.prefs.save_checked(&state.host.dirs) {
-                state.prefs.composer_stars = before;
-                state.notify("动画收藏保存失败，请检查配置目录", true);
-            }
-            if let Some(window) = weak.upgrade() {
-                motion_tiles::stars(&window, &state.prefs.composer_stars);
-            }
-        }));
+        app.global::<MotionTiles>()
+            .on_toggle_star(on_window!(|state, index: i32| {
+                let before = state.prefs.composer_stars.clone();
+                composer::toggle(&mut state.prefs.composer_stars, index);
+                if !state.prefs.save_checked(&state.host.dirs) {
+                    state.prefs.composer_stars = before;
+                    state.notify("动画收藏保存失败，请检查配置目录", true);
+                }
+                if let Some(window) = weak.upgrade() {
+                    motion_tiles::stars(&window, &state.prefs.composer_stars);
+                }
+            }));
     }
     app.global::<FontSearch>()
         .on_star(on_window!(|state, family: SharedString| {
@@ -2832,8 +2865,7 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
                 | "zoom-out" | "zoom-fit" | "start" | "end" | "prev-edit" | "next-edit"
                 | "snap" | "pan" | "preview-axis" | "preview-full" | "magnetic" | "linkage"
                 | "layout-default" | "layout-vertical" | "layout-wide" | "layout-focus"
-                | "save-layout" | "restore-layout"
-                | "delete" => {
+                | "save-layout" | "restore-layout" | "delete" => {
                     let _asked = studio::Asked::by("shortcut");
                     app.invoke_app_menu_selected(SharedString::from(action));
                 }
@@ -3495,10 +3527,7 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
                             };
                             state.apply_layout_preset(preset);
                             log::info!("layout: preset {}", preset.id());
-                            state.notify(
-                                &i18n::tf("studio.layoutSwitched", &[&name]),
-                                false,
-                            );
+                            state.notify(&i18n::tf("studio.layoutSwitched", &[&name]), false);
                         }
                         "save-layout" => {
                             state.save_layout_snapshot();

@@ -1117,12 +1117,19 @@ pub struct PaceSpan {
 /// decide whether to cut, tighten, or add a visual accent.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct PaceReport {
+    /// Source file path.
     pub source: String,
+    /// Duration in seconds.
     pub seconds: f64,
+    /// Quiet intervals.
     pub quiet_runs: Vec<PaceSpan>,
+    /// Intervals to inspect.
     pub inspect: Vec<PaceSpan>,
+    /// Highest ranked interval.
     pub strongest: Option<PaceSpan>,
+    /// JSON report path.
     pub json_path: String,
+    /// Readable summary.
     pub summary: String,
 }
 
@@ -1130,12 +1137,16 @@ pub struct PaceReport {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct ReviewAudioInfo {
     #[serde(default)]
+    /// Audio codec.
     pub codec: String,
     #[serde(default)]
+    /// Number of channels.
     pub channels: u32,
     #[serde(default)]
+    /// Integrated loudness in LUFS.
     pub integrated_lufs: Option<f64>,
     #[serde(default)]
+    /// True peak in dBTP.
     pub true_peak_dbtp: Option<f64>,
 }
 
@@ -1143,25 +1154,40 @@ pub struct ReviewAudioInfo {
 /// from the delivered file itself.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct ReviewReport {
+    /// Source file path.
     pub source: String,
+    /// Report directory.
     pub report_dir: String,
+    /// Error count.
     pub error_count: usize,
+    /// Reported errors.
     pub errors: Vec<String>,
+    /// Low-motion intervals.
     pub low_motion_runs: Vec<PaceSpan>,
+    /// Repeated frame count.
     pub doubled_frames: usize,
+    /// Timestamp irregularity count.
     pub irregular_timestamps: usize,
+    /// Frames per second.
     pub fps: f64,
+    /// Duration in seconds.
     pub seconds: f64,
+    /// Frame width in pixels.
     pub width: u32,
+    /// Frame height in pixels.
     pub height: u32,
+    /// Optional audio measurements.
     pub audio: Option<ReviewAudioInfo>,
+    /// Readable summary.
     pub summary: String,
 }
 
 /// Both Cinetic v3 reviews for one movie.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct ReviewBundle {
+    /// Pacing analysis.
     pub pace: PaceReport,
+    /// Technical review.
     pub review: ReviewReport,
 }
 
@@ -1182,14 +1208,23 @@ pub struct PlanEvent {
 /// Outcome of rehearsing a Cinetic v3 `edit.json` with `review.py --plan`.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct PlanReport {
+    /// Plan source.
     pub source: String,
+    /// Plan name.
     pub name: String,
+    /// Frames per second.
     pub fps: f64,
+    /// Duration in seconds.
     pub seconds: f64,
+    /// Planned events.
     pub events: Vec<PlanEvent>,
+    /// Event counts by kind.
     pub kinds: BTreeMap<String, usize>,
+    /// HTML report path.
     pub html: String,
+    /// Output directory.
     pub dir: String,
+    /// Readable summary.
     pub summary: String,
 }
 
@@ -1454,10 +1489,10 @@ fn parse_review_json(text: &str, report_dir: &Path, media: &Path) -> Result<Revi
     if !low_motion_runs.is_empty() {
         summary.push_str(&format!("；低活动 {} 段", low_motion_runs.len()));
     }
-    if let Some(audio) = &audio {
-        if let (Some(lufs), Some(peak)) = (audio.integrated_lufs, audio.true_peak_dbtp) {
-            summary.push_str(&format!("；音频 {lufs:.1} LUFS / {peak:.1} dBTP"));
-        }
+    if let Some(audio) = &audio
+        && let (Some(lufs), Some(peak)) = (audio.integrated_lufs, audio.true_peak_dbtp)
+    {
+        summary.push_str(&format!("；音频 {lufs:.1} LUFS / {peak:.1} dBTP"));
     }
     Ok(ReviewReport {
         source: media.to_string_lossy().into_owned(),

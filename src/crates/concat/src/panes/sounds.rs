@@ -504,9 +504,7 @@ impl SoundsPane {
                 self.catalogue
                     .sounds
                     .iter()
-                    .filter(|s| {
-                        s.category.eq_ignore_ascii_case("music") && s.subcategory == *name
-                    })
+                    .filter(|s| s.category.eq_ignore_ascii_case("music") && s.subcategory == *name)
                     .count() as i32
             })
             .collect()

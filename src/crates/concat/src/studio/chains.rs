@@ -351,7 +351,10 @@ impl Studio {
     /// what auto-grade and match-to-reference compare. Titles, shapes and
     /// sound-only clips have no picture and say so.
     fn grade_stats(&self, id: &str) -> Result<concat_host::scopes::ColorStats, String> {
-        let clip = self.clip(id).cloned().ok_or_else(|| t("studio.autoGradeNoPicture"))?;
+        let clip = self
+            .clip(id)
+            .cloned()
+            .ok_or_else(|| t("studio.autoGradeNoPicture"))?;
         let media =
             doc_view::media_of(self.doc(), &clip).ok_or_else(|| t("studio.autoGradeNoPicture"))?;
         let path = media.path.clone();
@@ -1197,8 +1200,7 @@ fn match_grade_params(
         65.0,
         1.0,
     );
-    let current_avg =
-        ((current.red_mean + current.green_mean + current.blue_mean) / 3.0).max(0.04);
+    let current_avg = ((current.red_mean + current.green_mean + current.blue_mean) / 3.0).max(0.04);
     let reference_avg =
         ((reference.red_mean + reference.green_mean + reference.blue_mean) / 3.0).max(0.04);
     let current_warm = (current.red_mean - current.blue_mean) / current_avg;
@@ -1213,12 +1215,7 @@ fn match_grade_params(
         (current.green_mean - (current.red_mean + current.blue_mean) / 2.0) / current_avg;
     let reference_green =
         (reference.green_mean - (reference.red_mean + reference.blue_mean) / 2.0) / reference_avg;
-    let tint = grade_round(
-        (current_green - reference_green) * 140.0,
-        -60.0,
-        60.0,
-        1.0,
-    );
+    let tint = grade_round((current_green - reference_green) * 140.0, -60.0, 60.0, 1.0);
     vec![
         ("temperature", temperature),
         ("tint", tint),

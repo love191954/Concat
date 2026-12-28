@@ -64,7 +64,12 @@ impl Ed<'_> {
                 let kept = &group[..last_ends.len()];
                 for ((id, _, _), bin) in clips.iter().zip(&assigned) {
                     let target = kept[*bin];
-                    if self.d.items.get(*id).is_some_and(|item| item.lane != target) {
+                    if self
+                        .d
+                        .items
+                        .get(*id)
+                        .is_some_and(|item| item.lane != target)
+                    {
                         self.update(*id, |item| item.lane = target)?;
                     }
                 }
@@ -77,7 +82,11 @@ impl Ed<'_> {
                 .copied()
                 .filter(|lane| {
                     self.lane_empty(*lane)
-                        && self.d.lanes.get(*lane).is_some_and(|lane| lane.captions.is_none())
+                        && self
+                            .d
+                            .lanes
+                            .get(*lane)
+                            .is_some_and(|lane| lane.captions.is_none())
                 })
                 .collect();
             // If nothing but sound would remain, keep the topmost empty lane

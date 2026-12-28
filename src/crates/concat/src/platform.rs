@@ -671,7 +671,9 @@ pub fn toggle_maximize(window: &slint::Window) {
 
 /// Open a native document in the configured draft directory.
 pub fn pick_draft(title: &str, start: &str) -> Option<PathBuf> {
-    let mut dialog = rfd::FileDialog::new().set_title(title).add_filter("Concat", &["concat"]);
+    let mut dialog = rfd::FileDialog::new()
+        .set_title(title)
+        .add_filter("Concat", &["concat"]);
     if let Some(folder) = existing_folder(start) {
         dialog = dialog.set_directory(folder);
     }

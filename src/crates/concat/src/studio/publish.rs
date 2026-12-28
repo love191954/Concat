@@ -281,8 +281,8 @@ impl Studio {
     }
 
     /// Which built-in layout the dock currently matches, if any. A manual
-/// divider drag, split, fold or swap changes the tree or ratio and
-/// clears the highlight until a preset is picked again.
+    /// divider drag, split, fold or swap changes the tree or ratio and
+    /// clears the highlight until a preset is picked again.
     pub fn active_layout(&self) -> Option<crate::dock::LayoutPreset> {
         for preset in crate::dock::LayoutPreset::ALL {
             if self.compact {
@@ -299,9 +299,9 @@ impl Studio {
     }
 
     /// Applies one of the built-in workspace layout presets: the wide dock
-/// gets the preset's full arrangement, the compact dock keeps monitor
-/// over timeline with a matching ratio, and all folded panes open again
-/// (except the library in the Focus preset, which folds to its strip).
+    /// gets the preset's full arrangement, the compact dock keeps monitor
+    /// over timeline with a matching ratio, and all folded panes open again
+    /// (except the library in the Focus preset, which folds to its strip).
     pub fn apply_layout_preset(&mut self, preset: crate::dock::LayoutPreset) {
         debug_assert!(crate::dock::LayoutPreset::ALL.contains(&preset));
         let wide = preset.wide_dock();

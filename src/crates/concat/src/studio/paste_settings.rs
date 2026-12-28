@@ -92,7 +92,7 @@ fn remap_param<T: Clone>(keys: &mut Vec<Key<T>>, map: &KeyMap) {
 fn remap_effect(effect: &Effect, map: &KeyMap) -> Effect {
     let mut out = shifted_effect(effect, TickDur::ZERO);
     for param in out.params.values_mut() {
-        remap_param(&mut param.keys, map);
+        map.keys(&mut param.keys);
     }
     out
 }
@@ -142,7 +142,7 @@ fn effect_rows(
     effects: &[Effect],
     key_prefix: &str,
     group: &str,
-    label_key: &str,
+    label: &str,
     out: &mut Vec<PasteAttrOption>,
 ) {
     let catalogue = Catalogue::builtin();
@@ -166,7 +166,7 @@ fn effect_rows(
         out.push(PasteAttrOption {
             key: format!("{key_prefix}:{index}").into(),
             group: group.into(),
-            label: format!("{} · {name}", t(label_key)).into(),
+            label: format!("{label} · {name}").into(),
             fx: effect.package.as_str().into(),
             detail: detail.into(),
             checked: true,
@@ -222,7 +222,11 @@ fn paste_rows(doc: &Doc, source: &Item, targets: &[String]) -> (Vec<PasteAttrOpt
         rows.push(option("scale", &group, &t("pasteAttr.scale")));
         rows.push(option("rotation", &group, &t("pasteAttr.rotation")));
         rows.push(option("edges", &group, &t("pasteAttr.edges")));
-        rows.push(option("opacity_blend", &group, &t("pasteAttr.opacityBlend")));
+        rows.push(option(
+            "opacity_blend",
+            &group,
+            &t("pasteAttr.opacityBlend"),
+        ));
         rows.push(option("background", &group, &t("pasteAttr.background")));
         for value in [
             &pic.offset_x,
@@ -240,23 +244,26 @@ fn paste_rows(doc: &Doc, source: &Item, targets: &[String]) -> (Vec<PasteAttrOpt
         }
         if !doc_view::masks(&source.masks).is_empty() {
             rows.push(option("masks", &group, &t("pasteAttr.masks")));
-            has_keys |= doc_view::masks(&source.masks).iter().any(|m| mask_has_keys(m));
+            has_keys |= doc_view::masks(&source.masks)
+                .iter()
+                .any(|m| mask_has_keys(m));
         }
-        if pic.cutout.is_some()
-            && any_target(doc, targets, |k| k == Kind::Video)
-        {
+        if pic.cutout.is_some() && any_target(doc, targets, |k| k == Kind::Video) {
             rows.push(option("cutout", &group, &t("pasteAttr.cutout")));
         }
         if pic.stabilize.is_some() {
             rows.push(option("stabilize", &group, &t("pasteAttr.stabilize")));
         }
-        let effects: Vec<Effect> = doc_view::chain(&source.effects).into_iter().cloned().collect();
+        let effects: Vec<Effect> = doc_view::chain(&source.effects)
+            .into_iter()
+            .cloned()
+            .collect();
         has_keys |= effects.iter().any(|e| keys_in_effect(e) > 0);
         effect_rows(
             &effects,
             "effect",
             &group,
-            "pasteAttr.effect",
+            &t("pasteAttr.effect"),
             &mut rows,
         );
     }
@@ -287,13 +294,16 @@ fn paste_rows(doc: &Doc, source: &Item, targets: &[String]) -> (Vec<PasteAttrOpt
         {
             rows.push(option("speed", &group, &t("pasteAttr.speed")));
         }
-        let filters: Vec<Effect> = doc_view::chain(&source.filters).into_iter().cloned().collect();
+        let filters: Vec<Effect> = doc_view::chain(&source.filters)
+            .into_iter()
+            .cloned()
+            .collect();
         has_keys |= filters.iter().any(|e| keys_in_effect(e) > 0);
         effect_rows(
             &filters,
             "filter",
             &group,
-            "pasteAttr.filter",
+            &t("pasteAttr.filter"),
             &mut rows,
         );
     }
@@ -317,7 +327,6 @@ fn paste_rows(doc: &Doc, source: &Item, targets: &[String]) -> (Vec<PasteAttrOpt
 
     (rows, has_keys)
 }
-
 
 /// Build the commands for one target from the checked rows of `session`.
 fn selected_commands(
@@ -507,10 +516,7 @@ fn selected_commands(
     if patch != ItemPatch::default() {
         edits.push(Command::UpdateClip { item, patch });
     }
-    if on("speed")
-        && doc_view::time_map(source).is_some()
-        && doc_view::time_map(target).is_some()
-    {
+    if on("speed") && doc_view::time_map(source).is_some() && doc_view::time_map(target).is_some() {
         edits.extend(chains::speed_commands(item, target, source, ripple));
     }
     edits
@@ -582,11 +588,17 @@ pub(super) fn settings_commands(
         option("channel", "", ""),
         option("speed", "", ""),
     ];
-    let effects: Vec<_> = doc_view::chain(&source.effects).into_iter().enumerate().collect();
+    let effects: Vec<_> = doc_view::chain(&source.effects)
+        .into_iter()
+        .enumerate()
+        .collect();
     for (index, _) in &effects {
         rows.push(option(&format!("effect:{index}"), "", ""));
     }
-    let filters: Vec<_> = doc_view::chain(&source.filters).into_iter().enumerate().collect();
+    let filters: Vec<_> = doc_view::chain(&source.filters)
+        .into_iter()
+        .enumerate()
+        .collect();
     for (index, _) in &filters {
         rows.push(option(&format!("filter:{index}"), "", ""));
     }
@@ -818,11 +830,7 @@ mod tests {
         });
         let source_clip = clip(&bench, source);
         let target_clip = clip(&bench, target);
-        let (rows, _) = paste_rows(
-            bench.doc(),
-            &source_clip,
-            &[target.to_string()],
-        );
+        let (rows, _) = paste_rows(bench.doc(), &source_clip, &[target.to_string()]);
         let mut session = PasteSession {
             source: source_clip,
             targets: vec![target.to_string()],
@@ -849,7 +857,10 @@ mod tests {
         assert_eq!(after.picture.rotation.value, 20.0);
         assert_eq!(after.picture.scale.value, 1.0);
         assert_eq!(after.picture.offset_x.value, 0.0);
-        assert!(after.effects.is_empty(), "unchecked effect must not be pasted");
+        assert!(
+            after.effects.is_empty(),
+            "unchecked effect must not be pasted"
+        );
         let _ = source_clip;
     }
 

@@ -894,11 +894,23 @@ mod tests {
             .collect();
         assert_eq!(subtitles.len(), 17, "dynamic subtitle templates");
         for preset in &art {
-            assert!(preset.style.animator.is_none(), "{} is 花字 but animated", preset.id);
+            assert!(
+                preset.style.animator.is_none(),
+                "{} is 花字 but animated",
+                preset.id
+            );
         }
         for preset in &subtitles {
-            assert!(preset.style.animator.is_some(), "{} is 字幕模板 but static", preset.id);
-            assert!(preset.group.is_some(), "{} has no subtitle group", preset.id);
+            assert!(
+                preset.style.animator.is_some(),
+                "{} is 字幕模板 but static",
+                preset.id
+            );
+            assert!(
+                preset.group.is_some(),
+                "{} has no subtitle group",
+                preset.id
+            );
         }
         for category in [
             TemplateCategory::Title,
@@ -1005,7 +1017,10 @@ mod tests {
         let animator = style.animator.expect("animator");
         assert_eq!(animator.kind, TextAnimKind::Pop);
         assert_eq!(animator.unit, TextUnit::Word);
-        assert_eq!((animator.delay, animator.duration, animator.stagger), (0.1, 0.3, 0.05));
+        assert_eq!(
+            (animator.delay, animator.duration, animator.stagger),
+            (0.1, 0.3, 0.05)
+        );
         assert_eq!(animator.curve, 3);
         let static_file: PresetFile = toml::from_str(
             "id = \"t.static\"\nname = \"Static\"\ncategory = \"art\"\n[style]\ncontent = \"花字\"\n",

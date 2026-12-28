@@ -369,7 +369,7 @@ impl ExportPane {
         let rates = Self::rates(studio);
         self.rate = rates
             .iter()
-            .position(|&(num, den)| num * 1 == want_rate * den)
+            .position(|&(num, den)| num == want_rate * den)
             .unwrap_or(0);
         self.bitrate = bitrate_kbps;
         self.custom = true;
@@ -884,9 +884,7 @@ impl ExportPane {
             .tabs
             .iter()
             .copied()
-            .filter(|id| {
-                doc.sequences.contains(*id) && !doc_view::items_of(doc, *id).is_empty()
-            })
+            .filter(|id| doc.sequences.contains(*id) && !doc_view::items_of(doc, *id).is_empty())
             .collect()
     }
 
@@ -924,8 +922,7 @@ impl ExportPane {
                 )
             };
             let extension = codec.container();
-            let (_, output) =
-                unique_batch_stem(&entry.name, folder, extension, &mut taken);
+            let (_, output) = unique_batch_stem(&entry.name, folder, extension, &mut taken);
             items.push(BatchItem {
                 sequence,
                 label: entry.name.clone(),
@@ -1217,7 +1214,9 @@ impl ExportPane {
                     return;
                 }
             }
-        } else if let Err(error) = trim_project_range(&mut project, studio, self.range_effective(studio)) {
+        } else if let Err(error) =
+            trim_project_range(&mut project, studio, self.range_effective(studio))
+        {
             self.phase = ExportPhase::Failed;
             self.message = error;
             return;
@@ -1717,9 +1716,7 @@ impl ExportPane {
                         ExportKind::Audio | ExportKind::Gif => format!(
                             "导出完成：{}，平均 {:.1} Mbps",
                             bytes(self.written_bytes as f32),
-                            self.written_bytes as f32 * 8.0
-                                / export_secs.max(0.001)
-                                / 1_000_000.0
+                            self.written_bytes as f32 * 8.0 / export_secs.max(0.001) / 1_000_000.0
                         ),
                         ExportKind::Srt | ExportKind::Txt => {
                             format!("导出完成：{}", bytes(self.written_bytes as f32))

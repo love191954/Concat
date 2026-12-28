@@ -622,9 +622,19 @@ mod tests {
         use crate::motion::{Cycle, Looping, Move, Moving};
         let mut whole = Clip::new(MediaRef::new("title"), seconds(0), seconds(4));
         whole.motion = Some(Motion {
-            enter: Some(Moving { kind: Move::Fade, seconds: 1.5 }),
-            exit: Some(Moving { kind: Move::ZoomOut, seconds: 1.5 }),
-            cycle: Some(Looping { kind: Cycle::Pulse, seconds: 1.3, amount: 0.5 }),
+            enter: Some(Moving {
+                kind: Move::Fade,
+                seconds: 1.5,
+            }),
+            exit: Some(Moving {
+                kind: Move::ZoomOut,
+                seconds: 1.5,
+            }),
+            cycle: Some(Looping {
+                kind: Cycle::Pulse,
+                seconds: 1.3,
+                amount: 0.5,
+            }),
         });
         for i in 0..4 {
             let mut slice = Clip::new(MediaRef::new("word"), seconds(i), seconds(1));

@@ -264,10 +264,12 @@ pub fn write_text_motion(
 
 /// Read a saved animation with the same field defaults as a project.
 pub fn read_text_motion(
-    a: &str, m: &str,
+    a: &str,
+    m: &str,
 ) -> Option<(Option<crate::model::TextAnimator>, crate::model::Motion)> {
     let mut cx = Cx::new();
-    let animator = Option::<crate::model::TextAnimator>::get(&json::parse(a).ok()?, &mut cx).ok()?;
+    let animator =
+        Option::<crate::model::TextAnimator>::get(&json::parse(a).ok()?, &mut cx).ok()?;
     let motion = crate::model::Motion::get(&json::parse(m).ok()?, &mut cx).ok()?;
     Some((animator, motion))
 }

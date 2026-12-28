@@ -3508,9 +3508,7 @@ pub fn to_doc(model: &Model, command: &Command) -> Result<doc::Command, String> 
                         "shuffle" => m::TextAnimKind::Shuffle,
                         "highlight" => m::TextAnimKind::Highlight,
                         other => {
-                            return Err(format!(
-                                "unknown text animation `{other}`"
-                            ));
+                            return Err(format!("unknown text animation `{other}`"));
                         }
                     };
                     let unit = match a.unit.as_str() {

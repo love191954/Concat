@@ -580,7 +580,7 @@ impl Studio {
                     }
                     self.gesture = gesture;
                     if let Gesture::Trim { stretch_plan, .. } = &mut self.gesture {
-                        *stretch_plan = planned;
+                        *stretch_plan = planned.map(Box::new);
                     }
                     return;
                 }
@@ -730,7 +730,7 @@ impl Studio {
                     // The stretch was previewed on the echo move by move;
                     // release lands exactly the last plan as one command.
                     if !cancelled && let Some(command) = stretch_plan {
-                        self.apply(command);
+                        self.apply(*command);
                     }
                     return;
                 }

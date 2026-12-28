@@ -93,7 +93,10 @@ pub enum TimelineMsg {
     LinkageChanged(bool),
     /// One of 联动设置's kinds switched on or off: 0 captions, 1 titles,
     /// 2 picture overlays, 3 shapes, 4 effects, 5 sound. Remembered.
-    LinkageKindChanged { kind: usize, on: bool },
+    LinkageKindChanged {
+        kind: usize,
+        on: bool,
+    },
     /// All of 联动设置's kinds switched on or off at once.
     LinkageAllChanged(bool),
     /// Free layer order from the tray: tracks list in stack order and can

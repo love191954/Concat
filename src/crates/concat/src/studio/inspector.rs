@@ -345,7 +345,9 @@ fn set_field(clip: &mut Item, kind: Kind, field: ClipField, value: f64, at: Tick
             }
         }
         ClipField::ComposerPreset => crate::composer::apply(
-            &mut clip.picture.motion, value.round() as i32, doc_view::len_secs(clip.len),
+            &mut clip.picture.motion,
+            value.round() as i32,
+            doc_view::len_secs(clip.len),
         ),
         ClipField::MotionIn
         | ClipField::MotionInSeconds
@@ -470,7 +472,10 @@ fn tidy_crop(mut crop: model::Crop) -> Option<model::Crop> {
 /// picked by its place in the card's list - none past it - or its length,
 /// or a loop's amount.
 // Single-action cards use separate ranges beyond the bundled and local catalogue.
-pub(super) fn trial_motion(original: &model::Motion, index: i32) -> Option<concat_core::motion::Motion> {
+pub(super) fn trial_motion(
+    original: &model::Motion,
+    index: i32,
+) -> Option<concat_core::motion::Motion> {
     let field = match index / 100 {
         10 => ClipField::MotionIn,
         11 => ClipField::MotionOut,
@@ -577,8 +582,8 @@ impl Studio {
 }
 
 /// The built-in directional blur used as speed motion blur. The shutter
-    /// angle 0-360° maps linearly onto its streak length 2-60 px, so a wider
-    /// shutter leaves a longer streak as in a real camera.
+/// angle 0-360° maps linearly onto its streak length 2-60 px, so a wider
+/// shutter leaves a longer streak as in a real camera.
 const MOTION_BLUR: &str = "concat.motion-blur";
 
 pub(super) fn motion_blur_state(clip: &model::Item) -> (bool, f32) {
@@ -743,7 +748,11 @@ fn set_title(text: &mut Title, field: ClipField, value: f64) {
                 _ => return,
             };
             text.animator = Some(model::TextAnimator {
-                kind, unit, duration, stagger, strength,
+                kind,
+                unit,
+                duration,
+                stagger,
+                strength,
                 ..Default::default()
             });
         }
@@ -1005,7 +1014,10 @@ mod tests {
         set_motion(&mut source, ClipField::MotionIn, 0.);
         set_motion(&mut source, ClipField::MotionInSeconds, 1.25);
         let saved = source.clone();
-        assert_eq!(trial_motion(&source, 1001).unwrap().enter.unwrap().seconds, 1.25);
+        assert_eq!(
+            trial_motion(&source, 1001).unwrap().enter.unwrap().seconds,
+            1.25
+        );
         assert!(trial_motion(&source, 1100).unwrap().exit.is_some());
         assert!(trial_motion(&source, 1200).unwrap().cycle.is_some());
         assert_eq!(source, saved);
@@ -1022,9 +1034,17 @@ mod tests {
 
     #[test]
     fn text_presets_preserve_words_and_independent_moves() {
-        let mut t = Title::default();
-        t.content = "剪辑".into();
-        t.words.push(model::TimedWord { from: 0, to: 2, start: 0.1, end: 0.5, keyword: true });
+        let mut t = Title {
+            content: "剪辑".into(),
+            ..Title::default()
+        };
+        t.words.push(model::TimedWord {
+            from: 0,
+            to: 2,
+            start: 0.1,
+            end: 0.5,
+            keyword: true,
+        });
         let words = t.words.clone();
         for index in 0..13 {
             set_title(&mut t, ClipField::TextAnimPreset, index as f64);
@@ -1051,9 +1071,19 @@ mod tests {
     #[test]
     fn text_motion_controls_retain_the_transcript() {
         let mut t = Title::default();
-        t.words.push(model::TimedWord { from: 0, to: 1, start: 0.1, end: 0.5, keyword: true });
+        t.words.push(model::TimedWord {
+            from: 0,
+            to: 1,
+            start: 0.1,
+            end: 0.5,
+            keyword: true,
+        });
         t.content = "字".into();
-        for (field, value) in [(ClipField::TextAnimKind, 6.), (ClipField::TextAnimUnit, 3.), (ClipField::TextAnimDelay, 0.2)] {
+        for (field, value) in [
+            (ClipField::TextAnimKind, 6.),
+            (ClipField::TextAnimUnit, 3.),
+            (ClipField::TextAnimDelay, 0.2),
+        ] {
             set_title(&mut t, field, value);
         }
         let a = t.animator.as_ref().unwrap();

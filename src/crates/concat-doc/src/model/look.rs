@@ -82,9 +82,13 @@ pub enum TextAnimKind {
     Cascade,
     /// Two-tier headline with a smaller introduction.
     Stack,
+    /// Slide text horizontally.
     Horizontal,
+    /// Move characters along an arc.
     Arc,
+    /// Shuffle characters into position.
     Shuffle,
+    /// Highlight characters in sequence.
     Highlight,
     /// An entrance this build does not know.
     Unknown(Raw),

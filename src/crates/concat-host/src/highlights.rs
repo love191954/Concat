@@ -190,9 +190,34 @@ fn hook_count(text: &str) -> usize {
 /// applause, surprise and praise. They get a small score lift so a warm or
 /// funny beat is not lost behind plain narration.
 const REACTIONS: &[&str] = &[
-    "哈哈", "笑死", "好笑", "太好笑", "掌声", "鼓掌", "欢呼", "太棒", "绝了", "厉害",
-    "牛逼", "666", "卧槽", "天哪", "我的天", "哇塞", "炸了", "离谱", "爱了", "感动",
-    "惊呆", "震惊", "真的假的", "不会吧", "lol", "haha", "wow", "amazing",
+    "哈哈",
+    "笑死",
+    "好笑",
+    "太好笑",
+    "掌声",
+    "鼓掌",
+    "欢呼",
+    "太棒",
+    "绝了",
+    "厉害",
+    "牛逼",
+    "666",
+    "卧槽",
+    "天哪",
+    "我的天",
+    "哇塞",
+    "炸了",
+    "离谱",
+    "爱了",
+    "感动",
+    "惊呆",
+    "震惊",
+    "真的假的",
+    "不会吧",
+    "lol",
+    "haha",
+    "wow",
+    "amazing",
 ];
 
 fn reaction_count(text: &str) -> usize {
@@ -464,9 +489,7 @@ pub fn slices(sentences: &[Sentence], options: Options) -> Result<Vec<Slice>, St
     let count = options.count.min(n);
     let mut best = vec![vec![f64::NEG_INFINITY; n + 1]; count + 1];
     let mut take: Vec<Vec<Option<(usize, f64)>>> = vec![vec![None; n + 1]; count + 1];
-    for i in 0..=n {
-        best[0][i] = 0.0;
-    }
+    best[0].fill(0.0);
     for k in 1..=count {
         for i in 1..=n {
             best[k][i] = best[k][i - 1];
