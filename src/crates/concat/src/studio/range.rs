@@ -634,6 +634,19 @@ mod tests {
 
     static NEXT_FIXTURE: AtomicU64 = AtomicU64::new(0);
 
+    /// Removes only the folder this fixture itself created, after the
+    /// studio (and every handle it owns) has been dropped: fields drop in
+    /// declaration order, and `EditFixture::_cleanup` is declared last.
+    struct FixtureCleanup {
+        root: PathBuf,
+    }
+
+    impl Drop for FixtureCleanup {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.root);
+        }
+    }
+
     struct EditFixture {
         studio: Studio,
         root: PathBuf,
@@ -643,24 +656,32 @@ mod tests {
         independent: ItemId,
         video_lane: LaneId,
         sound_lane: LaneId,
-    }
-
-    impl Drop for EditFixture {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.root);
-        }
+        _cleanup: FixtureCleanup,
     }
 
     fn edit_fixture() -> EditFixture {
-        let parent = PathBuf::from(r"D:\QA02\tmp");
-        std::fs::create_dir_all(&parent).expect("test temp folder");
-        let root = parent.join(format!(
-            "concat-r2a-{}-{}",
-            std::process::id(),
-            NEXT_FIXTURE.fetch_add(1, Ordering::Relaxed)
-        ));
-        let _ = std::fs::remove_dir_all(&root);
-        std::fs::create_dir_all(&root).expect("fixture folder");
+        let parent = std::env::temp_dir();
+        let mut attempt = 0u32;
+        let (root, cleanup) = loop {
+            let candidate = parent.join(format!(
+                "concat-r2b-{}-{}-{attempt}",
+                std::process::id(),
+                NEXT_FIXTURE.fetch_add(1, Ordering::Relaxed)
+            ));
+            match std::fs::create_dir(&candidate) {
+                Ok(()) => {
+                    let cleanup = FixtureCleanup {
+                        root: candidate.clone(),
+                    };
+                    break (candidate, cleanup);
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                    attempt = attempt.saturating_add(1);
+                    assert!(attempt < 1024, "unique fixture folder");
+                }
+                Err(error) => panic!("fixture folder: {error}"),
+            }
+        };
         let dirs = AppDirs::under(&root.join("app"));
         let host = Host::start_for_test(dirs).expect("isolated host");
         let mut studio = Studio::new(host);
@@ -743,6 +764,7 @@ mod tests {
             independent,
             video_lane,
             sound_lane,
+            _cleanup: cleanup,
         }
     }
 
