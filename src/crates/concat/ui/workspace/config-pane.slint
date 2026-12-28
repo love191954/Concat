@@ -18,7 +18,7 @@ import {
 import {
     CurveData, CurveGroupData, LoudnessPanel, ScopePanel, WheelData, WheelGroupData,
 } from "../inspector/grading.slint";
-import { TextPanel, TextMotionPanel } from "../inspector/text-panel.slint";
+import { TextPanel } from "../inspector/text-panel.slint";
 import { ShapePanel } from "../inspector/shape-panel.slint";
 import { CaptionList, CaptionListSection } from "../dialogs/captions.slint";
 import {
@@ -286,6 +286,8 @@ export component ConfigPane inherits Rectangle {
     in property <[string]> font-families;
     callback import-font();
     callback text-style-default();
+    /// Open the dockable Composer panel, where text animation lives.
+    callback open-motion();
 
     /// The cutout's brush and controls; see Editor.
     in property <int> brush-tool;
@@ -437,7 +439,7 @@ export component ConfigPane inherits Rectangle {
                 : root.is-sound-layer ? ["Layer", "AudioEffects"]
                 : ["Sound", "AudioEffects"])
         : root.heading == "Effects" ? ["Effects"]
-        : root.heading == "Text" ? ["Text", "Animate"]
+        : root.heading == "Text" ? ["Text"]
         : ["Layer", "Adjust", "Effects"];
     /// A mark for each section, in the same order: where the clip sits,
     /// what makes it better, its colour's knobs; its level and its sound's
@@ -455,7 +457,7 @@ export component ConfigPane inherits Rectangle {
                 : root.is-sound-layer ? [Glyph.filter, Glyph.waveform]
                 : [Glyph.volume, Glyph.waveform])
         : root.heading == "Effects" ? [Glyph.sparkle]
-        : root.heading == "Text" ? [Glyph.text-mark, Glyph.circle-play]
+        : root.heading == "Text" ? [Glyph.text-mark]
         : [Glyph.filter, Glyph.sliders, Glyph.sparkle];
     }
     /// The sections as the strip shows them. Held, not bound (#768): see
@@ -472,7 +474,7 @@ export component ConfigPane inherits Rectangle {
                 : root.is-sound-layer ? [I18n.t("common.layer"), I18n.t("configPane.audioEffects")]
                 : [I18n.t("configPane.basic"), I18n.t("configPane.audioEffects")])
         : root.heading == "Effects" ? [I18n.t("common.effects")]
-        : root.heading == "Text" ? [I18n.t("common.text"), "字幕动画"]
+        : root.heading == "Text" ? [I18n.t("common.text")]
         : [I18n.t("common.layer"), I18n.t("common.adjust"), I18n.t("common.effects")];
     }
     property <string> sections-key: root.heading + ":"
@@ -941,11 +943,6 @@ export component ConfigPane inherits Rectangle {
 
                 }
 
-                if root.showing == "Animate" && root.heading == "Text": TextMotionPanel {
-                    selected: root.selected;
-                    set(field, value) => { root.clip-set(field, value); }
-                    commit => { root.clip-commit(); }
-                }
                 if root.showing == "Animate" && root.heading != "Text": AnimatePanel {
                     selected: root.selected;
                     set(field, value) => { root.clip-set(field, value); }
@@ -1007,6 +1004,7 @@ export component ConfigPane inherits Rectangle {
                     commit => { root.clip-commit(); }
                     import-font => { root.import-font(); }
                     set-default => { root.text-style-default(); }
+                    open-motion => { root.open-motion(); }
                 }
 
                 // Audio: the level and fades, then the voice and room chain

@@ -49,6 +49,8 @@ export global CaptionStyles {
     in property <[CaptionStyleCard]> cards;
     /// The id of the style picked.
     in property <string> picked-id;
+    /// Its display name, shown folded in the captions sheet.
+    in property <string> picked-name;
     callback picked(id: string);
 }
 
@@ -1693,6 +1695,10 @@ export component CaptionsForm inherits VerticalLayout {
     callback export-srt();
 
     property <bool> from-voice: root.data.from-voice;
+    /// The caption style pack grid starts folded: its summary names the
+    /// current pack, and the subtitle look stays one click away instead of
+    /// filling the sheet. Whole-clip animation lives in Composer.
+    property <bool> style-open: false;
 
     // The script being typed, held apart from `data.text` the way the Field
     // primitive holds its draft: a TextInput's binding is dropped on the
@@ -1823,12 +1829,23 @@ export component CaptionsForm inherits VerticalLayout {
             }
         }
 
-        // The look first, by sight: every caption style drawn as it will
-        // be, the spoken word lit.
+        // The look first, by sight: every caption style drawn as it will be,
+        // the spoken word lit. Folded, so the sheet opens on the words and
+        // the current pack is still readable on its title bar.
         if !root.data.running: DialogSection {
-            title: I18n.t("textPanel.style");
+            title: "字幕样式包（含逐词入场）";
+            collapsible: true;
+            open <=> root.style-open;
+            summary: CaptionStyles.picked-name;
 
             CaptionStyleGrid {}
+            Text {
+                width: parent.width;
+                text: "整段入场/出场与更多文字动画，请到独立的面板「Composer → 动画」中设置。";
+                color: Theme.fg-muted;
+                font-size: Theme.fs-sm;
+                wrap: word-wrap;
+            }
         }
 
         // How the words heard are cut into captions, a dropdown on its

@@ -414,6 +414,8 @@ export component TextPanel inherits VerticalLayout {
     /// on the stage - and `focus-taken` says that it has.
     in property <bool> focus-wanted;
     callback focus-taken();
+    /// Open the dockable Composer panel, where text animation lives.
+    callback open-motion();
 
     /// Several titles selected together: every knob writes to all of them
     /// and the words, each title's own, are not offered.
@@ -753,10 +755,27 @@ export component TextPanel inherits VerticalLayout {
         }
     }
 
-    TextMotionPanel {
-        selected: root.selected;
-        set(f,v) => { root.set(f,v); }
-        commit => { root.commit(); }
+    // Animation lives in the dockable Composer panel, so this column stays
+    // purely about the words' look. The strip is the one-click way there.
+    if !root.batch: HorizontalLayout {
+        padding-left: Theme.pad;
+        padding-right: Theme.pad;
+        padding-top: 8px;
+        padding-bottom: 4px;
+        spacing: 8px;
+        alignment: center;
+
+        Text {
+            horizontal-stretch: 1;
+            text: "字幕外观";
+            color: Theme.fg-muted;
+            font-size: Theme.fs-sm;
+            vertical-alignment: center;
+        }
+        Button {
+            label: "字幕动画 →";
+            clicked => { root.open-motion(); }
+        }
     }
 
     // ── typography ───────────────────────────────────────────────────────

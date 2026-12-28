@@ -1877,6 +1877,7 @@ export component MediaPane inherits Rectangle {
     property <bool> categories-open: true;
     property <bool> generated-open: true;
     property <bool> text-open: true;
+    property <bool> text-motion-open: false;
     property <bool> captions-open: true;
     /// The Text page's shelves: 0 = Styles, 1 = Languages, 2 = Motion, 3 = My presets, 4 = Templates.
     property <int> text-category;
@@ -2318,7 +2319,7 @@ export component MediaPane inherits Rectangle {
                         spacing: 1px;
                         CategoryHeading {
                             height: 26px;
-                            title: I18n.t("common.text");
+                            title: "文字与字幕样式";
                             open: root.text-open;
                             toggled => { root.text-open = !root.text-open; }
                         }
@@ -2336,13 +2337,13 @@ export component MediaPane inherits Rectangle {
                         }
                         if root.text-open: CategoryRow {
                             height: 24px;
-                            label: "花字";
+                            label: "花字（静态）";
                             current: root.text-category == 8;
                             clicked => { root.text-category = 8; TemplateShelf.group = 100; TemplateShelf.refresh(); }
                         }
                         if root.text-open: CategoryRow {
                             height: 24px;
-                            label: "字幕模板";
+                            label: "字幕模板（动态）";
                             current: root.text-category == 9;
                             clicked => { root.text-category = 9; TemplateShelf.group = 200; TemplateShelf.refresh(); }
                         }
@@ -2358,7 +2359,24 @@ export component MediaPane inherits Rectangle {
                             current: root.text-category == 3;
                             clicked => { root.text-category = 3; PersonalShelf.refresh(); }
                         }
+                        // Beside styles: the looks for other writing.
                         if root.text-open: CategoryRow {
+                            height: 24px;
+                            label: I18n.t("mediaPane.languages");
+                            current: root.text-category == 1;
+                            clicked => { root.text-category = 1; }
+                        }
+
+                        // Motion packs and code-driven effects are their own
+                        // family: folded by default so the style shelves are
+                        // not crowded out by tools used less often.
+                        CategoryHeading {
+                            height: 26px;
+                            title: "动态包装与扩展";
+                            open: root.text-motion-open;
+                            toggled => { root.text-motion-open = !root.text-motion-open; }
+                        }
+                        if root.text-motion-open: CategoryRow {
                             height: 24px;
                             label: "动态包装";
                             current: root.text-category == 2;
@@ -2367,7 +2385,7 @@ export component MediaPane inherits Rectangle {
                         // Lottie on its own shelf, beside the HyperFrames
                         // motion packs, so the panel is one click from the
                         // Text page rather than the bottom of another form.
-                        if root.text-open: CategoryRow {
+                        if root.text-motion-open: CategoryRow {
                             height: 24px;
                             label: "Lottie 动画";
                             current: root.text-category == 5;
@@ -2375,7 +2393,7 @@ export component MediaPane inherits Rectangle {
                         }
                         // Baked third-party AE templates (AtomX / FxMonster):
                         // native overlay + editable text, no After Effects.
-                        if root.text-open: CategoryRow {
+                        if root.text-motion-open: CategoryRow {
                             height: 24px;
                             label: "AE 模板库";
                             current: root.text-category == 6;
@@ -2383,18 +2401,11 @@ export component MediaPane inherits Rectangle {
                         }
                         // Code-driven Cinetic motion: edit the Python scene
                         // or its arguments, preview a frame, then render.
-                        if root.text-open: CategoryRow {
+                        if root.text-motion-open: CategoryRow {
                             height: 24px;
                             label: "Cinetic 动效";
                             current: root.text-category == 7;
                             clicked => { root.text-category = 7; }
-                        }
-                        // Beside Styles: the looks for other writing.
-                        if root.text-open: CategoryRow {
-                            height: 24px;
-                            label: I18n.t("mediaPane.languages");
-                            current: root.text-category == 1;
-                            clicked => { root.text-category = 1; }
                         }
                     }
 
@@ -2992,6 +3003,13 @@ export component MediaPane inherits Rectangle {
                         current: TemplateShelf.group == 107 ? 7 : Math.clamp(TemplateShelf.group - 100, 0, 6);
                         changed(i) => { TemplateShelf.group = i == 7 ? 107 : 100 + i; TemplateShelf.refresh(); }
                     }
+                    Text {
+                        width: parent.width;
+                        text: "静态样式 · 不带动画，点击卡片直接套用";
+                        color: Theme.fg-muted;
+                        font-size: Theme.fs-sm;
+                        wrap: word-wrap;
+                    }
                     HorizontalLayout {
                         spacing: 8px;
                         Text {
@@ -3047,6 +3065,13 @@ export component MediaPane inherits Rectangle {
                         options: ["全部字幕模板", "口播重点", "综艺动效", "标题片头", "人名条·章节", "Vlog·情感", "已收藏"];
                         current: TemplateShelf.group == 206 ? 6 : Math.clamp(TemplateShelf.group - 200, 0, 5);
                         changed(i) => { TemplateShelf.group = i == 6 ? 206 : 200 + i; TemplateShelf.refresh(); }
+                    }
+                    Text {
+                        width: parent.width;
+                        text: "花字样式 + 入场动画 · 套用后可在「字幕动画」面板微调";
+                        color: Theme.fg-muted;
+                        font-size: Theme.fs-sm;
+                        wrap: word-wrap;
                     }
                     HorizontalLayout {
                         spacing: 8px;

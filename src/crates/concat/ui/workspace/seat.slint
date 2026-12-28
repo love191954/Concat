@@ -377,6 +377,7 @@ export component Seat inherits Rectangle {
             pane-seat: root.index;
             pane-removable: Editor.seats.length > 1;
             pane-removed => { root.removed(); }
+            open-motion => { Editor.dock-add(PaneKind.composer); }
 
             video-effects: Editor.video-effects;
             audio-effects: Editor.audio-effects;

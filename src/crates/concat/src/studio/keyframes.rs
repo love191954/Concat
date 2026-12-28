@@ -2389,9 +2389,17 @@ impl Studio {
         };
         sync(&models.caption_cards, cards);
         let picked = crate::panes::captions::caption_style_id(self);
+        let picked_name = styles
+            .iter()
+            .find(|style| style.id.as_str() == picked)
+            .map(caption_style_name)
+            .unwrap_or_default();
         let styles_global = app.global::<crate::ui::CaptionStyles>();
         if styles_global.get_picked_id().as_str() != picked {
             styles_global.set_picked_id(picked.into());
+        }
+        if styles_global.get_picked_name() != picked_name {
+            styles_global.set_picked_name(picked_name.into());
         }
         let editor = app.global::<Editor>();
         set_changed(

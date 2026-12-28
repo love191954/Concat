@@ -1104,8 +1104,12 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
         state.dock.remove_leaf(&from_path);
     }));
     editor.on_dock_add(on_window!(|state, kind: PaneKind| {
+        // Asking for a panel that is already docked should bring it back
+        // rather than split it in twice; only a new kind gets a seat.
+        if !state.dock.contains(kind) {
+            add_pane(state, kind);
+        }
         state.expand_dock_pane(kind);
-        add_pane(state, kind);
         state.speech_from_dock();
         state.remember_layout_soon();
     }));
