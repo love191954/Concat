@@ -72,6 +72,17 @@ impl Host {
     /// draws.
     pub fn start(gpu: Option<Gpu>) -> Result<Host, String> {
         let dirs = AppDirs::locate()?;
+        Self::start_in(dirs, gpu)
+    }
+
+    /// The same host over a named set of folders. Tests use this to keep
+    /// their projects and caches out of the person's own folders.
+    #[cfg(test)]
+    pub(crate) fn start_for_test(dirs: AppDirs) -> Result<Host, String> {
+        Self::start_in(dirs, None)
+    }
+
+    fn start_in(dirs: AppDirs, gpu: Option<Gpu>) -> Result<Host, String> {
         let _ = std::fs::create_dir_all(&dirs.config);
         let host = Host {
             titles: Arc::new(concat_host::Titles::new(&dirs)),

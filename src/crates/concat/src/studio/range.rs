@@ -149,7 +149,10 @@ impl Studio {
             s >= a - 1e-3 && e <= b + 1e-3
         };
         for (id, item) in &all {
-            if item.group.is_none() && item.link.is_none() {
+            let has_inbound_link = all
+                .iter()
+                .any(|(_, other)| other.link.as_ref().is_some_and(|link| link.to == *id));
+            if item.group.is_none() && item.link.is_none() && !has_inbound_link {
                 continue;
             }
             let start = doc_view::start_s(item) as f32;
@@ -239,10 +242,10 @@ impl Studio {
             }
             if let Some(link) = &item.link {
                 related.push(link.to);
-                for (other, other_item) in &all {
-                    if other_item.link.as_ref().is_some_and(|l| l.to == *id) {
-                        related.push(*other);
-                    }
+            }
+            for (other, other_item) in &all {
+                if other_item.link.as_ref().is_some_and(|l| l.to == *id) {
+                    related.push(*other);
                 }
             }
         }
@@ -526,7 +529,7 @@ impl Studio {
 mod tests {
     use super::{ordered_range, usable_range};
     use crate::doc_view::bench::Bench;
-    use concat_doc::commands::{Command, ItemPatch};
+    use concat_doc::commands::{Command, Edge, ItemPatch};
     use concat_doc::model::{ItemId, MediaKind};
     use concat_doc::{Document, Origin};
 
@@ -610,5 +613,879 @@ mod tests {
             .opacity
             .value;
         assert_eq!(opacity, 1.0);
+    }
+
+    // ── real-session edit safety ───────────────────────────────────────
+    //
+    // These run through a real Studio and Session opened on an isolated
+    // project, with the detached sound built by the real DetachAudio
+    // command. The range and cut commands below are the same ones the
+    // timeline shortcuts call.
+
+    use crate::doc_view;
+    use crate::host::Host;
+    use crate::studio::Studio;
+    use crate::ui::ToastKind;
+    use concat_doc::model::{Content, LaneId, Media, MediaId, Size};
+    use concat_host::AppDirs;
+    use concat_host::projects;
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static NEXT_FIXTURE: AtomicU64 = AtomicU64::new(0);
+
+    struct EditFixture {
+        studio: Studio,
+        root: PathBuf,
+        project_path: PathBuf,
+        video: ItemId,
+        sound: ItemId,
+        independent: ItemId,
+        video_lane: LaneId,
+        sound_lane: LaneId,
+    }
+
+    impl Drop for EditFixture {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.root);
+        }
+    }
+
+    fn edit_fixture() -> EditFixture {
+        let parent = PathBuf::from(r"D:\QA02\tmp");
+        std::fs::create_dir_all(&parent).expect("test temp folder");
+        let root = parent.join(format!(
+            "concat-r2a-{}-{}",
+            std::process::id(),
+            NEXT_FIXTURE.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).expect("fixture folder");
+        let dirs = AppDirs::under(&root.join("app"));
+        let host = Host::start_for_test(dirs).expect("isolated host");
+        let mut studio = Studio::new(host);
+        let info = projects::create(
+            root.to_str().expect("fixture path"),
+            "project",
+            320,
+            180,
+            30,
+            1,
+            [0, 0, 0, 255],
+        )
+        .expect("project");
+        let project_path = PathBuf::from(info.path.clone());
+        studio.open_project(info).expect("project opens");
+        let media = Media {
+            path: "/media/interview.mov".to_owned(),
+            name: "interview.mov".to_owned(),
+            size: Size::new(1920, 1080),
+            kind: MediaKind::Video,
+            length: Some(doc_view::len(10.0)),
+            has_sound: true,
+            ..Media::default()
+        };
+        let media_id = studio
+            .apply(Command::AddMedia { media })
+            .expect("media is added")
+            .typed::<MediaId>()
+            .expect("media id");
+        let video_lane = doc_view::lanes(studio.committed())[0];
+        let video = studio
+            .apply(Command::AddClip {
+                media: media_id,
+                lane: video_lane,
+                start: doc_view::tick(0.0),
+                ripple: false,
+            })
+            .expect("video is placed")
+            .typed::<ItemId>()
+            .expect("video id");
+        let independent = studio
+            .apply(Command::AddClip {
+                media: media_id,
+                lane: video_lane,
+                start: doc_view::tick(12.0),
+                ripple: false,
+            })
+            .expect("independent clip is placed")
+            .typed::<ItemId>()
+            .expect("independent id");
+        studio
+            .apply(Command::DetachAudio { item: video })
+            .expect("audio detaches");
+        let sound = studio
+            .committed()
+            .items
+            .index()
+            .tied_to(video)
+            .next()
+            .expect("the detached sound is linked to its video");
+        let sound_lane = doc_view::item(studio.committed(), sound)
+            .expect("sound clip")
+            .lane;
+        studio.flush_commit();
+        let doc = studio.committed();
+        let v = doc_view::item(doc, video).expect("video clip");
+        assert!(v.link.is_none(), "the video is the unlinked side");
+        let s = doc_view::item(doc, sound).expect("sound clip");
+        assert_eq!(
+            s.link.as_ref().map(|link| link.to),
+            Some(video),
+            "the detached sound points back at its video"
+        );
+        EditFixture {
+            studio,
+            root,
+            project_path,
+            video,
+            sound,
+            independent,
+            video_lane,
+            sound_lane,
+        }
+    }
+
+    fn copy_dir_all(source: &std::path::Path, target: &std::path::Path) -> std::io::Result<()> {
+        std::fs::create_dir_all(target)?;
+        for entry in std::fs::read_dir(source)? {
+            let entry = entry?;
+            let from = entry.path();
+            let to = target.join(entry.file_name());
+            if entry.file_type()?.is_dir() {
+                copy_dir_all(&from, &to)?;
+            } else {
+                std::fs::copy(&from, &to)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn select_ids(studio: &mut Studio, ids: &[ItemId]) {
+        studio.selection = ids.iter().map(ToString::to_string).collect();
+    }
+
+    fn copy_independent_as_old_clipboard(f: &mut EditFixture) {
+        select_ids(&mut f.studio, &[f.independent]);
+        f.studio.copy_clips(Some(&f.independent.to_string()));
+        assert_eq!(f.studio.clipboard.len(), 1, "the old clipboard holds C");
+    }
+
+    struct EditState {
+        doc: Document<concat_doc::model::Model>,
+        selection: Vec<String>,
+        playhead: f32,
+        range_in: Option<f32>,
+        range_out: Option<f32>,
+        clipboard: String,
+        dirty: bool,
+        revision: u64,
+        can_undo: bool,
+        can_redo: bool,
+        toast_token: i32,
+    }
+
+    fn edit_state(studio: &Studio) -> EditState {
+        EditState {
+            doc: studio
+                .session
+                .as_ref()
+                .map(|session| session.document())
+                .unwrap_or_default(),
+            selection: studio.selection.clone(),
+            playhead: studio.playhead,
+            range_in: studio.range_in,
+            range_out: studio.range_out,
+            clipboard: format!("{:?}", studio.clipboard),
+            dirty: studio.dirty,
+            revision: studio.revision,
+            can_undo: studio
+                .session
+                .as_ref()
+                .is_some_and(|session| session.can_undo()),
+            can_redo: studio
+                .session
+                .as_ref()
+                .is_some_and(|session| session.can_redo()),
+            toast_token: studio.toast.token,
+        }
+    }
+
+    fn assert_refused_unchanged(studio: &Studio, before: &EditState, case: &str) {
+        let session_doc = studio.session.as_ref().map(|session| session.document());
+        assert!(
+            session_doc
+                .as_ref()
+                .is_some_and(|doc| before.doc.same_content(doc)),
+            "{case}: the session document must not change"
+        );
+        assert_eq!(studio.selection, before.selection, "{case}: selection");
+        assert_eq!(studio.playhead, before.playhead, "{case}: playhead");
+        assert_eq!(studio.range_in, before.range_in, "{case}: range in");
+        assert_eq!(studio.range_out, before.range_out, "{case}: range out");
+        assert_eq!(
+            format!("{:?}", studio.clipboard),
+            before.clipboard,
+            "{case}: old clipboard"
+        );
+        assert_eq!(studio.dirty, before.dirty, "{case}: dirty flag");
+        assert_eq!(studio.revision, before.revision, "{case}: revision");
+        assert_eq!(
+            studio
+                .session
+                .as_ref()
+                .is_some_and(|session| session.can_undo()),
+            before.can_undo,
+            "{case}: can undo"
+        );
+        assert_eq!(
+            studio
+                .session
+                .as_ref()
+                .is_some_and(|session| session.can_redo()),
+            before.can_redo,
+            "{case}: can redo"
+        );
+        assert_eq!(
+            studio.toast.kind,
+            ToastKind::Failed,
+            "{case}: a failure notice, not a success: {}",
+            studio.toast.message
+        );
+        assert_eq!(
+            studio.toast.token,
+            before.toast_token.wrapping_add(1),
+            "{case}: exactly one failure notice was raised"
+        );
+    }
+
+    fn linked_audio_intact(studio: &Studio, f: &EditFixture) -> bool {
+        let doc = studio.committed();
+        let Some(v) = doc_view::item(doc, f.video) else {
+            return false;
+        };
+        let Some(s) = doc_view::item(doc, f.sound) else {
+            return false;
+        };
+        v.link.is_none()
+            && s.link.as_ref().map(|link| link.to) == Some(f.video)
+            && s.lane == f.sound_lane
+            && v.lane == f.video_lane
+    }
+
+    fn old_clipboard_still_pastes(f: &mut EditFixture) {
+        let before = doc_view::items(f.studio.committed()).len();
+        f.studio.selection.clear();
+        f.studio.paste_clips(Some(&f.independent.to_string()));
+        let after = doc_view::items(f.studio.committed()).len();
+        assert!(
+            after > before,
+            "the old clipboard must still paste C: {}",
+            f.studio.toast.message
+        );
+    }
+
+    #[test]
+    fn l1_cutting_a_video_never_modifies_its_detached_audio_on_a_locked_track() {
+        for magnetic in [false, true] {
+            let mut f = edit_fixture();
+            copy_independent_as_old_clipboard(&mut f);
+            f.studio.prefs.set_magnetic(magnetic);
+            f.studio.toggle_lock(&f.sound_lane.to_string());
+            assert!(f.studio.lane_locked(f.sound_lane));
+            select_ids(&mut f.studio, &[f.video]);
+            f.studio.playhead = 3.0;
+            f.studio.range_in = Some(1.0);
+            f.studio.range_out = Some(6.0);
+            f.studio.flush_commit();
+            let before = edit_state(&f.studio);
+            f.studio.cut_selected_clips();
+            assert_refused_unchanged(&f.studio, &before, &format!("L1 magnetic={magnetic}"));
+            assert!(
+                linked_audio_intact(&f.studio, &f),
+                "L1: sound still attached"
+            );
+            f.studio.range_in = None;
+            f.studio.range_out = None;
+            old_clipboard_still_pastes(&mut f);
+        }
+    }
+
+    #[test]
+    fn l2_removing_a_range_never_splits_or_deletes_a_locked_linked_track() {
+        for magnetic in [false, true] {
+            for (a, b) in [(0.0, 10.0), (2.0, 6.0)] {
+                let mut f = edit_fixture();
+                copy_independent_as_old_clipboard(&mut f);
+                f.studio.prefs.set_magnetic(magnetic);
+                f.studio.toggle_lock(&f.sound_lane.to_string());
+                select_ids(&mut f.studio, &[f.video]);
+                f.studio.playhead = 4.0;
+                f.studio.range_in = Some(a);
+                f.studio.range_out = Some(b);
+                f.studio.flush_commit();
+                let before = edit_state(&f.studio);
+                f.studio.range_delete();
+                assert_refused_unchanged(
+                    &f.studio,
+                    &before,
+                    &format!("L2 magnetic={magnetic} range={a}..{b}"),
+                );
+                assert!(
+                    linked_audio_intact(&f.studio, &f),
+                    "L2 magnetic={magnetic} range={a}..{b}: V and S untouched"
+                );
+                f.studio.range_in = None;
+                f.studio.range_out = None;
+                old_clipboard_still_pastes(&mut f);
+            }
+        }
+    }
+
+    #[test]
+    fn l3_locked_side_and_mixed_selection_obey_the_same_relation_guard() {
+        // Swapping the lock: only S selected, V locked.
+        let mut f = edit_fixture();
+        copy_independent_as_old_clipboard(&mut f);
+        f.studio.toggle_lock(&f.video_lane.to_string());
+        select_ids(&mut f.studio, &[f.sound]);
+        f.studio.playhead = 2.0;
+        f.studio.range_in = Some(0.0);
+        f.studio.range_out = Some(10.0);
+        f.studio.flush_commit();
+        let before = edit_state(&f.studio);
+        f.studio.cut_selected_clips();
+        assert_refused_unchanged(&f.studio, &before, "L3 swapped lock");
+        assert!(linked_audio_intact(&f.studio, &f));
+
+        // Both tracks locked: neither can be selected into a cut.
+        let mut f = edit_fixture();
+        copy_independent_as_old_clipboard(&mut f);
+        f.studio.toggle_lock(&f.video_lane.to_string());
+        f.studio.toggle_lock(&f.sound_lane.to_string());
+        select_ids(&mut f.studio, &[f.video, f.sound]);
+        f.studio.flush_commit();
+        let before = edit_state(&f.studio);
+        f.studio.cut_selected_clips();
+        assert_refused_unchanged(&f.studio, &before, "L3 both locked");
+        assert!(linked_audio_intact(&f.studio, &f));
+
+        // An unrelated unlocked clip remains editable in a mixed selection;
+        // the clipboard is exactly the set that was removed.
+        let mut f = edit_fixture();
+        copy_independent_as_old_clipboard(&mut f);
+        f.studio.toggle_lock(&f.sound_lane.to_string());
+        select_ids(&mut f.studio, &[f.sound, f.independent]);
+        f.studio.flush_commit();
+        let before = edit_state(&f.studio);
+        f.studio.cut_selected_clips();
+        assert!(
+            doc_view::item(f.studio.committed(), f.independent).is_none(),
+            "L3 unrelated C is removed"
+        );
+        assert!(linked_audio_intact(&f.studio, &f), "L3 V and S stay");
+        assert_eq!(f.studio.clipboard.len(), 1, "L3 clipboard holds only C");
+        assert_eq!(
+            f.studio.clipboard[0].clip.name,
+            doc_view::item_by(&before.doc, &f.independent.to_string())
+                .expect("old C")
+                .name,
+            "L3 clipboard matches the deleted clip"
+        );
+        assert_eq!(f.studio.revision, before.revision + 1, "L3 one commit");
+        assert_eq!(f.studio.toast.kind, ToastKind::Done);
+    }
+
+    #[test]
+    fn l4_unlocked_linked_pair_cuts_once_and_undo_redo_restore_the_relation() {
+        let mut f = edit_fixture();
+        select_ids(&mut f.studio, &[f.video, f.sound]);
+        f.studio.flush_commit();
+        let before = edit_state(&f.studio);
+        let original_doc = f.studio.session.as_ref().unwrap().document();
+        let v_start = doc_view::start_s(doc_view::item(&original_doc, f.video).unwrap());
+        let s_start = doc_view::start_s(doc_view::item(&original_doc, f.sound).unwrap());
+        let v_len = doc_view::len_s(doc_view::item(&original_doc, f.video).unwrap());
+        let s_len = doc_view::len_s(doc_view::item(&original_doc, f.sound).unwrap());
+
+        f.studio.cut_selected_clips();
+        assert_eq!(f.studio.revision, before.revision + 1, "L4 one commit");
+        let after_cut_doc = f.studio.session.as_ref().unwrap().document();
+        assert!(
+            doc_view::item(f.studio.committed(), f.video).is_none(),
+            "L4 V is cut"
+        );
+        assert!(
+            doc_view::item(f.studio.committed(), f.sound).is_none(),
+            "L4 S is cut"
+        );
+        assert_eq!(f.studio.clipboard.len(), 2, "L4 both clips are held");
+        assert_eq!(f.studio.toast.kind, ToastKind::Done);
+
+        f.studio.undo();
+        let after_undo = f.studio.session.as_ref().unwrap().document();
+        let v = doc_view::item(&after_undo, f.video).expect("L4 undo restores V");
+        let s = doc_view::item(&after_undo, f.sound).expect("L4 undo restores S");
+        assert!(v.link.is_none(), "L4 undo keeps V unlinked");
+        assert_eq!(
+            s.link.as_ref().map(|link| link.to),
+            Some(f.video),
+            "L4 undo restores S -> V"
+        );
+        assert_eq!((v.lane, s.lane), (f.video_lane, f.sound_lane));
+        assert_eq!(
+            (doc_view::start_s(v), doc_view::start_s(s)),
+            (v_start, s_start),
+            "L4 undo restores starts"
+        );
+        assert_eq!(
+            (doc_view::len_s(v), doc_view::len_s(s)),
+            (v_len, s_len),
+            "L4 undo restores lengths"
+        );
+
+        f.studio.redo();
+        assert!(
+            f.studio
+                .session
+                .as_ref()
+                .unwrap()
+                .document()
+                .same_content(&after_cut_doc),
+            "L4 redo returns to the same cut document"
+        );
+        assert!(doc_view::item(f.studio.committed(), f.video).is_none());
+        assert!(doc_view::item(f.studio.committed(), f.sound).is_none());
+
+        // Pasting the cut pair back does not leave a dangling link: under
+        // the project's existing copy rules, copies start unlinked.
+        f.studio.playhead = 0.0;
+        let before_paste = doc_view::items(f.studio.committed()).len();
+        f.studio.paste_clips(None);
+        let pasted_count = doc_view::items(f.studio.committed()).len() - before_paste;
+        eprintln!(
+            "L4 paste after cutting the linked pair: {pasted_count} clip(s) placed, selection={:?}, toast={}",
+            f.studio.selection, f.studio.toast.message
+        );
+        assert!(
+            pasted_count >= 1,
+            "L4 the held clips still paste: selection={:?} toast={}",
+            f.studio.selection,
+            f.studio.toast.message
+        );
+        let pasted: Vec<(String, &concat_doc::model::Item)> = f
+            .studio
+            .clips()
+            .into_iter()
+            .filter(|(id, _)| f.studio.selection.contains(id))
+            .collect();
+        assert_eq!(pasted.len(), pasted_count, "L4 pasted clips are selected");
+        assert!(
+            pasted
+                .iter()
+                .all(|(_, item)| item.link.as_ref().is_none_or(|link| {
+                    doc_view::item(f.studio.committed(), link.to).is_some()
+                })),
+            "L4 pasted clips have no dangling link"
+        );
+
+        // An independent clip still cuts normally when nothing is locked.
+        let mut f = edit_fixture();
+        select_ids(&mut f.studio, &[f.independent]);
+        f.studio.flush_commit();
+        let before = edit_state(&f.studio);
+        f.studio.cut_selected_clips();
+        assert!(
+            doc_view::item(f.studio.committed(), f.independent).is_none(),
+            "L4 independent C cuts"
+        );
+        assert!(linked_audio_intact(&f.studio, &f), "L4 V and S stay");
+        assert_eq!(f.studio.clipboard.len(), 1);
+        assert_eq!(f.studio.revision, before.revision + 1);
+        f.studio.undo();
+        assert!(doc_view::item(f.studio.committed(), f.independent).is_some());
+    }
+
+    #[test]
+    fn range_delete_success_obeys_magnetic_playback_and_single_step_undo() {
+        for magnetic in [false, true] {
+            let mut f = edit_fixture();
+            f.studio.prefs.set_magnetic(magnetic);
+            select_ids(&mut f.studio, &[f.independent]);
+            f.studio.range_in = Some(15.0);
+            f.studio.range_out = Some(18.0);
+            f.studio.playhead = 17.0;
+            f.studio.flush_commit();
+            let before_doc = f.studio.session.as_ref().unwrap().document();
+            let before_rev = f.studio.revision;
+            f.studio.range_delete();
+            let after_doc = f.studio.session.as_ref().unwrap().document();
+            assert_eq!(
+                f.studio.revision,
+                before_rev + 1,
+                "magnetic={magnetic}: one commit"
+            );
+            assert_eq!(
+                f.studio.toast.kind,
+                ToastKind::Done,
+                "magnetic={magnetic}: success notice: {}",
+                f.studio.toast.message
+            );
+            assert!(
+                f.studio.range_in.is_none(),
+                "magnetic={magnetic}: range in cleared"
+            );
+            assert!(
+                f.studio.range_out.is_none(),
+                "magnetic={magnetic}: range out cleared"
+            );
+            assert!(
+                (f.studio.playhead - 15.0).abs() < 0.01,
+                "magnetic={magnetic}: playhead seeks to range start"
+            );
+            assert_eq!(
+                doc_view::items(&after_doc).len(),
+                4,
+                "magnetic={magnetic}: C is split, V and S untouched"
+            );
+            assert!(
+                linked_audio_intact(&f.studio, &f),
+                "magnetic={magnetic}: linked V/S remain intact"
+            );
+            let mut main: Vec<(f64, f64)> = doc_view::items(&after_doc)
+                .into_iter()
+                .filter(|(_, item)| item.lane == f.video_lane)
+                .map(|(_, item)| (doc_view::start_s(item), doc_view::len_s(item)))
+                .collect();
+            main.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let expected = if magnetic {
+                vec![(0.0, 10.0), (12.0, 3.0), (15.0, 4.0)]
+            } else {
+                vec![(0.0, 10.0), (12.0, 3.0), (18.0, 4.0)]
+            };
+            for (got, want) in main.iter().zip(&expected) {
+                assert!(
+                    (got.0 - want.0).abs() < 0.02 && (got.1 - want.1).abs() < 0.02,
+                    "magnetic={magnetic}: got {main:?}, want {expected:?}"
+                );
+            }
+            assert_eq!(main.len(), expected.len());
+            f.studio.undo();
+            assert!(
+                f.studio
+                    .session
+                    .as_ref()
+                    .unwrap()
+                    .document()
+                    .same_content(&before_doc),
+                "magnetic={magnetic}: one undo restores the original C"
+            );
+            f.studio.redo();
+            assert!(
+                f.studio
+                    .session
+                    .as_ref()
+                    .unwrap()
+                    .document()
+                    .same_content(&after_doc),
+                "magnetic={magnetic}: one redo returns to the deletion"
+            );
+        }
+    }
+
+    #[test]
+    fn range_keep_is_refused_whole_when_a_track_is_locked() {
+        let mut f = edit_fixture();
+        copy_independent_as_old_clipboard(&mut f);
+        f.studio.toggle_lock(&f.sound_lane.to_string());
+        select_ids(&mut f.studio, &[f.independent]);
+        f.studio.range_in = Some(12.0);
+        f.studio.range_out = Some(20.0);
+        f.studio.playhead = 13.0;
+        f.studio.flush_commit();
+        let before = edit_state(&f.studio);
+        f.studio.range_keep();
+        assert_refused_unchanged(&f.studio, &before, "keep range with locked track");
+        assert!(linked_audio_intact(&f.studio, &f));
+    }
+
+    #[test]
+    fn cutting_one_clip_of_a_group_is_refused_whole() {
+        let mut f = edit_fixture();
+        copy_independent_as_old_clipboard(&mut f);
+        f.studio.apply(Command::GroupClips {
+            items: vec![f.video, f.sound],
+        });
+        select_ids(&mut f.studio, &[f.video]);
+        f.studio.flush_commit();
+        let before = edit_state(&f.studio);
+        f.studio.cut_selected_clips();
+        assert_refused_unchanged(&f.studio, &before, "cut one clip of a group");
+        assert!(linked_audio_intact(&f.studio, &f));
+        let doc = f.studio.committed();
+        let v = doc_view::item(doc, f.video).expect("V");
+        let s = doc_view::item(doc, f.sound).expect("S");
+        assert!(v.group.is_some(), "group stays on V");
+        assert_eq!(v.group, s.group, "group stays together");
+    }
+
+    #[test]
+    fn cutting_an_unknown_selected_id_is_refused_without_touching_the_clipboard() {
+        let mut f = edit_fixture();
+        copy_independent_as_old_clipboard(&mut f);
+        f.studio.selection = vec!["not-an-item".to_owned()];
+        f.studio.flush_commit();
+        let before = edit_state(&f.studio);
+        f.studio.cut_selected_clips();
+        assert_refused_unchanged(&f.studio, &before, "cut unknown id");
+        assert!(linked_audio_intact(&f.studio, &f));
+    }
+
+    #[test]
+    fn keep_range_refuses_to_split_a_relation_when_linked_audio_is_trimmed() {
+        let mut f = edit_fixture();
+        f.studio.apply(Command::TrimClip {
+            item: f.sound,
+            edge: Edge::Tail,
+            delta: doc_view::dur(-4.0),
+            ripple: false,
+        });
+        f.studio.flush_commit();
+        assert!(
+            (doc_view::len_s(doc_view::item(f.studio.committed(), f.sound).unwrap()) - 6.0).abs()
+                < 0.02,
+            "S is trimmed to 6 s"
+        );
+        f.studio.range_in = Some(0.0);
+        f.studio.range_out = Some(6.0);
+        f.studio.playhead = 1.0;
+        let before = edit_state(&f.studio);
+        f.studio.range_keep();
+        assert_refused_unchanged(&f.studio, &before, "keep range splitting a relation");
+        assert!(linked_audio_intact(&f.studio, &f));
+    }
+
+    #[test]
+    fn a_refused_cut_keeps_a_pending_title_edit_and_does_not_commit_it() {
+        let mut f = edit_fixture();
+        let title = f
+            .studio
+            .apply(Command::AddTextClip {
+                start: doc_view::tick(0.0),
+                len: Some(doc_view::len(10.0)),
+                lane: None,
+                above: true,
+                offset_y: None,
+                title: None,
+            })
+            .expect("title is added")
+            .typed::<ItemId>()
+            .expect("title id");
+        let title_lane = doc_view::item(f.studio.committed(), title)
+            .expect("title clip")
+            .lane;
+        f.studio.toggle_lock(&title_lane.to_string());
+        select_ids(&mut f.studio, &[title]);
+        f.studio
+            .clip_set_text(crate::ui::ClipTextField::Content, "pending edit");
+        assert!(f.studio.commit_pending, "the text edit is pending");
+        assert_eq!(
+            doc_view::item(f.studio.doc(), title)
+                .expect("title in echo")
+                .name,
+            "pending edit",
+            "the echo shows the pending words"
+        );
+        let session_before = f.studio.session.as_ref().unwrap().document();
+        assert_ne!(
+            doc_view::item(&session_before, title).unwrap().name,
+            "pending edit",
+            "the pending edit has not reached the session yet"
+        );
+        let before = edit_state(&f.studio);
+        f.studio.cut_selected_clips();
+        assert_refused_unchanged(&f.studio, &before, "cut on locked title with pending edit");
+        assert!(f.studio.commit_pending, "the pending edit was not flushed");
+        assert_eq!(
+            doc_view::item(f.studio.doc(), title)
+                .expect("title in echo")
+                .name,
+            "pending edit",
+            "the pending words survive the refusal"
+        );
+    }
+
+    #[test]
+    fn batch_failure_in_a_real_session_saves_and_reopens_unchanged() {
+        let mut f = edit_fixture();
+        f.studio.flush_commit();
+        let before_doc = f.studio.session.as_ref().unwrap().document();
+        let before = edit_state(&f.studio);
+        let result = f.studio.apply(Command::Batch {
+            commands: vec![
+                Command::UpdateClip {
+                    item: f.independent,
+                    patch: ItemPatch {
+                        opacity: Some(0.25),
+                        ..ItemPatch::default()
+                    },
+                },
+                Command::KeepRange {
+                    from: doc_view::tick(5.0),
+                    to: doc_view::tick(2.0),
+                },
+            ],
+        });
+        assert!(result.is_none(), "the failed batch creates no id");
+        assert_refused_unchanged(&f.studio, &before, "batch failure");
+        assert_eq!(
+            doc_view::item(f.studio.committed(), f.independent)
+                .unwrap()
+                .picture
+                .opacity
+                .value,
+            1.0,
+            "the valid first command was rolled back"
+        );
+        f.studio
+            .session
+            .as_mut()
+            .unwrap()
+            .save(None)
+            .expect("the isolated project saves");
+        let copy_root = f.root.join("copy");
+        copy_dir_all(&f.project_path, &copy_root.join("project")).expect("isolated copy");
+        let reopened_host =
+            Host::start_for_test(AppDirs::under(&copy_root.join("app"))).expect("copy host");
+        let mut reopened = Studio::new(reopened_host);
+        reopened
+            .open_project_at(copy_root.join("project").to_str().unwrap())
+            .expect("the isolated copy opens");
+        assert!(
+            reopened
+                .session
+                .as_ref()
+                .unwrap()
+                .document()
+                .same_content(&before_doc),
+            "save and reopen the isolated copy shows the unchanged document"
+        );
+        assert_eq!(
+            doc_view::item(reopened.committed(), f.independent)
+                .unwrap()
+                .picture
+                .opacity
+                .value,
+            1.0,
+            "the valid first command is still absent after reopening"
+        );
+    }
+
+    #[test]
+    fn paste_attributes_in_a_real_session_counts_skips_and_undoes_once() {
+        let mut f = edit_fixture();
+        let media_id = match &doc_view::item(f.studio.committed(), f.video)
+            .expect("V")
+            .content
+        {
+            Content::Media(cut) => cut.media,
+            _ => panic!("V is media"),
+        };
+        let same = f
+            .studio
+            .apply(Command::AddClip {
+                media: media_id,
+                lane: f.video_lane,
+                start: doc_view::tick(30.0),
+                ripple: false,
+            })
+            .expect("same clip is placed")
+            .typed::<ItemId>()
+            .expect("same id");
+        for item in [f.independent, same] {
+            f.studio.apply(Command::SetClipTransform {
+                item,
+                offset_x: None,
+                offset_y: None,
+                rotation: Some(12.0),
+                scale: Some(1.5),
+                stretch_x: None,
+                stretch_y: None,
+            });
+        }
+        f.studio.apply(Command::UpdateClip {
+            item: f.independent,
+            patch: ItemPatch {
+                opacity: Some(0.5),
+                ..ItemPatch::default()
+            },
+        });
+        f.studio.apply(Command::UpdateClip {
+            item: same,
+            patch: ItemPatch {
+                opacity: Some(0.5),
+                ..ItemPatch::default()
+            },
+        });
+        f.studio.flush_commit();
+        f.studio.copy_settings(&f.independent.to_string());
+        select_ids(&mut f.studio, &[f.video, same, f.sound]);
+        f.studio.paste_settings(None);
+        assert!(f.studio.paste_session.is_some(), "paste sheet opens");
+        f.studio.paste_attr_all(false);
+        f.studio.paste_attr_toggle("rotation");
+        f.studio.paste_attr_toggle("opacity_blend");
+        let before = edit_state(&f.studio);
+        f.studio.paste_attr_confirm();
+        assert!(f.studio.paste_session.is_none(), "paste sheet closes");
+        assert_eq!(
+            f.studio.toast.kind,
+            ToastKind::Done,
+            "paste succeeds: {}",
+            f.studio.toast.message
+        );
+        eprintln!("04 paste notice: {}", f.studio.toast.message);
+        assert_eq!(f.studio.revision, before.revision + 1, "one batch commit");
+        let doc = f.studio.committed();
+        let v = doc_view::item(doc, f.video).expect("V");
+        let same_item = doc_view::item(doc, same).expect("same");
+        let audio = doc_view::item(doc, f.sound).expect("S");
+        assert!(
+            (v.picture.rotation.value - 12.0).abs() < 1e-3,
+            "V rotation changed"
+        );
+        assert!(
+            (v.picture.opacity.value - 0.5).abs() < 1e-3,
+            "V opacity changed"
+        );
+        assert!(
+            (same_item.picture.rotation.value - 12.0).abs() < 1e-3,
+            "same target stays 12 degrees"
+        );
+        assert!(
+            (same_item.picture.opacity.value - 0.5).abs() < 1e-3,
+            "same target stays 0.5 opacity"
+        );
+        assert!(
+            (audio.picture.rotation.value).abs() < 1e-3,
+            "audio target is untouched"
+        );
+        f.studio.undo();
+        let undone = doc_view::item(f.studio.committed(), f.video).expect("V");
+        assert!(undone.picture.rotation.value.abs() < 1e-3, "undo rotation");
+        assert!(
+            (undone.picture.opacity.value - 1.0).abs() < 1e-3,
+            "undo opacity"
+        );
+        f.studio.redo();
+        let redone = doc_view::item(f.studio.committed(), f.video).expect("V");
+        assert!(
+            (redone.picture.rotation.value - 12.0).abs() < 1e-3,
+            "redo rotation"
+        );
+        assert!(
+            (redone.picture.opacity.value - 0.5).abs() < 1e-3,
+            "redo opacity"
+        );
     }
 }
