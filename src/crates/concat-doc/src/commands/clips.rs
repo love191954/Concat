@@ -668,6 +668,38 @@ impl Ed<'_> {
         Ok(())
     }
 
+    pub(crate) fn append_copies(&mut self, ids: &[ItemId], at: Tick) -> Result<(), CommandError> {
+        let mut seen = BTreeSet::new();
+        let mut lanes = BTreeSet::new();
+        let mut sources = Vec::with_capacity(ids.len());
+        for &id in ids {
+            let item = self.d.items.get(id).cloned()
+                .ok_or_else(|| CommandError::Refused("Source clip no longer exists".into()))?;
+            if !seen.insert(id) || (lanes.insert(item.lane)
+                && self.d.items.index().on_lane(item.lane).any(|(_, _, end)| end > at))
+            {
+                return Err(CommandError::Refused("Paste needs empty space at the end".into()));
+            }
+            sources.push(item);
+        }
+        let Some(origin) = sources.iter().map(|c| c.start).min() else { return Ok(()) };
+        let mut selection = Vec::with_capacity(sources.len());
+        for source in sources {
+            let mut copy = self.copy_of(&source)?;
+            copy.cut_in = None;
+            copy.link = None;
+            copy.group = None;
+            copy.start = at + (source.start - origin);
+            if !matches!(copy.content, crate::model::Content::Title(_)) {
+                copy.name = format!("{} copy", source.name);
+            }
+            selection.push(self.insert_item(copy)?);
+        }
+        self.out.created = selection.first().map(|id| id.any());
+        self.out.selection = Some(selection);
+        Ok(())
+    }
+
     /// `removeClips`.
     pub(crate) fn remove_clips(
         &mut self,
