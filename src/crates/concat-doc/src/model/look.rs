@@ -82,6 +82,10 @@ pub enum TextAnimKind {
     Cascade,
     /// Two-tier headline with a smaller introduction.
     Stack,
+    Horizontal,
+    Arc,
+    Shuffle,
+    Highlight,
     /// An entrance this build does not know.
     Unknown(Raw),
 }

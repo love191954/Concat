@@ -122,7 +122,7 @@ fn parse_limit(data: &str, limit: usize) -> Option<Vec<Combo>> {
 fn parse(data: &str) -> Option<Vec<Combo>> {
     parse_limit(data, 64)
 }
-const BUILTINS: usize = 124;
+const BUILTINS: usize = 128;
 fn builtin() -> Vec<Combo> {
     parse_limit(include_str!("composer.json"), BUILTINS).expect("checked bundled recipes")
 }
@@ -224,7 +224,7 @@ pub fn matches(group: i32, query: &str, starred: impl Fn(usize) -> bool) -> Vec<
                 7 => starred(i),
                 8 => i >= BUILTINS,
                 9 => enter.kind.name().starts_with("spring-") || exit.kind.name().starts_with("spring-"),
-                10 => matches!(cycle, "dolly" | "pan" | "tilt" | "handheld" | "orbit"),
+                10 => matches!(cycle, "dolly" | "pan" | "tilt" | "handheld" | "orbit" | "inertia" | "parallax-near" | "parallax-far"),
                 g => category(enter.kind) == g,
             };
             (show
@@ -313,7 +313,7 @@ mod tests {
         assert!(find(8, "").is_empty());
         assert_eq!((1..=5).map(|g| find(g, "").len()).sum::<usize>(), BUILTINS);
         assert_eq!(find(9, "").len(), 13);
-        assert_eq!(find(10, "").len(), 12);
+        assert_eq!(find(10, "").len(), 16);
         assert_eq!(find(10, "HANDHELD"), vec![119, 120, 121]);
         let mut stars = vec![];
         toggle(&mut stars, 99);

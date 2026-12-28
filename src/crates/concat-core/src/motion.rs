@@ -268,11 +268,14 @@ pub enum Cycle {
     Handheld,
     /// Travel on a short elliptical path.
     Orbit,
+    Inertia,
+    Near,
+    Far,
 }
 
 impl Cycle {
     /// Every loop, in the order the picker lists them.
-    pub const ALL: [Cycle; 14] = [
+    pub const ALL: [Cycle; 17] = [
         Cycle::Pulse,
         Cycle::Heartbeat,
         Cycle::Float,
@@ -287,6 +290,9 @@ impl Cycle {
         Cycle::Tilt,
         Cycle::Handheld,
         Cycle::Orbit,
+        Cycle::Inertia,
+        Cycle::Near,
+        Cycle::Far,
     ];
 
     /// The loop's name in documents and the API.
@@ -306,6 +312,9 @@ impl Cycle {
             Cycle::Tilt => "tilt",
             Cycle::Handheld => "handheld",
             Cycle::Orbit => "orbit",
+            Cycle::Inertia => "inertia",
+            Cycle::Near => "parallax-near",
+            Cycle::Far => "parallax-far",
         }
     }
 
@@ -367,6 +376,17 @@ impl Cycle {
                 pose.dx = a * (0.006 * turn.sin() + 0.002 * (5.0 * turn).sin());
                 pose.dy = a * (0.004 * (2.0 * turn).cos() + 0.001 * (7.0 * turn).sin());
                 pose.rotation = a * (0.35 * (3.0 * turn).sin() + 0.1 * turn.cos());
+            }
+            Cycle::Near | Cycle::Far => {
+                let travel = if self == Cycle::Near { 0.085 } else { 0.024 };
+                pose.scale = 1.0 + 2.1 * travel * a;
+                pose.dx = travel * a * turn.sin();
+            }
+            Cycle::Inertia => {
+                // The second harmonic delays the return after each change of direction.
+                pose.scale = 1.0 + 0.19 * a;
+                pose.dx = 0.072 * a * (turn.sin() - 0.24 * (2.0 * turn).sin());
+                pose.dy = 0.012 * a * (turn - 0.4).sin();
             }
             Cycle::Orbit => {
                 pose.scale = 1.0 + a * (0.16 + 0.03 * turn.sin());
@@ -585,7 +605,7 @@ mod tests {
 
     #[test]
     fn camera_moves_are_continuous_repeatable_and_adjustable() {
-        for kind in [Cycle::Dolly, Cycle::Pan, Cycle::Tilt, Cycle::Handheld, Cycle::Orbit] {
+        for kind in [Cycle::Dolly, Cycle::Pan, Cycle::Tilt, Cycle::Handheld, Cycle::Orbit, Cycle::Inertia, Cycle::Near, Cycle::Far] {
             for i in 0..100 {
                 let phase = i as f64 / 100.;
                 assert_eq!(kind.pose(phase, 0.), Pose::REST);

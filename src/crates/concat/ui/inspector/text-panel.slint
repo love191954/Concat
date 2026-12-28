@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Jareer Abdullah and Concat contributors
 
 import { BankTools } from "composer-tools.slint";
-import { MotionTiles } from "motion-picker.slint";
+import { MotionTiles, MotionCard } from "motion-picker.slint";
 import { ResizeBox } from "../primitives/resize-box.slint";
 import { SpeechCut } from "../workspace/speech-cut.slint";
 import { I18n } from "../i18n.slint";
@@ -39,20 +39,20 @@ component LetterDemo inherits Rectangle {
         triggered => { root.tick = Math.mod(root.tick + 1, 45); }
     }
     for letter[i] in ["剪", "辑", "师"]: Text {
-        property <float> p: hit.has-hover ? Math.clamp((root.tick - i * 5) / 11, 0, 1) : 1;
+        property <float> p: hit.has-hover ? Math.clamp((root.tick - (root.preset == 11 ? Math.mod(i + 1, 3) : i) * 5) / 11, 0, 1) : 1;
         property <float> lift: 4 * self.p * (1 - self.p);
-        x: (parent.width - self.width) / 2 + (root.preset == 8 ? (i == 0 ? 0px : (i - 1.5) * 15px) : (i - 1) * 17px);
+        x: (parent.width - self.width) / 2 + (root.preset == 8 ? (i == 0 ? 0px : (i - 1.5) * 15px) : (i - 1) * 17px) - (root.preset == 9 || root.preset == 10 ? (1 - self.p) * 16px : 0px);
         y: 16px - self.height / 2 + (root.preset == 8 ? (i == 0 ? -7px : 6px) + 4px * (1 - self.p)
             : root.preset == 7 ? (i == 1 ? -8px : 8px) * (1 - self.p)
-            : root.preset == 3 ? (1 - self.p) * 9px
+            : root.preset == 10 ? -8px * self.lift : root.preset == 11 ? 6px * (1 - self.p) : root.preset == 3 ? (1 - self.p) * 9px
             : root.preset == 2 ? -6px * self.lift
             : root.preset == 4 ? 9px * (1 - self.p) - 7px * self.lift : 0px);
         opacity: root.preset == 0 ? (self.p > 0 ? 1 : 0) : root.preset == 5 || root.preset == 6 || root.preset == 2 ? 1 : self.p;
-        font-size: root.preset == 8 ? (i == 0 ? 10px : 13px)
+        font-size: root.preset == 12 && i == 1 ? 17px + 4px * self.lift : root.preset == 8 ? (i == 0 ? 10px : 13px)
             : root.preset == 7 ? (i == 1 ? 17px : 12px)
             : 14px + (root.preset == 1 || root.preset == 5 ? 5px * self.lift : 0px);
         font-weight: 600;
-        color: root.preset == 6 ? ((hit.has-hover ? Math.mod(Math.floor(root.tick / 8), 3) == i : i == 1) ? #ffda54 : Theme.fg)
+        color: root.preset == 12 && i == 1 ? #ffda54 : root.preset == 6 ? ((hit.has-hover ? Math.mod(Math.floor(root.tick / 8), 3) == i : i == 1) ? #ffda54 : Theme.fg)
             : root.preset == 8 && i > 0 ? #ffda54 : hit.has-hover && self.lift > 0.1 ? Theme.accent : Theme.fg;
         text: letter;
     }
@@ -93,9 +93,9 @@ export component TextMotionPanel inherits VerticalLayout {
     in property <SelectedClipData> selected;
     callback set(field: ClipField, value: float);
     callback commit();
-    property <[string]> effects: ["无", "打字机", "弹入", "波浪", "轻柔浮现", "弹跳", "放大强调", "逐词变色", "错落跳入", "双行标题"];
+    property <[string]> effects: ["无", "打字机", "弹入", "波浪", "轻柔浮现", "弹跳", "放大强调", "逐词变色", "错落跳入", "双行标题", "横向滑入", "弧线飞入", "随机浮现", "关键词点亮"];
     property <[string]> steps: ["逐字", "逐词", "跟随语音", "仅关键词", "跟读逐字"];
-    property <[string]> demos: ["打字机", "逐字弹入", "文字波浪", "跟读浮现", "跟读弹跳", "逐词强调", "逐词变色", "错落跳入", "双行标题"];
+    property <[string]> demos: ["打字机", "逐字弹入", "文字波浪", "跟读浮现", "跟读弹跳", "逐词强调", "逐词变色", "错落跳入", "双行标题", "横向滑入", "弧线飞入", "随机浮现", "关键词点亮"];
     // Move::ALL order, with a leading option to remove just one side.
     property <[string]> moves: ["无", "淡化", "向左滑动", "向右滑动", "向上滑动", "向下滑动",
         "放大", "缩小", "弹入", "下落", "上升", "旋转", "翻转", "摇摆", "挤压", "柔弹缩放", "回弹缩放", "阻尼缩放", "侧滑弹簧"];
@@ -113,7 +113,7 @@ export component TextMotionPanel inherits VerticalLayout {
     property <string> saved-name;
     property <string> removing;
     property <bool> favorites;
-    property <[int]> shown: root.favorites ? MotionTiles.letter-favorites : [0, 1, 2, 3, 4, 5, 6, 7, 8];
+    property <[int]> shown: root.favorites ? MotionTiles.letter-favorites : [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
     property <int> anim-kind;
     property <int> anim-unit;
     property <float> anim-delay;
@@ -295,6 +295,20 @@ export component TextMotionPanel inherits VerticalLayout {
                 options: root.visible-names;
                 current <=> root.row-index;
                 changed(i) => { root.removing = ""; }
+            }
+            if root.saved-index >= 0 && root.saved-index < MotionTiles.saved-tiles.length && MotionTiles.letter-bank.length > 0: HorizontalLayout {
+                spacing: 4px;
+                MotionCard {
+                    size: 62px;
+                    tile: MotionTiles.saved-tiles[root.saved-index];
+                    label: "整段示意";
+                    clicked => { MotionTiles.letter-action("selection", root.saved-index, ""); }
+                }
+                if MotionTiles.saved-letters[root.saved-index] >= 0: LetterDemo {
+                    preset: MotionTiles.saved-letters[root.saved-index];
+                    label: root.demos[self.preset];
+                    apply => { MotionTiles.letter-action("selection", root.saved-index, ""); }
+                }
             }
             if MotionTiles.letter-bank.length > 0: BankTools { index: root.saved-index; name: root.saved-name; }
             if MotionTiles.letter-bank.length > 0: HorizontalLayout {

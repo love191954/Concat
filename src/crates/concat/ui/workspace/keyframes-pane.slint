@@ -85,6 +85,7 @@ export global KeyEditor {
     /// Take every key off the clip.
     callback clear-all();
     callback transfer(paste: bool);
+    callback animation-file(save: bool);
 }
 
 /// The ease presets, matched within a hair; the fifth is whatever else.
@@ -400,6 +401,8 @@ export component KeyframesPane inherits Pane {
         HorizontalLayout {
             height: 32px;
             spacing: 4px;
+            Button { label: "保存动画"; ghost: true; enabled: root.any; clicked => { KeyEditor.animation-file(true); } }
+            Button { label: "读取动画"; ghost: true; clicked => { KeyEditor.animation-file(false); } }
             Button { label: "复制动画"; ghost: true; enabled: root.any; clicked => { KeyEditor.transfer(false); } }
             Button { label: "粘贴动画"; ghost: true; clicked => { KeyEditor.transfer(true); } }
             Rectangle { horizontal-stretch: 1; }

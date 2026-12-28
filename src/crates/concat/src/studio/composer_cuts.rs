@@ -19,6 +19,7 @@ const CUTS: &[&str] = &[
     "concat.flash-transition",
     "concat.glitch-transition",
     "concat.shape-wipe",
+    "concat.whip-pan",
 ];
 
 fn plan(

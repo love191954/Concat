@@ -98,7 +98,7 @@ impl Studio {
             self.prefs.letter_bank.clone(),
         );
         match action {
-            "star" if i < 9 => {
+            "star" if i < 13 => {
                 let stars = &mut self.prefs.letter_stars;
                 if stars.contains(&index) {
                     stars.retain(|x| *x != index)

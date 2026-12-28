@@ -507,7 +507,7 @@ names!(MaskShape {
     Heart = "heart",
     Star = "star",
 });
-names!(TextAnimKind { Typewriter = "typewriter", Pop = "pop", Wave = "wave", Rise = "rise", Bounce = "bounce", Emphasis = "emphasis", Karaoke = "karaoke", Cascade = "cascade", Stack = "stack" });
+names!(TextAnimKind { Typewriter = "typewriter", Pop = "pop", Wave = "wave", Rise = "rise", Bounce = "bounce", Emphasis = "emphasis", Karaoke = "karaoke", Cascade = "cascade", Stack = "stack", Horizontal = "horizontal", Arc = "arc", Shuffle = "shuffle", Highlight = "highlight" });
 names!(TextUnit { Character = "character", Word = "word", Speech = "speech", Keywords = "keywords", SpeechCharacter = "speechCharacter" });
 names!(ExprProperty {
     Scale = "scale",

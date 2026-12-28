@@ -98,7 +98,7 @@ export component CutTools inherits VerticalLayout {
     Text { text: "切点转场"; color: Theme.fg; font-weight: 600; }
     Hint { text: "选择后一个片段，或框选同轨连续的视频和图片。转场会绑定到相邻切点，替换已有的绑定转场。"; }
     Select {
-        options: ["叠化", "模糊叠化", "镜头变焦", "变焦模糊", "推移", "滑动", "线性擦除", "亮度擦除", "时钟擦除", "RGB 分离", "漏光", "闪白", "故障", "形状擦除"];
+        options: ["叠化", "模糊叠化", "镜头变焦", "变焦模糊", "推移", "滑动", "线性擦除", "亮度擦除", "时钟擦除", "RGB 分离", "漏光", "闪白", "故障", "形状擦除", "甩镜"];
         current <=> root.effect;
     }
     Param {

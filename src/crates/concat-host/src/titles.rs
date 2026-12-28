@@ -2208,7 +2208,10 @@ fn animator_style(title: &Title, moment: AnimMoment) -> (TitleStyle, Option<usiz
         let lower = line.is_some_and(|at| start >= at);
         let mut run = TextRun { start, end, ..own };
         let size = run.font_scale.unwrap_or(1.);
-        if animator.kind == TextAnimKind::Cascade {
+        if animator.kind == TextAnimKind::Highlight && title.words.iter().any(|w| w.keyword && start < w.to && end > w.from) {
+            run.color = Some(Color::rgb(255, 218, 84));
+            run.font_weight = Some(700.);
+        } else if animator.kind == TextAnimKind::Cascade {
             run.font_scale = Some((size * if index % 2 == 0 { 0.90 } else { 1.11 }).clamp(0.1, 10.));
         } else if line.is_some() {
             run.font_scale = Some((size * if lower { 1.12 } else { 0.78 }).clamp(0.1, 10.));
@@ -2258,6 +2261,19 @@ struct Piece {
 /// bobbing) over `share`, the title's whole length. Units outside the
 /// animator's range stay still. The focus box centres a pop about the
 /// unit rather than the frame.
+// A stable permutation keeps scrubbing and offline export in sync.
+fn shuffle_rank(index: usize, total: usize) -> usize {
+    if total < 2 { return 0; }
+    let mut step = total / 2 + 1;
+    while step > 1 {
+        let (mut a, mut b) = (total, step);
+        while b != 0 { (a, b) = (b, a % b); }
+        if a == 1 { break; }
+        step -= 1;
+    }
+    (index * step + total / 2) % total
+}
+
 fn animator_keys(
     animator: &TextAnimator,
     part: &AnimPart,
@@ -2308,7 +2324,10 @@ fn animator_keys(
         // Fit short captions as a whole so the final letters never appear first.
         let total = animator.delay + (part.total - 1) as f64 * animator.stagger + span;
         let fit = (duration * 0.95 / total).min(1.0);
-        let begin = (animator.delay + part.index as f64 * animator.stagger) * fit;
+        let order = if animator.kind == TextAnimKind::Shuffle {
+            shuffle_rank(part.index, part.total)
+        } else { part.index };
+        let begin = (animator.delay + order as f64 * animator.stagger) * fit;
         (begin, begin + span * fit)
     };
     if end <= begin + 1e-6 {
@@ -2328,14 +2347,28 @@ fn animator_keys(
     match animator.kind {
         TextAnimKind::Karaoke => {}
         TextAnimKind::Typewriter | TextAnimKind::Rise | TextAnimKind::Bounce
-        | TextAnimKind::Stack | TextAnimKind::Cascade => {
+        | TextAnimKind::Stack | TextAnimKind::Cascade | TextAnimKind::Shuffle
+        | TextAnimKind::Horizontal | TextAnimKind::Arc => {
             if !keyed("opacity") {
                 if begin > 0.0 { keys.push(key("opacity", 0.0, 0.0, LINEAR)); }
                 keys.push(key("opacity", begin / duration, 0.0, LINEAR));
                 let fade = if animator.kind == TextAnimKind::Typewriter { end } else { begin + (end-begin)*0.42 };
                 keys.push(key("opacity", fade / duration, 1.0, EASE_OUT));
             }
-            if animator.kind != TextAnimKind::Typewriter && !keyed("offsetY") {
+            if matches!(animator.kind, TextAnimKind::Horizontal | TextAnimKind::Arc) {
+                if !keyed("offsetX") {
+                    let x = -1.5 * strength * tall / frame_w;
+                    keys.push(key("offsetX", begin / duration, x, LINEAR));
+                    keys.push(key("offsetX", end / duration, 0., EASE_OUT));
+                }
+                if animator.kind == TextAnimKind::Arc && !keyed("offsetY") {
+                    for n in 0..=8 {
+                        let t = n as f64 / 8.;
+                        keys.push(key("offsetY", (begin + t * (end - begin)) / duration,
+                            -3.2 * t * (1. - t) * strength * tall / frame_h, LINEAR));
+                    }
+                }
+            } else if animator.kind != TextAnimKind::Typewriter && !keyed("offsetY") {
                 let direction = if animator.kind == TextAnimKind::Cascade && part.index % 2 == 1 { -1.0 } else { 1.0 };
                 let lift = direction * 0.56 * strength * tall / frame_h;
                 if begin > 0.0 { keys.push(key("offsetY", 0.0, lift, LINEAR)); }
@@ -2348,7 +2381,7 @@ fn animator_keys(
                 keys.push(key("offsetY", end / duration, 0.0, EASE_OUT));
             }
         }
-        TextAnimKind::Emphasis => {
+        TextAnimKind::Emphasis | TextAnimKind::Highlight => {
             if !keyed("scale") && !keyed("offsetX") && !keyed("offsetY") {
                 for (t, bump) in [(0.0,0.0),(0.32,0.24*strength),(1.0,0.0)] {
                     let at = (begin + t*(end-begin))/duration;
@@ -2686,6 +2719,16 @@ mod tests {
     use crate::test_doc::{Doc, at, long};
     use concat_doc::commands::{Command, KeyProperty, RunStyle};
     use concat_doc::model::{Ease, TextCase};
+
+    #[test]
+    fn shuffled_letters_are_a_stable_permutation() {
+        for n in 2..100 {
+            let mut ranks: Vec<_> = (0..n).map(|i| shuffle_rank(i, n)).collect();
+            assert_ne!(ranks[0], 0);
+            ranks.sort_unstable();
+            assert_eq!(ranks, (0..n).collect::<Vec<_>>());
+        }
+    }
 
     #[test]
     fn karaoke_preserves_silence_trim_and_original_word_data() {

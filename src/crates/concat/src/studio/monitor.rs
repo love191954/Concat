@@ -728,7 +728,7 @@ impl Studio {
     }
 
     pub(crate) fn audition_combo(&mut self, index: i32) {
-        let Some(combo) = crate::composer::bank().get(index as usize) else {
+        if index < 0 {
             if self.composer_trial.take().is_some() {
                 self.composer_timeout.stop();
                 self.request_preview();
@@ -744,13 +744,24 @@ impl Studio {
         let Some(item) = self.clip(&id) else { return };
         let start = doc_view::start_s(item);
         let duration = doc_view::len_s(item);
+        if !matches!(self.kind(item), Kind::Video | Kind::Image | Kind::Shape) { return; }
+        let motion = if let Some(combo) = crate::composer::bank().get(index as usize) {
+            combo.fit(duration)
+        } else if let Some(m) = super::inspector::trial_motion(&item.picture.motion, index) {
+            m
+        } else { return };
         let began = self.composer_trial.as_ref()
             .filter(|t| t.id == id && t.index == index as usize)
             .map_or_else(std::time::Instant::now, |t| t.began);
         self.composer_trial = Some(crate::composer::Trial {
             id, index: index as usize, began,
-            time: crate::composer::trial_time(start, duration, began.elapsed().as_secs_f64()),
-            motion: combo.fit(duration),
+            time: if (1100..1200).contains(&index) {
+                let span = duration.min(2.).max(0.001);
+                (start + duration - span + began.elapsed().as_secs_f64().rem_euclid(span)) as f32
+            } else {
+                crate::composer::trial_time(start, duration, began.elapsed().as_secs_f64())
+            },
+            motion,
         });
         // A card can disappear during a page change without a pointer-leave event.
         self.composer_timeout.start(slint::TimerMode::SingleShot,

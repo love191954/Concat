@@ -45,6 +45,9 @@ export global MotionTiles {
     pure callback filter-presets(int, string, [bool]) -> [int];
     callback toggle-star(int);
     callback audition(int);
+    callback focus-pull(bool);
+    in property <[MotionTile]> saved-tiles;
+    in property <[int]> saved-letters;
     in property <[bool]> letter-stars;
     in property <[int]> letter-favorites;
     in property <[string]> letter-bank;
@@ -60,7 +63,7 @@ export global MotionTiles {
     in property <[MotionTile]> cycle;
 }
 
-component MotionCard inherits Rectangle {
+export component MotionCard inherits Rectangle {
     in property <MotionTile> tile;
     in property <string> label;
     in property <bool> selected;
@@ -69,11 +72,12 @@ component MotionCard inherits Rectangle {
     in property <length> size: 72px;
 
     in property <int> star-index: -1;
+    in property <int> trial-index: -1;
     callback clicked();
     in property <bool> live;
     property <int> ticks;
     property <bool> applied;
-    property <bool> trying: root.live && root.star-index >= 0 && touch.has-hover && !root.applied;
+    property <bool> trying: root.live && root.trial-index >= 0 && touch.has-hover && !root.applied;
     changed trying => {
         if !root.trying && root.ticks >= 6 { MotionTiles.audition(-1); }
         root.ticks = 0;
@@ -83,7 +87,7 @@ component MotionCard inherits Rectangle {
         running: root.trying;
         triggered => {
             root.ticks += 1;
-            if root.ticks >= 6 { MotionTiles.audition(root.star-index); }
+            if root.ticks >= 6 { MotionTiles.audition(root.trial-index); }
         }
     }
 
@@ -200,6 +204,7 @@ export component MotionPicker inherits Rectangle {
     in property <bool> composer;
     in property <bool> live;
     in property <[int]> indices;
+    in property <int> trial-base;
     in property <int> first;
     property <int> count: 1 + (root.composer ? Math.max(0, Math.min(12, root.indices.length - root.first)) : root.tiles.length);
     property <int> rows: Math.ceil(root.count / root.columns);
@@ -213,6 +218,7 @@ export component MotionPicker inherits Rectangle {
         none: i == 0;
         property <int> source-index: i == 0 ? -1 : root.composer ? root.indices[root.first + i - 1] : i - 1;
         live: root.live;
+        trial-index: i == 0 ? -1 : root.trial-base + self.source-index;
         star-index: root.composer ? self.source-index : -1;
         tile: root.tiles[Math.max(0, self.source-index)];
         label: i == 0 ? root.none-label : root.labels[self.source-index];

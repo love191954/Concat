@@ -1804,6 +1804,7 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     // The Keyframes panel's verbs; its rows go out with every publish.
     {
         let editor = app.global::<KeyEditor>();
+        editor.on_animation_file(on_lanes!(|state, save: bool| { state.animation_file(save); }));
         editor.on_transfer(on_lanes!(|state, paste: bool| { state.transfer_keys(paste); }));
         editor.on_jump(on_lanes!(|state, at: f32| {
             state.jump_to_key(at);
@@ -2040,6 +2041,9 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
             {
                 state.notify(msg, true);
             }
+        }));
+        app.global::<MotionTiles>().on_focus_pull(on_window!(|state, reveal: bool| {
+            state.focus_pull(reveal);
         }));
         app.global::<MotionTiles>().on_spring_keys(on_window!(|state, channel: i32, mass: f32, stiffness: f32, damping: f32, duration: f32, amount: f32| {
             state.spring_keys(channel, [mass, stiffness, damping, duration, amount]);

@@ -61,11 +61,27 @@ fn looping(kind: Cycle) -> MotionTile {
 pub(crate) fn letters(app: &App, prefs: &crate::prefs::Preferences) {
     let tiles = app.global::<MotionTiles>();
     tiles.set_letter_favorites(ModelRc::new(VecModel::from(
-        (0..9).filter(|i| prefs.letter_stars.contains(i)).collect::<Vec<_>>(),
+        (0..13).filter(|i| prefs.letter_stars.contains(i)).collect::<Vec<_>>(),
     )));
     tiles.set_letter_stars(ModelRc::new(VecModel::from(
-        (0..9).map(|i| prefs.letter_stars.contains(&i)).collect::<Vec<_>>(),
+        (0..13).map(|i| prefs.letter_stars.contains(&i)).collect::<Vec<_>>(),
     )));
+    let mut saved = Vec::new();
+    let mut kinds = Vec::new();
+    for (_, animator, motion) in &prefs.letter_bank {
+        use concat_doc::model::TextAnimKind::*;
+        let (a, m) = concat_doc::file::read_text_motion(animator, motion).unwrap_or_default();
+        kinds.push(match a.map(|a|a.kind) {
+            Some(Typewriter)=>0,Some(Pop)=>1,Some(Wave)=>2,Some(Rise)=>3,Some(Bounce)=>4,
+            Some(Emphasis)=>5,Some(Karaoke)=>6,Some(Cascade)=>7,Some(Stack)=>8,Some(Horizontal)=>9,
+            Some(Arc)=>10,Some(Shuffle)=>11,Some(Highlight)=>12,_=>-1
+        });
+        let m = concat_export::flatten::motion(&m).unwrap_or_default();
+        let frames = (0..90).map(|i|m.pose_at(i as f64/30.,3.)).collect();
+        saved.push(tile(frames,m.pose_at(0.15,3.)));
+    }
+    tiles.set_saved_letters(ModelRc::new(VecModel::from(kinds)));
+    tiles.set_saved_tiles(ModelRc::new(VecModel::from(saved)));
     tiles.set_letter_bank(ModelRc::new(VecModel::from(
         prefs.letter_bank.iter().map(|p| slint::SharedString::from(p.0.as_str())).collect::<Vec<_>>(),
     )));

@@ -469,6 +469,19 @@ fn tidy_crop(mut crop: model::Crop) -> Option<model::Crop> {
 /// One of the Animate cards' fields onto an item's motion: a move or a loop
 /// picked by its place in the card's list - none past it - or its length,
 /// or a loop's amount.
+// Single-action cards use separate ranges beyond the bundled and local catalogue.
+pub(super) fn trial_motion(original: &model::Motion, index: i32) -> Option<concat_core::motion::Motion> {
+    let field = match index / 100 {
+        10 => ClipField::MotionIn,
+        11 => ClipField::MotionOut,
+        12 => ClipField::MotionLoop,
+        _ => return None,
+    };
+    let mut copy = original.clone();
+    set_motion(&mut copy, field, f64::from(index % 100));
+    concat_export::flatten::motion(&copy)
+}
+
 fn set_motion(motion: &mut model::Motion, field: ClipField, value: f64) {
     let place = usize::try_from(value.round() as i64).ok();
     let length = |seconds: f64| doc_view::len(seconds.clamp(0.05, 60.0));
@@ -723,6 +736,10 @@ fn set_title(text: &mut Title, field: ClipField, value: f64) {
                 6 => (Kind::Karaoke, Unit::Speech, 0.24, 0.24, 1.0),
                 7 => (Kind::Cascade, Unit::Character, 0.38, 0.06, 0.85),
                 8 => (Kind::Stack, Unit::Character, 0.35, 0.045, 0.75),
+                9 => (Kind::Horizontal, Unit::Character, 0.48, 0.06, 0.9),
+                10 => (Kind::Arc, Unit::Character, 0.48, 0.06, 0.9),
+                11 => (Kind::Shuffle, Unit::Character, 0.48, 0.06, 0.9),
+                12 => (Kind::Highlight, Unit::Keywords, 0.48, 0.06, 0.9),
                 _ => return,
             };
             text.animator = Some(model::TextAnimator {
@@ -747,6 +764,10 @@ fn set_title(text: &mut Title, field: ClipField, value: f64) {
                     7 => model::TextAnimKind::Karaoke,
                     8 => model::TextAnimKind::Cascade,
                     9 => model::TextAnimKind::Stack,
+                    10 => model::TextAnimKind::Horizontal,
+                    11 => model::TextAnimKind::Arc,
+                    12 => model::TextAnimKind::Shuffle,
+                    13 => model::TextAnimKind::Highlight,
                     _ => model::TextAnimKind::Wave,
                 };
             }
@@ -979,6 +1000,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn card_trials_use_current_durations_and_do_not_commit() {
+        let mut source = model::Motion::default();
+        set_motion(&mut source, ClipField::MotionIn, 0.);
+        set_motion(&mut source, ClipField::MotionInSeconds, 1.25);
+        let saved = source.clone();
+        assert_eq!(trial_motion(&source, 1001).unwrap().enter.unwrap().seconds, 1.25);
+        assert!(trial_motion(&source, 1100).unwrap().exit.is_some());
+        assert!(trial_motion(&source, 1200).unwrap().cycle.is_some());
+        assert_eq!(source, saved);
+    }
+
+    #[test]
     fn object_presets_skip_captions_and_audio_in_mixed_selections() {
         for kind in [Kind::Video, Kind::Image, Kind::Shape] {
             assert!(object_animation_target(kind));
@@ -993,7 +1026,7 @@ mod tests {
         t.content = "剪辑".into();
         t.words.push(model::TimedWord { from: 0, to: 2, start: 0.1, end: 0.5, keyword: true });
         let words = t.words.clone();
-        for index in 0..9 {
+        for index in 0..13 {
             set_title(&mut t, ClipField::TextAnimPreset, index as f64);
             let anim = t.animator.as_ref().unwrap();
             assert!(anim.duration > 0. && anim.stagger > 0.);

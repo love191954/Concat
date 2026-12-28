@@ -58,7 +58,61 @@ fn bake(
     Ok(keys)
 }
 
+fn focus_patch(item: &Item, reveal: bool) -> Option<ItemPatch> {
+    let mut effects = item
+        .effects
+        .iter()
+        .map(|e| e.known().cloned())
+        .collect::<Option<Vec<_>>>()?;
+    let package = "concat.gaussian-blur";
+    if effects.iter().any(|e| e.package == package) {
+        return None;
+    }
+    let mut effect = doc_view::new_effect(package);
+    let (a, b) = if reveal { (22., 1.) } else { (1., 22.) };
+    doc_view::set_param(&mut effect, "radius", a);
+    for (t, value) in [(0., a), (0.15, a), (0.85, b), (1., b)] {
+        doc_view::set_param_key(
+            &mut effect,
+            "radius",
+            doc_view::at_share(item, t),
+            value,
+            doc_view::ease_of([0.42, 0., 0.58, 1.]),
+        );
+    }
+    effects.push(effect);
+    Some(ItemPatch {
+        effects: Some(effects),
+        ..Default::default()
+    })
+}
+
 impl Studio {
+    pub(crate) fn focus_pull(&mut self, reveal: bool) {
+        let ids = self.selected_ids();
+        if ids.is_empty() {
+            self.notify("请选择视频、图片或形状", true);
+            return;
+        }
+        let mut commands = Vec::new();
+        for id in ids {
+            let Some(item) = doc_view::item(self.committed(), id) else {
+                return;
+            };
+            if self.lane_locked(item.lane)
+                || !matches!(self.kind(item), Kind::Video | Kind::Image | Kind::Shape)
+            {
+                self.notify("只能对未锁定的画面素材转焦", true);
+                return;
+            }
+            let Some(patch) = focus_patch(item, reveal) else {
+                self.notify("已有模糊或不兼容效果，未覆盖原效果", true);
+                return;
+            };
+            commands.push(Command::UpdateClip { item: id, patch });
+        }
+        self.apply(Command::Batch { commands });
+    }
     pub(crate) fn spring_keys(&mut self, channel: i32, knobs: [f32; 5]) {
         let ids = self.selected_ids();
         if ids.is_empty() {
@@ -94,6 +148,24 @@ impl Studio {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn rack_focus_uses_editable_keys_and_leaves_existing_blur_alone() {
+        let mut b = doc_view::bench::Bench::new();
+        let m = b.add_media("test.mp4", model::MediaKind::Video, 2.);
+        let id = b.add_clip(m, b.main_lane(), 0.);
+        for reveal in [true, false] {
+            let patch = focus_patch(doc_view::item(b.doc(), id).unwrap(), reveal).unwrap();
+            let (doc, _) =
+                concat_doc::commands::made(&b.document, &Command::UpdateClip { item: id, patch })
+                    .unwrap();
+            let item = doc_view::item(&doc, id).unwrap();
+            let effect = item.effects[0].known().unwrap();
+            let keys = &effect.params["radius"].keys;
+            assert_eq!(keys.len(), 4);
+            assert_eq!(keys[0].value > keys[3].value, reveal);
+            assert!(focus_patch(item, reveal).is_none());
+        }
+    }
     #[test]
     fn spring_bakes_to_editable_keys_without_overwriting_existing_curves() {
         let mut b = doc_view::bench::Bench::new();

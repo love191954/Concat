@@ -121,4 +121,8 @@
 {"name":"紧张跟拍","enter":["fade",0.17],"exit":["fade",0.18],"cycle":["handheld",2.5,1.55]},
 {"name":"微动访谈","enter":["fade",0.58],"exit":["fade",0.48],"cycle":["handheld",7,0.32]},
 {"name":"弧线巡游","enter":["fade",0.65],"exit":["fade",0.55],"cycle":["orbit",8.5,1.25]},
-{"name":"静物环移","enter":["fade",0.52],"exit":["fade",0.42],"cycle":["orbit",6,0.58]}]
+{"name":"静物环移","enter":["fade",0.52],"exit":["fade",0.42],"cycle":["orbit",6,0.58]},
+{"name":"惯性扫街","enter":["fade",0.3],"exit":["fade",0.3],"cycle":["inertia",4,1.1]},
+{"name":"舒缓跟移","enter":["fade",0.4],"exit":["fade",0.5],"cycle":["inertia",8,0.6]},
+{"name":"视差 · 前景","enter":["fade",0.25],"exit":["fade",0.25],"cycle":["parallax-near",6,1]},
+{"name":"视差 · 远景","enter":["fade",0.25],"exit":["fade",0.25],"cycle":["parallax-far",6,1]}]

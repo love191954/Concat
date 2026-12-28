@@ -1572,6 +1572,10 @@ impl Studio {
                 Some(model::TextAnimKind::Karaoke) => 7,
                 Some(model::TextAnimKind::Cascade) => 8,
                 Some(model::TextAnimKind::Stack) => 9,
+                Some(model::TextAnimKind::Horizontal) => 10,
+                Some(model::TextAnimKind::Arc) => 11,
+                Some(model::TextAnimKind::Shuffle) => 12,
+                Some(model::TextAnimKind::Highlight) => 13,
                 _ => 0,
             },
             text_anim_unit: match anim.as_ref().map(|a| &a.unit) {
