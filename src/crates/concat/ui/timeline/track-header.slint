@@ -126,6 +126,177 @@ component SizeMenu inherits Rectangle {
     }
 }
 
+// Set one height preset on every lane, or only on the lanes picked by
+// clicking their name strips. One menu in the ruler corner keeps the per-lane
+// menus for per-lane work.
+component BulkSizeMenu inherits Rectangle {
+    in property <int> selected-count: 0;
+
+    callback sized-all(size: TrackSize);
+    callback sized-selected(size: TrackSize);
+
+    property <bool> selected-only: false;
+    property <[string]> labels: [
+        I18n.t("common.small"), I18n.t("common.medium"),
+        I18n.t("common.large"), I18n.t("common.auto"),
+    ];
+
+    pure function size-at(index: int) -> TrackSize {
+        return index == 0 ? TrackSize.small
+            : index == 1 ? TrackSize.medium
+            : index == 2 ? TrackSize.large
+            : TrackSize.auto;
+    }
+
+    width: 26px;
+    min-height: 26px;
+
+    IconButton {
+        glyph: Glyph.rows;
+        label: I18n.t("trackHeader.bulkSize");
+        icon-size: 12px;
+        idle: Theme.fg;
+        clicked => {
+            root.selected-only = false;
+            list.show();
+        }
+    }
+
+    list := PopupWindow {
+        x: 2px;
+        y: 26px;
+        width: 224px;
+        height: 140px;
+        close-policy: close-on-click-outside;
+
+        Rectangle {
+            background: Theme.raised;
+            border-width: 1px;
+            border-color: Theme.line-strong;
+            border-radius: Theme.r;
+            clip: true;
+
+            VerticalLayout {
+                padding: 10px;
+                spacing: 7px;
+                alignment: start;
+
+                Text {
+                    text: I18n.t("trackHeader.bulkTitle");
+                    color: Theme.fg;
+                    font-size: Theme.fs;
+                    font-weight: Theme.weight-title;
+                }
+
+                Text {
+                    text: I18n.t("trackHeader.bulkHint");
+                    color: Theme.fg-dim;
+                    font-size: Theme.fs-xs;
+                    overflow: elide;
+                }
+
+                HorizontalLayout {
+                    height: 28px;
+                    spacing: 6px;
+
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        height: parent.height;
+                        border-radius: Theme.r-sm;
+                        background: !root.selected-only ? Theme.accent
+                            : all-touch.has-hover ? Theme.field-hover : Theme.field;
+                        border-width: 1px;
+                        border-color: !root.selected-only ? Theme.accent : Theme.line;
+
+                        Text {
+                            width: parent.width;
+                            height: parent.height;
+                            text: I18n.t("trackHeader.bulkAll");
+                            color: !root.selected-only ? Theme.on-accent : Theme.fg;
+                            font-size: Theme.fs;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+
+                        all-touch := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.selected-only = false; }
+                        }
+                    }
+
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        height: parent.height;
+                        border-radius: Theme.r-sm;
+                        opacity: root.selected-count > 0 ? 1.0 : 0.45;
+                        background: root.selected-only && root.selected-count > 0 ? Theme.accent
+                            : sel-touch.has-hover && root.selected-count > 0 ? Theme.field-hover
+                            : Theme.field;
+                        border-width: 1px;
+                        border-color: root.selected-only && root.selected-count > 0 ? Theme.accent : Theme.line;
+
+                        Text {
+                            width: parent.width;
+                            height: parent.height;
+                            text: I18n.t1("trackHeader.bulkSelected", root.selected-count);
+                            color: root.selected-only && root.selected-count > 0 ? Theme.on-accent : Theme.fg;
+                            font-size: Theme.fs;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+
+                        sel-touch := TouchArea {
+                            enabled: root.selected-count > 0;
+                            mouse-cursor: root.selected-count > 0 ? pointer : default;
+                            clicked => {
+                                if (root.selected-count > 0) {
+                                    root.selected-only = true;
+                                }
+                            }
+                        }
+                    }
+                }
+
+                HorizontalLayout {
+                    height: 30px;
+                    spacing: 6px;
+
+                    for label[idx] in root.labels: Rectangle {
+                        horizontal-stretch: 1;
+                        height: parent.height;
+                        border-radius: Theme.r-sm;
+                        background: size-touch.has-hover ? Theme.field-hover : Theme.field;
+                        border-width: 1px;
+                        border-color: Theme.line;
+
+                        Text {
+                            width: parent.width;
+                            height: parent.height;
+                            text: label;
+                            color: Theme.fg;
+                            font-size: Theme.fs;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+
+                        size-touch := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => {
+                                if (root.selected-only && root.selected-count > 0) {
+                                    root.sized-selected(root.size-at(idx));
+                                } else {
+                                    root.sized-all(root.size-at(idx));
+                                }
+                                list.close();
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 // The lane's other verbs, behind three dots at the row's trailing end.
 //
 // Delete is first, and for now alone. It is greyed on the last lane
@@ -141,6 +312,7 @@ component MoreMenu inherits Rectangle {
     callback removed();
     callback merged();
     callback expanded();
+    callback tidied();
     callback moved-up();
     callback moved-down();
 
@@ -162,8 +334,8 @@ component MoreMenu inherits Rectangle {
         // the row, and a list opening rightwards would open over the lanes.
         x: 26px - self.width;
         y: 26px;
-        width: 184px;
-        height: (root.free-layers ? 5 : 3) * root.row-h + 8px;
+        width: 216px;
+        height: (root.free-layers ? 6 : 4) * root.row-h + 8px;
         close-policy: close-on-click-outside;
 
         Rectangle {
@@ -292,6 +464,33 @@ component MoreMenu inherits Rectangle {
                 Rectangle {
                     height: root.row-h;
                     border-radius: Theme.r-sm;
+                    background: tidy-row.has-hover ? Theme.field-hover : Colors.transparent;
+
+                    HorizontalLayout {
+                        padding-left: 10px;
+                        padding-right: 8px;
+
+                        Text {
+                            horizontal-stretch: 1;
+                            text: I18n.t("trackHeader.tidyTracks");
+                            color: tidy-row.has-hover ? Theme.fg : Theme.fg-muted;
+                            font-size: Theme.fs;
+                            vertical-alignment: center;
+                        }
+                    }
+
+                    tidy-row := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            list.close();
+                            root.tidied();
+                        }
+                    }
+                }
+
+                Rectangle {
+                    height: root.row-h;
+                    border-radius: Theme.r-sm;
                     background: delete.has-hover && root.removable ? Theme.field-hover : Colors.transparent;
 
                     HorizontalLayout {
@@ -342,11 +541,15 @@ component Header inherits Rectangle {
 
     callback flag-changed(visible: bool, muted: bool, locked: bool);
     callback sized(size: TrackSize, pixels: float);
+    callback selection-toggled();
     callback removed();
     callback merged();
     callback expanded();
+    callback tidied();
     callback moved-up();
     callback moved-down();
+
+    background: root.track.selected ? Theme.accent-soft : Colors.transparent;
 
     Rectangle {
         x: 0;
@@ -363,8 +566,22 @@ component Header inherits Rectangle {
         x: 1px; y: 2px; width: 3px; height: Math.max(0px, parent.height - 5px);
         background: root.stripe;
     }
+    Rectangle {
+        x: 8px; y: 3px; width: 12px; height: 12px;
+        border-radius: 3px;
+        background: root.track.selected ? Theme.accent : Colors.transparent;
+        border-width: 1px;
+        border-color: root.track.selected ? Theme.accent : Theme.line-strong;
+
+        if root.track.selected: Icon {
+            glyph: Glyph.check;
+            size: 10px;
+            x: 1px; y: 1px;
+            tint: Theme.on-accent;
+        }
+    }
     Text {
-        x: 12px; y: 1px; height: 16px; width: Math.max(0px, parent.width - 18px);
+        x: 26px; y: 1px; height: 16px; width: Math.max(0px, parent.width - 32px);
         text: root.track.role-name;
         font-size: 11px; font-weight: 600;
         vertical-alignment: center;
@@ -372,6 +589,9 @@ component Header inherits Rectangle {
         color: Theme.fg;
     }
     row := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.selection-toggled(); }
+
         HorizontalLayout {
             padding-left: 8px;
             padding-right: 4px;
@@ -463,6 +683,7 @@ component Header inherits Rectangle {
                     removed => { root.removed(); }
                     merged => { root.merged(); }
                     expanded => { root.expanded(); }
+                    tidied => { root.tidied(); }
                     moved-up => { root.moved-up(); }
                     moved-down => { root.moved-down(); }
                 }
@@ -496,6 +717,8 @@ export component TrackHeaders inherits Rectangle {
     in property <length> overflow;
     /// Free layer order: show move up/down in each lane's menu.
     in property <bool> free-layers;
+    /// How many lanes are picked in the headers for a bulk size change.
+    in property <int> selected-count: 0;
 
     /// The bar was dragged, or the column wheeled. Absolute, and already
     /// inside 0..overflow.
@@ -503,9 +726,13 @@ export component TrackHeaders inherits Rectangle {
 
     callback flag-changed(index: int, visible: bool, muted: bool, locked: bool);
     callback sized(index: int, size: TrackSize, pixels: float);
+    callback selection-toggled(index: int);
+    callback size-all(size: TrackSize);
+    callback size-selected(size: TrackSize);
     callback removed(index: int);
     callback merged(index: int);
     callback expanded(index: int);
+    callback tidied();
     callback moved-up(index: int);
     callback moved-down(index: int);
 
@@ -548,9 +775,11 @@ export component TrackHeaders inherits Rectangle {
                 root.flag-changed(index, visible, muted, locked);
             }
             sized(size, pixels) => { root.sized(index, size, pixels); }
+            selection-toggled => { root.selection-toggled(index); }
             removed => { root.removed(index); }
             merged => { root.merged(index); }
             expanded => { root.expanded(index); }
+            tidied => { root.tidied(); }
             moved-up => { root.moved-up(index); }
             moved-down => { root.moved-down(index); }
         }
@@ -589,6 +818,14 @@ export component TrackHeaders inherits Rectangle {
                 width: parent.width;
                 height: 1px;
                 background: Theme.line;
+            }
+
+            BulkSizeMenu {
+                x: 4px;
+                y: 1px;
+                selected-count: root.selected-count;
+                sized-all(size) => { root.size-all(size); }
+                sized-selected(size) => { root.size-selected(size); }
             }
         }
     }

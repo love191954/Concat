@@ -1538,5 +1538,12 @@
   "voices.styles": "Стилі",
   "voices.stylesHint": "Стиль — це голос з ефектами. Виберіть стиль, щоб писати ним: ефекти ляжуть на мовний кліп, де їх можна змінити.",
   "voices.voices": "Голоси",
-  "voices.yours": "Ваші голоси"
+  "voices.yours": "Ваші голоси",
+  "trackHeader.bulkSize": "Track sizes (all / selected)",
+  "trackHeader.bulkTitle": "Set track sizes",
+  "trackHeader.bulkHint": "Click track names to multi-select; applies to all by default",
+  "trackHeader.bulkAll": "All tracks",
+  "trackHeader.bulkSelected": "Selected ({0})",
+  "trackHeader.tidyTracks": "Tidy tracks (empty/audio)"
 }
+

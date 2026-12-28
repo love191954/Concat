@@ -1600,5 +1600,12 @@
   "composer.focusCleared": "已清除转焦效果，可按 Ctrl+Z 撤销",
   "composer.previewing": "正在循环预览，点击「停止预览」结束",
   "composer.previewNeedsOne": "请选择一个未锁定的画面素材",
-  "composer.pickCutFirst": "请选择转场后再预览"
+  "composer.pickCutFirst": "请选择转场后再预览",
+  "trackHeader.bulkSize": "批量轨道大小（全部 / 已选）",
+  "trackHeader.bulkTitle": "批量设置轨道大小",
+  "trackHeader.bulkHint": "点击轨道名称可多选；默认作用于全部轨道",
+  "trackHeader.bulkAll": "全部轨道",
+  "trackHeader.bulkSelected": "已选 {0} 条",
+  "trackHeader.tidyTracks": "整理轨道（清理空轨/合并音轨）"
 }
+

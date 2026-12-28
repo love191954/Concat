@@ -3538,6 +3538,60 @@ impl Studio {
         }
     }
 
+    /// Toggle whether the track header at `row` is part of the next bulk
+    /// size change. Clicking the name strip of a header is the gesture.
+    pub fn toggle_track_selected(&mut self, row: i32) {
+        if let Some(lane) = self.row_track(row) {
+            let view = self.lanes.lane_view.entry(lane.to_string()).or_default();
+            view.selected = !view.selected;
+        }
+    }
+
+    /// Set one height preset on every track, or only on the chosen ones.
+    pub fn set_tracks_size(&mut self, selected_only: bool, size: TrackSize) {
+        let layout = self.layout();
+        let lanes: Vec<LaneId> = layout
+            .iter()
+            .filter(|row| !selected_only || self.lane_selected(&row.id.to_string()))
+            .map(|row| row.id)
+            .collect();
+        if lanes.is_empty() {
+            self.notify("请先点击轨道名称选择要调整大小的轨道", true);
+            return;
+        }
+        for lane in &lanes {
+            let view = self.lanes.lane_view.entry(lane.to_string()).or_default();
+            view.resize(size, 0.0);
+        }
+        let word = match size {
+            TrackSize::Auto => "自动",
+            TrackSize::Small => "小",
+            TrackSize::Medium => "中",
+            TrackSize::Large => "大",
+            TrackSize::Custom => "自定义",
+        };
+        self.notify(&format!("已调整 {} 条轨道大小：{word}", lanes.len()), false);
+    }
+
+    /// Pack scattered sound-effect lanes together and drop empty lanes, as
+    /// one undoable edit.
+    pub fn tidy_tracks(&mut self) {
+        let before = self.layout().len();
+        self.apply(Command::TidyTracks {
+            merge_audio: true,
+            remove_empty: true,
+        });
+        let after = self.layout().len();
+        if after < before {
+            self.notify(
+                &format!("已整理轨道：移除 {} 条空轨或冗余音轨", before - after),
+                false,
+            );
+        } else {
+            self.notify("轨道已经整齐，没有可整理的项", false);
+        }
+    }
+
     /// A quarter turn clockwise on every selected picture, at the playhead:
     /// a keyed rotation gets a key there and a constant one turns whole, as
     /// the stage's own rotate grip writes it. One undo step for the lot.

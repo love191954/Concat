@@ -16,8 +16,8 @@ use crate::time::{Tick, TickDur, TickLen};
 use super::place::{Stack, is_free, lanes};
 use super::speed::{window_limits, with_in_point};
 use super::{
-    ClipMove, CommandError, Ed, Edge, FREEZE_LEN, MIN_LEN, MIN_TRANSITION, STILL_LEN, TITLE_LEN,
-    TRANSITION_LEN, first_line, refuse,
+    ClipMove, CommandError, Ed, Edge, FREEZE_LEN, MIN_LEN, MIN_TRANSITION, OnBusy, STILL_LEN,
+    TITLE_LEN, TRANSITION_LEN, first_line, refuse,
 };
 
 fn floor_zero(t: Tick) -> Tick {
@@ -165,6 +165,176 @@ impl Ed<'_> {
             }
         }
         self.insert_item(item)
+    }
+
+    /// `placeClip`: a source range placed directly where it belongs. A
+    /// busy lane is refused unless `on_busy` explicitly says otherwise, so
+    /// automation cannot leave a trail of temporary lanes behind.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn place_clip(
+        &mut self,
+        media: MediaId,
+        lane: LaneId,
+        start: Tick,
+        source_from: TickDur,
+        source_to: Option<TickDur>,
+        sound_only: bool,
+        ripple: bool,
+        on_busy: OnBusy,
+    ) -> Result<ItemId, CommandError> {
+        let file = self.media(media)?;
+        if sound_only {
+            let audible =
+                file.kind == MediaKind::Audio || (file.kind == MediaKind::Video && file.has_sound);
+            if !audible {
+                return refuse("The file has no audio stream.");
+            }
+        }
+        let full = length_of(&file).get();
+        let from = source_from.max(TickDur::ZERO).get();
+        if from >= full {
+            return refuse("The range starts past the end of the file.");
+        }
+        let to = source_to.map_or(full, |end| end.get().min(full));
+        if to <= from {
+            return refuse("The range ends before it starts.");
+        }
+        let len = TickLen::new(to - from)
+            .ok_or_else(|| CommandError::Refused("The range ends before it starts.".to_owned()))?;
+        let start = floor_zero(start);
+        let sequence = self.sequence_of(lane)?;
+        let mut item = self.cut(media, lane, start)?;
+        if sound_only && let Content::Media(cut) = &mut item.content {
+            cut.take = Take::Sound;
+        }
+        item.offset = item.offset + TickDur::new(from);
+        item.len = len;
+        if !is_free(self.d, lane, start, item.len, &[]) {
+            if ripple {
+                self.ripple(lane, start, item.len.dur(), true, &[])?;
+            }
+            if !is_free(self.d, lane, start, item.len, &[]) {
+                match on_busy {
+                    OnBusy::Error => {
+                        let from_s = start.display_seconds();
+                        let to_s = (start + item.len).display_seconds();
+                        return Err(CommandError::Refused(format!(
+                            "Track {} is occupied from {:.2}s to {:.2}s. Pick another track, use audio_add for audio, pass sourceStart/sourceEnd to place a trimmed range directly, or set onBusy to \"firstFree\" or \"newLane\" when a new lane is really wanted.",
+                            lane.any(),
+                            from_s,
+                            to_s
+                        )));
+                    }
+                    OnBusy::FirstFree => {
+                        item.lane = self.first_free(sequence, start, item.len)?;
+                    }
+                    OnBusy::NewLane => {
+                        item.lane = self.new_lane(sequence, Stack::Above(lane))?;
+                    }
+                }
+            }
+        }
+        self.insert_item(item)
+    }
+
+    /// `addAudioClip`: place sound on an audio lane that is already there
+    /// and free for its span (reusing one lane for repeated SFX), otherwise
+    /// on a free empty lane below the picture, otherwise on a new bottom
+    /// audio lane. Never drops sound onto a picture, title or caption lane.
+    pub(crate) fn add_audio_clip(
+        &mut self,
+        media: MediaId,
+        start: Tick,
+    ) -> Result<ItemId, CommandError> {
+        let file = self.media(media)?;
+        let audible =
+            file.kind == MediaKind::Audio || (file.kind == MediaKind::Video && file.has_sound);
+        if !audible {
+            return refuse("The file has no audio stream.");
+        }
+        let sequence = self.showing()?;
+        let start = floor_zero(start);
+        let len = length_of(&file);
+        let all = lanes(self.d, sequence);
+        let reused = all
+            .iter()
+            .copied()
+            .find(|lane| self.audio_only_lane(*lane) && is_free(self.d, *lane, start, len, &[]));
+        let empty_audio = all
+            .iter()
+            .position(|lane| self.lane_has_picture(*lane))
+            .and_then(|picture| {
+                all[..picture]
+                    .iter()
+                    .rev()
+                    .copied()
+                    .find(|lane| self.lane_empty(*lane) && is_free(self.d, *lane, start, len, &[]))
+            });
+        let lane = match reused.or(empty_audio) {
+            Some(lane) => lane,
+            None => self.new_lane(sequence, Stack::Bottom)?,
+        };
+        let mut item = self.cut(media, lane, start)?;
+        if file.kind == MediaKind::Video
+            && let Content::Media(cut) = &mut item.content
+        {
+            cut.take = Take::Sound;
+        }
+        self.insert_item(item)
+    }
+
+    /// A lane that holds at least one clip and every clip on it is plain
+    /// audio (an audio file, or the detached sound of a video).
+    pub(crate) fn audio_only_lane(&self, lane: LaneId) -> bool {
+        let mut any = false;
+        for (id, _, _) in self.d.items.index().on_lane(lane) {
+            any = true;
+            let Some(item) = self.d.items.get(id) else {
+                return false;
+            };
+            let Content::Media(cut) = &item.content else {
+                return false;
+            };
+            let Some(file) = self.d.media.get(cut.media) else {
+                return false;
+            };
+            let plain = match file.kind {
+                MediaKind::Audio => true,
+                MediaKind::Video => cut.take == Take::Sound,
+                _ => false,
+            };
+            if !plain {
+                return false;
+            }
+        }
+        any
+    }
+
+    /// Whether a lane has no clips at all.
+    pub(crate) fn lane_empty(&self, lane: LaneId) -> bool {
+        self.d.items.index().on_lane(lane).next().is_none()
+    }
+
+    /// Whether a lane holds anything that is not plain audio-only material.
+    pub(crate) fn lane_has_picture(&self, lane: LaneId) -> bool {
+        let mut any = false;
+        for (id, _, _) in self.d.items.index().on_lane(lane) {
+            any = true;
+            let Some(item) = self.d.items.get(id) else {
+                continue;
+            };
+            let plain_audio = match &item.content {
+                Content::Media(cut) => self.d.media.get(cut.media).is_some_and(|file| {
+                    file.kind == MediaKind::Audio
+                        || (file.kind == MediaKind::Video && cut.take == Take::Sound)
+                }),
+                _ => false,
+            };
+            if !plain_audio {
+                return true;
+            }
+        }
+        any && !self.audio_only_lane(lane)
     }
 
     /// `addClipAtFirstFree`.

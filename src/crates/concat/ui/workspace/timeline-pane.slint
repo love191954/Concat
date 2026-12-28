@@ -761,6 +761,7 @@ export component TimelinePane inherits Rectangle {
                 height: parent.height;
 
                 tracks: root.tracks;
+                selected-count: Editor.tracks-selected;
                 ruler-height: root.ruler-height;
                 track-scroll: root.at;
                 overflow: root.overflow;
@@ -773,6 +774,10 @@ export component TimelinePane inherits Rectangle {
                     root.track-flag-changed(index, visible, muted, locked);
                 }
                 sized(index, size, pixels) => { root.track-sized(index, size, pixels); }
+                selection-toggled(index) => { Editor.track-selection-toggled(index); }
+                size-all(size) => { Editor.track-resize-all(size); }
+                size-selected(size) => { Editor.track-resize-selected(size); }
+                tidied => { Editor.tracks-tidy(); }
                 removed(index) => { root.track-removed(index); }
                 merged(index) => { root.track-merged(index); }
                 expanded(index) => { root.track-expanded(index); }

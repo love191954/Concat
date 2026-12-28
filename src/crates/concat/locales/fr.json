@@ -1538,5 +1538,12 @@
   "voices.styles": "Styles",
   "voices.stylesHint": "Un style est une voix avec des effets. Choisissez-en un pour écrire avec : les effets vont sur le clip de parole, où vous pouvez les modifier.",
   "voices.voices": "Voix",
-  "voices.yours": "Vos voix"
+  "voices.yours": "Vos voix",
+  "trackHeader.bulkSize": "Track sizes (all / selected)",
+  "trackHeader.bulkTitle": "Set track sizes",
+  "trackHeader.bulkHint": "Click track names to multi-select; applies to all by default",
+  "trackHeader.bulkAll": "All tracks",
+  "trackHeader.bulkSelected": "Selected ({0})",
+  "trackHeader.tidyTracks": "Tidy tracks (empty/audio)"
 }
+

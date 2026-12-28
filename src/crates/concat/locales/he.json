@@ -1538,5 +1538,12 @@
   "voices.styles": "סגנונות",
   "voices.stylesHint": "סגנון הוא קול עם אפקטים. בחרו אחד כדי לכתוב בו: האפקטים נוספים לקליפ הדיבור, ושם אפשר לשנות אותם.",
   "voices.voices": "קולות",
-  "voices.yours": "הקולות שלכם"
+  "voices.yours": "הקולות שלכם",
+  "trackHeader.bulkSize": "Track sizes (all / selected)",
+  "trackHeader.bulkTitle": "Set track sizes",
+  "trackHeader.bulkHint": "Click track names to multi-select; applies to all by default",
+  "trackHeader.bulkAll": "All tracks",
+  "trackHeader.bulkSelected": "Selected ({0})",
+  "trackHeader.tidyTracks": "Tidy tracks (empty/audio)"
 }
+

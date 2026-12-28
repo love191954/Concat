@@ -1520,6 +1520,18 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
             state.set_lane_size(row, size, height);
         }
     ));
+    editor.on_track_selection_toggled(on_window!(|state, row: i32| {
+        state.toggle_track_selected(row);
+    }));
+    editor.on_track_resize_all(on_window!(|state, size: TrackSize| {
+        state.set_tracks_size(false, size);
+    }));
+    editor.on_track_resize_selected(on_window!(|state, size: TrackSize| {
+        state.set_tracks_size(true, size);
+    }));
+    editor.on_tracks_tidy(on_window!(|state| {
+        state.tidy_tracks();
+    }));
     editor.on_track_removed(on_window!(|state, row: i32| {
         state.ask_remove_track(row);
     }));

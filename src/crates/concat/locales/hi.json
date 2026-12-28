@@ -1538,5 +1538,12 @@
   "voices.styles": "स्टाइल",
   "voices.stylesHint": "स्टाइल यानी इफ़ेक्ट वाली आवाज़। उसमें लिखने के लिए कोई एक चुनें: इफ़ेक्ट स्पीच क्लिप पर लगते हैं, जहाँ आप उन्हें बदल सकते हैं।",
   "voices.voices": "आवाज़ें",
-  "voices.yours": "आपकी आवाज़ें"
+  "voices.yours": "आपकी आवाज़ें",
+  "trackHeader.bulkSize": "Track sizes (all / selected)",
+  "trackHeader.bulkTitle": "Set track sizes",
+  "trackHeader.bulkHint": "Click track names to multi-select; applies to all by default",
+  "trackHeader.bulkAll": "All tracks",
+  "trackHeader.bulkSelected": "Selected ({0})",
+  "trackHeader.tidyTracks": "Tidy tracks (empty/audio)"
 }
+

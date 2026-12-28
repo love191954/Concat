@@ -2157,7 +2157,10 @@ fn command_kind(command: &Command) -> &'static str {
         | Command::AddClipAtFirstFree { .. }
         | Command::AddClipRange { .. }
         | Command::AddSoundClips { .. }
-        | Command::AddClipsInSequence { .. } => "Add to timeline",
+        | Command::AddClipsInSequence { .. }
+        | Command::PlaceClip { .. } => "Add to timeline",
+        Command::AddAudioClip { .. } => "Add audio",
+        Command::TidyTracks { .. } => "Tidy tracks",
         Command::AddTextClip { .. } => "Add text",
         Command::AddShapeClip { .. } => "Add shape",
         Command::AddLayerClip { sound: true, .. } => "Add audio effect layer",

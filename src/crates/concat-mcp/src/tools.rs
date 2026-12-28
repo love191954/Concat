@@ -296,8 +296,14 @@ pub fn catalogue() -> Vec<Tool> {
         command(
             "clip_add",
             "Place a clip",
-            "Places a clip of a media item (`mediaId`, from the bin) on a lane (`trackId`, from `timeline_read`) starting at `start` seconds. Its length is the media's (5 s for a still). `ripple: true` pushes later clips on that lane right instead of overlapping them. The new clip's id is `createdId`.",
-            "addClip",
+            "Places a source range of a media item (`mediaId`, from the bin) directly on a lane (`trackId`, from `timeline_read`) at `start` seconds, as one edit. Optional `sourceStart` and `sourceEnd` (seconds) choose the part of the source to use; omitted they mean the file's whole length (5 s for a still). A busy lane is REFUSED by default instead of silently creating a temp track; place only on a real non-overlapping span, or pass `onBusy: \"firstFree\"` to take the lowest free lane, or `onBusy: \"newLane\"` only when a new lane is genuinely wanted. `sourceEnd` plus `sourceStart` replaces add-then-trim-then-move workflows and leaves no empty tracks. `ripple: true` pushes later clips on the lane right. The new clip's id is `createdId`.",
+            "placeClip",
+        ),
+        command(
+            "audio_add",
+            "Place audio on a shared audio lane",
+            "Places an audio file, or the sound of a video, at `start` seconds on an existing audio-only lane that has room for its full length; repeated non-overlapping sound effects therefore reuse the same lane automatically. If no existing audio lane is free it takes a free empty audio lane below the picture, otherwise creates a bottom audio lane. Never drops sound on a picture, title or caption lane. The new clip's id is `createdId`; trim it afterwards with `clip_trim` if needed. Use this for BGM and every sound effect instead of `track_add` + `clip_add`.",
+            "addAudioClip",
         ),
         command(
             "clips_add_sequence",
@@ -521,8 +527,14 @@ pub fn catalogue() -> Vec<Tool> {
         command(
             "track_add",
             "Add a lane",
-            "Adds a lane to the active timeline: on top, or with `bottom: true` under every other. Its id is `createdId`.",
+            "Adds a lane to the active timeline: on top, or with `bottom: true` under every other. Its id is `createdId`. For sound effects/BGM prefer `audio_add`, which reuses an existing audio lane instead of making a lane per clip.",
             "addTrack",
+        ),
+        command(
+            "tracks_tidy",
+            "Tidy tracks",
+            "One undoable cleanup of the active timeline: `mergeAudio` (default true) packs audio-only lanes that share visibility and mute state into as few lanes as their clips' overlaps need, reusing existing audio lanes; `removeEmpty` (default true) removes lanes with no clips and no caption look while keeping at least one main lane. Lanes holding pictures, titles, shapes, layers or captions are not merged. Run it after a batch of edits or whenever the timeline has empty or scattered audio lanes; `timeline_read` shows the result.",
+            "tidyTracks",
         ),
         method(
             "effects_list",
@@ -1289,6 +1301,14 @@ mod tests {
             (
                 "clip_add",
                 json!({ "path": "/tmp/Cut", "mediaId": "m1", "trackId": "t1", "start": 2.5 }),
+            ),
+            (
+                "audio_add",
+                json!({ "path": "/tmp/Cut", "mediaId": "m2", "start": 1.0 }),
+            ),
+            (
+                "tracks_tidy",
+                json!({ "path": "/tmp/Cut", "mergeAudio": true, "removeEmpty": true }),
             ),
             (
                 "clip_trim",

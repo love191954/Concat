@@ -51,6 +51,7 @@ mod place;
 mod project;
 mod roughcut;
 mod speed;
+mod tidy;
 mod transfer;
 
 use std::collections::BTreeMap;
@@ -195,6 +196,20 @@ pub enum Framing {
     Fit,
     /// The frame covered.
     Fill,
+}
+
+/// What [`Command::PlaceClip`] does when the named lane is already occupied
+/// over the clip's span.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
+pub enum OnBusy {
+    /// Refuse the edit and leave the timeline untouched.
+    #[default]
+    Error,
+    /// Move the clip to the lowest lane free for its span, or a new lane
+    /// on top.
+    FirstFree,
+    /// Move the clip to a new lane just above the named lane.
+    NewLane,
 }
 
 /// One caption to place: `CaptionCue`.
@@ -427,6 +442,48 @@ pub enum Command {
         sound_only: bool,
         /// Make room rather than go to a lane of its own.
         ripple: bool,
+    },
+    /// `placeClip`: a clip cut from a stretch of its file placed directly
+    /// on a named lane. Unlike `addClip`, a lane already occupied over its
+    /// span is refused by default instead of silently making a new lane;
+    /// `on_busy` can ask for the first free lane or a new lane above.
+    PlaceClip {
+        /// The file.
+        media: MediaId,
+        /// The lane to place it on.
+        lane: LaneId,
+        /// Where; below zero is zero.
+        start: Tick,
+        /// First source frame shown.
+        source_from: TickDur,
+        /// One past the last source frame; none for the file's end.
+        source_to: Option<TickDur>,
+        /// Take only the sound of a video file.
+        sound_only: bool,
+        /// Push later clips on that lane right to make room.
+        ripple: bool,
+        /// What to do when the lane is occupied over the span.
+        on_busy: OnBusy,
+    },
+    /// `addAudioClip`: place a sound file, or the sound of a video, at
+    /// `start` on an existing audio-only lane with room for it, or on an
+    /// empty audio lane below the picture, otherwise create a bottom audio
+    /// lane. Repeated non-overlapping sound effects therefore share one lane.
+    AddAudioClip {
+        /// The audio or video file.
+        media: MediaId,
+        /// Where; below zero is zero.
+        start: Tick,
+    },
+    /// `tidyTracks`: remove empty lanes and pack audio-only lanes with the
+    /// same visibility and mute state into as few lanes as their timing
+    /// needs. Keeps at least one lane and never touches lanes holding
+    /// pictures, titles, shapes, layers or captions.
+    TidyTracks {
+        /// Pack audio-only lanes into the fewest lanes their overlaps need.
+        merge_audio: bool,
+        /// Remove lanes left with no clips and no caption look.
+        remove_empty: bool,
     },
     /// `addClipAtFirstFree`: a clip on the lowest lane of the sequence
     /// showing that is free for its span, or a new lane on top.
@@ -1188,7 +1245,9 @@ impl Command {
                 _ => "Edit",
             },
             Command::AddClip { .. } | Command::AddClipAtFirstFree { .. } => "Add clip",
-            Command::AddClipRange { .. } => "Add clip range",
+            Command::AddClipRange { .. } | Command::PlaceClip { .. } => "Add clip range",
+            Command::AddAudioClip { .. } => "Add audio",
+            Command::TidyTracks { .. } => "Tidy tracks",
             Command::AddClipsInSequence { .. } => "Add clips",
             Command::AddSoundClips { .. } => "Add audio only",
             Command::AddTextClip { .. } => "Add title",
@@ -1667,6 +1726,38 @@ impl Ed<'_> {
                 self.created_item(id);
                 Ok(())
             }
+            C::PlaceClip {
+                media,
+                lane,
+                start,
+                source_from,
+                source_to,
+                sound_only,
+                ripple,
+                on_busy,
+            } => {
+                let id = self.place_clip(
+                    *media,
+                    *lane,
+                    *start,
+                    *source_from,
+                    *source_to,
+                    *sound_only,
+                    *ripple,
+                    *on_busy,
+                )?;
+                self.created_item(id);
+                Ok(())
+            }
+            C::AddAudioClip { media, start } => {
+                let id = self.add_audio_clip(*media, *start)?;
+                self.created_item(id);
+                Ok(())
+            }
+            C::TidyTracks {
+                merge_audio,
+                remove_empty,
+            } => self.tidy_tracks(*merge_audio, *remove_empty),
             C::UpdateClip { item, patch } => self.update_clip(*item, patch),
             C::StyleTextRange {
                 item,

@@ -57,7 +57,7 @@ Tools are named for what they do, and their argument schemas are generated from 
 | Projects | `project_list`, `project_create`, `project_open`, `project_save`, `project_close`, `project_set_video` |
 | Reading | `timeline_read` (compact: lanes, clips in time order, media, ids), `project_get` (everything), `concat_version` |
 | Media | `media_probe`, `media_import` |
-| Editing | `clip_add`, `clips_add_sequence`, `clip_trim`, `clips_split`, `clips_move`, `clips_move_to_new_lane`, `clips_remove`, `clip_update`, `clip_transform`, `clip_speed`, `clip_frame`, `track_add`, `timeline_linkage` |
+| Editing | `clip_add`, `audio_add`, `tracks_tidy`, `clips_add_sequence`, `clip_trim`, `clips_split`, `clips_move`, `clips_move_to_new_lane`, `clips_remove`, `clip_update`, `clip_transform`, `clip_speed`, `clip_frame`, `track_add`, `timeline_linkage` |
 | Picture | `clip_masks`, `mask_key_set`, `clip_stabilize`, `timeline_background` |
 | Titles and captions | `title_add`, `shapes_list` (the Stickers cards and the style each places), `title_style_words` (some words in another colour, weight, size...), `title_clear_word_styles`, `captions_add` (on a caption lane of their own; restyle them all with `edit_apply` and `setCaptionLook`) |
 | Keyframes and effects | `keyframe_set`, `keyframe_clear`, `effects_list`, `effect_layer_add`, `effect_key_set` |
@@ -68,6 +68,8 @@ Tools are named for what they do, and their argument schemas are generated from 
 | Setup | `mcp_config` (ready-to-paste settings for Claude Code, Cursor and Codex; also printed by `concat --mcp-config`) |
 
 Edits stay in memory until `project_save`, as in the window. Times are seconds; a keyframe's position is a fraction of its clip (0 to 1); sizes and offsets are fractions of the frame.
+
+On the timeline, `clip_add` refuses a lane that already has a clip at that time range instead of silently making a temporary lane; pass `onBusy: "firstFree"` or `"newLane"` when that is what you mean. `audio_add` places a sound effect or BGM on an existing audio-only lane that has room, so repeated non-overlapping effects share one lane instead of each getting a `track_add`. `tracks_tidy` merges scattered audio clips into the fewest lanes and removes empty lanes, as one undoable edit; it is also available in each track header's ··· menu as **Tidy tracks**.
 
 ## Protocol
 

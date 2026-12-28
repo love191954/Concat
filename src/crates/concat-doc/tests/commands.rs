@@ -7,7 +7,7 @@
 
 use concat_doc::commands::{
     Applied, ClipMove, Command, CommandError, Cue, Edge, Framing, ItemPatch, KeyProperty, LaneFlag,
-    MaskNumber, RunStyle, placeholder, run, speed_from_decimal, speed_graph,
+    MaskNumber, OnBusy, RunStyle, placeholder, run, speed_from_decimal, speed_graph,
 };
 use concat_doc::model::{
     Background, BeatMarks, CaptionLook, Color, ColorRange, Content, Cover, Crop, Cutout,
@@ -3003,4 +3003,219 @@ fn track_matte_sets_takes_back_and_refuses_bad_sources() {
         },
     );
     assert!(item(&h, target).matte.is_none());
+}
+
+#[test]
+fn place_clip_refuses_a_busy_lane_unless_told_otherwise() {
+    let mut h = project();
+    let lane = lanes(&h)[2];
+    let m1 = add_media(&mut h, video("a.mp4", 5.0));
+    let m2 = add_media(&mut h, video("b.mp4", 5.0));
+    let first: ItemId = created(&exec(
+        &mut h,
+        Command::PlaceClip {
+            media: m1,
+            lane,
+            start: secs(0.0),
+            source_from: dur(0.0),
+            source_to: None,
+            sound_only: false,
+            ripple: false,
+            on_busy: OnBusy::Error,
+        },
+    ));
+    let before = lanes(&h).len();
+    assert!(matches!(
+        try_exec(
+            &mut h,
+            Command::PlaceClip {
+                media: m2,
+                lane,
+                start: secs(1.0),
+                source_from: dur(0.0),
+                source_to: Some(dur(2.0)),
+                sound_only: false,
+                ripple: false,
+                on_busy: OnBusy::Error,
+            }
+        ),
+        Err(CommandError::Refused(_))
+    ));
+    assert_eq!(lanes(&h).len(), before, "refusal leaves no temp lane");
+    assert_eq!(item(&h, first).lane, lane);
+
+    let other: ItemId = created(&exec(
+        &mut h,
+        Command::PlaceClip {
+            media: m2,
+            lane,
+            start: secs(1.0),
+            source_from: dur(0.0),
+            source_to: Some(dur(2.0)),
+            sound_only: false,
+            ripple: false,
+            on_busy: OnBusy::NewLane,
+        },
+    ));
+    let other_item = item(&h, other);
+    assert_ne!(other_item.lane, lane);
+    assert_eq!(lanes(&h).len(), before + 1);
+    assert_eq!(other_item.len, len(2.0));
+}
+
+#[test]
+fn add_audio_clip_reuses_one_audio_lane_for_non_overlapping_sfx() {
+    let mut h = project();
+    let main = lanes(&h)[3];
+    let picture = add_media(&mut h, video("v.mp4", 10.0));
+    let bgm = add_media(
+        &mut h,
+        Media {
+            path: "bgm.wav".into(),
+            name: "bgm.wav".into(),
+            kind: MediaKind::Audio,
+            length: Some(len(10.0)),
+            ..Media::default()
+        },
+    );
+    let sfx = add_media(
+        &mut h,
+        Media {
+            path: "sfx.wav".into(),
+            name: "sfx.wav".into(),
+            kind: MediaKind::Audio,
+            length: Some(len(1.0)),
+            ..Media::default()
+        },
+    );
+    let video_id = created(&exec(
+        &mut h,
+        Command::PlaceClip {
+            media: picture,
+            lane: main,
+            start: secs(0.0),
+            source_from: dur(0.0),
+            source_to: None,
+            sound_only: false,
+            ripple: false,
+            on_busy: OnBusy::Error,
+        },
+    ));
+    let bgm_id: ItemId = created(&exec(
+        &mut h,
+        Command::AddAudioClip {
+            media: bgm,
+            start: secs(0.0),
+        },
+    ));
+    let sfx1: ItemId = created(&exec(
+        &mut h,
+        Command::AddAudioClip {
+            media: sfx,
+            start: secs(1.0),
+        },
+    ));
+    let sfx2: ItemId = created(&exec(
+        &mut h,
+        Command::AddAudioClip {
+            media: sfx,
+            start: secs(3.0),
+        },
+    ));
+    assert_eq!(item(&h, video_id).lane, main);
+    assert_ne!(item(&h, bgm_id).lane, main);
+    assert_eq!(item(&h, sfx1).lane, item(&h, sfx2).lane);
+    assert_ne!(item(&h, sfx1).lane, item(&h, bgm_id).lane);
+}
+
+#[test]
+fn tidy_tracks_packs_audio_lanes_and_removes_empty_ones() {
+    let mut h = project();
+    let all = lanes(&h);
+    let main = all[3];
+    let picture = add_media(&mut h, video("v.mp4", 10.0));
+    let bgm = add_media(
+        &mut h,
+        Media {
+            path: "bgm.wav".into(),
+            name: "bgm.wav".into(),
+            kind: MediaKind::Audio,
+            length: Some(len(10.0)),
+            ..Media::default()
+        },
+    );
+    let sfx = add_media(
+        &mut h,
+        Media {
+            path: "sfx.wav".into(),
+            name: "sfx.wav".into(),
+            kind: MediaKind::Audio,
+            length: Some(len(1.0)),
+            ..Media::default()
+        },
+    );
+    let video_id = created(&exec(
+        &mut h,
+        Command::PlaceClip {
+            media: picture,
+            lane: main,
+            start: secs(0.0),
+            source_from: dur(0.0),
+            source_to: None,
+            sound_only: false,
+            ripple: false,
+            on_busy: OnBusy::Error,
+        },
+    ));
+    let bgm_id = created(&exec(
+        &mut h,
+        Command::PlaceClip {
+            media: bgm,
+            lane: all[0],
+            start: secs(0.0),
+            source_from: dur(0.0),
+            source_to: None,
+            sound_only: false,
+            ripple: false,
+            on_busy: OnBusy::Error,
+        },
+    ));
+    let sfx1 = created(&exec(
+        &mut h,
+        Command::PlaceClip {
+            media: sfx,
+            lane: all[1],
+            start: secs(1.0),
+            source_from: dur(0.0),
+            source_to: None,
+            sound_only: false,
+            ripple: false,
+            on_busy: OnBusy::Error,
+        },
+    ));
+    let sfx2 = created(&exec(
+        &mut h,
+        Command::PlaceClip {
+            media: sfx,
+            lane: all[2],
+            start: secs(3.0),
+            source_from: dur(0.0),
+            source_to: None,
+            sound_only: false,
+            ripple: false,
+            on_busy: OnBusy::Error,
+        },
+    ));
+    exec(
+        &mut h,
+        Command::TidyTracks {
+            merge_audio: true,
+            remove_empty: true,
+        },
+    );
+    assert_eq!(lanes(&h).len(), 3, "video + bgm + one shared sfx lane");
+    assert_eq!(item(&h, bgm_id).lane, all[0]);
+    assert_eq!(item(&h, sfx1).lane, item(&h, sfx2).lane);
+    assert_ne!(item(&h, sfx1).lane, item(&h, bgm_id).lane);
+    assert_eq!(item(&h, video_id).lane, main);
 }

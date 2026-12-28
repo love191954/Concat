@@ -1600,5 +1600,12 @@
   "composer.focusCleared": "Rack focus cleared; Ctrl+Z undoes it",
   "composer.previewing": "Looping preview; click Stop preview to end",
   "composer.previewNeedsOne": "Select one unlocked picture clip",
-  "composer.pickCutFirst": "Pick a transition to preview"
+  "composer.pickCutFirst": "Pick a transition to preview",
+  "trackHeader.bulkSize": "Track sizes (all / selected)",
+  "trackHeader.bulkTitle": "Set track sizes",
+  "trackHeader.bulkHint": "Click track names to multi-select; applies to all by default",
+  "trackHeader.bulkAll": "All tracks",
+  "trackHeader.bulkSelected": "Selected ({0})",
+  "trackHeader.tidyTracks": "Tidy tracks (empty/audio)"
 }
+

@@ -692,6 +692,10 @@ export global Editor {
     callback dropped(payload: string, seconds: float, y: length);
     callback track-flag-changed(index: int, visible: bool, muted: bool, locked: bool);
     callback track-sized(index: int, size: TrackSize, pixels: float);
+    callback track-selection-toggled(index: int);
+    callback track-resize-all(size: TrackSize);
+    callback track-resize-selected(size: TrackSize);
+    callback tracks-tidy();
     callback track-removed(index: int);
     callback track-merged(index: int);
     callback track-expanded(index: int);
@@ -716,6 +720,7 @@ export global Editor {
     in-out property <string> project-duration;
     in-out property <int> count-media;
     in-out property <int> count-tracks;
+    in-out property <int> tracks-selected;
     in-out property <int> count-clips;
     /// What the project holds and this build cannot show, counted short
     /// ("2 clips, 1 part"); empty when it shows everything.

@@ -470,6 +470,12 @@ impl Studio {
         let mut top = 0.0;
         let layout = self.layout();
         editor.set_main_track_row(layout.iter().position(|r| r.main).map_or(-1, |i| i as i32));
+        editor.set_tracks_selected(
+            layout
+                .iter()
+                .filter(|row| self.lane_selected(&row.id.to_string()))
+                .count() as i32,
+        );
         sync(
             &models.tracks,
             layout
@@ -497,6 +503,7 @@ impl Studio {
                         visible: lane.visible,
                         muted: lane.muted,
                         locked: self.locked(&key),
+                        selected: self.lane_selected(&key),
                         size: self.lane_size(&key),
                         height,
                         top,

@@ -387,6 +387,9 @@ export component Button inherits Rectangle {
     /// bare until hovered, for a secondary action beside a real one
     in property <bool> ghost;
     in property <bool> enabled: true;
+    /// A floor for the button's width so a short label still reads whole
+    /// when the fallback font measures it narrowly (or as zero).
+    in property <length> min-label-width: 0px;
     /// fill the width it is given, for a footer's single action
     in property <bool> block;
     /// 34px instead of 28px, for the action a sheet is built around
@@ -413,7 +416,8 @@ export component Button inherits Rectangle {
     // result is a loop.
     min-width: root.block ? 0px
         : root.square ? (root.large ? 34px : 28px)
-        : text.preferred-width + root.mark + root.gap + (root.large ? 32px : 24px);
+        : max(root.min-label-width,
+            text.preferred-width + root.mark + root.gap + (root.large ? 32px : 24px));
     max-width: root.square ? (root.large ? 34px : 28px) : 100000px;
     border-radius: Theme.r;
     opacity: root.enabled ? 1.0 : 0.45;
@@ -494,12 +498,14 @@ export component ActionPair inherits HorizontalLayout {
         glyph: root.action-glyph;
         label: root.action-label;
         enabled: root.action-enabled;
+        min-label-width: 80px;
         clicked => { root.act(); }
     }
 
     Button {
         label: root.cancel-label;
         enabled: root.cancel-enabled;
+        min-label-width: 80px;
         clicked => { root.cancel(); }
     }
 
@@ -509,6 +515,7 @@ export component ActionPair inherits HorizontalLayout {
         glyph: root.action-glyph;
         label: root.action-label;
         enabled: root.action-enabled;
+        min-label-width: 80px;
         clicked => { root.act(); }
     }
 }

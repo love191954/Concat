@@ -36,6 +36,8 @@ pub struct LaneView {
     pub locked: bool,
     pub size: TrackSize,
     pub custom_height: f32,
+    /// Chosen for a bulk action from the track headers. Window state only.
+    pub selected: bool,
 }
 
 impl LaneView {
@@ -68,6 +70,7 @@ impl Default for LaneView {
             locked: false,
             size: TrackSize::Auto,
             custom_height: 96.0,
+            selected: false,
         }
     }
 }

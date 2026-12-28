@@ -227,6 +227,13 @@ impl Studio {
             .map_or(TrackSize::Auto, |view| view.size)
     }
 
+    pub(super) fn lane_selected(&self, track_id: &str) -> bool {
+        self.lanes
+            .lane_view
+            .get(track_id)
+            .is_some_and(|view| view.selected)
+    }
+
     /// How tall one lane is drawn: a lane takes the height of the tallest
     /// thing on it, without the lanes having to be typed. An empty one takes
     /// the middle size.

@@ -99,6 +99,8 @@ export struct TrackData {
     /// nothing can be dropped onto it. A lane you can see and hear and still
     /// knock sideways by accident is the one every editor locks.
     locked: bool,
+    /// Chosen for a bulk height change from the track headers.
+    selected: bool,
     /// Whether the visibility eye is active. False only on a visible lane
     /// that holds nothing but audio or sound layers: the button stays in
     /// the header (so columns do not shift) but is dimmed. Empty lanes,

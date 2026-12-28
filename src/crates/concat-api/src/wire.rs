@@ -369,6 +369,20 @@ pub enum TrackFlag {
     Muted,
 }
 
+/// What happens when the named track is already occupied over the clip's span.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum OnBusy {
+    /// Refuse the edit and leave the timeline unchanged (the default).
+    #[default]
+    Error,
+    /// Move the clip to the lowest track free for its span, or create one on top.
+    FirstFree,
+    /// Move the clip to a new track just above the named one.
+    NewLane,
+}
+
 /// The two ways a picture is sized to the frame.
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
@@ -2134,6 +2148,25 @@ pub enum Command {
         #[serde(default)]
         ripple: bool,
     },
+    PlaceClip {
+        media_id: String,
+        track_id: String,
+        start: f64,
+        #[serde(default)]
+        source_start: Option<f64>,
+        #[serde(default)]
+        source_end: Option<f64>,
+        #[serde(default)]
+        sound_only: bool,
+        #[serde(default)]
+        ripple: bool,
+        #[serde(default)]
+        on_busy: OnBusy,
+    },
+    AddAudioClip {
+        media_id: String,
+        start: f64,
+    },
     AddClipAtFirstFree {
         media_id: String,
         start: f64,
@@ -2454,6 +2487,12 @@ pub enum Command {
     },
     RemoveTrack {
         track_id: String,
+    },
+    TidyTracks {
+        #[serde(default = "yes")]
+        merge_audio: bool,
+        #[serde(default = "yes")]
+        remove_empty: bool,
     },
     SetTrackFlag {
         track_id: String,
@@ -2986,6 +3025,38 @@ pub fn to_doc(model: &Model, command: &Command) -> Result<doc::Command, String> 
             lane: id(track_id)?,
             start: floored(start, "start")?,
             ripple: *ripple,
+        },
+        W::PlaceClip {
+            media_id,
+            track_id,
+            start,
+            source_start,
+            source_end,
+            sound_only,
+            ripple,
+            on_busy,
+        } => D::PlaceClip {
+            media: id(media_id)?,
+            lane: id(track_id)?,
+            start: floored(start, "start")?,
+            source_from: match source_start {
+                Some(seconds) => floored_distance(seconds, "sourceStart")?,
+                None => TickDur::ZERO,
+            },
+            source_to: source_end
+                .map(|seconds| floored_distance(seconds, "sourceEnd"))
+                .transpose()?,
+            sound_only: *sound_only,
+            ripple: *ripple,
+            on_busy: match on_busy {
+                OnBusy::Error => doc::OnBusy::Error,
+                OnBusy::FirstFree => doc::OnBusy::FirstFree,
+                OnBusy::NewLane => doc::OnBusy::NewLane,
+            },
+        },
+        W::AddAudioClip { media_id, start } => D::AddAudioClip {
+            media: id(media_id)?,
+            start: floored(start, "start")?,
         },
         W::AddClipAtFirstFree { media_id, start } => D::AddClipAtFirstFree {
             media: id(media_id)?,
@@ -3539,6 +3610,13 @@ pub fn to_doc(model: &Model, command: &Command) -> Result<doc::Command, String> 
         W::AddTrack { bottom } => D::AddTrack { bottom: *bottom },
         W::RemoveTrack { track_id } => D::RemoveTrack {
             lane: id(track_id)?,
+        },
+        W::TidyTracks {
+            merge_audio,
+            remove_empty,
+        } => D::TidyTracks {
+            merge_audio: *merge_audio,
+            remove_empty: *remove_empty,
         },
         W::SetTrackFlag {
             track_id,
