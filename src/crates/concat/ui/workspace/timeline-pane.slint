@@ -469,11 +469,17 @@ export component TimelinePane inherits Rectangle {
         TimelineTabs {
             tabs: root.tabs;
             current: root.current-tab;
+            rename-tick: Editor.rename-tab-tick;
+            rename-index: Editor.rename-tab-index;
 
             selected(index) => { root.tab-selected(index); }
             renamed(index, name) => { root.tab-renamed(index, name); }
             close-requested(index) => { root.tab-close-requested(index); }
             added => { root.tab-added(); }
+            rename-requested => {
+                Editor.rename-tab-index = root.current-tab;
+                Editor.rename-tab-tick = Editor.rename-tab-tick + 1;
+            }
             import-requested => { root.tab-import-requested(); }
             moved(from, to) => { root.tab-moved(from, to); }
 

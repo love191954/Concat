@@ -256,6 +256,12 @@ pub const ACTIONS: &[Action] = &[
         id: "speed",
         defaults: &["ctrl+shift+r"],
     },
+    // F2: rename the current timeline in its tab, the same in-place editor
+    // a double-click on the tab opens.
+    Action {
+        id: "rename-timeline",
+        defaults: &["f2"],
+    },
     Action {
         id: "mute",
         defaults: &["m"],
@@ -624,6 +630,7 @@ pub fn name(id: &str) -> String {
         "slide-back" | "slide-forward" => i18n::t("studio.trimSlide"),
         "stretch-shorter" | "stretch-longer" => i18n::t("studio.trimStretch"),
         "speed" => i18n::t("common.speed"),
+        "rename-timeline" => i18n::t("studio.renameTimeline"),
         _ => String::new(),
     }
 }

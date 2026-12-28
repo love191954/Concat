@@ -1335,17 +1335,23 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
             state.selection.clear();
         }
     }));
-    // A saved Concat draft picked from disk becomes a new timeline of its
-    // own in this project. The source is read on the dialog's turn, with
-    // the studio unborrowed; only the copy is edited in.
+    // The Import draft sheet: the saved projects this machine knows, listed
+    // so a draft can be chosen and its shown timeline imported as a new
+    // timeline of this project. Browse keeps the old folder picker for a
+    // draft outside the recents list.
     editor.on_tab_import_requested(on_window!(|state| {
-        let Some(project) = state
-            .session
-            .as_ref()
-            .map(|session| session.path().to_owned())
-        else {
-            return;
-        };
+        state.refresh_draft_choices();
+        state.draft_import_open = true;
+    }));
+    editor.on_draft_import_closed(on_window!(|state| {
+        state.draft_import_open = false;
+    }));
+    editor.on_draft_import_chosen(on_window!(|state, path: SharedString| {
+        state.draft_import_open = false;
+        state.import_timeline_from(path.as_str());
+    }));
+    editor.on_draft_import_browse(on_window!(|state| {
+        state.draft_import_open = false;
         let title = format!(
             "{} · Concat (project.concat)",
             crate::i18n::t("studio.importTimeline")
@@ -1358,27 +1364,7 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
                 if epoch != crate::host::project_epoch() {
                     return;
                 }
-                let source = folder.to_string_lossy().into_owned();
-                let imported =
-                    match concat_host::timeline_import::read_for(&project, &source, None, None) {
-                        Ok(imported) => imported,
-                        Err(error) => {
-                            studio.notify(
-                                &crate::i18n::tf("studio.couldNotImport", &[&source, &error]),
-                                true,
-                            );
-                            return;
-                        }
-                    };
-                if studio
-                    .apply(Command::ImportTimeline {
-                        timeline: Box::new(imported),
-                    })
-                    .is_some()
-                {
-                    studio.selection.clear();
-                    studio.check_missing_media();
-                }
+                studio.import_timeline_from(&folder.to_string_lossy());
             },
         );
     }));
@@ -2708,6 +2694,13 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
                 "smart-search" => {
                     if !shell.studio.borrow().on_start {
                         app.global::<Editor>().set_search_open(true);
+                    }
+                }
+                "rename-timeline" => {
+                    if !shell.studio.borrow().on_start {
+                        let editor = app.global::<Editor>();
+                        editor.set_rename_tab_index(editor.get_timeline_current_tab());
+                        editor.set_rename_tab_tick(editor.get_rename_tab_tick() + 1);
                     }
                 }
                 step @ ("step-back" | "step-back-10" | "step-forward" | "step-forward-10") => {

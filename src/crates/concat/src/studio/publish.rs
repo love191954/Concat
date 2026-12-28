@@ -616,6 +616,8 @@ impl Studio {
         sync(&models.stage, self.stage_items());
         sync(&models.guides, self.stage_guides.clone());
         sync(&models.search_hits, self.search_hits.clone());
+        sync(&models.draft_choices, self.draft_choices.clone());
+        editor.set_draft_import_open(self.draft_import_open);
         editor.set_search_query(self.search_query.as_str().into());
         let (path, width, erase) = self.stroke_overlay();
         editor.set_stroke_path(path.into());

@@ -34,6 +34,20 @@ component Tab inherits Rectangle {
     callback close-requested();
 
     property <bool> renaming;
+    /// A rename asked from outside the tab - F2 or the strip's rename button.
+    /// The request bumps `rename-tick`; only the tab whose index is named in
+    /// `rename-target` takes it, so the other tabs leave it alone.
+    in property <int> rename-tick;
+    in property <bool> rename-target;
+    property <int> seen-tick;
+    changed rename-tick => {
+        if (root.rename-tick != self.seen-tick) {
+            self.seen-tick = root.rename-tick;
+            if (root.rename-target) {
+                root.renaming = true;
+            }
+        }
+    }
     /// The label's natural width, capped. Read from `preferred-width` and not
     /// from the label's actual width: the label is sized *from* this, and
     /// asking it how wide it ended up is a loop.
@@ -177,11 +191,14 @@ component Tab inherits Rectangle {
 export component TimelineTabs inherits Rectangle {
     in property <[TimelineTabData]> tabs;
     in property <int> current;
+    in property <int> rename-tick;
+    in property <int> rename-index;
 
     callback selected(index: int);
     callback renamed(index: int, name: string);
     callback close-requested(index: int);
     callback added();
+    callback rename-requested();
     callback import-requested();
     /// Tab `from` was dropped at `to`, a slot counted over the strip as it
     /// stands - so `to` may be one past the end, and may sit either side
@@ -314,6 +331,8 @@ export component TimelineTabs inherits Rectangle {
                                 name: tab.name;
                                 current: index == root.current;
                                 closable: root.tabs.length > 1;
+                                rename-tick: root.rename-tick;
+                                rename-target: root.rename-index == index;
                                 // Faded while in the air, as a bin card is.
                                 opacity: drag.dragging ? 0.45 : 1.0;
 
@@ -379,13 +398,13 @@ export component TimelineTabs inherits Rectangle {
         }
     }
 
-    // The add and import buttons, pinned to the viewport's trailing edge:
-    // beside the last tab when they all fit, at the pane's edge when they do
-    // not. Placed by hand for the same reason the viewport is.
+    // The add, rename and import buttons, pinned to the viewport's trailing
+    // edge: beside the last tab when they all fit, at the pane's edge when
+    // they do not. Placed by hand for the same reason the viewport is.
     adder := HorizontalLayout {
         x: viewport.x + viewport.width + 2px;
         y: 0;
-        width: 48px;
+        width: 68px;
         height: root.height;
         alignment: end;
         padding-left: 1px;
@@ -411,6 +430,33 @@ export component TimelineTabs inherits Rectangle {
             plus := TouchArea {
                 mouse-cursor: pointer;
                 clicked => { root.added(); }
+            }
+        }
+
+        rename-button := Rectangle {
+            width: 22px;
+            height: 22px;
+            border-radius: Theme.r-xs;
+            background: rename-touch.has-hover ? Theme.field : Colors.transparent;
+
+            animate background { duration: 100ms; easing: cubic-bezier(0.4, 0, 0.2, 1); }
+
+            Icon {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                glyph: Glyph.text-mark;
+                size: 12px;
+                tint: rename-touch.has-hover ? Theme.fg : Theme.fg-dim;
+            }
+
+            rename-touch := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.rename-requested(); }
+            }
+
+            Tip {
+                text: I18n.t("studio.renameTimeline");
+                active: rename-touch.has-hover;
             }
         }
 

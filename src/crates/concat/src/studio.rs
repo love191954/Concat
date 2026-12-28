@@ -805,6 +805,7 @@ pub struct Models {
     pub stage: Rc<VecModel<StageItemData>>,
     pub guides: Rc<VecModel<StageGuideData>>,
     pub search_hits: Rc<VecModel<SearchHitData>>,
+    pub draft_choices: Rc<VecModel<DraftChoiceData>>,
     pub media: Rc<VecModel<MediaItemData>>,
     pub templates: Rc<VecModel<TemplateCardData>>,
     pub video_effects: Rc<VecModel<EffectData>>,
@@ -938,6 +939,7 @@ impl Models {
             stage: Rc::new(VecModel::default()),
             guides: Rc::new(VecModel::default()),
             search_hits: Rc::new(VecModel::default()),
+            draft_choices: Rc::new(VecModel::default()),
             media: Rc::new(VecModel::default()),
             templates: Rc::new(VecModel::default()),
             video_effects: Rc::new(VecModel::default()),
@@ -1297,6 +1299,10 @@ pub struct Studio {
     /// The smart search box and its rows; see [`crate::smart_search`].
     pub search_query: String,
     pub search_hits: Vec<SearchHitData>,
+    /// The saved project drafts listed in the Import draft sheet.
+    pub draft_choices: Vec<DraftChoiceData>,
+    /// Whether the Import draft sheet is up.
+    pub draft_import_open: bool,
     /// The snap lines of a stage move in flight; empty between moves.
     pub stage_guides: Vec<StageGuideData>,
     /// Where the inspector should go, and a count that changes every time
@@ -3260,6 +3266,8 @@ impl Studio {
             range_out: None,
             search_query: String::new(),
             search_hits: Vec::new(),
+            draft_choices: Vec::new(),
+            draft_import_open: false,
             stage_guides: Vec::new(),
             inspector_jump: (0, "", ""),
             words_edit: 0,
@@ -4241,4 +4249,75 @@ mod tests {
         }
         assert!(history.undo().is_none(), "it was one step");
     }
+}
+
+impl Studio {
+    /// Rebuild the Import draft sheet's list from the saved projects this
+    /// machine remembers: each draft with a document, newest-opened first,
+    /// leaving out the project being edited and drafts with nothing saved.
+    pub fn refresh_draft_choices(&mut self) {
+        let own = self
+            .session
+            .as_ref()
+            .map(|session| canonical_or(std::path::Path::new(session.path())));
+        let mut rows = Vec::new();
+        for info in concat_host::projects::list(&self.host.dirs.config) {
+            let folder = std::path::PathBuf::from(&info.path);
+            let document = folder.join("project.concat");
+            if !(document.is_file() || concat_doc::save::pending(&document).is_some()) {
+                continue;
+            }
+            if own.as_ref().is_some_and(|own| own == &canonical_or(&folder)) {
+                continue;
+            }
+            let rate = info.rate_num.max(1) as f64 / info.rate_den.max(1) as f64;
+            let fps = if (rate.fract()).abs() < 0.005 {
+                format!("{rate:.0}")
+            } else {
+                format!("{rate:.2}")
+            };
+            rows.push(DraftChoiceData {
+                name: info.name.as_str().into(),
+                detail: format!("{}×{} · {fps} fps", info.width, info.height).into(),
+                when: crate::format::when_phrase(info.opened_at).into(),
+                path: info.path.as_str().into(),
+            });
+        }
+        self.draft_choices = rows;
+    }
+
+    /// Import the shown timeline of the draft at `source` as a new,
+    /// independent timeline of the project being edited.
+    pub fn import_timeline_from(&mut self, source: &str) {
+        let Some(project) = self
+            .session
+            .as_ref()
+            .map(|session| session.path().to_owned())
+        else {
+            return;
+        };
+        let imported = match concat_host::timeline_import::read_for(&project, source, None, None) {
+            Ok(imported) => imported,
+            Err(error) => {
+                self.notify(
+                    &crate::i18n::tf("studio.couldNotImport", &[&source, &error]),
+                    true,
+                );
+                return;
+            }
+        };
+        if self
+            .apply(Command::ImportTimeline {
+                timeline: Box::new(imported),
+            })
+            .is_some()
+        {
+            self.selection.clear();
+            self.check_missing_media();
+        }
+    }
+}
+
+fn canonical_or(path: &std::path::Path) -> std::path::PathBuf {
+    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }

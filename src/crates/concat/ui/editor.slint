@@ -17,7 +17,7 @@ import { DockDivider, DockFold, DockSide, SeatBox } from "dock.slint";
 import { PaneKind } from "workspace/pane-switcher.slint";
 import { MenuItemData } from "primitives/context-menu.slint";
 import {
-    ClipData, ClipField, ClipTextField, DropData, SearchHitData, SelectedClipData, SelectedTransitionData,
+    ClipData, ClipField, ClipTextField, DraftChoiceData, DropData, SearchHitData, SelectedClipData, SelectedTransitionData,
     StageGuideData, StageItemData, TimelineTabData, TimelineTool, TrackData, MarkerMarkData,
     TrackSize,
 } from "timeline/model.slint";
@@ -528,6 +528,19 @@ export global Editor {
     callback tab-close-requested(index: int);
     callback tab-added();
     callback tab-import-requested();
+    /// The Import draft sheet: existing project drafts, offered as a list so
+    /// one can be chosen and imported without a file dialog. A path chosen
+    /// from the list is imported as a new timeline; Browse falls back to
+    /// picking a draft folder by hand.
+    in-out property <bool> draft-import-open;
+    in property <[DraftChoiceData]> draft-choices;
+    callback draft-import-chosen(path: string);
+    callback draft-import-browse();
+    callback draft-import-closed();
+    /// Incremented to start renaming the timeline tab at `rename-tab-index`
+    /// in place: the strip button and F2 share this one request.
+    in-out property <int> rename-tab-tick;
+    in-out property <int> rename-tab-index;
     in-out property <bool> multicam-available;
     callback open-multicam();
     callback tool-changed(tool: TimelineTool);

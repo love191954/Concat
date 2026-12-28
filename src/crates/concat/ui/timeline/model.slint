@@ -48,6 +48,15 @@ export struct TimelineTabData {
     name: string,
 }
 
+/// One existing project draft offered by the Import draft sheet: its name,
+/// a one-line technical summary, when it was last opened and its folder.
+export struct DraftChoiceData {
+    name: string,
+    detail: string,
+    when: string,
+    path: string,
+}
+
 /// How tall a lane is drawn.
 ///
 /// `auto` is the default, and the only one that thinks: a lane is as tall as
