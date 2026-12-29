@@ -473,9 +473,10 @@ impl<S: Schema, C, Sel: Clone, K: PartialEq> History<S, C, Sel, K> {
     /// Records a whole document made outside a single [`Commit`] - for
     /// example one composed from several validated commands on scratch
     /// copies - as one step of its own. `base` must be the history's current
-    /// document and `after` must belong to the same line of edits; anything
-    /// else is refused and nothing changes. An empty change is a no-op and
-    /// leaves the current document object untouched.
+    /// document and `after` must have been derived from that exact `base`
+    /// through document-making edits; a sibling branch that only shares a
+    /// lineage root is refused, and nothing changes. An empty change is a
+    /// no-op and leaves the current document object untouched.
     pub fn record_snapshot(
         &mut self,
         base: &Document<S>,
@@ -491,7 +492,7 @@ impl<S: Schema, C, Sel: Clone, K: PartialEq> History<S, C, Sel, K> {
                 commit_from: base.revision(),
             });
         }
-        if !Document::same_lineage(base, &after) {
+        if !Document::derives_from(base, &after) {
             return Err(NotCurrent {
                 current: self.current.revision(),
                 commit_from: after.revision(),

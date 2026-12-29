@@ -373,10 +373,10 @@ impl Session {
     /// `base` is the document the composition started from and `after` the
     /// finished one. The commit is refused unless `base` is still this
     /// session's current document (by identity, not just revision) and
-    /// `after` belongs to the same line of edits. A refusal changes nothing,
-    /// including the selection and any redo steps; an empty change is a
-    /// no-op and leaves the current document object and selection as they
-    /// were.
+    /// `after` was derived from that exact `base`, not a sibling branch
+    /// sharing only its lineage root. A refusal changes nothing, including
+    /// the selection and any redo steps; an empty change is a no-op and
+    /// leaves the current document object and selection as they were.
     pub fn commit_document(
         &mut self,
         base: Document<Model>,
@@ -391,7 +391,7 @@ impl Session {
                 commit_from: base.revision(),
             });
         }
-        if !Document::same_lineage(&base, &after) {
+        if !Document::derives_from(&base, &after) {
             return Err(NotCurrent {
                 current: self.history.current().revision(),
                 commit_from: after.revision(),
@@ -949,6 +949,47 @@ mod tests {
         );
         assert!(Document::ptr_eq(&session.document(), &b_document));
         assert_eq!(session.selection, b_selection);
+        assert_eq!(session.history.undo_len(), undo_len);
+        assert_eq!(session.history.redo_len(), redo_len);
+        assert_eq!(session.undo_label(), undo_label.as_deref());
+    }
+
+    #[test]
+    fn r2e_commit_document_refuses_a_sibling_branch_with_the_current_base() {
+        let scratch = tempfile::tempdir().expect("scratch");
+        let mut session =
+            Session::open_info(&made(scratch.path())).expect("opens the fresh project");
+        let ancestor = session.document();
+        let sibling = snapshot_edit(&ancestor, false);
+        session
+            .apply(&Command::AddTrack { bottom: true })
+            .expect("the other branch becomes current");
+        let current = session.document();
+        assert_eq!(
+            sibling.revision(),
+            current.revision(),
+            "two branches from one ancestor can share a revision"
+        );
+        assert!(Document::same_lineage(&current, &sibling));
+        assert!(!Document::derives_from(&current, &sibling));
+        let selection_before: Selection = vec!["c7".parse().expect("an item id")];
+        session.set_selection(selection_before.clone());
+        let undo_len = session.history.undo_len();
+        let redo_len = session.history.redo_len();
+        let undo_label = session.undo_label().map(str::to_owned);
+
+        let refused = session
+            .commit_document(
+                current.clone(),
+                sibling,
+                "Paste",
+                vec!["c7".parse().expect("an item id")],
+                vec!["c8".parse().expect("an item id")],
+            )
+            .expect_err("a sibling branch is not derived from the current base");
+        assert_eq!(refused.current, current.revision());
+        assert!(Document::ptr_eq(&session.document(), &current));
+        assert_eq!(session.selection, selection_before);
         assert_eq!(session.history.undo_len(), undo_len);
         assert_eq!(session.history.redo_len(), redo_len);
         assert_eq!(session.undo_label(), undo_label.as_deref());

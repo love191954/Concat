@@ -801,6 +801,127 @@ fn a_snapshot_from_a_stale_base_is_refused_and_keeps_the_later_edit() {
     assert_eq!(history.undo_len(), undo_len);
 }
 
+// R2E: the caller supplies the right current base but the result was
+// actually built on another branch with the same lineage. Two scratch
+// edits ensure that a newer revision alone is not enough to pass.
+#[test]
+fn a_sibling_snapshot_cannot_be_paired_with_the_current_base() {
+    let (mut history, _, emma) = one_book();
+    let ancestor = history.current().clone();
+    let scratch = retitled_from(&ancestor, emma, "Mansfield Park");
+    let sibling = retitled_from(&scratch, emma, "Sanditon");
+    retitle(&mut history, emma, "Persuasion");
+    let current = history.current().clone();
+    let undo = history.undo_len();
+    let redo = history.redo_len();
+    assert!(Document::same_lineage(&current, &sibling));
+    assert_eq!(titles(&current), ["Persuasion"]);
+    let result = history.record_snapshot(&current, sibling, "Paste", WINDOW, 1, 2);
+    assert!(
+        result.is_err(),
+        "a sibling was accepted, current titles: {:?}",
+        titles(history.current())
+    );
+    assert!(Document::ptr_eq(history.current(), &current));
+    assert_eq!(titles(history.current()), ["Persuasion"]);
+    assert_eq!((history.undo_len(), history.redo_len()), (undo, redo));
+}
+
+#[test]
+fn sibling_snapshots_at_the_same_revision_are_refused() {
+    let (mut history, _, emma) = one_book();
+    let ancestor = history.current().clone();
+    let left = retitled_from(&ancestor, emma, "Mansfield Park");
+    let right = retitled_from(&ancestor, emma, "Sanditon");
+    assert_eq!(left.revision(), right.revision());
+    assert!(Document::same_lineage(&left, &right));
+    assert!(Document::derives_from(&ancestor, &left));
+    assert!(Document::derives_from(&ancestor, &right));
+    assert!(!Document::derives_from(&left, &right));
+    assert!(
+        history
+            .record_snapshot(&ancestor, left.clone(), "Left", WINDOW, 1, 2)
+            .is_ok()
+    );
+    let current = history.current().clone();
+    assert!(Document::ptr_eq(&current, &left));
+    let undo_len = history.undo_len();
+    let redo_len = history.redo_len();
+
+    let refused = history
+        .record_snapshot(&current, right, "Right", WINDOW, 3, 4)
+        .expect_err("a same-revision sibling is not derived from this current base");
+    assert_eq!(
+        refused,
+        NotCurrent {
+            current: left.revision(),
+            commit_from: left.revision(),
+        }
+    );
+    assert!(Document::ptr_eq(history.current(), &current));
+    assert_eq!(
+        titles(history.current()),
+        ["Mansfield Park"],
+        "the current branch is untouched"
+    );
+    assert_eq!(
+        (history.undo_len(), history.redo_len()),
+        (undo_len, redo_len)
+    );
+}
+
+#[test]
+fn a_branch_from_before_an_undo_is_not_derived_from_the_undone_current() {
+    let (mut history, _, emma) = one_book();
+    let ancestor = history.current().clone();
+    let branch = retitled_from(&ancestor, emma, "Sanditon");
+    retitle(&mut history, emma, "Persuasion");
+    let undone = history.undo().expect("the retitle is undone");
+    let current = history.current().clone();
+    assert!(Document::ptr_eq(&undone.document, &current));
+    assert!(Document::same_lineage(&current, &branch));
+    let after_from_branch = retitled_from(&branch, emma, "Mansfield Park");
+    let undo_len = history.undo_len();
+    let redo_len = history.redo_len();
+
+    let refused = history
+        .record_snapshot(&current, after_from_branch, "Paste", WINDOW, 1, 2)
+        .expect_err("a document built on the discarded branch is refused after undo");
+    assert_eq!(refused.current, current.revision());
+    assert!(Document::ptr_eq(history.current(), &current));
+    assert_eq!(titles(history.current()), ["Emma"]);
+    assert_eq!(
+        (history.undo_len(), history.redo_len()),
+        (undo_len, redo_len)
+    );
+    assert!(history.can_redo());
+}
+
+#[test]
+fn a_snapshot_derived_through_several_composed_steps_commits_as_one_step() {
+    let (mut history, _, emma) = one_book();
+    let base = history.current().clone();
+    let middle = retitled_from(&base, emma, "Mansfield Park");
+    let after = retitled_from(&middle, emma, "Sanditon");
+    assert!(Document::derives_from(&base, &middle));
+    assert!(Document::derives_from(&base, &after));
+    assert!(Document::derives_from(&middle, &after));
+    assert!(!Document::derives_from(&after, &base));
+    let undo_len = history.undo_len();
+
+    let recorded = history
+        .record_snapshot(&base, after, "Paste", WINDOW, 1, 2)
+        .expect("several composed edits from the current base are one result");
+    assert_eq!(recorded, Recorded::Step);
+    assert_eq!(titles(history.current()), ["Sanditon"]);
+    assert_eq!(history.undo_len(), undo_len + 1);
+    assert_eq!(history.redo_len(), 0);
+    let undone = history.undo().expect("the composed step undoes as one");
+    assert_eq!(titles(&undone.document), ["Emma"]);
+    let redone = history.redo().expect("and redoes as one");
+    assert_eq!(titles(&redone.document), ["Sanditon"]);
+}
+
 #[test]
 fn a_refused_snapshot_does_not_clear_redo() {
     let (mut history, _, emma) = one_book();

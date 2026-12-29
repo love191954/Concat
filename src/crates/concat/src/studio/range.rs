@@ -2486,6 +2486,63 @@ mod tests {
     }
 
     #[test]
+    fn r2e_composed_commit_refuses_a_sibling_branch_with_the_current_base() {
+        let mut f = edit_fixture();
+        f.studio.flush_commit();
+        let ancestor = f.studio.session.as_ref().unwrap().document();
+        let (sibling, _) =
+            concat_doc::commands::made(&ancestor, &Command::AddTrack { bottom: false })
+                .expect("a valid sibling branch");
+        assert!(
+            f.studio
+                .apply_timeline_change(Command::AddTimeline)
+                .is_committed(),
+            "another branch becomes the current edit"
+        );
+        f.studio.flush_commit();
+        let current = f.studio.session.as_ref().unwrap().document();
+        assert_eq!(sibling.revision(), current.revision());
+        assert!(Document::same_lineage(&current, &sibling));
+        assert!(!Document::derives_from(&current, &sibling));
+        f.studio.selection = vec![f.independent.to_string()];
+        let before = edit_state(&f.studio);
+        let undo_label = f
+            .studio
+            .session
+            .as_ref()
+            .unwrap()
+            .undo_label()
+            .map(str::to_owned);
+
+        let refused = f
+            .studio
+            .commit_composed(current.clone(), sibling, "Paste", vec![])
+            .expect_err("a sibling branch is not derived from the current base");
+        assert!(refused.contains("revision"), "reason: {refused}");
+        assert!(Document::ptr_eq(
+            &f.studio.session.as_ref().unwrap().document(),
+            &current
+        ));
+        let after = edit_state(&f.studio);
+        assert!(after.doc.same_content(&before.doc));
+        assert_eq!(after.selection, before.selection);
+        assert_eq!(after.dirty, before.dirty);
+        assert_eq!(after.revision, before.revision);
+        assert_eq!(after.can_undo, before.can_undo);
+        assert_eq!(after.can_redo, before.can_redo);
+        assert_eq!(after.toast_token, before.toast_token);
+        assert_eq!(
+            f.studio
+                .session
+                .as_ref()
+                .unwrap()
+                .undo_label()
+                .map(str::to_owned),
+            undo_label
+        );
+    }
+
+    #[test]
     fn r2d_composed_commit_refuses_a_stale_base_and_keeps_the_later_edit() {
         let mut f = edit_fixture();
         f.studio.flush_commit();
