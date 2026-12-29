@@ -24,6 +24,10 @@ fn main() {
         .define("eigen_assert", Some("BUNGEE_ASSERT1"))
         .define("EIGEN_DONT_PARALLELIZE", Some("1"))
         .define("BUNGEE_VERSION", Some("\"61f52bf\""))
+        // ONNX Runtime's static library exports its own Eigen template
+        // instantiations (same symbol names, different alignment settings).
+        // Rename Bungee's copy so the linker cannot mix the two.
+        .define("Eigen", Some("BungeeEigen"))
         // Signed overflow wraps, as Bungee's CMake asks of GCC and Clang.
         .flag_if_supported("-fwrapv")
         // Eigen's headers are not ours to warn about.
