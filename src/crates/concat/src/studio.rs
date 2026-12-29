@@ -3204,6 +3204,8 @@ impl Studio {
         }
         // The words first, so everything published from here on is in
         // the remembered language.
+        #[cfg(test)]
+        let _language = i18n::language_lock();
         i18n::select(prefs.locale.as_deref().unwrap_or(i18n::ENGLISH), &host.dirs);
         let languages = i18n::languages(&host.dirs);
         let recents = projects::recents(&host.dirs.config);

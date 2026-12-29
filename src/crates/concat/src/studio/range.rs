@@ -628,7 +628,7 @@ mod tests {
     use crate::host::Host;
     use crate::studio::Studio;
     use crate::ui::ToastKind;
-    use concat_doc::model::{Content, LaneId, Media, MediaId, Size};
+    use concat_doc::model::{Content, Item, LaneId, Media, MediaId, Size, Take};
     use concat_host::AppDirs;
     use concat_host::projects;
     use std::path::PathBuf;
@@ -909,6 +909,300 @@ mod tests {
         );
     }
 
+    fn save_and_reopen_fixture(f: &mut EditFixture, label: &str) -> Studio {
+        f.studio
+            .session
+            .as_mut()
+            .expect("session")
+            .save(None)
+            .expect("the isolated project saves");
+        let copy_root = f.root.join(label);
+        copy_dir_all(&f.project_path, &copy_root.join("project")).expect("isolated copy");
+        let reopened_host =
+            Host::start_for_test(AppDirs::under(&copy_root.join("app"))).expect("copy host");
+        let mut reopened = Studio::new(reopened_host);
+        reopened
+            .open_project_at(copy_root.join("project").to_str().expect("copy path"))
+            .expect("the isolated copy opens");
+        reopened
+    }
+
+    /// Checks that exactly one visible video-take copy and one independent,
+    /// unmuted sound-take copy were added and that their footage, relative
+    /// placement, media identity, mute state, row mapping and links match
+    /// the cut/copied pair. Logs the audit trail the task asks for and
+    /// returns the two new ids and the committed document.
+    fn audit_pasted_pair(
+        f: &EditFixture,
+        source_doc: &Document<concat_doc::model::Model>,
+        before_paste: &Document<concat_doc::model::Model>,
+        base_s: f64,
+        case: &str,
+    ) -> (ItemId, ItemId, Document<concat_doc::model::Model>) {
+        let after_doc = f.studio.session.as_ref().expect("session").document();
+        let before_ids: Vec<ItemId> = doc_view::items(before_paste)
+            .into_iter()
+            .map(|(id, _)| id)
+            .collect();
+        let added: Vec<ItemId> = doc_view::items(&after_doc)
+            .into_iter()
+            .map(|(id, _)| id)
+            .filter(|id| !before_ids.contains(id))
+            .collect();
+        let selected: Vec<ItemId> = f
+            .studio
+            .selection
+            .iter()
+            .filter_map(|id| doc_view::parse(id))
+            .collect();
+        assert_eq!(
+            added.len(),
+            2,
+            "{case}: exactly two clips pasted, selection={:?}, toast={}",
+            f.studio.selection,
+            f.studio.toast.message
+        );
+        assert_eq!(
+            selected.len(),
+            2,
+            "{case}: two pasted clips selected, got {:?}",
+            f.studio.selection
+        );
+        assert!(
+            added.iter().all(|id| selected.contains(id))
+                && selected.iter().all(|id| added.contains(id)),
+            "{case}: selection {:?} is exactly the added ids {:?}",
+            selected,
+            added
+        );
+
+        let mut whole: Option<(ItemId, &Item)> = None;
+        let mut sound: Option<(ItemId, &Item)> = None;
+        for id in &added {
+            let item = doc_view::item(&after_doc, *id).expect("added clip exists");
+            let Content::Media(cut) = &item.content else {
+                panic!(
+                    "{case}: pasted clip {id} is not a media clip: {:?}",
+                    item.content
+                );
+            };
+            match &cut.take {
+                Take::Whole => {
+                    assert!(whole.is_none(), "{case}: only one full video take");
+                    whole = Some((*id, item));
+                }
+                Take::Sound => {
+                    assert!(sound.is_none(), "{case}: only one detached sound take");
+                    sound = Some((*id, item));
+                }
+                other => panic!("{case}: unexpected take {other:?}"),
+            }
+        }
+        let (pv_id, pv) = whole.expect("one whole/video take was pasted");
+        let (ps_id, ps) = sound.expect("one detached sound take was pasted");
+        let Content::Media(pv_cut) = &pv.content else {
+            unreachable!()
+        };
+        let Content::Media(ps_cut) = &ps.content else {
+            unreachable!()
+        };
+
+        let source_v = doc_view::item(source_doc, f.video).expect("source V");
+        let source_s = doc_view::item(source_doc, f.sound).expect("source S");
+        let Content::Media(sv_cut) = &source_v.content else {
+            panic!("{case}: source V is media");
+        };
+        let Content::Media(ss_cut) = &source_s.content else {
+            panic!("{case}: source S is media");
+        };
+        assert_eq!(sv_cut.take, Take::Whole, "{case}: source V take");
+        assert_eq!(ss_cut.take, Take::Sound, "{case}: source S take");
+        assert_eq!(pv_cut.take, Take::Whole, "{case}: pasted V take");
+        assert_eq!(ps_cut.take, Take::Sound, "{case}: pasted S take");
+        assert_eq!(pv_cut.stream, sv_cut.stream, "{case}: V stream");
+        assert_eq!(ps_cut.stream, ss_cut.stream, "{case}: S stream");
+
+        let pv_file = doc_view::media_of(&after_doc, pv).expect("pasted V file");
+        let ps_file = doc_view::media_of(&after_doc, ps).expect("pasted S file");
+        let sv_file = doc_view::media_of(source_doc, source_v).expect("source V file");
+        let ss_file = doc_view::media_of(source_doc, source_s).expect("source S file");
+        assert_eq!(pv_file.path, sv_file.path, "{case}: V media path");
+        assert_eq!(pv_file.name, sv_file.name, "{case}: V media name");
+        assert_eq!(pv_file.kind, sv_file.kind, "{case}: V media kind");
+        assert_eq!(pv_file.has_sound, sv_file.has_sound, "{case}: V has sound");
+        assert_eq!(ps_file.path, ss_file.path, "{case}: S media path");
+        assert_eq!(ps_file.name, ss_file.name, "{case}: S media name");
+        assert_eq!(ps_file.kind, ss_file.kind, "{case}: S media kind");
+        assert_eq!(ps_file.has_sound, ss_file.has_sound, "{case}: S has sound");
+
+        let close = |left: f64, right: f64| (left - right).abs() < 1e-4;
+        let origin = doc_view::start_s(source_v).min(doc_view::start_s(source_s));
+        let expected_v = base_s + (doc_view::start_s(source_v) - origin);
+        let expected_s = base_s + (doc_view::start_s(source_s) - origin);
+        assert!(
+            close(doc_view::start_s(pv), expected_v),
+            "{case}: V start {:.3}, expected {expected_v:.3}",
+            doc_view::start_s(pv)
+        );
+        assert!(
+            close(doc_view::start_s(ps), expected_s),
+            "{case}: S start {:.3}, expected {expected_s:.3}",
+            doc_view::start_s(ps)
+        );
+        assert!(
+            close(
+                doc_view::start_s(pv) - doc_view::start_s(ps),
+                doc_view::start_s(source_v) - doc_view::start_s(source_s)
+            ),
+            "{case}: relative V/S start preserved"
+        );
+        for (label, pasted, source) in [("V", pv, source_v), ("S", ps, source_s)] {
+            assert!(
+                close(doc_view::len_s(pasted), doc_view::len_s(source)),
+                "{case}: {label} length {:.3} for {:.3}",
+                doc_view::len_s(pasted),
+                doc_view::len_s(source)
+            );
+            assert!(
+                close(doc_view::in_point_s(pasted), doc_view::in_point_s(source)),
+                "{case}: {label} source offset {:.3} for {:.3}",
+                doc_view::in_point_s(pasted),
+                doc_view::in_point_s(source)
+            );
+            assert_eq!(
+                pasted.disabled, source.disabled,
+                "{case}: {label} disabled state"
+            );
+        }
+        assert_eq!(
+            pv.sound.muted, source_v.sound.muted,
+            "{case}: V mute state copied"
+        );
+        assert_eq!(
+            ps.sound.muted, source_s.sound.muted,
+            "{case}: S mute state copied"
+        );
+        assert!(
+            pv.sound.muted,
+            "{case}: the video copy stays muted so the detached sound is not doubled"
+        );
+        assert!(
+            !ps.sound.muted,
+            "{case}: the independent sound copy is audible"
+        );
+        assert!(
+            close(pv.sound.volume.value, source_v.sound.volume.value),
+            "{case}: V volume"
+        );
+        assert!(
+            close(ps.sound.volume.value, source_s.sound.volume.value),
+            "{case}: S volume"
+        );
+
+        let src_lanes = doc_view::lanes(source_doc);
+        let src_v_row = src_lanes
+            .iter()
+            .position(|lane| *lane == f.video_lane)
+            .expect("source video row");
+        let src_s_row = src_lanes
+            .iter()
+            .position(|lane| *lane == f.sound_lane)
+            .expect("source sound row");
+        let dst_lanes = doc_view::lanes(&after_doc);
+        let pv_row = dst_lanes
+            .iter()
+            .position(|lane| *lane == pv.lane)
+            .expect("target video row");
+        let ps_row = dst_lanes
+            .iter()
+            .position(|lane| *lane == ps.lane)
+            .expect("target sound row");
+        assert_eq!(pv_row, src_v_row, "{case}: V row mapping");
+        assert_eq!(ps_row, src_s_row, "{case}: S row mapping");
+        assert_ne!(pv_row, ps_row, "{case}: V and S are on separate tracks");
+        for (label, item) in [("V", pv), ("S", ps)] {
+            let lane = doc_view::lane(&after_doc, item.lane)
+                .unwrap_or_else(|| panic!("{case}: {label} lane exists"));
+            assert!(
+                lane.visible && !lane.muted,
+                "{case}: {label} lane is visible and sounding"
+            );
+            if let Some(link) = &item.link {
+                assert!(
+                    doc_view::item(&after_doc, link.to).is_some(),
+                    "{case}: {label} link points to an existing clip"
+                );
+            }
+        }
+
+        let held_log: Vec<String> = f
+            .studio
+            .clipboard
+            .iter()
+            .map(|held| {
+                let take = match &held.clip.content {
+                    Content::Media(cut) => format!("{:?}", cut.take),
+                    other => format!("{other:?}"),
+                };
+                format!(
+                    "row={} start={:.3} end={:.3} offset={:.3} len={:.3} take={} muted={} media={:?}",
+                    held.row,
+                    doc_view::start_s(&held.clip),
+                    doc_view::end_s(&held.clip),
+                    doc_view::in_point_s(&held.clip),
+                    doc_view::len_s(&held.clip),
+                    take,
+                    held.clip.sound.muted,
+                    held.media.as_ref().map(|media| media.path.as_str())
+                )
+            })
+            .collect();
+        let final_log: Vec<String> = doc_view::items(&after_doc)
+            .into_iter()
+            .map(|(id, item)| {
+                let take = match &item.content {
+                    Content::Media(cut) => format!("{:?}", cut.take),
+                    other => format!("{other:?}"),
+                };
+                format!(
+                    "{id}@lane={} start={:.3} len={:.3} take={} muted={} link={}",
+                    item.lane,
+                    doc_view::start_s(item),
+                    doc_view::len_s(item),
+                    take,
+                    item.sound.muted,
+                    item.link.is_some()
+                )
+            })
+            .collect();
+        eprintln!("{case}: clipboard=[{}]", held_log.join(" | "));
+        eprintln!(
+            "{case}: added=[{}, {}] rows V {}->{} S {}->{} starts V {:.3} S {:.3} lens V {:.3} S {:.3} offsets V {:.3} S {:.3} mutes V={} S={} disabled V={} S={}",
+            pv_id,
+            ps_id,
+            src_v_row,
+            pv_row,
+            src_s_row,
+            ps_row,
+            doc_view::start_s(pv),
+            doc_view::start_s(ps),
+            doc_view::len_s(pv),
+            doc_view::len_s(ps),
+            doc_view::in_point_s(pv),
+            doc_view::in_point_s(ps),
+            pv.sound.muted,
+            ps.sound.muted,
+            pv.disabled,
+            ps.disabled
+        );
+        eprintln!(
+            "{case}: selection={:?} toast={:?}:{}",
+            f.studio.selection, f.studio.toast.kind, f.studio.toast.message
+        );
+        eprintln!("{case}: final_document=[{}]", final_log.join(" | "));
+        (pv_id, ps_id, after_doc)
+    }
+
     #[test]
     fn l1_cutting_a_video_never_modifies_its_detached_audio_on_a_locked_track() {
         for magnetic in [false, true] {
@@ -1022,126 +1316,462 @@ mod tests {
 
     #[test]
     fn r2b_plain_delete_protects_the_locked_audio_dependency() {
-        let mut f = edit_fixture();
-        copy_independent_as_old_clipboard(&mut f);
-        f.studio.prefs.set_magnetic(false);
-        f.studio.toggle_lock(&f.sound_lane.to_string());
-        assert!(f.studio.lane_locked(f.sound_lane));
-        select_ids(&mut f.studio, &[f.video]);
-        f.studio.flush_commit();
-        let before = edit_state(&f.studio);
-        f.studio.delete_selected();
-        assert_refused_unchanged(&f.studio, &before, "plain delete");
-        assert!(linked_audio_intact(&f.studio, &f));
+        for magnetic in [false, true] {
+            let mut f = edit_fixture();
+            copy_independent_as_old_clipboard(&mut f);
+            f.studio.prefs.set_magnetic(magnetic);
+            f.studio.toggle_lock(&f.sound_lane.to_string());
+            assert!(f.studio.lane_locked(f.sound_lane));
+            select_ids(&mut f.studio, &[f.video]);
+            f.studio.playhead = 3.0;
+            f.studio.range_in = Some(1.0);
+            f.studio.range_out = Some(6.0);
+            f.studio.flush_commit();
+            let before = edit_state(&f.studio);
+            f.studio.delete_selected();
+            assert_refused_unchanged(
+                &f.studio,
+                &before,
+                &format!("plain delete magnetic={magnetic}"),
+            );
+            assert!(
+                linked_audio_intact(&f.studio, &f),
+                "plain delete magnetic={magnetic}: sound stays attached"
+            );
+        }
     }
 
     #[test]
     fn r2b_clip_menu_delete_protects_the_locked_audio_dependency() {
-        let mut f = edit_fixture();
-        copy_independent_as_old_clipboard(&mut f);
-        f.studio.prefs.set_magnetic(false);
-        f.studio.toggle_lock(&f.sound_lane.to_string());
-        assert!(f.studio.lane_locked(f.sound_lane));
-        select_ids(&mut f.studio, &[f.video]);
-        f.studio.flush_commit();
-        let before = edit_state(&f.studio);
-        f.studio.clip_action(&f.video.to_string(), "delete");
-        assert_refused_unchanged(&f.studio, &before, "clip menu delete");
-        assert!(linked_audio_intact(&f.studio, &f));
+        for magnetic in [false, true] {
+            let mut f = edit_fixture();
+            copy_independent_as_old_clipboard(&mut f);
+            f.studio.prefs.set_magnetic(magnetic);
+            f.studio.toggle_lock(&f.sound_lane.to_string());
+            assert!(f.studio.lane_locked(f.sound_lane));
+            select_ids(&mut f.studio, &[f.video]);
+            f.studio.playhead = 3.0;
+            f.studio.range_in = Some(1.0);
+            f.studio.range_out = Some(6.0);
+            f.studio.flush_commit();
+            let before = edit_state(&f.studio);
+            f.studio.clip_action(&f.video.to_string(), "delete");
+            assert_refused_unchanged(
+                &f.studio,
+                &before,
+                &format!("clip menu delete magnetic={magnetic}"),
+            );
+            assert!(
+                linked_audio_intact(&f.studio, &f),
+                "clip menu delete magnetic={magnetic}: sound stays attached"
+            );
+        }
+    }
+
+    #[test]
+    fn r2b_ripple_delete_protects_the_locked_audio_dependency() {
+        for magnetic in [false, true] {
+            let mut f = edit_fixture();
+            copy_independent_as_old_clipboard(&mut f);
+            f.studio.prefs.set_magnetic(magnetic);
+            f.studio.toggle_lock(&f.sound_lane.to_string());
+            assert!(f.studio.lane_locked(f.sound_lane));
+            select_ids(&mut f.studio, &[f.video]);
+            f.studio.playhead = 3.0;
+            f.studio.range_in = Some(1.0);
+            f.studio.range_out = Some(6.0);
+            f.studio.flush_commit();
+            let before = edit_state(&f.studio);
+            f.studio.ripple_delete_selected();
+            assert_refused_unchanged(
+                &f.studio,
+                &before,
+                &format!("ripple delete magnetic={magnetic}"),
+            );
+            assert!(linked_audio_intact(&f.studio, &f));
+            let before_menu = edit_state(&f.studio);
+            f.studio.clip_action(&f.video.to_string(), "ripple-delete");
+            assert_refused_unchanged(
+                &f.studio,
+                &before_menu,
+                &format!("menu ripple delete magnetic={magnetic}"),
+            );
+            assert!(linked_audio_intact(&f.studio, &f));
+        }
+    }
+
+    #[test]
+    fn r2b_right_click_delete_multiselection_refuses_whole_when_dependency_locked() {
+        for magnetic in [false, true] {
+            let mut f = edit_fixture();
+            copy_independent_as_old_clipboard(&mut f);
+            f.studio.prefs.set_magnetic(magnetic);
+            f.studio.toggle_lock(&f.sound_lane.to_string());
+            select_ids(&mut f.studio, &[f.video, f.independent]);
+            f.studio.flush_commit();
+            let before = edit_state(&f.studio);
+            f.studio.clip_action(&f.video.to_string(), "delete");
+            assert_refused_unchanged(
+                &f.studio,
+                &before,
+                &format!("multi menu delete magnetic={magnetic}"),
+            );
+            assert!(linked_audio_intact(&f.studio, &f));
+            assert!(
+                doc_view::item(f.studio.committed(), f.independent).is_some(),
+                "the whole multiselection is refused, C included"
+            );
+        }
+    }
+
+    #[test]
+    fn r2b_locked_clip_and_mixed_selection_keep_unrelated_edits_available() {
+        for magnetic in [false, true] {
+            let mut f = edit_fixture();
+            copy_independent_as_old_clipboard(&mut f);
+            f.studio.prefs.set_magnetic(magnetic);
+            f.studio.toggle_lock(&f.sound_lane.to_string());
+            select_ids(&mut f.studio, &[f.sound]);
+            f.studio.playhead = 2.0;
+            f.studio.range_in = Some(1.0);
+            f.studio.range_out = Some(5.0);
+            f.studio.flush_commit();
+            let before = edit_state(&f.studio);
+            f.studio.delete_selected();
+            assert_refused_unchanged(
+                &f.studio,
+                &before,
+                &format!("locked clip plain delete magnetic={magnetic}"),
+            );
+            assert!(linked_audio_intact(&f.studio, &f));
+            let before_menu = edit_state(&f.studio);
+            f.studio.clip_action(&f.sound.to_string(), "delete");
+            assert_refused_unchanged(
+                &f.studio,
+                &before_menu,
+                &format!("locked clip menu delete magnetic={magnetic}"),
+            );
+            assert!(linked_audio_intact(&f.studio, &f));
+
+            // A normal unrelated clip still deletes while S's track is
+            // locked: no global disable.
+            let mut f = edit_fixture();
+            copy_independent_as_old_clipboard(&mut f);
+            f.studio.prefs.set_magnetic(magnetic);
+            f.studio.toggle_lock(&f.sound_lane.to_string());
+            select_ids(&mut f.studio, &[f.independent]);
+            f.studio.flush_commit();
+            let before = edit_state(&f.studio);
+            f.studio.delete_selected();
+            assert!(
+                doc_view::item(f.studio.committed(), f.independent).is_none(),
+                "unrelated C deletes magnetic={magnetic}",
+            );
+            assert!(linked_audio_intact(&f.studio, &f));
+            assert_eq!(
+                f.studio.revision,
+                before.revision + 1,
+                "unrelated C one commit magnetic={magnetic}"
+            );
+
+            // Locked S in a mixed selection is skipped while unrelated C
+            // still deletes.
+            let mut f = edit_fixture();
+            copy_independent_as_old_clipboard(&mut f);
+            f.studio.prefs.set_magnetic(magnetic);
+            f.studio.toggle_lock(&f.sound_lane.to_string());
+            select_ids(&mut f.studio, &[f.sound, f.independent]);
+            f.studio.flush_commit();
+            let before = edit_state(&f.studio);
+            f.studio.delete_selected();
+            assert!(
+                doc_view::item(f.studio.committed(), f.independent).is_none(),
+                "mixed selection deletes unrelated C magnetic={magnetic}"
+            );
+            assert!(
+                doc_view::item(f.studio.committed(), f.sound).is_some(),
+                "mixed selection skips locked S magnetic={magnetic}"
+            );
+            assert!(linked_audio_intact(&f.studio, &f));
+            assert_eq!(f.studio.revision, before.revision + 1);
+        }
+    }
+
+    #[test]
+    fn r2b_plain_and_menu_delete_refuse_splitting_a_group() {
+        for magnetic in [false, true] {
+            let mut f = edit_fixture();
+            copy_independent_as_old_clipboard(&mut f);
+            f.studio.prefs.set_magnetic(magnetic);
+            f.studio.apply(Command::GroupClips {
+                items: vec![f.video, f.sound],
+            });
+            select_ids(&mut f.studio, &[f.video]);
+            f.studio.flush_commit();
+            let before = edit_state(&f.studio);
+            f.studio.delete_selected();
+            assert_refused_unchanged(
+                &f.studio,
+                &before,
+                &format!("plain group delete magnetic={magnetic}"),
+            );
+            assert!(linked_audio_intact(&f.studio, &f));
+            let doc = f.studio.committed();
+            let v = doc_view::item(doc, f.video).unwrap();
+            let s = doc_view::item(doc, f.sound).unwrap();
+            assert!(v.group.is_some(), "group stays on V");
+            assert_eq!(v.group, s.group, "group stays together");
+
+            select_ids(&mut f.studio, &[f.video]);
+            f.studio.flush_commit();
+            let before_menu = edit_state(&f.studio);
+            f.studio.clip_action(&f.video.to_string(), "delete");
+            assert_refused_unchanged(
+                &f.studio,
+                &before_menu,
+                &format!("menu group delete magnetic={magnetic}"),
+            );
+            assert!(linked_audio_intact(&f.studio, &f));
+
+            // Control: selecting the whole group deletes it together.
+            select_ids(&mut f.studio, &[f.video, f.sound]);
+            f.studio.flush_commit();
+            let before_control = edit_state(&f.studio);
+            f.studio.delete_selected();
+            assert!(
+                doc_view::item(f.studio.committed(), f.video).is_none()
+                    && doc_view::item(f.studio.committed(), f.sound).is_none(),
+                "selecting the whole group deletes it magnetic={magnetic}"
+            );
+            assert!(
+                doc_view::item(f.studio.committed(), f.independent).is_some(),
+                "C survives group deletion magnetic={magnetic}"
+            );
+            assert_eq!(f.studio.revision, before_control.revision + 1);
+        }
+    }
+
+    #[test]
+    fn r2b_transition_survives_locked_delete_refusal_and_control_delete() {
+        for magnetic in [false, true] {
+            let mut f = edit_fixture();
+            copy_independent_as_old_clipboard(&mut f);
+            let transition = f
+                .studio
+                .apply(Command::AddTransitionClip {
+                    start: doc_view::tick(5.0),
+                    len: Some(doc_view::len(1.0)),
+                    package: "concat.cross-fade".to_owned(),
+                    name: "Fade".to_owned(),
+                    lane: None,
+                })
+                .expect("a real transition clip is added")
+                .typed::<ItemId>()
+                .expect("transition id");
+            f.studio.flush_commit();
+            let transition_before = doc_view::item(f.studio.committed(), transition)
+                .expect("transition exists")
+                .clone();
+            f.studio.prefs.set_magnetic(magnetic);
+            f.studio.toggle_lock(&f.sound_lane.to_string());
+            f.studio.playhead = 3.0;
+            f.studio.range_in = Some(1.0);
+            f.studio.range_out = Some(6.0);
+            select_ids(&mut f.studio, &[f.video]);
+            f.studio.flush_commit();
+            let before = edit_state(&f.studio);
+            f.studio.delete_selected();
+            assert_refused_unchanged(
+                &f.studio,
+                &before,
+                &format!("transition guarded delete magnetic={magnetic}"),
+            );
+            assert!(linked_audio_intact(&f.studio, &f));
+            assert_eq!(
+                doc_view::item(f.studio.committed(), transition).cloned(),
+                Some(transition_before.clone()),
+                "the real transition stays unchanged after the refusal magnetic={magnetic}"
+            );
+
+            // Control: an unrelated unlocked clip still deletes normally
+            // with the lock and transition present.
+            f.studio.range_in = None;
+            f.studio.range_out = None;
+            select_ids(&mut f.studio, &[f.independent]);
+            f.studio.flush_commit();
+            let before_control = edit_state(&f.studio);
+            f.studio.delete_selected();
+            assert!(
+                doc_view::item(f.studio.committed(), f.independent).is_none(),
+                "control delete removes C magnetic={magnetic}"
+            );
+            assert!(linked_audio_intact(&f.studio, &f));
+            assert_eq!(
+                doc_view::item(f.studio.committed(), transition).cloned(),
+                Some(transition_before),
+                "the real transition stays through the control delete magnetic={magnetic}"
+            );
+            assert_eq!(f.studio.revision, before_control.revision + 1);
+        }
     }
 
     #[test]
     fn l4_unlocked_linked_pair_cuts_once_and_undo_redo_restore_the_relation() {
-        let mut f = edit_fixture();
-        select_ids(&mut f.studio, &[f.video, f.sound]);
-        f.studio.flush_commit();
-        let before = edit_state(&f.studio);
-        let original_doc = f.studio.session.as_ref().unwrap().document();
-        let v_start = doc_view::start_s(doc_view::item(&original_doc, f.video).unwrap());
-        let s_start = doc_view::start_s(doc_view::item(&original_doc, f.sound).unwrap());
-        let v_len = doc_view::len_s(doc_view::item(&original_doc, f.video).unwrap());
-        let s_len = doc_view::len_s(doc_view::item(&original_doc, f.sound).unwrap());
+        for magnetic in [false, true] {
+            for direct_cut in [false, true] {
+                let mut f = edit_fixture();
+                f.studio.prefs.set_magnetic(magnetic);
+                select_ids(&mut f.studio, &[f.video, f.sound]);
+                f.studio.flush_commit();
+                let original_doc = f.studio.session.as_ref().unwrap().document();
+                let before_cut = edit_state(&f.studio);
+                let original_v = doc_view::item(&original_doc, f.video).unwrap().clone();
+                let original_s = doc_view::item(&original_doc, f.sound).unwrap().clone();
 
-        f.studio.cut_selected_clips();
-        assert_eq!(f.studio.revision, before.revision + 1, "L4 one commit");
-        let after_cut_doc = f.studio.session.as_ref().unwrap().document();
-        assert!(
-            doc_view::item(f.studio.committed(), f.video).is_none(),
-            "L4 V is cut"
-        );
-        assert!(
-            doc_view::item(f.studio.committed(), f.sound).is_none(),
-            "L4 S is cut"
-        );
-        assert_eq!(f.studio.clipboard.len(), 2, "L4 both clips are held");
-        assert_eq!(f.studio.toast.kind, ToastKind::Done);
+                f.studio.cut_selected_clips();
+                let case_cut = format!("L4 magnetic={magnetic} direct={direct_cut}");
+                assert_eq!(
+                    f.studio.revision,
+                    before_cut.revision + 1,
+                    "{case_cut}: one cut commit"
+                );
+                let cut_doc = f.studio.session.as_ref().unwrap().document();
+                assert!(
+                    doc_view::item(&cut_doc, f.video).is_none()
+                        && doc_view::item(&cut_doc, f.sound).is_none(),
+                    "{case_cut}: both original clips are cut"
+                );
+                assert!(
+                    doc_view::item(&cut_doc, f.independent).is_some(),
+                    "{case_cut}: C stays"
+                );
+                assert_eq!(f.studio.clipboard.len(), 2, "{case_cut}: both clips held");
+                assert_eq!(
+                    f.studio.toast.kind,
+                    ToastKind::Done,
+                    "{case_cut}: cut notice"
+                );
 
-        f.studio.undo();
-        let after_undo = f.studio.session.as_ref().unwrap().document();
-        let v = doc_view::item(&after_undo, f.video).expect("L4 undo restores V");
-        let s = doc_view::item(&after_undo, f.sound).expect("L4 undo restores S");
-        assert!(v.link.is_none(), "L4 undo keeps V unlinked");
-        assert_eq!(
-            s.link.as_ref().map(|link| link.to),
-            Some(f.video),
-            "L4 undo restores S -> V"
-        );
-        assert_eq!((v.lane, s.lane), (f.video_lane, f.sound_lane));
-        assert_eq!(
-            (doc_view::start_s(v), doc_view::start_s(s)),
-            (v_start, s_start),
-            "L4 undo restores starts"
-        );
-        assert_eq!(
-            (doc_view::len_s(v), doc_view::len_s(s)),
-            (v_len, s_len),
-            "L4 undo restores lengths"
-        );
+                if !direct_cut {
+                    f.studio.undo();
+                    let undo_doc = f.studio.session.as_ref().unwrap().document();
+                    assert!(
+                        undo_doc.same_content(&original_doc),
+                        "{case_cut}: one undo restores the cut pair"
+                    );
+                    let v_undo = doc_view::item(&undo_doc, f.video).unwrap();
+                    let s_undo = doc_view::item(&undo_doc, f.sound).unwrap();
+                    assert_eq!(v_undo, &original_v, "{case_cut}: undo restores V");
+                    assert_eq!(s_undo, &original_s, "{case_cut}: undo restores S");
+                    assert_eq!(
+                        s_undo.link.as_ref().map(|link| link.to),
+                        Some(f.video),
+                        "{case_cut}: undo restores S -> V link"
+                    );
+                    f.studio.redo();
+                    assert!(
+                        f.studio
+                            .session
+                            .as_ref()
+                            .unwrap()
+                            .document()
+                            .same_content(&cut_doc),
+                        "{case_cut}: redo returns to the cut document"
+                    );
+                }
 
-        f.studio.redo();
-        assert!(
-            f.studio
-                .session
-                .as_ref()
-                .unwrap()
-                .document()
-                .same_content(&after_cut_doc),
-            "L4 redo returns to the same cut document"
-        );
-        assert!(doc_view::item(f.studio.committed(), f.video).is_none());
-        assert!(doc_view::item(f.studio.committed(), f.sound).is_none());
+                // The paste target is free on both tracks under either
+                // magnetic mode, so a two-clip paste must keep both items.
+                f.studio.playhead = 30.0;
+                f.studio.flush_commit();
+                let before_paste_doc = f.studio.session.as_ref().unwrap().document();
+                let before_paste = edit_state(&f.studio);
+                f.studio.paste_clips(None);
+                let case = case_cut;
+                assert_eq!(
+                    f.studio.revision,
+                    before_paste.revision + 1,
+                    "{case}: paste is one commit"
+                );
+                let (pv_id, ps_id, pasted_doc) =
+                    audit_pasted_pair(&f, &original_doc, &before_paste_doc, 30.0, &case);
+                assert!(
+                    doc_view::item(&pasted_doc, f.video).is_none()
+                        && doc_view::item(&pasted_doc, f.sound).is_none(),
+                    "{case}: originals stay cut; copies carry new ids"
+                );
+                assert_eq!(
+                    doc_view::item(&pasted_doc, f.independent),
+                    doc_view::item(&before_paste_doc, f.independent),
+                    "{case}: C unchanged by the paste"
+                );
 
-        // Pasting the cut pair back does not leave a dangling link: under
-        // the project's existing copy rules, copies start unlinked.
-        f.studio.playhead = 0.0;
-        let before_paste = doc_view::items(f.studio.committed()).len();
-        f.studio.paste_clips(None);
-        let pasted_count = doc_view::items(f.studio.committed()).len() - before_paste;
-        eprintln!(
-            "L4 paste after cutting the linked pair: {pasted_count} clip(s) placed, selection={:?}, toast={}",
-            f.studio.selection, f.studio.toast.message
-        );
-        assert!(
-            pasted_count == 2,
-            "L4 expected two clips, got {pasted_count}: selection={:?} toast={}",
-            f.studio.selection,
-            f.studio.toast.message
-        );
-        let pasted: Vec<(String, &concat_doc::model::Item)> = f
-            .studio
-            .clips()
-            .into_iter()
-            .filter(|(id, _)| f.studio.selection.contains(id))
-            .collect();
-        assert_eq!(pasted.len(), pasted_count, "L4 pasted clips are selected");
-        assert!(
-            pasted
-                .iter()
-                .all(|(_, item)| item.link.as_ref().is_none_or(|link| {
-                    doc_view::item(f.studio.committed(), link.to).is_some()
-                })),
-            "L4 pasted clips have no dangling link"
-        );
+                // One undo takes back only the paste; a second undo puts
+                // the cut relation back. One redo each replays them.
+                f.studio.undo();
+                assert!(
+                    f.studio
+                        .session
+                        .as_ref()
+                        .unwrap()
+                        .document()
+                        .same_content(&cut_doc),
+                    "{case}: one undo removes only the paste"
+                );
+                f.studio.undo();
+                assert!(
+                    f.studio
+                        .session
+                        .as_ref()
+                        .unwrap()
+                        .document()
+                        .same_content(&original_doc),
+                    "{case}: second undo restores the pre-cut linked pair"
+                );
+                f.studio.redo();
+                assert!(
+                    f.studio
+                        .session
+                        .as_ref()
+                        .unwrap()
+                        .document()
+                        .same_content(&cut_doc),
+                    "{case}: first redo returns to the cut"
+                );
+                f.studio.redo();
+                assert!(
+                    f.studio
+                        .session
+                        .as_ref()
+                        .unwrap()
+                        .document()
+                        .same_content(&pasted_doc),
+                    "{case}: second redo returns to the pasted pair"
+                );
+
+                let reopened =
+                    save_and_reopen_fixture(&mut f, &format!("reopen-{magnetic}-{direct_cut}"));
+                assert!(
+                    reopened
+                        .session
+                        .as_ref()
+                        .unwrap()
+                        .document()
+                        .same_content(&pasted_doc),
+                    "{case}: saved and reopened project keeps the pasted pair"
+                );
+                assert!(
+                    doc_view::item(reopened.committed(), pv_id).is_some()
+                        && doc_view::item(reopened.committed(), ps_id).is_some(),
+                    "{case}: both pasted ids exist after reopening"
+                );
+                assert_eq!(
+                    doc_view::item(reopened.committed(), f.independent),
+                    doc_view::item(&cut_doc, f.independent),
+                    "{case}: C survives save and reopen"
+                );
+            }
+        }
 
         // An independent clip still cuts normally when nothing is locked.
         let mut f = edit_fixture();
@@ -1158,6 +1788,213 @@ mod tests {
         assert_eq!(f.studio.revision, before.revision + 1);
         f.studio.undo();
         assert!(doc_view::item(f.studio.committed(), f.independent).is_some());
+    }
+
+    #[test]
+    fn r2b_paste_into_another_project_rolls_back_scratch_and_retries_cleanly() {
+        let mut f = edit_fixture();
+        let source_doc = f.studio.session.as_ref().unwrap().document();
+        select_ids(&mut f.studio, &[f.video, f.sound]);
+        f.studio.copy_clips(None);
+        assert_eq!(
+            f.studio.clipboard.len(),
+            2,
+            "pair copied for another project"
+        );
+
+        let other_parent = f.root.join("other");
+        let info = projects::create(
+            other_parent.to_str().expect("other path"),
+            "other",
+            320,
+            180,
+            30,
+            1,
+            [0, 0, 0, 255],
+        )
+        .expect("other project");
+        f.studio.open_project(info).expect("other project opens");
+        if doc_view::lanes(f.studio.committed()).len() < 2 {
+            f.studio
+                .apply(Command::AddTrack { bottom: false })
+                .expect("a second track for the pair");
+        }
+        f.studio.flush_commit();
+        f.studio.playhead = 0.0;
+        f.studio.selection.clear();
+        let before = edit_state(&f.studio);
+        let before_bin = doc_view::bin(f.studio.committed()).count();
+        let before_items = doc_view::items(f.studio.committed()).len();
+        let before_lanes = doc_view::lanes(f.studio.committed()).len();
+        assert_eq!(
+            f.studio.clipboard.len(),
+            2,
+            "clipboard survives opening a project"
+        );
+
+        f.studio.paste_clips_failing_at(None, 1);
+        assert_refused_unchanged(&f.studio, &before, "cross-project injected failure");
+        assert_eq!(
+            doc_view::bin(f.studio.committed()).count(),
+            before_bin,
+            "failed paste leaves no temporary media in the bin"
+        );
+        assert_eq!(
+            doc_view::items(f.studio.committed()).len(),
+            before_items,
+            "failed paste leaves no clip half-placed"
+        );
+        assert_eq!(
+            doc_view::lanes(f.studio.committed()).len(),
+            before_lanes,
+            "failed paste creates no lane"
+        );
+        assert_eq!(
+            f.studio.clipboard.len(),
+            2,
+            "failed paste keeps the clipboard"
+        );
+        assert!(
+            f.studio.toast.message.contains("clip 2"),
+            "the failure names the second clip: {}",
+            f.studio.toast.message
+        );
+
+        let retry_before_doc = f.studio.session.as_ref().unwrap().document();
+        let retry_before_ids: Vec<ItemId> = doc_view::items(&retry_before_doc)
+            .into_iter()
+            .map(|(id, _)| id)
+            .collect();
+        f.studio.flush_commit();
+        let retry_revision = f.studio.revision;
+        f.studio.paste_clips(None);
+        assert_eq!(
+            f.studio.revision,
+            retry_revision + 1,
+            "retry pastes the whole pair in one commit"
+        );
+        let (pv, ps, after_doc) = audit_pasted_pair(
+            &f,
+            &source_doc,
+            &retry_before_doc,
+            0.0,
+            "cross-project retry",
+        );
+        assert_eq!(
+            doc_view::bin(&after_doc).count(),
+            before_bin + 1,
+            "the retry adds the file to the bin exactly once"
+        );
+        assert_eq!(
+            doc_view::items(&after_doc).len(),
+            before_items + 2,
+            "the retry adds both pasted clips"
+        );
+        assert!(
+            pv != ps && !retry_before_ids.contains(&pv) && !retry_before_ids.contains(&ps),
+            "the retry allocates two fresh ids inside the destination project"
+        );
+    }
+
+    #[test]
+    fn r2b_tail_fast_path_and_single_clip_paste_still_work() {
+        // Tail paste keeps the fast path for a copied pair already on the
+        // timeline and pasted past every clip on both tracks.
+        let mut f = edit_fixture();
+        let source_doc = f.studio.session.as_ref().unwrap().document();
+        select_ids(&mut f.studio, &[f.video, f.sound]);
+        f.studio.copy_clips(None);
+        assert_eq!(f.studio.clipboard.len(), 2);
+        f.studio.playhead = 30.0;
+        f.studio.flush_commit();
+        let before_paste_doc = f.studio.session.as_ref().unwrap().document();
+        let before_revision = f.studio.revision;
+        let before_items = doc_view::items(&before_paste_doc).len();
+        f.studio.paste_clips(None);
+        assert_eq!(
+            f.studio.revision,
+            before_revision + 1,
+            "tail paste is one commit"
+        );
+        let (_pv, _ps, after_doc) =
+            audit_pasted_pair(&f, &source_doc, &before_paste_doc, 30.0, "tail fast path");
+        assert_eq!(
+            doc_view::items(&after_doc).len(),
+            before_items + 2,
+            "tail paste leaves the originals and adds two copies"
+        );
+        assert!(
+            linked_audio_intact(&f.studio, &f),
+            "the original linked pair is untouched by a tail paste"
+        );
+        assert_eq!(
+            doc_view::item(&after_doc, f.independent),
+            doc_view::item(&before_paste_doc, f.independent),
+            "tail paste leaves C alone"
+        );
+
+        // A single clip pasted after an anchor goes through the whole-copy
+        // path and is one undo step.
+        let mut f = edit_fixture();
+        let source_doc = f.studio.session.as_ref().unwrap().document();
+        select_ids(&mut f.studio, &[f.independent]);
+        f.studio.copy_clips(None);
+        assert_eq!(f.studio.clipboard.len(), 1);
+        let before_paste_doc = f.studio.session.as_ref().unwrap().document();
+        let before_revision = f.studio.revision;
+        f.studio.paste_clips(Some(&f.independent.to_string()));
+        assert_eq!(
+            f.studio.revision,
+            before_revision + 1,
+            "single clip paste is one commit"
+        );
+        let after_doc = f.studio.session.as_ref().unwrap().document();
+        let added: Vec<ItemId> = doc_view::items(&after_doc)
+            .into_iter()
+            .map(|(id, _)| id)
+            .filter(|id| doc_view::item(&before_paste_doc, *id).is_none())
+            .collect();
+        assert_eq!(added.len(), 1, "single paste adds exactly one clip");
+        assert_eq!(
+            f.studio.selection,
+            vec![added[0].to_string()],
+            "single pasted clip is selected"
+        );
+        let source = doc_view::item(&source_doc, f.independent).unwrap();
+        let copy = doc_view::item(&after_doc, added[0]).unwrap();
+        assert_eq!(copy.lane, source.lane, "single copy stays on the row");
+        assert!(
+            (doc_view::start_s(copy) - 22.0).abs() < 1e-4,
+            "single copy lands after the anchor at {:.3}",
+            doc_view::start_s(copy)
+        );
+        assert!(
+            (doc_view::len_s(copy) - doc_view::len_s(source)).abs() < 1e-4,
+            "single copy keeps its length"
+        );
+        assert_eq!(
+            doc_view::media_of(&after_doc, copy).map(|media| media.path.as_str()),
+            doc_view::media_of(&source_doc, source).map(|media| media.path.as_str()),
+            "single copy keeps its media"
+        );
+        assert_eq!(
+            copy.sound.muted, source.sound.muted,
+            "single copy keeps its mute state"
+        );
+        assert!(
+            doc_view::item(&after_doc, f.independent).is_some(),
+            "the anchored original remains"
+        );
+        f.studio.undo();
+        assert!(
+            f.studio
+                .session
+                .as_ref()
+                .unwrap()
+                .document()
+                .same_content(&before_paste_doc),
+            "one undo removes only the single copy"
+        );
     }
 
     #[test]
@@ -1438,6 +2275,8 @@ mod tests {
     #[test]
     fn paste_attributes_in_a_real_session_counts_skips_and_undoes_once() {
         let mut f = edit_fixture();
+        let _language = crate::i18n::language_lock();
+        crate::i18n::select("en", &f.studio.host.dirs);
         let media_id = match &doc_view::item(f.studio.committed(), f.video)
             .expect("V")
             .content
@@ -1456,6 +2295,23 @@ mod tests {
             .expect("same clip is placed")
             .typed::<ItemId>()
             .expect("same id");
+        let locked_lane = f
+            .studio
+            .apply(Command::AddTrack { bottom: false })
+            .expect("a separate track for the locked target")
+            .typed::<LaneId>()
+            .expect("locked lane id");
+        let locked = f
+            .studio
+            .apply(Command::AddClip {
+                media: media_id,
+                lane: locked_lane,
+                start: doc_view::tick(0.0),
+                ripple: false,
+            })
+            .expect("locked target clip is placed")
+            .typed::<ItemId>()
+            .expect("locked target id");
         for item in [f.independent, same] {
             f.studio.apply(Command::SetClipTransform {
                 item,
@@ -1482,14 +2338,42 @@ mod tests {
             },
         });
         f.studio.flush_commit();
+        // The fourth target is a video that would be modified if unlocked
+        // (default rotation/opacity differ from the copied source), but its
+        // track is locked before Paste Attributes opens.
+        let locked_probe = doc_view::item(f.studio.committed(), locked)
+            .expect("locked target")
+            .clone();
+        assert!(locked_probe.picture.rotation.value.abs() < 1e-3);
+        assert!((locked_probe.picture.opacity.value - 1.0).abs() < 1e-3);
+        f.studio.toggle_lock(&locked_lane.to_string());
+        assert!(f.studio.lane_locked(locked_lane));
         f.studio.copy_settings(&f.independent.to_string());
-        select_ids(&mut f.studio, &[f.video, same, f.sound]);
+        select_ids(&mut f.studio, &[f.video, locked, same, f.sound]);
         f.studio.paste_settings(None);
         assert!(f.studio.paste_session.is_some(), "paste sheet opens");
+        {
+            let session = f.studio.paste_session.as_ref().expect("session");
+            assert!(
+                session
+                    .rows
+                    .iter()
+                    .any(|row| !row.header && row.key == "rotation"),
+                "rotation option is offered"
+            );
+            assert!(
+                session
+                    .rows
+                    .iter()
+                    .any(|row| !row.header && row.key == "opacity_blend"),
+                "opacity option is offered"
+            );
+        }
         f.studio.paste_attr_all(false);
         f.studio.paste_attr_toggle("rotation");
         f.studio.paste_attr_toggle("opacity_blend");
         let before = edit_state(&f.studio);
+        let before_doc = f.studio.session.as_ref().unwrap().document();
         f.studio.paste_attr_confirm();
         assert!(f.studio.paste_session.is_none(), "paste sheet closes");
         assert_eq!(
@@ -1498,12 +2382,17 @@ mod tests {
             "paste succeeds: {}",
             f.studio.toast.message
         );
-        eprintln!("04 paste notice: {}", f.studio.toast.message);
+        assert_eq!(
+            f.studio.toast.message,
+            "Pasted to 1 clip(s); skipped 1 locked, 1 incompatible, 1 unchanged.",
+            "actual entry counts modified/locked/incompatible/unchanged exactly once"
+        );
         assert_eq!(f.studio.revision, before.revision + 1, "one batch commit");
-        let doc = f.studio.committed();
-        let v = doc_view::item(doc, f.video).expect("V");
-        let same_item = doc_view::item(doc, same).expect("same");
-        let audio = doc_view::item(doc, f.sound).expect("S");
+        let after_doc = f.studio.session.as_ref().unwrap().document();
+        let v = doc_view::item(&after_doc, f.video).expect("V");
+        let same_item = doc_view::item(&after_doc, same).expect("same");
+        let audio = doc_view::item(&after_doc, f.sound).expect("S");
+        let locked_item = doc_view::item(&after_doc, locked).expect("locked target");
         assert!(
             (v.picture.rotation.value - 12.0).abs() < 1e-3,
             "V rotation changed"
@@ -1512,34 +2401,174 @@ mod tests {
             (v.picture.opacity.value - 0.5).abs() < 1e-3,
             "V opacity changed"
         );
-        assert!(
-            (same_item.picture.rotation.value - 12.0).abs() < 1e-3,
-            "same target stays 12 degrees"
+        assert_eq!(
+            locked_item,
+            doc_view::item(&before_doc, locked).expect("locked before"),
+            "locked target is untouched"
         );
-        assert!(
-            (same_item.picture.opacity.value - 0.5).abs() < 1e-3,
-            "same target stays 0.5 opacity"
+        assert_eq!(
+            same_item,
+            doc_view::item(&before_doc, same).expect("same before"),
+            "unchanged target is untouched"
         );
-        assert!(
-            (audio.picture.rotation.value).abs() < 1e-3,
-            "audio target is untouched"
+        assert_eq!(
+            audio,
+            doc_view::item(&before_doc, f.sound).expect("audio before"),
+            "incompatible audio target is untouched"
         );
         f.studio.undo();
-        let undone = doc_view::item(f.studio.committed(), f.video).expect("V");
-        assert!(undone.picture.rotation.value.abs() < 1e-3, "undo rotation");
         assert!(
-            (undone.picture.opacity.value - 1.0).abs() < 1e-3,
-            "undo opacity"
+            f.studio
+                .session
+                .as_ref()
+                .unwrap()
+                .document()
+                .same_content(&before_doc),
+            "one undo restores all four targets exactly"
         );
         f.studio.redo();
-        let redone = doc_view::item(f.studio.committed(), f.video).expect("V");
         assert!(
-            (redone.picture.rotation.value - 12.0).abs() < 1e-3,
-            "redo rotation"
+            f.studio
+                .session
+                .as_ref()
+                .unwrap()
+                .document()
+                .same_content(&after_doc),
+            "one redo restores the exact paste"
         );
-        assert!(
-            (redone.picture.opacity.value - 0.5).abs() < 1e-3,
-            "redo opacity"
-        );
+        crate::i18n::select("en", &f.studio.host.dirs);
+    }
+
+    #[test]
+    fn r2b_paste_attributes_all_locked_targets_report_nothing_to_paste_in_both_languages() {
+        let fixtures = [
+            ("en", "None of the selected attributes can be applied"),
+            ("zh-Hans", "所选属性无法应用，或未勾选任何属性"),
+        ]
+        .map(|(code, expected)| (code, expected, edit_fixture()));
+        let _language = crate::i18n::language_lock();
+        for (code, expected, mut f) in fixtures {
+            crate::i18n::select(code, &f.studio.host.dirs);
+            f.studio.copy_settings(&f.independent.to_string());
+            f.studio.toggle_lock(&f.video_lane.to_string());
+            f.studio.toggle_lock(&f.sound_lane.to_string());
+            select_ids(&mut f.studio, &[f.video, f.sound]);
+            f.studio.flush_commit();
+            let before = edit_state(&f.studio);
+            let before_doc = f.studio.session.as_ref().unwrap().document();
+            f.studio.paste_settings(None);
+            assert!(
+                f.studio.paste_session.is_none(),
+                "{code}: no sheet opens when every target is locked"
+            );
+            assert_eq!(f.studio.toast.message, expected, "{code}: refusal prompt");
+            assert_eq!(
+                f.studio.toast.token,
+                before.toast_token.wrapping_add(1),
+                "{code}: one prompt"
+            );
+            assert!(
+                f.studio
+                    .session
+                    .as_ref()
+                    .unwrap()
+                    .document()
+                    .same_content(&before_doc),
+                "{code}: document unchanged"
+            );
+            assert_eq!(f.studio.selection, before.selection, "{code}: selection");
+            assert_eq!(f.studio.revision, before.revision, "{code}: revision");
+            assert_eq!(f.studio.dirty, before.dirty, "{code}: dirty flag");
+            assert_eq!(
+                doc_view::item(f.studio.committed(), f.video).cloned(),
+                doc_view::item(&before_doc, f.video).cloned(),
+                "{code}: locked V unchanged"
+            );
+            assert_eq!(
+                doc_view::item(f.studio.committed(), f.sound).cloned(),
+                doc_view::item(&before_doc, f.sound).cloned(),
+                "{code}: locked S unchanged"
+            );
+            crate::i18n::select("en", &f.studio.host.dirs);
+        }
+    }
+
+    #[test]
+    fn r2b_paste_attributes_relocks_before_confirm_and_reports_zero_paste_in_both_languages() {
+        let fixtures = [
+            (
+                "en",
+                "Pasted to 0 clip(s); skipped 1 locked, 0 incompatible, 0 unchanged.",
+            ),
+            (
+                "zh-Hans",
+                "已粘贴到 0 个片段；跳过锁定 1、不兼容 0、无变化 0。",
+            ),
+        ]
+        .map(|(code, expected)| (code, expected, edit_fixture()));
+        let _language = crate::i18n::language_lock();
+        for (code, expected, mut f) in fixtures {
+            crate::i18n::select(code, &f.studio.host.dirs);
+            f.studio.apply(Command::SetClipTransform {
+                item: f.independent,
+                offset_x: None,
+                offset_y: None,
+                rotation: Some(12.0),
+                scale: Some(1.5),
+                stretch_x: None,
+                stretch_y: None,
+            });
+            f.studio.apply(Command::UpdateClip {
+                item: f.independent,
+                patch: ItemPatch {
+                    opacity: Some(0.5),
+                    ..ItemPatch::default()
+                },
+            });
+            f.studio.flush_commit();
+            f.studio.copy_settings(&f.independent.to_string());
+            select_ids(&mut f.studio, &[f.video]);
+            f.studio.paste_settings(None);
+            assert!(
+                f.studio.paste_session.is_some(),
+                "{code}: paste sheet opens while the target is editable"
+            );
+            f.studio.paste_attr_all(false);
+            f.studio.paste_attr_toggle("rotation");
+            f.studio.paste_attr_toggle("opacity_blend");
+            // The lane becomes locked after the sheet has already opened.
+            f.studio.toggle_lock(&f.video_lane.to_string());
+            f.studio.flush_commit();
+            assert!(f.studio.lane_locked(f.video_lane));
+            let before = edit_state(&f.studio);
+            let before_doc = f.studio.session.as_ref().unwrap().document();
+            f.studio.paste_attr_confirm();
+            assert_eq!(
+                f.studio.toast.kind,
+                ToastKind::Failed,
+                "{code}: zero-modification confirmation is a failure notice"
+            );
+            assert_eq!(
+                f.studio.toast.message, expected,
+                "{code}: zero-paste prompt"
+            );
+            assert!(
+                f.studio.paste_session.is_some(),
+                "{code}: the sheet stays open for retry/cancel"
+            );
+            assert_refused_unchanged(
+                &f.studio,
+                &before,
+                &format!("{code}: target locked after opening sheet"),
+            );
+            let v = doc_view::item(f.studio.committed(), f.video).expect("V");
+            let old_v = doc_view::item(&before_doc, f.video).expect("old V");
+            assert_eq!(v, old_v, "{code}: locked target content unchanged");
+            assert!(v.picture.rotation.value.abs() < 1e-3);
+            assert!((v.picture.opacity.value - 1.0).abs() < 1e-3);
+            f.studio.paste_attr_cancel();
+            assert!(f.studio.paste_session.is_none());
+            crate::i18n::select("en", &f.studio.host.dirs);
+        }
     }
 }

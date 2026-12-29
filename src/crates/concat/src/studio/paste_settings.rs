@@ -6,6 +6,8 @@
 //! separately checkable) and pasted onto one or more targets as one undo
 //! step. Keyframes can keep their times or be scaled to the target's length.
 
+use std::collections::HashSet;
+
 use concat_doc::commands::ItemPatch;
 use concat_doc::model::{Animated, Effect, Key, Mask, MaskSource, Title};
 
@@ -703,24 +705,37 @@ impl Studio {
             self.notify(&t("pasteAttr.nothingCopied"), true);
             return;
         };
-        let targets: Vec<String> = match on {
+        let raw_targets: Vec<String> = match on {
             Some(id) if !self.selection.iter().any(|held| held == id) => vec![id.to_owned()],
             _ => self.selection.clone(),
         };
-        let doc = self.doc().clone();
-        let valid: Vec<String> = targets
+        // Keep the original targets for the confirmation statistics: locked
+        // clips must be counted as skipped, not silently dropped before
+        // `plan_paste` sees them. Duplicate ids count once.
+        let mut seen = HashSet::new();
+        let targets: Vec<String> = raw_targets
             .into_iter()
+            .filter(|id| seen.insert(id.clone()))
+            .collect();
+        let doc = self.doc().clone();
+        // Options and compatibility come only from editable clips (present
+        // and on an unlocked lane). A locked clip is still kept in the
+        // session above so confirmation reports it as locked; if nothing is
+        // editable there is no sheet to open.
+        let editable: Vec<String> = targets
+            .iter()
             .filter(|id| {
                 doc_view::parse::<ItemId>(id)
                     .and_then(|item| doc_view::item(&doc, item))
                     .is_some_and(|clip| !self.lane_locked(clip.lane))
             })
+            .cloned()
             .collect();
-        if valid.is_empty() {
+        if editable.is_empty() {
             self.notify(&t("studio.settingsNothingToPaste"), false);
             return;
         }
-        let (rows, has_keys) = paste_rows(&doc, &source, &valid);
+        let (rows, has_keys) = paste_rows(&doc, &source, &editable);
         let option_count = rows.iter().filter(|row| !row.header).count();
         if option_count == 0 {
             self.notify(&t("studio.settingsNothingToPaste"), false);
@@ -728,7 +743,7 @@ impl Studio {
         }
         self.paste_session = Some(PasteSession {
             source,
-            targets: valid,
+            targets,
             rows,
             fit_keys: false,
             has_keys,
