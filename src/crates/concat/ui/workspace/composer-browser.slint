@@ -71,7 +71,7 @@ export component ComposerBrowser inherits VerticalLayout {
             options: root.names; current: root.category;
             changed(i) => { root.choose(i); }
         }
-        if !root.tools: SearchField { text <=> root.query; placeholder: root.letters ? "搜索字幕动画" : "搜索名称或动作"; horizontal-stretch: 1; }
+        if !root.tools: SearchField { text <=> root.query; placeholder: !root.wide ? "搜索" : root.letters ? "搜索字幕动画" : "搜索名称或动作"; horizontal-stretch: 1; }
         if root.tools: Text { text: root.names[root.category]; color: Theme.fg; vertical-alignment: center; }
         if !root.tools: Text { text: "\{root.results.length} 项"; color: Theme.fg-muted; font-size: 11px; vertical-alignment: center; }
     }
