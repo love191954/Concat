@@ -298,6 +298,51 @@ fn on_the_real_disk_two_saves_leave_the_file_and_its_previous() {
     assert_eq!(names, ["concat.json", "concat.json.prev"]);
 }
 
+#[test]
+fn a_synthetic_project_file_and_prev_reopen_with_edit_media_timeline_and_duration() {
+    let (before, after) = before_and_after();
+    let folder = tempfile::tempdir().expect("a folder");
+    let path = folder.path().join("project.concat");
+    let first =
+        save::save(&path, file::write(&before).as_bytes()).expect("the first document save");
+    assert!(!first.kept_previous);
+    let second =
+        save::save(&path, file::write(&after).as_bytes()).expect("the second document save");
+    assert!(second.kept_previous);
+
+    let current = save::open(&path).expect("the current project opens");
+    assert!(same(&current.document, &after));
+    assert!(current.notes.is_empty());
+    let previous = save::open(&companion(&path, ".prev")).expect("the kept previous opens");
+    assert!(same(&previous.document, &before));
+    assert!(previous.notes.is_empty());
+
+    fn extent(doc: &Document<Model>) -> (usize, f64) {
+        let end = doc
+            .items
+            .iter()
+            .filter_map(|(_, item)| item.end())
+            .map(concat_doc::Tick::get)
+            .max()
+            .unwrap_or(0);
+        (
+            doc.items.len(),
+            end as f64 / concat_doc::TICKS_PER_SECOND as f64,
+        )
+    }
+
+    for (label, doc, items, duration) in [
+        ("current", &current.document, 2, 4.0),
+        ("previous", &previous.document, 1, 2.0),
+    ] {
+        assert_eq!(doc.media.len(), 3, "{label}: media");
+        assert_eq!(doc.sequences.len(), 1, "{label}: timeline");
+        let (count, seconds) = extent(doc);
+        assert_eq!(count, items, "{label}: clips");
+        assert!((seconds - duration).abs() < 1e-9, "{label}: {seconds}");
+    }
+}
+
 /// A project, and the same project after an edit.
 fn before_and_after() -> (Document<Model>, Document<Model>) {
     let mut fx = fixture();

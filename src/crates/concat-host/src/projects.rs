@@ -47,6 +47,60 @@ pub fn is_project(root: &Path) -> bool {
     manifest_path(root).is_file()
 }
 
+/// Reads the manifest bytes from whichever name the project uses, trying the
+/// current name and then the legacy names with the read itself instead of a
+/// separate `is_file` probe. A probe run beside a save can disagree with the
+/// next open; picking and reading one candidate under the project write lock
+/// keeps a save from making an existing project look absent to a reader.
+fn read_manifest(root: &Path) -> Result<Option<(PathBuf, Vec<u8>)>, String> {
+    let current = root.join(MANIFEST);
+    match std::fs::read(&current) {
+        Ok(bytes) => return Ok(Some((current, bytes))),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(format!("could not read {}: {error}", current.display())),
+    }
+    for legacy in LEGACY_MANIFESTS {
+        let candidate = root.join(legacy);
+        match std::fs::read(&candidate) {
+            Ok(bytes) => return Ok(Some((candidate, bytes))),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => {
+                return Err(format!("could not read {}: {error}", candidate.display()));
+            }
+        }
+    }
+    Ok(None)
+}
+
+/// The manifest a save should replace: the current name when it exists, a
+/// legacy name when only that exists, and the current name for a fresh folder.
+/// Unlike [`manifest_path`], an inspection error other than NotFound is
+/// returned instead of being treated as absence, so a transient permission
+/// problem cannot silently create a second manifest beside a legacy one.
+fn write_target(root: &Path) -> Result<PathBuf, String> {
+    let current = root.join(MANIFEST);
+    match std::fs::metadata(&current) {
+        Ok(_) => return Ok(current),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(format!("could not inspect {}: {error}", current.display())),
+    }
+    for legacy in LEGACY_MANIFESTS {
+        let candidate = root.join(legacy);
+        match std::fs::metadata(&candidate) {
+            Ok(metadata) if metadata.is_file() => return Ok(candidate),
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => {
+                return Err(format!(
+                    "could not inspect {}: {error}",
+                    candidate.display()
+                ));
+            }
+        }
+    }
+    Ok(current)
+}
+
 const RECENTS: &str = "recents.json";
 /// Locked by whichever process is changing the recents list.
 const RECENTS_LOCK: &str = "recents.lock";
@@ -441,7 +495,7 @@ static NEXT_TEMPORARY: AtomicU64 = AtomicU64::new(0);
 /// interrupted halfway is worse than no save at all - a truncated manifest
 /// loses the project, while a failed rename leaves the previous one intact.
 fn write_manifest(root: &Path, encoded: &[u8]) -> Result<(), String> {
-    let manifest = manifest_path(root);
+    let manifest = write_target(root)?;
     let mut temporary = Temporary::open(root, MANIFEST)?;
     temporary.write(encoded)?;
     temporary.commit(&manifest)
@@ -470,11 +524,17 @@ pub fn read_document(path: &str) -> Result<Option<serde_json::Value>, String> {
 /// [`read_document`], with the bytes the document was read from: what
 /// [`keep_opened_copy`] keeps.
 pub fn read_document_as_stored(path: &str) -> Result<Option<(serde_json::Value, Vec<u8>)>, String> {
-    let manifest = manifest_path(Path::new(path));
-    let bytes = match std::fs::read(&manifest) {
-        Ok(bytes) => bytes,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(format!("could not read {}: {error}", manifest.display())),
+    let root = Path::new(path);
+    let state = write_state(&project_key(root));
+    // The same lock save_ordered holds across the rename: a reader sees the
+    // complete document from before or after that save, never the instant in
+    // between where a probe could decide the manifest is missing.
+    let _reading = state
+        .writing
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let Some((manifest, bytes)) = read_manifest(root)? else {
+        return Ok(None);
     };
     serde_json::from_slice(&bytes)
         .map(|document| Some((document, bytes)))
@@ -551,10 +611,21 @@ pub fn keep_earlier_copy(path: &str, bytes: &[u8]) -> Result<PathBuf, String> {
 /// Reads an existing project's settings.
 pub fn open(path: &str) -> Result<ProjectInfo, String> {
     let root = PathBuf::from(path);
-    let manifest = manifest_path(&root);
-
-    let bytes = std::fs::read(&manifest)
-        .map_err(|error| format!("could not read {}: {error}", manifest.display()))?;
+    let state = write_state(&project_key(&root));
+    let _reading = state
+        .writing
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let Some((manifest, bytes)) = read_manifest(&root)? else {
+        let missing = std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            "the project manifest is missing",
+        );
+        return Err(format!(
+            "could not read {}: {missing}",
+            root.join(MANIFEST).display()
+        ));
+    };
     let document: Manifest = serde_json::from_slice(&bytes)
         .map_err(|error| format!("{} is not a Concat project: {error}", manifest.display()))?;
 
@@ -616,8 +687,10 @@ pub fn save_document_ordered(
     let encoded = serde_json::to_vec_pretty(&manifest)
         .map_err(|error| format!("could not encode the manifest: {error}"))?;
     // Rewritten only when it says something new: most saves change the
-    // edit and not the name.
-    let current = std::fs::read(manifest_path(root)).ok();
+    // edit and not the name. Read through the same candidate reader as an
+    // open, under the write lock, so a corrupt or unreadable manifest is a
+    // failure rather than silently treated as different bytes.
+    let current = read_manifest(root)?.map(|(_, bytes)| bytes);
     if current.as_deref() != Some(encoded.as_slice()) {
         write_manifest(root, &encoded)?;
     }
