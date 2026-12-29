@@ -670,10 +670,7 @@ impl Studio {
                 if whole {
                     self.remove_selected(ripple);
                 } else {
-                    self.apply(Command::RemoveClips {
-                        items: vec![item_id],
-                        ripple,
-                    });
+                    self.remove_ids(&[item_id], ripple);
                 }
                 self.menu_target = None;
             }

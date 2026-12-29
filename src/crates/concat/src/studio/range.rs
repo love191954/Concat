@@ -222,38 +222,40 @@ impl Studio {
     /// on a locked lane, or a partner outside the set that would be left
     /// half-attached. Such a relation cannot be split safely, so the whole
     /// operation is refused instead of leaving a dangling group or link.
-    fn range_relation_conflict(&self, targets: &[ItemId], _keep_whole: bool) -> bool {
+    /// Reverse links come from the document's index rather than rescanning
+    /// every clip; grouped items only scan when the target is in a group.
+    pub(super) fn relation_conflict(&self, targets: &[ItemId]) -> bool {
         let doc = self.doc();
         let ids: HashSet<ItemId> = targets.iter().copied().collect();
-        let all: Vec<(ItemId, &Item)> = doc_view::items(doc);
-        let mut related: Vec<ItemId> = Vec::new();
+        let conflicts = |other: ItemId| -> bool {
+            !ids.contains(&other)
+                || doc_view::item(doc, other).is_some_and(|item| self.lane_locked(item.lane))
+        };
+        let mut grouped: Option<Vec<(ItemId, &Item)>> = None;
         for id in targets {
             let Some(item) = doc_view::item(doc, *id) else {
                 continue;
             };
+            if let Some(link) = &item.link
+                && conflicts(link.to)
+            {
+                return true;
+            }
+            for other in doc.items.index().tied_to(*id) {
+                if conflicts(other) {
+                    return true;
+                }
+            }
             if let Some(group) = item.group.as_deref() {
-                for (other, _) in &all {
-                    if doc_view::item(doc, *other)
-                        .is_some_and(|i| i.group.as_deref() == Some(group))
-                    {
-                        related.push(*other);
+                let all = grouped.get_or_insert_with(|| doc_view::items(doc));
+                for (other, other_item) in all.iter() {
+                    if other_item.group.as_deref() == Some(group) && conflicts(*other) {
+                        return true;
                     }
                 }
             }
-            if let Some(link) = &item.link {
-                related.push(link.to);
-            }
-            for (other, other_item) in &all {
-                if other_item.link.as_ref().is_some_and(|l| l.to == *id) {
-                    related.push(*other);
-                }
-            }
         }
-        related.iter().any(|other| {
-            !ids.contains(other) || {
-                doc_view::item(doc, *other).is_some_and(|item| self.lane_locked(item.lane))
-            }
-        })
+        false
     }
 
     /// The unlocked clips the range touches; locked lanes stay as they are.
@@ -288,7 +290,7 @@ impl Studio {
             self.notify(&t("studio.rangeNoClips"), true);
             return;
         }
-        if self.range_relation_conflict(&items, false) {
+        if self.relation_conflict(&items) {
             self.notify(&t("studio.rangeGroupLocked"), true);
             return;
         }
@@ -383,7 +385,7 @@ impl Studio {
             self.notify(&t("studio.cutNothing"), true);
             return;
         }
-        if self.range_relation_conflict(&targets, false) {
+        if self.relation_conflict(&targets) {
             self.notify(&t("studio.rangeGroupLocked"), true);
             return;
         }

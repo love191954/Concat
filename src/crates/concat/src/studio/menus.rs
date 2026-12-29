@@ -877,17 +877,42 @@ impl Studio {
     }
 
     pub(super) fn remove_selected(&mut self, ripple: bool) -> super::edit::EditOutcome {
-        let doomed: Vec<ItemId> = self
+        let selected: Vec<ItemId> = self
             .selection
             .iter()
-            .filter(|id| {
-                self.clip(id)
-                    .is_some_and(|clip| !self.lane_locked(clip.lane))
-            })
             .filter_map(|id| doc_view::parse(id))
             .collect();
-        if doomed.is_empty() {
+        self.remove_ids(&selected, ripple)
+    }
+
+    /// Deletes exactly `ids` subject to one lock/relation guard, used by
+    /// keyboard shortcuts, context menus and the selection commands alike.
+    /// Locked targets are skipped; any linked or grouped partner that
+    /// would be split off or lives on a locked track refuses the whole
+    /// operation before a command reaches the session. An empty target
+    /// list from an empty selection stays silent; a non-empty request
+    /// whose clips are all locked explains why nothing happened.
+    pub(super) fn remove_ids(&mut self, ids: &[ItemId], ripple: bool) -> super::edit::EditOutcome {
+        if ids.is_empty() {
             return super::edit::EditOutcome::Refused(t("studio.cutNothing"));
+        }
+        let doomed: Vec<ItemId> = ids
+            .iter()
+            .copied()
+            .filter(|id| {
+                self.clip(&id.to_string())
+                    .is_some_and(|clip| !self.lane_locked(clip.lane))
+            })
+            .collect();
+        if doomed.is_empty() {
+            let message = t("studio.cutNothing");
+            self.notify(&message, true);
+            return super::edit::EditOutcome::Refused(message);
+        }
+        if self.relation_conflict(&doomed) {
+            let message = t("studio.rangeGroupLocked");
+            self.notify(&message, true);
+            return super::edit::EditOutcome::Refused(message);
         }
         let outcome = self.apply_result(Command::RemoveClips {
             items: doomed,
