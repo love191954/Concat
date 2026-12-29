@@ -746,11 +746,19 @@ mod tests {
             .output()
             .unwrap();
         let stderr = String::from_utf8_lossy(&out.stderr);
-        assert!(!out.status.success(), "the child did not crash: {stderr}");
+        let code = out
+            .status
+            .code()
+            .map(|code| format!("{:#010X}", code as u32))
+            .unwrap_or_else(|| "no exit code".to_owned());
+        assert!(
+            !out.status.success(),
+            "the child did not crash ({code}): {stderr}"
+        );
         let line = stderr
             .lines()
             .find(|line| line.starts_with("FATAL ["))
-            .unwrap_or_else(|| panic!("no crash line in: {stderr}"));
+            .unwrap_or_else(|| panic!("no crash line (exit {code}) in: {stderr}"));
         #[cfg(unix)]
         assert!(
             line.contains("SIGSEGV") || line.contains("SIGBUS"),
