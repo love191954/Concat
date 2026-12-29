@@ -4,6 +4,7 @@
 import { Theme } from "../theme/theme.slint";
 import { Payload } from "../util.slint";
 import { DockSide } from "../dock.slint";
+import { ComposerBrowser } from "composer-browser.slint";
 import { PaneScroll } from "pane.slint";
 import { ClipKind } from "../timeline/model.slint";
 import { CutTools, PackTools, SpringTools } from "../inspector/composer-tools.slint";
@@ -289,6 +290,7 @@ export component Seat inherits Rectangle {
         }
 
     property <int> composer-page;
+    property <int> composer-mode;
     property <bool> composer-visual: Editor.selected-clip.present && (Editor.selected-clip.kind == ClipKind.video
             || Editor.selected-clip.kind == ClipKind.image || Editor.selected-clip.kind == ClipKind.text
             || Editor.selected-clip.kind == ClipKind.shape);
@@ -297,11 +299,15 @@ export component Seat inherits Rectangle {
         height: root.height;
 
         HorizontalLayout {
-            height: 52px;
-            padding-left: 12px;
+            height: 46px;
+            padding-left: 8px;
             padding-right: 8px;
             spacing: 8px;
-            Text { text: "Composer"; color: Theme.fg; font-weight: 600; vertical-alignment: center; }
+            SegmentedControl {
+                width: 124px;
+                options: ["浏览", "编辑"];
+                current <=> root.composer-mode;
+            }
             Text {
                 text: Editor.selected-clip.name;
                 horizontal-stretch: 1;
@@ -321,6 +327,11 @@ export component Seat inherits Rectangle {
                 }
             }
         }
+        if root.composer-mode == 0: ComposerBrowser {
+            visual: root.composer-visual;
+            edit => { root.composer-page = 0; root.composer-mode = 1; }
+        }
+        if root.composer-mode == 1: VerticalLayout {
         SegmentedControl {
             options: ["动画", "转场", "扩展", "弹簧"];
             current <=> root.composer-page;
@@ -359,6 +370,7 @@ export component Seat inherits Rectangle {
         }
     }
 
+        }
     if root.kind == PaneKind.inspector: RoughPanel {
         x: 0; y: 0; width: root.width;
         height: Rough.open ? root.height : 34px;

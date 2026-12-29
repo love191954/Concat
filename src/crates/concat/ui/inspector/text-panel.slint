@@ -22,11 +22,12 @@ import {
 } from "../timeline/model.slint";
 
 // Illustrative hover sample. Only a click changes the document.
-component LetterDemo inherits Rectangle {
+export component LetterDemo inherits Rectangle {
     in property <int> preset;
     in property <string> label;
     callback apply();
-    height: 55px;
+    in property <length> demo-height: 55px;
+    height: root.demo-height;
     horizontal-stretch: 1;
     background: hit.has-hover ? #373940 : #25262b;
     border-radius: 6px;
@@ -42,7 +43,7 @@ component LetterDemo inherits Rectangle {
         property <float> p: hit.has-hover ? Math.clamp((root.tick - (root.preset == 11 ? Math.mod(i + 1, 3) : i) * 5) / 11, 0, 1) : 1;
         property <float> lift: 4 * self.p * (1 - self.p);
         x: (parent.width - self.width) / 2 + (root.preset == 8 ? (i == 0 ? 0px : (i - 1.5) * 15px) : (i - 1) * 17px) - (root.preset == 9 || root.preset == 10 ? (1 - self.p) * 16px : 0px);
-        y: 16px - self.height / 2 + (root.preset == 8 ? (i == 0 ? -7px : 6px) + 4px * (1 - self.p)
+        y: (root.demo-height - 23px) / 2 - self.height / 2 + (root.preset == 8 ? (i == 0 ? -7px : 6px) + 4px * (1 - self.p)
             : root.preset == 7 ? (i == 1 ? -8px : 8px) * (1 - self.p)
             : root.preset == 10 ? -8px * self.lift : root.preset == 11 ? 6px * (1 - self.p) : root.preset == 3 ? (1 - self.p) * 9px
             : root.preset == 2 ? -6px * self.lift
@@ -57,7 +58,7 @@ component LetterDemo inherits Rectangle {
         text: letter;
     }
     Text {
-        y: 32px;
+        y: root.demo-height - 23px;
         height: 18px;
         text: root.label;
         font-size: Theme.fs-sm;

@@ -42,6 +42,7 @@ export global MotionTiles {
     in property <[string]> combo-names;
     in property <bool> pack-error;
     in property <[bool]> stars;
+    pure callback filter-letters(int, string, [string], [bool]) -> [int];
     pure callback filter-presets(int, string, [bool]) -> [int];
     callback toggle-star(int);
     callback audition(int);
@@ -104,7 +105,8 @@ export component MotionCard inherits Rectangle {
     property <MotionPose> pose: root.playing ? root.tile.frames[root.frame] : root.tile.still;
 
     width: root.size;
-    height: root.size + 22px;
+    in property <length> picture-height: root.size;
+    height: root.picture-height + 22px;
 
     changed playing => { root.frame = 0; }
 
@@ -119,7 +121,7 @@ export component MotionCard inherits Rectangle {
     Rectangle {
         y: 0;
         width: root.size;
-        height: root.size;
+        height: root.picture-height;
         border-radius: 8px;
         clip: true;
         background: root.none ? Theme.well : #0c0c0e;
@@ -149,14 +151,14 @@ export component MotionCard inherits Rectangle {
     Rectangle {
         y: 0;
         width: root.size;
-        height: root.size;
+        height: root.picture-height;
         border-radius: 8px;
         border-width: root.selected ? 2px : (touch.has-hover ? 1px : 0px);
         border-color: root.selected ? Theme.accent : Theme.line-strong;
     }
 
     Text {
-        y: root.size + 4px;
+        y: root.picture-height + 4px;
         width: root.size;
         height: 16px;
         text: root.label;

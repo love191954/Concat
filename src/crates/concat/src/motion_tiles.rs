@@ -122,6 +122,7 @@ pub(crate) fn install(app: &App, valid_pack: bool) {
     let list = |cards: Vec<MotionTile>| ModelRc::new(VecModel::from(cards));
     let bank = crate::composer::bank();
     tiles.set_pack_error(!valid_pack);
+    tiles.on_filter_letters(filter_letters);
     tiles.on_filter_presets(|group, query, stars| {
         use slint::Model;
         ModelRc::new(VecModel::from(crate::composer::matches(
@@ -148,4 +149,63 @@ pub(crate) fn install(app: &App, valid_pack: bool) {
     tiles.set_enter(list(Move::ALL.into_iter().map(entering).collect()));
     tiles.set_exit(list(Move::ALL.into_iter().map(leaving).collect()));
     tiles.set_cycle(list(Cycle::ALL.into_iter().map(looping).collect()));
+}
+
+fn filter_letters(
+    group: i32,
+    query: slint::SharedString,
+    names: ModelRc<slint::SharedString>,
+    stars: ModelRc<bool>,
+) -> ModelRc<i32> {
+    use slint::Model;
+    let query = query.trim().to_lowercase();
+    let ids: Vec<i32> = names
+        .iter()
+        .enumerate()
+        .filter_map(|(i, name)| {
+            let visible = match group {
+                12 => matches!(i, 0..=2 | 9..=11),
+                13 => matches!(i, 3..=6 | 12),
+                14 => matches!(i, 7 | 8),
+                15 => stars.row_data(i).unwrap_or(false),
+                _ => true,
+            };
+            (visible && name.to_lowercase().contains(&query)).then_some(i as i32)
+        })
+        .collect();
+    ModelRc::new(VecModel::from(ids))
+}
+
+#[cfg(test)]
+mod gallery_tests {
+    use super::*;
+    use slint::Model;
+
+    fn ids(group: i32, query: &str) -> Vec<i32> {
+        let names: Vec<slint::SharedString> = (0..13).map(|i| format!("动画{i}").into()).collect();
+        filter_letters(
+            group,
+            query.into(),
+            ModelRc::new(VecModel::from(names)),
+            ModelRc::new(VecModel::from(vec![false, true])),
+        )
+        .iter()
+        .collect()
+    }
+
+    #[test]
+    fn letter_folders_cover_each_preset_once() {
+        let mut all: Vec<_> = (12..=14).flat_map(|g| ids(g, "")).collect();
+        all.sort_unstable();
+        assert_eq!(all, ids(11, ""));
+        assert_eq!(all.len(), 13);
+    }
+
+    #[test]
+    fn letter_search_preserves_source_ids_and_respects_stars() {
+        assert_eq!(ids(12, " 动画1 "), [1, 10, 11]);
+        assert_eq!(ids(15, ""), [1]);
+        assert!(ids(15, "动画10").is_empty());
+        assert!(ids(14, "动画3").is_empty());
+    }
 }

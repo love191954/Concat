@@ -94,6 +94,8 @@ export component PaneBody inherits VerticalLayout {
 // the scroller is worse than losing kinetic scrolling, and a wheel is what a
 // desktop editor is driven with anyway.
 export component PaneScroll inherits Rectangle {
+    in property <string> reset-key;
+    changed reset-key => { root.offset = 0px; }
     // The offset is clamped on read rather than only on write, so a pane that
     // shrinks under the content — or content that gets shorter — cannot leave
     // the viewport parked past the end.
