@@ -331,7 +331,8 @@ mod platform {
     use windows_sys::Win32::Storage::FileSystem::WriteFile;
     use windows_sys::Win32::System::Console::{GetStdHandle, STD_ERROR_HANDLE};
     use windows_sys::Win32::System::Diagnostics::Debug::{
-        EXCEPTION_POINTERS, LPTOP_LEVEL_EXCEPTION_FILTER, SetUnhandledExceptionFilter,
+        AddVectoredExceptionHandler, EXCEPTION_POINTERS, LPTOP_LEVEL_EXCEPTION_FILTER,
+        SetUnhandledExceptionFilter,
     };
     use windows_sys::Win32::System::LibraryLoader::{
         GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
@@ -373,6 +374,44 @@ mod platform {
         // SAFETY: PREVIOUS is written here, once, before the filter that
         // reads it can run.
         unsafe { PREVIOUS = SetUnhandledExceptionFilter(Some(on_exception)) };
+        // Some Windows setups terminate a faulting process without ever
+        // calling the unhandled-exception filter (an access violation there
+        // exits 0xC0000005 with no line written). The vectored handler is
+        // called first chance, so report the hardware fault codes from it.
+        // SAFETY: the handler lives for the whole program; first = 1 puts it
+        // at the front, ahead of any handler a library installs.
+        unsafe { AddVectoredExceptionHandler(1, Some(on_fatal_first_chance)) };
+    }
+
+    /// The codes a vectored handler may report: hardware faults that end the
+    /// process. A C++ or Rust panic (0xE06D7363) is raised and caught inside
+    /// the process, so seeing it first chance is normal and must stay quiet.
+    fn is_fatal_first_chance(code: u32) -> bool {
+        matches!(
+            code,
+            0xC000_0005
+                | 0xC000_0006
+                | 0xC000_001D
+                | 0xC000_0094
+                | 0xC000_0096
+                | 0xC000_00FD
+                | 0xC000_0374
+                | 0xC000_0409
+        )
+    }
+
+    unsafe extern "system" fn on_fatal_first_chance(pointers: *mut EXCEPTION_POINTERS) -> i32 {
+        // SAFETY: Windows hands the filter a valid record.
+        let code = unsafe { (*pointers).ExceptionRecord.as_ref() }
+            .map(|record| record.ExceptionCode as u32)
+            .unwrap_or(0);
+        if is_fatal_first_chance(code) && !CRASHING.swap(true, Ordering::SeqCst) {
+            // SAFETY: Windows hands the filter a valid record.
+            let line = unsafe { describe(pointers) };
+            write(&line);
+        }
+        // EXCEPTION_CONTINUE_SEARCH: the fault carries on to its end.
+        0
     }
 
     unsafe extern "system" fn on_exception(pointers: *const EXCEPTION_POINTERS) -> i32 {
