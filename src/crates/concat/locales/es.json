@@ -1275,6 +1275,7 @@
   "studio.parkPlayheadInsideClip": "Coloca el cabezal dentro del clip para cortarlo ahí",
   "studio.parkPlayheadToFreeze": "Coloca el cabezal dentro de un clip de imagen para congelar el fotograma",
   "studio.paste": "Pegar",
+  "studio.pasteFailed": "Paste failed: {0}",
   "studio.pasteSettings": "Pegar ajustes",
   "studio.pickColourGone": "El clip ya no está bajo el cabezal de reproducción, así que no hay de dónde tomar el color.",
   "studio.pickColourGrey": "Ese color es un gris, sin tono que recortar. Para un fondo negro, usa Remove Black.",

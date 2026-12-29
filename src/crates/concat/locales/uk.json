@@ -1275,6 +1275,7 @@
   "studio.parkPlayheadInsideClip": "Поставте курсор відтворення всередину кліпу, щоб розрізати його там",
   "studio.parkPlayheadToFreeze": "Поставте головку відтворення всередину кліпа із зображенням, щоб заморозити кадр",
   "studio.paste": "Вставити",
+  "studio.pasteFailed": "Paste failed: {0}",
   "studio.pasteSettings": "Вставити налаштування",
   "studio.pickColourGone": "Кліп більше не під курсором відтворення, тож немає звідки взяти колір.",
   "studio.pickColourGrey": "Цей колір сірий, у нього немає відтінку для ключа. Для чорного тла скористайтеся Remove Black.",

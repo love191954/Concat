@@ -1275,6 +1275,7 @@
   "studio.parkPlayheadInsideClip": "Поставьте курсор внутрь клипа, чтобы разрезать его там",
   "studio.parkPlayheadToFreeze": "Поставьте маркер воспроизведения внутрь клипа с изображением, чтобы создать стоп-кадр",
   "studio.paste": "Вставить",
+  "studio.pasteFailed": "Paste failed: {0}",
   "studio.pasteSettings": "Вставить настройки",
   "studio.pickColourGone": "Клип больше не под указателем воспроизведения, брать цвет не с чего.",
   "studio.pickColourGrey": "Этот цвет — серый, у него нет оттенка для ключа. Для чёрного фона используйте Remove Black.",

@@ -1275,6 +1275,7 @@
   "studio.parkPlayheadInsideClip": "Placez la tête de lecture dans le clip pour le couper à cet endroit",
   "studio.parkPlayheadToFreeze": "Placez la tête de lecture dans un clip image pour figer l'image",
   "studio.paste": "Coller",
+  "studio.pasteFailed": "Paste failed: {0}",
   "studio.pasteSettings": "Coller les réglages",
   "studio.pickColourGone": "Le clip n'est plus sous la tête de lecture : il n'y a rien à prélever.",
   "studio.pickColourGrey": "Cette couleur est un gris, sans teinte à incruster. Pour un fond noir, utilisez Remove Black.",

@@ -1275,6 +1275,7 @@
   "studio.parkPlayheadInsideClip": "Đặt đầu phát vào trong clip để cắt tại vị trí đó",
   "studio.parkPlayheadToFreeze": "Đặt đầu phát vào trong một clip hình ảnh để đóng băng",
   "studio.paste": "Dán",
+  "studio.pasteFailed": "Paste failed: {0}",
   "studio.pasteSettings": "Dán cài đặt",
   "studio.pickColourGone": "Clip không còn nằm dưới đầu phát nên không có gì để lấy màu.",
   "studio.pickColourGrey": "Màu đó là màu xám, không có sắc độ để tách. Với phông đen, hãy dùng Remove Black.",

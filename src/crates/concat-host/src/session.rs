@@ -53,7 +53,7 @@ use concat_doc::file::Note;
 use std::num::NonZeroU32;
 
 use concat_doc::model::{Color, ColorSpace, Frame, ItemId, Model, ModelChanges, SequenceId};
-use concat_doc::{Budget, Document, Entry, History, Origin};
+use concat_doc::{Budget, ChangeSet, Document, Entry, History, Origin};
 
 use crate::projects;
 
@@ -365,6 +365,39 @@ impl Session {
             .map_err(|error| error.to_string())?;
         self.selection = after;
         Ok(self.change(outcome.applied, Some(changes)))
+    }
+
+    /// Records a document composed from several validated commands on
+    /// scratch copies as one undo step, only if it changes something.
+    pub fn commit_document(
+        &mut self,
+        after: Document<Model>,
+        label: &str,
+        selection_before: Selection,
+        selection_after: Selection,
+    ) -> Change {
+        let changes = after.changes_since(self.history.current());
+        if changes.is_empty() {
+            return self.change(Applied::default(), None);
+        }
+        let recorded = self.history.record_snapshot(
+            after,
+            label,
+            ORIGIN,
+            selection_before,
+            selection_after.clone(),
+        );
+        self.selection = selection_after.clone();
+        let applied = Applied {
+            selection: Some(selection_after),
+            ..Applied::default()
+        };
+        let changes = (!matches!(
+            recorded,
+            concat_doc::history::Recorded::Nothing | concat_doc::history::Recorded::View
+        ))
+        .then_some(changes);
+        self.change(applied, changes)
     }
 
     fn change(&self, applied: Applied, changes: Option<ModelChanges>) -> Change {

@@ -1275,6 +1275,7 @@
   "studio.parkPlayheadInsideClip": "Coloque o cursor dentro do clipe para cortá-lo ali",
   "studio.parkPlayheadToFreeze": "Coloque o cabeçote dentro de um clipe de imagem para congelar o quadro",
   "studio.paste": "Colar",
+  "studio.pasteFailed": "Paste failed: {0}",
   "studio.pasteSettings": "Colar ajustes",
   "studio.pickColourGone": "O clipe não está mais sob o cursor de reprodução, então não há de onde pegar a cor.",
   "studio.pickColourGrey": "Essa cor é um cinza, sem matiz para recortar. Para um fundo preto, use Remove Black.",

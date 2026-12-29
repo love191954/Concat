@@ -1275,6 +1275,7 @@
   "studio.parkPlayheadInsideClip": "Klipi orada kəsmək üçün oxutma başlığını klipin içinə qoyun",
   "studio.parkPlayheadToFreeze": "Dondurmaq üçün oxutma başlığını şəkil klipinin içinə qoyun",
   "studio.paste": "Yapışdır",
+  "studio.pasteFailed": "Paste failed: {0}",
   "studio.pasteSettings": "Ayarları yapışdır",
   "studio.pickColourGone": "Klip artıq oynatma başlığının altında deyil, rəng götürüləcək bir şey yoxdur.",
   "studio.pickColourGrey": "Bu rəng bozdur, açar üçün çaları yoxdur. Qara fon üçün Remove Black istifadə edin.",

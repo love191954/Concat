@@ -1275,6 +1275,7 @@
   "studio.parkPlayheadInsideClip": "Postavi playhead unutar klipa da bi ga ondje izrezao",
   "studio.parkPlayheadToFreeze": "Postavite glavu za reprodukciju unutar slikovnog klipa da biste zamrznuli kadar",
   "studio.paste": "Zalijepi",
+  "studio.pasteFailed": "Paste failed: {0}",
   "studio.pasteSettings": "Zalijepi postavke",
   "studio.pickColourGone": "Isječak više nije pod glavom za reprodukciju, pa nema odakle uzeti boju.",
   "studio.pickColourGrey": "Ta je boja siva, bez nijanse za ključ. Za crnu pozadinu upotrijebite Remove Black.",

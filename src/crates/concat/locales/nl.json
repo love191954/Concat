@@ -1275,6 +1275,7 @@
   "studio.parkPlayheadInsideClip": "Zet de afspeelkop in de clip om hem daar te knippen",
   "studio.parkPlayheadToFreeze": "Zet de afspeelkop in een beeldclip om te bevriezen",
   "studio.paste": "Plakken",
+  "studio.pasteFailed": "Paste failed: {0}",
   "studio.pasteSettings": "Instellingen plakken",
   "studio.pickColourGone": "De clip staat niet meer onder de afspeelkop, dus er valt niets op te pikken.",
   "studio.pickColourGrey": "Die kleur is een grijs, zonder tint om weg te keyen. Gebruik voor een zwarte achtergrond Remove Black.",

@@ -1275,6 +1275,7 @@
   "studio.parkPlayheadInsideClip": "วางหัวเล่นไว้ภายในคลิปเพื่อตัดตรงนั้น",
   "studio.parkPlayheadToFreeze": "วางเพลย์เฮดไว้ในคลิปภาพเพื่อหยุดเฟรม",
   "studio.paste": "วาง",
+  "studio.pasteFailed": "Paste failed: {0}",
   "studio.pasteSettings": "วางการตั้งค่า",
   "studio.pickColourGone": "คลิปไม่ได้อยู่ใต้หัวเล่นแล้ว จึงไม่มีอะไรให้ดูดสี",
   "studio.pickColourGrey": "สีนั้นเป็นสีเทา ไม่มีเฉดสีให้คีย์ออก สำหรับพื้นหลังสีดำ ให้ใช้ Remove Black",

@@ -1275,6 +1275,7 @@
   "studio.parkPlayheadInsideClip": "Porta la testina dentro la clip per tagliarla lì",
   "studio.parkPlayheadToFreeze": "Porta la testina dentro una clip immagine per bloccare il fotogramma",
   "studio.paste": "Incolla",
+  "studio.pasteFailed": "Paste failed: {0}",
   "studio.pasteSettings": "Incolla impostazioni",
   "studio.pickColourGone": "La clip non è più sotto la testina, quindi non c'è nulla da cui prelevare.",
   "studio.pickColourGrey": "Quel colore è un grigio, senza una tinta da scontornare. Per uno sfondo nero, usa Remove Black.",

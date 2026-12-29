@@ -470,6 +470,49 @@ impl<S: Schema, C, Sel: Clone, K: PartialEq> History<S, C, Sel, K> {
         Ok(Recorded::Step)
     }
 
+    /// Records a whole document made outside a single [`Commit`] - for
+    /// example one composed from several validated commands on scratch
+    /// copies - as one step of its own. The document must derive from the
+    /// current one; an empty change is made current without a step.
+    pub fn record_snapshot(
+        &mut self,
+        after: Document<S>,
+        label: impl Into<String>,
+        origin: Origin,
+        selection_before: Sel,
+        selection_after: Sel,
+    ) -> Recorded {
+        let before = self.current.clone();
+        let changes = S::diff(before.tables(), after.tables());
+        let planned_at = after.revision();
+        self.current = after.clone();
+        if changes.is_empty() {
+            return Recorded::Nothing;
+        }
+        if only_view(&before, &after) {
+            return Recorded::View;
+        }
+        while self.steps.len() > self.cursor {
+            if let Some(dropped) = self.steps.pop_back() {
+                self.bytes = self.bytes.saturating_sub(dropped.cost);
+            }
+        }
+        self.push(Step {
+            before,
+            after,
+            label: label.into(),
+            origin,
+            planned_at,
+            commands: Vec::new(),
+            selection_before,
+            selection_after,
+            when: Instant::now(),
+            key: None,
+            cost: changes.cost(),
+        });
+        Recorded::Step
+    }
+
     /// Takes back the latest step, whoever made it.
     ///
     /// The answer is the document to show and the selection to restore;

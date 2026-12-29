@@ -1275,6 +1275,7 @@
   "studio.parkPlayheadInsideClip": "Letakkan penanda putar di dalam klip untuk memotongnya di titik itu",
   "studio.parkPlayheadToFreeze": "Letakkan playhead di dalam klip gambar untuk membekukan",
   "studio.paste": "Tempel",
+  "studio.pasteFailed": "Paste failed: {0}",
   "studio.pasteSettings": "Tempel pengaturan",
   "studio.pickColourGone": "Klip sudah tidak berada di bawah playhead, jadi tidak ada yang bisa diambil warnanya.",
   "studio.pickColourGrey": "Warna itu abu-abu, tanpa rona untuk di-key. Untuk latar hitam, gunakan Remove Black.",

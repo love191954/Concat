@@ -1275,6 +1275,7 @@
   "studio.parkPlayheadInsideClip": "क्लिप को वहीं काटने के लिए प्लेहेड को उसके अंदर रखें",
   "studio.parkPlayheadToFreeze": "फ़्रीज़ करने के लिए प्लेहेड को किसी तस्वीर वाली क्लिप के अंदर रखें",
   "studio.paste": "चिपकाएं",
+  "studio.pasteFailed": "Paste failed: {0}",
   "studio.pasteSettings": "सेटिंग्स पेस्ट करें",
   "studio.pickColourGone": "क्लिप अब प्लेहेड के नीचे नहीं है, इसलिए रंग उठाने को कुछ नहीं है।",
   "studio.pickColourGrey": "यह रंग स्लेटी है, इसमें हटाने लायक कोई ह्यू नहीं है। काली पृष्ठभूमि के लिए Remove Black इस्तेमाल करें।",

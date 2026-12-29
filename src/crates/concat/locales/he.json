@@ -1275,6 +1275,7 @@
   "studio.parkPlayheadInsideClip": "יש למקם את סמן ההפעלה בתוך הקליפ כדי לחתוך אותו שם",
   "studio.parkPlayheadToFreeze": "מקמו את ראש ההשמעה בתוך קליפ תמונה כדי להקפיא",
   "studio.paste": "הדבקה",
+  "studio.pasteFailed": "Paste failed: {0}",
   "studio.pasteSettings": "הדבקת הגדרות",
   "studio.pickColourGone": "הקליפ כבר לא מתחת לראש ההפעלה, כך שאין ממה לקחת צבע.",
   "studio.pickColourGrey": "הצבע הזה אפור, בלי גוון שאפשר להסיר. לרקע שחור השתמשו ב-Remove Black.",

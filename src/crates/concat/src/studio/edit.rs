@@ -618,20 +618,41 @@ impl Studio {
         }
     }
 
-    /// [`Studio::apply`], or [`Studio::apply_within`] when `gesture` names
-    /// one: for the edits that are a step of their own from one caller and
-    /// part of a larger step from another, as laying a copy is.
-    pub(super) fn apply_in(&mut self, gesture: Option<&str>, command: Command) -> Option<AnyId> {
-        match gesture {
-            Some(gesture) => self.apply_within(gesture, command),
-            None => self.apply(command),
-        }
-    }
-
     /// [`Studio::apply`] for an edit that makes an item, answering with its
     /// id as the panels hold it.
     pub(crate) fn apply_making(&mut self, command: Command) -> Option<String> {
         made_item(self.apply(command))
+    }
+
+    /// Commits a document composed on scratch copies as one undo step
+    /// called `label`, selecting `created`. Nothing is touched when the
+    /// composed document changes nothing.
+    pub(super) fn commit_composed(
+        &mut self,
+        after: Document<Doc>,
+        label: &str,
+        created: Vec<String>,
+    ) -> bool {
+        self.echo = None;
+        let before = colour_of_showing(&self.document);
+        let selection_before = self.selected_ids();
+        let selection_after: Vec<ItemId> = created
+            .iter()
+            .filter_map(|id| doc_view::parse(id))
+            .collect();
+        let Some(session) = self.session.as_mut() else {
+            return false;
+        };
+        let change = session.commit_document(after, label, selection_before, selection_after);
+        if change.changes.is_none() {
+            return false;
+        }
+        self.refresh_document();
+        self.selection = created;
+        let after_colour = colour_of_showing(&self.document);
+        self.after_change();
+        self.tell_of_hdr(&before, &after_colour);
+        true
     }
 
     /// The selection as the document's ids, for the history to keep.

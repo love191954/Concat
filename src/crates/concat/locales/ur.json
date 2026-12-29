@@ -1275,6 +1275,7 @@
   "studio.parkPlayheadInsideClip": "کلپ کو وہاں سے کاٹنے کے لیے پلے ہیڈ کو اس کے اندر رکھیں",
   "studio.parkPlayheadToFreeze": "فریز کرنے کے لیے پلے ہیڈ کو تصویری کلپ کے اندر رکھیں",
   "studio.paste": "پیسٹ کریں",
+  "studio.pasteFailed": "Paste failed: {0}",
   "studio.pasteSettings": "سیٹنگز پیسٹ کریں",
   "studio.pickColourGone": "کلپ اب پلے ہیڈ کے نیچے نہیں ہے، اس لیے رنگ اٹھانے کو کچھ نہیں۔",
   "studio.pickColourGrey": "یہ رنگ سرمئی ہے، اس میں ہٹانے کے لیے کوئی رنگت نہیں۔ سیاہ پس منظر کے لیے Remove Black استعمال کریں۔",

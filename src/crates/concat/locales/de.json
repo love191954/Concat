@@ -1275,6 +1275,7 @@
   "studio.parkPlayheadInsideClip": "Setze den Abspielkopf in den Clip, um ihn dort zu schneiden",
   "studio.parkPlayheadToFreeze": "Setze den Abspielkopf in einen Bildclip, um ein Standbild zu erzeugen",
   "studio.paste": "Einfügen",
+  "studio.pasteFailed": "Paste failed: {0}",
   "studio.pasteSettings": "Einstellungen einfügen",
   "studio.pickColourGone": "Der Clip liegt nicht mehr unter dem Abspielkopf, es gibt nichts aufzunehmen.",
   "studio.pickColourGrey": "Diese Farbe ist ein Grau ohne Farbton zum Ausstanzen. Für einen schwarzen Hintergrund nimm Remove Black.",

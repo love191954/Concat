@@ -1275,6 +1275,7 @@
   "studio.parkPlayheadInsideClip": "Tedd a lejátszófejet a klipen belülre, hogy ott vághasd el",
   "studio.parkPlayheadToFreeze": "A kimerevítéshez tedd a lejátszófejet egy képes klipen belülre",
   "studio.paste": "Beillesztés",
+  "studio.pasteFailed": "Paste failed: {0}",
   "studio.pasteSettings": "Beállítások beillesztése",
   "studio.pickColourGone": "A klip már nincs a lejátszófej alatt, így nincs miből színt választani.",
   "studio.pickColourGrey": "Ez a szín szürke, nincs kikeyelhető színárnyalata. Fekete háttérhez használd a Fekete eltávolítása effektet.",
