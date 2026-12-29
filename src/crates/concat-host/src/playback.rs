@@ -2222,6 +2222,59 @@ mod tests {
         }
     }
 
+    /// Decoding six seconds of stereo pips at half speed to the end and
+    /// letting the decoder go must leave the heap intact: the stretch is
+    /// Bungee's bundled Eigen, and this binary also links ONNX Runtime's
+    /// static Eigen, whose identical template names must not be mixed with
+    /// it. Built with the two sharing symbols, the release of the stretch
+    /// aborted the process with 0xC0000374 after the last frame.
+    #[test]
+    fn a_half_speed_decode_and_release_leaves_the_heap_intact() {
+        let dir = std::env::temp_dir().join(format!("concat-half-speed-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("a folder");
+        let rate = super::PCM_RATE;
+        let mut data = Vec::new();
+        for index in 0..rate * 6 {
+            let into = index % rate;
+            let value = if into < rate / 50 {
+                let t = f64::from(into) / f64::from(rate);
+                (0.5 * (2.0 * std::f64::consts::PI * 1000.0 * t).sin() * 32767.0) as i16
+            } else {
+                0
+            };
+            data.extend_from_slice(&value.to_le_bytes());
+            data.extend_from_slice(&value.to_le_bytes());
+        }
+        let source = dir.join("pips.wav");
+        {
+            let mut file = std::fs::File::create(&source).expect("creates");
+            let mut writer = super::WavWriter::start(&mut file).expect("starts");
+            writer.write(&mut file, &data).expect("writes");
+            writer.finish(&mut file).expect("finishes");
+        }
+        let options = concat_media::AudioOptions {
+            start: Some(0.0),
+            duration: Some(6.0),
+            filters: Vec::new(),
+            rate,
+            channels: 2,
+            format: concat_media::SampleFormat::I16,
+            stream: None,
+            stretch: Some(concat_media::Stretching {
+                map: std::sync::Arc::new(|at: f64| at.max(0.0) * 0.5),
+                length: 12.0,
+            }),
+        };
+        let mut decoder = concat_media::AudioDecoder::open(&source, &options).expect("opens");
+        let mut frames = 0usize;
+        while let Some(frame) = decoder.next_frame().expect("decodes") {
+            frames += frame.samples();
+        }
+        drop(decoder);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(frames, rate as usize * 12, "twelve seconds at {rate} Hz");
+    }
+
     /// A stretch under a sound layer decodes to the mix with the layer
     /// over it - the tone taken away by the low-pass - for exactly its
     /// length, and silences a clip under it only where it covers.
