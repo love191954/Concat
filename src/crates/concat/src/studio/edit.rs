@@ -625,15 +625,16 @@ impl Studio {
     }
 
     /// Commits a document composed on scratch copies as one undo step
-    /// called `label`, selecting `created`. Nothing is touched when the
-    /// composed document changes nothing.
+    /// called `label`, selecting `created`. `base` is the snapshot the
+    /// composition started from; the session refuses the commit if the
+    /// document has moved on since, leaving the later edit untouched.
     pub(super) fn commit_composed(
         &mut self,
+        base: Document<Doc>,
         after: Document<Doc>,
         label: &str,
         created: Vec<String>,
-    ) -> bool {
-        self.echo = None;
+    ) -> Result<(), String> {
         let before = colour_of_showing(&self.document);
         let selection_before = self.selected_ids();
         let selection_after: Vec<ItemId> = created
@@ -641,18 +642,21 @@ impl Studio {
             .filter_map(|id| doc_view::parse(id))
             .collect();
         let Some(session) = self.session.as_mut() else {
-            return false;
+            return Err("there is no project open".to_owned());
         };
-        let change = session.commit_document(after, label, selection_before, selection_after);
+        let change = session
+            .commit_document(base, after, label, selection_before, selection_after)
+            .map_err(|error| error.to_string())?;
         if change.changes.is_none() {
-            return false;
+            return Err("the change changed nothing".to_owned());
         }
+        self.echo = None;
         self.refresh_document();
         self.selection = created;
         let after_colour = colour_of_showing(&self.document);
         self.after_change();
         self.tell_of_hdr(&before, &after_colour);
-        true
+        Ok(())
     }
 
     /// The selection as the document's ids, for the history to keep.

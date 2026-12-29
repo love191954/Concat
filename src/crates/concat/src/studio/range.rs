@@ -2486,6 +2486,139 @@ mod tests {
     }
 
     #[test]
+    fn r2d_composed_commit_refuses_a_stale_base_and_keeps_the_later_edit() {
+        let mut f = edit_fixture();
+        f.studio.flush_commit();
+        let base = f.studio.session.as_ref().unwrap().document();
+        let (stale_after, applied) = concat_doc::commands::made(
+            &base,
+            &Command::DuplicateClips {
+                items: vec![f.independent],
+            },
+        )
+        .expect("a composed paste result from the old base");
+        let copy = applied
+            .created
+            .and_then(|id| id.typed::<ItemId>())
+            .expect("the composed copy id");
+        assert!(
+            f.studio
+                .apply_timeline_change(Command::AddTimeline)
+                .is_committed(),
+            "edit B adds a timeline before the stale result is submitted"
+        );
+        f.studio.flush_commit();
+        f.studio.selection = vec![f.independent.to_string()];
+        let b_before = edit_state(&f.studio);
+        let b_doc = f.studio.session.as_ref().unwrap().document();
+        let undo_label = f
+            .studio
+            .session
+            .as_ref()
+            .unwrap()
+            .undo_label()
+            .map(str::to_owned);
+
+        let refused = f
+            .studio
+            .commit_composed(base, stale_after, "Paste", vec![copy.to_string()])
+            .expect_err("a composed result from before edit B is refused");
+        assert!(refused.contains("revision"), "reason: {refused}");
+        assert!(
+            Document::ptr_eq(&f.studio.session.as_ref().unwrap().document(), &b_doc),
+            "edit B's document object stays current"
+        );
+        let b_after = edit_state(&f.studio);
+        assert!(b_after.doc.same_content(&b_before.doc), "B content");
+        assert_eq!(b_after.selection, b_before.selection, "B selection");
+        assert_eq!(b_after.dirty, b_before.dirty, "dirty flag");
+        assert_eq!(b_after.revision, b_before.revision, "studio revision");
+        assert_eq!(b_after.can_undo, b_before.can_undo, "can undo");
+        assert_eq!(b_after.can_redo, b_before.can_redo, "can redo");
+        assert_eq!(
+            f.studio
+                .session
+                .as_ref()
+                .unwrap()
+                .undo_label()
+                .map(str::to_owned),
+            undo_label,
+            "the refused snapshot added no history step"
+        );
+        assert_ne!(
+            undo_label.as_deref(),
+            Some("Paste"),
+            "edit B's step is still the latest"
+        );
+        assert_eq!(
+            b_after.toast_token, b_before.toast_token,
+            "no notice raised"
+        );
+    }
+
+    #[test]
+    fn r2d_composed_commit_from_the_current_base_is_one_step_with_undo_redo() {
+        let mut f = edit_fixture();
+        f.studio.flush_commit();
+        let base = f.studio.session.as_ref().unwrap().document();
+        let (after, applied) = concat_doc::commands::made(
+            &base,
+            &Command::DuplicateClips {
+                items: vec![f.independent],
+            },
+        )
+        .expect("a valid composed document");
+        let copy = applied
+            .created
+            .and_then(|id| id.typed::<ItemId>())
+            .expect("the composed copy id");
+        let revision = f.studio.revision;
+        let undo_label = f
+            .studio
+            .session
+            .as_ref()
+            .unwrap()
+            .undo_label()
+            .map(str::to_owned);
+
+        f.studio
+            .commit_composed(base, after, "Paste", vec![copy.to_string()])
+            .expect("the current base commits");
+        assert_eq!(f.studio.revision, revision + 1, "one step");
+        assert_eq!(
+            f.studio.session.as_ref().unwrap().undo_label(),
+            Some("Paste")
+        );
+        assert_eq!(f.studio.selection, vec![copy.to_string()]);
+        assert!(
+            doc_view::item(f.studio.committed(), copy).is_some(),
+            "the composed clip is in the committed document"
+        );
+
+        f.studio.undo();
+        assert!(
+            doc_view::item(f.studio.committed(), copy).is_none(),
+            "undo removes the whole composed step"
+        );
+        assert_eq!(
+            f.studio
+                .session
+                .as_ref()
+                .unwrap()
+                .undo_label()
+                .map(str::to_owned),
+            undo_label,
+            "undo lands on the step before the composed commit"
+        );
+        f.studio.redo();
+        assert!(
+            doc_view::item(f.studio.committed(), copy).is_some(),
+            "redo puts the composed clip back"
+        );
+        assert_eq!(f.studio.selection, vec![copy.to_string()]);
+    }
+
+    #[test]
     fn range_delete_success_obeys_magnetic_playback_and_single_step_undo() {
         for magnetic in [false, true] {
             let mut f = edit_fixture();

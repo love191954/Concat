@@ -1334,11 +1334,12 @@ impl Studio {
         } else {
             plan
         };
-        let mut scratch = self
+        let base = self
             .session
             .as_ref()
             .map(concat_host::Session::document)
             .unwrap_or_default();
+        let mut scratch = base.clone();
         let mut created = Vec::with_capacity(held.len());
         let composed: Result<(), String> = (|| {
             for (index, (held, place)) in held.iter().zip(&plan).enumerate() {
@@ -1381,9 +1382,8 @@ impl Studio {
             return;
         }
         let count = created.len();
-        if !self.commit_composed(scratch, "Paste", created) {
-            let reason = "the paste changed nothing".to_owned();
-            let message = tf("studio.pasteFailed", &[&reason]);
+        if let Err(error) = self.commit_composed(base, scratch, "Paste", created) {
+            let message = tf("studio.pasteFailed", &[&error]);
             self.notify_paste_failed(&message);
             return;
         }

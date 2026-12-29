@@ -764,6 +764,142 @@ fn a_step_keeps_what_it_was_told_and_the_defaults_are_as_documented() {
     assert_eq!(Budget::new(0, 7), Budget::new(1, 7));
 }
 
+fn retitled_from(base: &Document<Library>, emma: BookId, title: &str) -> Document<Library> {
+    let mut draft = base.begin("Retitle", WINDOW);
+    draft
+        .books
+        .update(emma, |book| book.title = title.to_owned())
+        .expect("the book");
+    draft
+        .commit()
+        .expect("the edit keeps the rules")
+        .document()
+        .clone()
+}
+
+#[test]
+fn a_snapshot_from_a_stale_base_is_refused_and_keeps_the_later_edit() {
+    let (mut history, _, emma) = one_book();
+    let base = history.current().clone();
+    let stale = retitled_from(&base, emma, "Sanditon");
+    retitle(&mut history, emma, "Persuasion");
+    let now = history.current().clone();
+    let undo_len = history.undo_len();
+
+    let refused = history
+        .record_snapshot(&base, stale, "Snapshot", WINDOW, 1, 2)
+        .expect_err("a snapshot from the old base is refused");
+    assert_eq!(
+        refused,
+        NotCurrent {
+            current: now.revision(),
+            commit_from: base.revision(),
+        }
+    );
+    assert!(Document::ptr_eq(history.current(), &now));
+    assert_eq!(titles(history.current()), ["Persuasion"]);
+    assert_eq!(history.undo_len(), undo_len);
+}
+
+#[test]
+fn a_refused_snapshot_does_not_clear_redo() {
+    let (mut history, _, emma) = one_book();
+    let original = history.current().clone();
+    retitle(&mut history, emma, "Persuasion");
+    let undone = history.undo().expect("the retitle is undone");
+    assert!(history.can_redo());
+    let current = history.current().clone();
+    let redo_len = history.redo_len();
+    let stale = retitled_from(&original, emma, "Sanditon");
+
+    assert!(
+        history
+            .record_snapshot(&original, stale, "Snapshot", WINDOW, 3, 4)
+            .is_err()
+    );
+    assert!(Document::ptr_eq(history.current(), &current));
+    assert!(Document::ptr_eq(&undone.document, history.current()));
+    assert_eq!(history.redo_len(), redo_len);
+    assert!(history.can_redo());
+}
+
+#[test]
+fn a_snapshot_from_another_lineage_is_refused_even_at_the_same_revision() {
+    let (mut history, _, emma) = one_book();
+    let base = history.current().clone();
+    let foreign = Document::load(base.tables().clone(), base.mint().clone(), base.revision())
+        .expect("an independently loaded document with the same content");
+    assert!(foreign.same_content(&base));
+    assert_eq!(foreign.revision(), base.revision());
+    assert!(!Document::ptr_eq(&base, &foreign));
+    assert!(!Document::same_lineage(&base, &foreign));
+    let after_foreign = retitled_from(&foreign, emma, "Sanditon");
+    let after_revision = after_foreign.revision();
+    let undo_len = history.undo_len();
+
+    let refused = history
+        .record_snapshot(&base, after_foreign, "Snapshot", WINDOW, 1, 2)
+        .expect_err("a result from another session cannot be committed");
+    assert_eq!(
+        refused,
+        NotCurrent {
+            current: base.revision(),
+            commit_from: after_revision,
+        }
+    );
+    assert!(Document::ptr_eq(history.current(), &base));
+    assert_eq!(history.undo_len(), undo_len);
+}
+
+#[test]
+fn an_empty_snapshot_leaves_the_current_document_object_and_selection_alone() {
+    let (mut history, _, _) = one_book();
+    let base = history.current().clone();
+    let mut draft = base.begin("Empty", WINDOW);
+    let _: BookId = draft.mint().expect("a minted id only");
+    let commit = draft.commit().expect("valid snapshot");
+    let after = commit.document().clone();
+    assert!(!Document::ptr_eq(&after, &base));
+    assert!(commit.changes().is_empty());
+    assert!(Document::same_lineage(&base, &after));
+    let (undo_len, redo_len) = (history.undo_len(), history.redo_len());
+
+    let recorded = history
+        .record_snapshot(&base, after, "Empty", WINDOW, 7, 8)
+        .expect("an empty snapshot is a no-op");
+    assert_eq!(recorded, Recorded::Nothing);
+    assert!(Document::ptr_eq(history.current(), &base));
+    assert_eq!(
+        (history.undo_len(), history.redo_len()),
+        (undo_len, redo_len)
+    );
+}
+
+#[test]
+fn a_snapshot_records_its_planning_revision_and_selections_through_undo_and_redo() {
+    let (mut history, _, emma) = one_book();
+    let base = history.current().clone();
+    let base_rev = base.revision();
+    let after = retitled_from(&base, emma, "Sanditon");
+    let after_rev = after.revision();
+
+    let recorded = history
+        .record_snapshot(&base, after, "Snapshot", WINDOW, 5, 6)
+        .expect("a snapshot from the current base is a step");
+    assert_eq!(recorded, Recorded::Step);
+    let step = history.next_undo().expect("the snapshot step");
+    assert_eq!(step.planned_at(), base_rev);
+    assert_eq!(step.after().revision(), after_rev);
+    assert_eq!(*step.selection_before(), 5);
+    assert_eq!(*step.selection_after(), 6);
+    let undone = history.undo().expect("undo the snapshot");
+    assert!(undone.document.same_content(&base));
+    assert_eq!(undone.selection, 5);
+    let redone = history.redo().expect("redo the snapshot");
+    assert_eq!(titles(&redone.document), ["Sanditon"]);
+    assert_eq!(redone.selection, 6);
+}
+
 concat_doc::typed_id! {
     /// A pin on a board.
     struct PinId = "p";

@@ -294,6 +294,9 @@ struct Inner<S> {
     tables: S,
     mint: Mint,
     revision: Revision,
+    /// The line of edits this document belongs to. Documents loaded or made
+    /// afresh start their own line; every draft commit inherits its base's.
+    lineage: Arc<()>,
 }
 
 impl<S> Clone for Document<S> {
@@ -332,6 +335,20 @@ impl<S> Document<S> {
                 tables,
                 mint,
                 revision,
+                lineage: Arc::new(()),
+            }),
+        }
+    }
+
+    /// A document on the same line of edits as `ancestor`: a commit or a
+    /// restored step carries the identity of the document it came from.
+    pub(crate) fn assemble_kin(tables: S, mint: Mint, revision: Revision, ancestor: &Self) -> Self {
+        Document {
+            inner: Arc::new(Inner {
+                tables,
+                mint,
+                revision,
+                lineage: Arc::clone(&ancestor.inner.lineage),
             }),
         }
     }
@@ -354,6 +371,14 @@ impl<S> Document<S> {
     /// Whether the two are one and the same document, as a copy is.
     pub fn ptr_eq(a: &Self, b: &Self) -> bool {
         Arc::ptr_eq(&a.inner, &b.inner)
+    }
+
+    /// Whether the two belong to the same line of edits. A document made by
+    /// committing a draft from another shares its lineage; a document loaded
+    /// or made separately, even with identical contents and revision, does
+    /// not.
+    pub fn same_lineage(a: &Self, b: &Self) -> bool {
+        Arc::ptr_eq(&a.inner.lineage, &b.inner.lineage)
     }
 }
 
@@ -653,9 +678,9 @@ impl<S: Schema> Draft<S> {
         let changes = S::diff(base.tables(), &tables);
         let after = if !changes.is_empty() {
             admit(base.tables(), &tables, &mint, &changes)?;
-            Document::assemble(tables, mint, base.revision().next())
+            Document::assemble_kin(tables, mint, base.revision().next(), &base)
         } else if mint != *base.mint() {
-            Document::assemble(base.tables().clone(), mint, base.revision().next())
+            Document::assemble_kin(base.tables().clone(), mint, base.revision().next(), &base)
         } else {
             base.clone()
         };

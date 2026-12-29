@@ -472,26 +472,42 @@ impl<S: Schema, C, Sel: Clone, K: PartialEq> History<S, C, Sel, K> {
 
     /// Records a whole document made outside a single [`Commit`] - for
     /// example one composed from several validated commands on scratch
-    /// copies - as one step of its own. The document must derive from the
-    /// current one; an empty change is made current without a step.
+    /// copies - as one step of its own. `base` must be the history's current
+    /// document and `after` must belong to the same line of edits; anything
+    /// else is refused and nothing changes. An empty change is a no-op and
+    /// leaves the current document object untouched.
     pub fn record_snapshot(
         &mut self,
+        base: &Document<S>,
         after: Document<S>,
         label: impl Into<String>,
         origin: Origin,
         selection_before: Sel,
         selection_after: Sel,
-    ) -> Recorded {
+    ) -> Result<Recorded, NotCurrent> {
+        if !Document::ptr_eq(base, &self.current) {
+            return Err(NotCurrent {
+                current: self.current.revision(),
+                commit_from: base.revision(),
+            });
+        }
+        if !Document::same_lineage(base, &after) {
+            return Err(NotCurrent {
+                current: self.current.revision(),
+                commit_from: after.revision(),
+            });
+        }
         let before = self.current.clone();
         let changes = S::diff(before.tables(), after.tables());
-        let planned_at = after.revision();
-        self.current = after.clone();
         if changes.is_empty() {
-            return Recorded::Nothing;
+            return Ok(Recorded::Nothing);
         }
+        let planned_at = before.revision();
         if only_view(&before, &after) {
-            return Recorded::View;
+            self.current = after;
+            return Ok(Recorded::View);
         }
+        self.current = after.clone();
         while self.steps.len() > self.cursor {
             if let Some(dropped) = self.steps.pop_back() {
                 self.bytes = self.bytes.saturating_sub(dropped.cost);
@@ -510,7 +526,7 @@ impl<S: Schema, C, Sel: Clone, K: PartialEq> History<S, C, Sel, K> {
             key: None,
             cost: changes.cost(),
         });
-        Recorded::Step
+        Ok(Recorded::Step)
     }
 
     /// Takes back the latest step, whoever made it.
@@ -555,10 +571,11 @@ impl<S: Schema, C, Sel: Clone, K: PartialEq> History<S, C, Sel, K> {
         step: &Step<S, C, Sel, K>,
     ) -> Restored<S, Sel> {
         let tables = with_present_view(self.current.tables(), root.tables());
-        let document = Document::assemble(
+        let document = Document::assemble_kin(
             tables,
             self.current.mint().clone(),
             self.current.revision().next(),
+            &self.current,
         );
         Restored {
             changes: document.changes_since(&self.current),
