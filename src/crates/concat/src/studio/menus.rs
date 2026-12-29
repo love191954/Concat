@@ -7,6 +7,55 @@ use concat_doc::model::TimeMap;
 
 use super::*;
 
+/// The base nearest `want` where every clip in `plan` fits on its lane
+/// without overlapping anything already there, keeping the group's shape.
+/// `None` when no candidate base is free (or the plan has a missing lane).
+fn free_base_for_group(
+    doc: &Doc,
+    held: &[Held],
+    plan: &[Option<(usize, Tick)>],
+    lanes: &[LaneId],
+    want: Tick,
+) -> Option<Tick> {
+    let mut pieces = Vec::with_capacity(held.len());
+    for (held, place) in held.iter().zip(plan) {
+        let (row, start) = (*place)?;
+        let lane = *lanes.get(row)?;
+        let offset = start.checked_since(want)?;
+        let len = (doc_view::end(&held.clip) - held.clip.start).to_len()?;
+        pieces.push((lane, offset, len));
+    }
+    let want = want.max(Tick::ZERO);
+    let mut candidates = vec![want, Tick::ZERO];
+    for &(lane, offset, len) in &pieces {
+        for (_, item) in doc_view::on_lane(doc, lane) {
+            if let Some(base) = doc_view::end(item).checked_sub(offset) {
+                candidates.push(base);
+            }
+            if let Some(by_before) = offset.checked_add(len.into())
+                && let Some(base) = item.start.checked_sub(by_before)
+            {
+                candidates.push(base);
+            }
+        }
+    }
+    candidates
+        .into_iter()
+        .filter(|base| *base >= Tick::ZERO)
+        .filter(|base| {
+            pieces.iter().all(|(lane, offset, len)| {
+                base.checked_add(*offset)
+                    .is_some_and(|start| doc_view::is_free(doc, *lane, start, *len, &[]))
+            })
+        })
+        .min_by_key(|base| {
+            (
+                (*base - want).get().unsigned_abs(),
+                std::cmp::Reverse(*base),
+            )
+        })
+}
+
 /// Which side of the playhead Delete Left and Delete Right take away.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum PlayheadSide {
@@ -1237,7 +1286,25 @@ impl Studio {
                 })
                 .collect();
             if let Some(items) = items {
-                self.apply(Command::AppendCopies { items, at: base });
+                let count = items.len();
+                match self.apply_result(Command::AppendCopies { items, at: base }) {
+                    super::edit::EditOutcome::Committed(_) => {
+                        #[cfg(test)]
+                        {
+                            self.append_copies_runs += 1;
+                        }
+                        self.notify_pasted(count);
+                    }
+                    super::edit::EditOutcome::Unchanged(_) => {
+                        let reason = "the paste changed nothing".to_owned();
+                        let message = tf("studio.pasteFailed", &[&reason]);
+                        self.notify_paste_failed(&message);
+                    }
+                    super::edit::EditOutcome::Refused(error) => {
+                        let message = tf("studio.pasteFailed", &[&error]);
+                        self.notify_paste_failed(&message);
+                    }
+                }
                 return;
             }
         }
@@ -1246,6 +1313,27 @@ impl Studio {
         // the document minted; every step is validated, and only the
         // finished document is committed, as one undo step. A failure on
         // any clip leaves the real document, history and clipboard alone.
+        // A group must stay whole: find one base where every clip fits
+        // without overlapping what is already there, rather than snapping
+        // each clip separately onto a different free spot.
+        let has_missing_track = plan.iter().any(Option::is_none);
+        let whole_group = held.len() > 1;
+        let plan = if whole_group && !has_missing_track {
+            let Some(group_base) =
+                free_base_for_group(self.committed(), &held, &plan, &lanes, base)
+            else {
+                let reason = "there is no free space for the whole pasted group".to_owned();
+                let message = tf("studio.pasteFailed", &[&reason]);
+                self.notify_paste_failed(&message);
+                return;
+            };
+            let shift = group_base - base;
+            plan.into_iter()
+                .map(|place| place.map(|(row, start)| (row, start + shift)))
+                .collect()
+        } else {
+            plan
+        };
         let mut scratch = self
             .session
             .as_ref()
@@ -1271,18 +1359,35 @@ impl Studio {
                     return Err("the paste target track is missing".to_owned());
                 };
                 let source = Self::held_here_in(&mut scratch, held)?;
-                created.push(Self::place_copy_in(&mut scratch, &source, lane, start)?);
+                let copy = Self::place_copy_in(&mut scratch, &source, lane, start)?;
+                if whole_group {
+                    let landed = doc_view::parse::<ItemId>(&copy)
+                        .and_then(|id| doc_view::item(&scratch, id))
+                        .map(|item| item.start);
+                    if landed != Some(start) {
+                        return Err(format!(
+                            "clip \"{}\" does not fit with the pasted group at its planned place",
+                            held.clip.name
+                        ));
+                    }
+                }
+                created.push(copy);
             }
             Ok(())
         })();
         if let Err(error) = composed {
-            self.notify(&tf("studio.pasteFailed", &[&error]), true);
+            let message = tf("studio.pasteFailed", &[&error]);
+            self.notify_paste_failed(&message);
             return;
         }
+        let count = created.len();
         if !self.commit_composed(scratch, "Paste", created) {
             let reason = "the paste changed nothing".to_owned();
-            self.notify(&tf("studio.pasteFailed", &[&reason]), true);
+            let message = tf("studio.pasteFailed", &[&reason]);
+            self.notify_paste_failed(&message);
+            return;
         }
+        self.notify_pasted(count);
     }
 
     /// The held clip as `doc` knows it: cut from the file in this project's

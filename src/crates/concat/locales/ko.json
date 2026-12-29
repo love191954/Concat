@@ -1277,6 +1277,7 @@
   "studio.paste": "붙여넣기",
   "studio.pasteFailed": "Paste failed: {0}",
   "studio.pasteSettings": "설정 붙여넣기",
+  "studio.pasted": "Pasted {0} clip(s)",
   "studio.pickColourGone": "클립이 더 이상 재생 헤드 아래에 없어 색을 가져올 수 없습니다.",
   "studio.pickColourGrey": "그 색은 회색이라 키로 뺄 색조가 없습니다. 검은 배경에는 Remove Black을 사용하세요.",
   "studio.pickColourHint": "모니터에서 클립을 클릭하거나 탭하면 그 색을 가져옵니다. Esc를 누르면 취소됩니다.",

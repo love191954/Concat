@@ -1277,6 +1277,7 @@
   "studio.paste": "ペースト",
   "studio.pasteFailed": "Paste failed: {0}",
   "studio.pasteSettings": "設定を貼り付け",
+  "studio.pasted": "Pasted {0} clip(s)",
   "studio.pickColourGone": "クリップが再生ヘッドの下にないため、色を拾えません。",
   "studio.pickColourGrey": "その色はグレーで、抜くための色相がありません。黒い背景には Remove Black を使ってください。",
   "studio.pickColourHint": "モニターでクリップをクリックまたはタップすると、その色を拾います。Esc でキャンセルします。",

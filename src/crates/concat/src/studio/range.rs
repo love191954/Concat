@@ -1617,7 +1617,7 @@ mod tests {
 
     #[test]
     fn l4_unlocked_linked_pair_cuts_once_and_undo_redo_restore_the_relation() {
-        for magnetic in [false, true] {
+        for (magnetic, target) in [(false, 0.0_f32), (false, 30.0), (true, 30.0)] {
             for direct_cut in [false, true] {
                 let mut f = edit_fixture();
                 f.studio.prefs.set_magnetic(magnetic);
@@ -1629,7 +1629,8 @@ mod tests {
                 let original_s = doc_view::item(&original_doc, f.sound).unwrap().clone();
 
                 f.studio.cut_selected_clips();
-                let case_cut = format!("L4 magnetic={magnetic} direct={direct_cut}");
+                let case_cut =
+                    format!("L4 magnetic={magnetic} direct={direct_cut} target={target}");
                 assert_eq!(
                     f.studio.revision,
                     before_cut.revision + 1,
@@ -1680,9 +1681,9 @@ mod tests {
                     );
                 }
 
-                // The paste target is free on both tracks under either
-                // magnetic mode, so a two-clip paste must keep both items.
-                f.studio.playhead = 30.0;
+                // At zero, C still begins at 12 s only with the magnet off.
+                // The tail at 30 s is free under either magnetic setting.
+                f.studio.playhead = target;
                 f.studio.flush_commit();
                 let before_paste_doc = f.studio.session.as_ref().unwrap().document();
                 let before_paste = edit_state(&f.studio);
@@ -1693,8 +1694,13 @@ mod tests {
                     before_paste.revision + 1,
                     "{case}: paste is one commit"
                 );
-                let (pv_id, ps_id, pasted_doc) =
-                    audit_pasted_pair(&f, &original_doc, &before_paste_doc, 30.0, &case);
+                let (pv_id, ps_id, pasted_doc) = audit_pasted_pair(
+                    &f,
+                    &original_doc,
+                    &before_paste_doc,
+                    f64::from(target),
+                    &case,
+                );
                 assert!(
                     doc_view::item(&pasted_doc, f.video).is_none()
                         && doc_view::item(&pasted_doc, f.sound).is_none(),
@@ -1860,6 +1866,8 @@ mod tests {
             f.studio.toast.message
         );
 
+        assert!(f.studio.toast.up, "the error is still visible before retry");
+        let failed_token = f.studio.toast.token;
         let retry_before_doc = f.studio.session.as_ref().unwrap().document();
         let retry_before_ids: Vec<ItemId> = doc_view::items(&retry_before_doc)
             .into_iter()
@@ -1894,6 +1902,15 @@ mod tests {
             pv != ps && !retry_before_ids.contains(&pv) && !retry_before_ids.contains(&ps),
             "the retry allocates two fresh ids inside the destination project"
         );
+        assert_ne!(
+            f.studio.toast.token, failed_token,
+            "a successful immediate retry must update the visible paste failure"
+        );
+        assert_ne!(
+            f.studio.toast.kind,
+            ToastKind::Failed,
+            "the successful retry must not still present the paste error"
+        );
     }
 
     #[test]
@@ -1922,6 +1939,10 @@ mod tests {
             doc_view::items(&after_doc).len(),
             before_items + 2,
             "tail paste leaves the originals and adds two copies"
+        );
+        assert_eq!(
+            f.studio.append_copies_runs, 0,
+            "a clipboard with a linked clip bypasses AppendCopies"
         );
         assert!(
             linked_audio_intact(&f.studio, &f),
@@ -1995,6 +2016,473 @@ mod tests {
                 .same_content(&before_paste_doc),
             "one undo removes only the single copy"
         );
+    }
+
+    #[test]
+    fn r2d_tail_paste_two_independent_clips_uses_append_copies_and_undo_redo() {
+        let mut f = edit_fixture();
+        let media = match &doc_view::item(f.studio.committed(), f.video)
+            .expect("fixture V")
+            .content
+        {
+            Content::Media(cut) => cut.media,
+            other => panic!("fixture V is media: {other:?}"),
+        };
+        let lane = f.video_lane;
+        let add = |studio: &mut Studio, start: f64| -> ItemId {
+            studio
+                .apply(Command::AddClip {
+                    media,
+                    lane,
+                    start: doc_view::tick(start),
+                    ripple: false,
+                })
+                .expect("independent clip placed")
+                .typed::<ItemId>()
+                .expect("independent clip id")
+        };
+        let first = add(&mut f.studio, 30.0);
+        let second = add(&mut f.studio, 41.0);
+        f.studio.flush_commit();
+        select_ids(&mut f.studio, &[first, second]);
+        f.studio.copy_clips(None);
+        assert_eq!(f.studio.clipboard.len(), 2);
+        assert!(
+            f.studio
+                .clipboard
+                .iter()
+                .all(|held| held.clip.link.is_none()
+                    && held.clip.group.is_none()
+                    && held.clip.lane == f.video_lane),
+            "the clipboard holds two unlinked, ungrouped clips on their original lane"
+        );
+
+        f.studio.playhead = 60.0;
+        f.studio.flush_commit();
+        let before_doc = f.studio.session.as_ref().unwrap().document();
+        let before_revision = f.studio.revision;
+        let before_items = doc_view::items(&before_doc).len();
+        let runs_before = f.studio.append_copies_runs;
+        f.studio.paste_clips(None);
+
+        assert_eq!(
+            f.studio.append_copies_runs,
+            runs_before + 1,
+            "two independent clips at the tail actually execute AppendCopies"
+        );
+        assert_eq!(
+            f.studio.revision,
+            before_revision + 1,
+            "tail fast-path paste is one commit"
+        );
+        let after_doc = f.studio.session.as_ref().unwrap().document();
+        let added: Vec<ItemId> = doc_view::items(&after_doc)
+            .into_iter()
+            .map(|(id, _)| id)
+            .filter(|id| doc_view::item(&before_doc, *id).is_none())
+            .collect();
+        assert_eq!(added.len(), 2, "both independent copies are added");
+        assert_eq!(
+            doc_view::items(&after_doc).len(),
+            before_items + 2,
+            "originals stay and two copies join them"
+        );
+        let selected: Vec<ItemId> = f
+            .studio
+            .selection
+            .iter()
+            .filter_map(|id| doc_view::parse(id))
+            .collect();
+        assert_eq!(selected.len(), 2);
+        assert!(
+            added.iter().all(|id| selected.contains(id)),
+            "the two copies are selected"
+        );
+        let copies: Vec<(ItemId, Item)> = added
+            .iter()
+            .map(|id| (*id, doc_view::item(&after_doc, *id).unwrap().clone()))
+            .collect();
+        let mut starts: Vec<(f64, LaneId)> = copies
+            .iter()
+            .map(|(_, item)| (doc_view::start_s(item), item.lane))
+            .collect();
+        starts.sort_by(|a, b| a.0.total_cmp(&b.0));
+        assert!(
+            (starts[0].0 - 60.0).abs() < 1e-4 && (starts[1].0 - 71.0).abs() < 1e-4,
+            "the copies keep their spacing at the tail: {starts:?}"
+        );
+        assert!(
+            starts.iter().all(|(_, lane)| *lane == f.video_lane),
+            "both copies land on their original lane"
+        );
+        assert_eq!(
+            f.studio.toast.kind,
+            ToastKind::Done,
+            "tail paste shows success: {}",
+            f.studio.toast.message
+        );
+        assert!(f.studio.toast.up);
+        assert_eq!(f.studio.toast.topic, Some(crate::studio::ToastTopic::Paste));
+
+        f.studio.undo();
+        assert!(
+            f.studio
+                .session
+                .as_ref()
+                .unwrap()
+                .document()
+                .same_content(&before_doc),
+            "one undo removes both fast-path copies"
+        );
+        assert!(
+            added
+                .iter()
+                .all(|id| doc_view::item(f.studio.committed(), *id).is_none())
+        );
+        f.studio.redo();
+        assert!(
+            f.studio
+                .session
+                .as_ref()
+                .unwrap()
+                .document()
+                .same_content(&after_doc),
+            "one redo puts both fast-path copies back"
+        );
+        assert_eq!(
+            f.studio.append_copies_runs,
+            runs_before + 1,
+            "undo and redo do not run a new paste"
+        );
+        assert!(linked_audio_intact(&f.studio, &f));
+    }
+
+    #[test]
+    fn r2d_cross_timeline_paste_changes_only_the_destination_timeline() {
+        let mut f = edit_fixture();
+        let source_seq = doc_view::showing(f.studio.committed()).expect("source timeline");
+        let source_doc = f.studio.session.as_ref().unwrap().document();
+        let source_items_before: Vec<(ItemId, Item)> = doc_view::items_of(&source_doc, source_seq)
+            .into_iter()
+            .map(|(id, item)| (id, item.clone()))
+            .collect();
+        let source_lanes_before = doc_view::lanes_of(&source_doc, source_seq);
+        select_ids(&mut f.studio, &[f.video, f.sound]);
+        f.studio.copy_clips(None);
+        assert_eq!(f.studio.clipboard.len(), 2);
+
+        let added_timeline = f.studio.apply_timeline_change(Command::AddTimeline);
+        assert!(added_timeline.is_committed(), "a second timeline is added");
+        f.studio.flush_commit();
+        let dest_seq = doc_view::showing(f.studio.committed()).expect("destination timeline");
+        assert_ne!(source_seq, dest_seq);
+        f.studio.playhead = 0.0;
+        f.studio.selection.clear();
+        f.studio.flush_commit();
+        let before_dest = f.studio.session.as_ref().unwrap().document();
+        let before_dest_items = doc_view::items(&before_dest).len();
+        let before_dest_revision = f.studio.revision;
+        f.studio.paste_clips(None);
+        assert_eq!(
+            f.studio.revision,
+            before_dest_revision + 1,
+            "cross-timeline paste is one commit"
+        );
+        let after_dest = f.studio.session.as_ref().unwrap().document();
+        assert_eq!(
+            doc_view::items(&after_dest).len(),
+            before_dest_items + 2,
+            "both clips are added to the destination timeline"
+        );
+        let (_pv, _ps, _) = audit_pasted_pair(&f, &source_doc, &before_dest, 0.0, "cross-timeline");
+        assert_eq!(
+            f.studio.toast.kind,
+            ToastKind::Done,
+            "cross-timeline paste shows success"
+        );
+
+        assert!(
+            f.studio.switch_timeline(source_seq),
+            "switch back to the source timeline"
+        );
+        let source_after = f.studio.session.as_ref().unwrap().document();
+        let source_items_after: Vec<(ItemId, Item)> = doc_view::items_of(&source_after, source_seq)
+            .into_iter()
+            .map(|(id, item)| (id, item.clone()))
+            .collect();
+        assert_eq!(
+            source_items_after, source_items_before,
+            "the source timeline's clips are unchanged by the paste into another timeline"
+        );
+        assert_eq!(
+            doc_view::lanes_of(&source_after, source_seq),
+            source_lanes_before,
+            "the source timeline's lanes are unchanged"
+        );
+        assert_eq!(
+            doc_view::item(&source_after, f.independent),
+            doc_view::item(&source_doc, f.independent)
+        );
+        assert!(linked_audio_intact(&f.studio, &f));
+    }
+
+    #[test]
+    fn r2d_magnetic_zero_collision_places_the_pair_whole_or_refuses_whole() {
+        let mut f = edit_fixture();
+        f.studio.prefs.set_magnetic(true);
+        select_ids(&mut f.studio, &[f.video, f.sound]);
+        f.studio.flush_commit();
+        let original_doc = f.studio.session.as_ref().unwrap().document();
+        f.studio.cut_selected_clips();
+        let cut_doc = f.studio.session.as_ref().unwrap().document();
+        let c_after_cut = doc_view::item(&cut_doc, f.independent)
+            .expect("C survives the cut")
+            .clone();
+        assert!(
+            (doc_view::start_s(&c_after_cut) - 2.0).abs() < 1e-4,
+            "magnetic cut ripples C forward to 2s, got {:.3}",
+            doc_view::start_s(&c_after_cut)
+        );
+        f.studio.playhead = 0.0;
+        f.studio.flush_commit();
+        let before_paste_doc = f.studio.session.as_ref().unwrap().document();
+        let before = edit_state(&f.studio);
+        f.studio.paste_clips(None);
+        let after_doc = f.studio.session.as_ref().unwrap().document();
+        let added: Vec<ItemId> = doc_view::items(&after_doc)
+            .into_iter()
+            .map(|(id, _)| id)
+            .filter(|id| doc_view::item(&before_paste_doc, *id).is_none())
+            .collect();
+        assert_eq!(
+            doc_view::item(&after_doc, f.independent),
+            Some(&c_after_cut),
+            "C is never overwritten or moved by the paste"
+        );
+        assert!(f.studio.prefs.magnetic(), "magnetic stays on");
+        if added.is_empty() {
+            assert_refused_unchanged(&f.studio, &before, "magnetic 0s collision");
+            assert_eq!(f.studio.clipboard.len(), 2, "refusal keeps both clips held");
+            assert_eq!(
+                f.studio.toast.topic,
+                Some(crate::studio::ToastTopic::Paste),
+                "the refusal is a paste failure"
+            );
+        } else {
+            assert_eq!(
+                added.len(),
+                2,
+                "a complete landing keeps both clips, not a silent single drop"
+            );
+            let mut whole = None;
+            let mut sound = None;
+            for id in &added {
+                let item = doc_view::item(&after_doc, *id).unwrap();
+                if let Content::Media(cut) = &item.content {
+                    match cut.take {
+                        Take::Whole => whole = Some((*id, item)),
+                        Take::Sound => sound = Some((*id, item)),
+                        ref other => panic!("unexpected take {other:?}"),
+                    }
+                }
+            }
+            let (pv, pv_item) = whole.expect("whole picture copy");
+            let (ps, ps_item) = sound.expect("detached sound copy");
+            assert!(
+                (doc_view::start_s(pv_item) - doc_view::start_s(ps_item)).abs() < 1e-4,
+                "the pair lands whole at one base: V {:.3}, S {:.3}",
+                doc_view::start_s(pv_item),
+                doc_view::start_s(ps_item)
+            );
+            let base = doc_view::start_s(pv_item);
+            let pasted = audit_pasted_pair(
+                &f,
+                &original_doc,
+                &before_paste_doc,
+                base,
+                "magnetic 0s collision",
+            );
+            assert_eq!(pasted.0, pv);
+            assert_eq!(pasted.1, ps);
+            assert!(
+                doc_view::end_s(pv_item) <= doc_view::start_s(&c_after_cut) + 1e-4
+                    || doc_view::start_s(pv_item) >= doc_view::end_s(&c_after_cut) - 1e-4,
+                "the landed pair does not overlap C"
+            );
+            assert_eq!(
+                f.studio.revision,
+                before.revision + 1,
+                "complete landing is one commit"
+            );
+            f.studio.undo();
+            assert!(
+                f.studio
+                    .session
+                    .as_ref()
+                    .unwrap()
+                    .document()
+                    .same_content(&before_paste_doc),
+                "one undo removes the whole landed pair"
+            );
+            f.studio.redo();
+            assert!(
+                f.studio
+                    .session
+                    .as_ref()
+                    .unwrap()
+                    .document()
+                    .same_content(&after_doc),
+                "one redo restores both copies"
+            );
+        }
+    }
+
+    #[test]
+    fn r2d_paste_notice_resolves_only_its_own_failure() {
+        let mut f = edit_fixture();
+        select_ids(&mut f.studio, &[f.video, f.sound]);
+        f.studio.copy_clips(None);
+        assert_eq!(f.studio.clipboard.len(), 2);
+        f.studio.playhead = 30.0;
+        f.studio.flush_commit();
+        let before_doc = f.studio.session.as_ref().unwrap().document();
+
+        // First failure.
+        f.studio.paste_clips_failing_at(None, 1);
+        let first_failed = f.studio.toast.token;
+        assert!(f.studio.toast.up);
+        assert_eq!(f.studio.toast.kind, ToastKind::Failed);
+        assert_eq!(f.studio.toast.topic, Some(crate::studio::ToastTopic::Paste));
+        assert!(
+            f.studio.toast.message.contains("clip 2"),
+            "{}",
+            f.studio.toast.message
+        );
+        assert!(
+            f.studio
+                .session
+                .as_ref()
+                .unwrap()
+                .document()
+                .same_content(&before_doc),
+            "first failed paste changes nothing"
+        );
+        assert_eq!(f.studio.clipboard.len(), 2, "clipboard survives failure");
+
+        // Consecutive failure replaces the older failure's notice.
+        f.studio.paste_clips_failing_at(None, 0);
+        let second_failed = f.studio.toast.token;
+        assert_ne!(second_failed, first_failed);
+        assert!(f.studio.toast.up);
+        assert_eq!(f.studio.toast.kind, ToastKind::Failed);
+        assert!(
+            f.studio.toast.message.contains("clip 1"),
+            "{}",
+            f.studio.toast.message
+        );
+        assert!(
+            f.studio
+                .session
+                .as_ref()
+                .unwrap()
+                .document()
+                .same_content(&before_doc),
+            "second failed paste still changes nothing"
+        );
+
+        // The first failure's close callback is stale and cannot clear the
+        // second, still-visible failure.
+        f.studio.toast.gone(first_failed);
+        assert!(f.studio.toast.up);
+        assert_eq!(f.studio.toast.token, second_failed);
+
+        // Let the second failure expire, then a success displays normally.
+        f.studio.toast.gone(second_failed);
+        assert!(!f.studio.toast.up);
+        f.studio.paste_clips(None);
+        let success = f.studio.toast.token;
+        assert_ne!(success, second_failed);
+        assert!(f.studio.toast.up);
+        assert_eq!(f.studio.toast.kind, ToastKind::Done);
+        assert_eq!(f.studio.toast.topic, Some(crate::studio::ToastTopic::Paste));
+        assert!(
+            f.studio.toast.message.contains('2'),
+            "the success names both pasted clips: {}",
+            f.studio.toast.message
+        );
+
+        // A late gone callback from either old failure must not dismiss the
+        // new success.
+        f.studio.toast.gone(first_failed);
+        f.studio.toast.gone(second_failed);
+        assert!(f.studio.toast.up);
+        assert_eq!(f.studio.toast.token, success);
+        assert_eq!(f.studio.toast.kind, ToastKind::Done);
+
+        // Failure, then an unrelated failure; the later successful paste
+        // commits but must not replace the unrelated failure's notice.
+        f.studio.playhead = 60.0;
+        f.studio.flush_commit();
+        f.studio.paste_clips_failing_at(None, 1);
+        assert_eq!(f.studio.toast.kind, ToastKind::Failed);
+        assert_eq!(f.studio.toast.topic, Some(crate::studio::ToastTopic::Paste));
+        f.studio.notify("Could not save", true);
+        let unrelated = f.studio.toast.token;
+        assert_eq!(f.studio.toast.kind, ToastKind::Failed);
+        assert_eq!(f.studio.toast.topic, None);
+        let before_other_doc = f.studio.session.as_ref().unwrap().document();
+        let before_other_items = doc_view::items(&before_other_doc).len();
+        let before_other_revision = f.studio.revision;
+        f.studio.paste_clips(None);
+        let after_other_doc = f.studio.session.as_ref().unwrap().document();
+        assert_eq!(
+            doc_view::items(&after_other_doc).len(),
+            before_other_items + 2,
+            "the paste itself still commits both copies"
+        );
+        assert_eq!(f.studio.revision, before_other_revision + 1);
+        assert_eq!(
+            f.studio.toast.token, unrelated,
+            "unrelated failure keeps its notice"
+        );
+        assert_eq!(f.studio.toast.kind, ToastKind::Failed);
+        assert_eq!(f.studio.toast.message, "Could not save");
+        assert!(f.studio.toast.up);
+    }
+
+    #[test]
+    fn r2d_paste_failure_and_success_are_readable_in_english_and_chinese() {
+        let fixtures = [
+            ("en", "Pasted 2 clip(s)", "Paste failed:"),
+            ("zh-Hans", "已粘贴 2 个片段", "粘贴失败："),
+        ]
+        .map(|(code, success, failure)| (code, success, failure, edit_fixture()));
+        let _language = crate::i18n::language_lock();
+        for (code, success, failure, mut f) in fixtures {
+            crate::i18n::select(code, &f.studio.host.dirs);
+            select_ids(&mut f.studio, &[f.video, f.sound]);
+            f.studio.copy_clips(None);
+            f.studio.playhead = 30.0;
+            f.studio.flush_commit();
+            f.studio.paste_clips_failing_at(None, 1);
+            assert!(
+                f.studio.toast.message.starts_with(failure),
+                "{code}: failure notice {:?}",
+                f.studio.toast.message
+            );
+            assert!(
+                f.studio.toast.message.contains("clip 2"),
+                "{code}: failure reason names the clip: {:?}",
+                f.studio.toast.message
+            );
+            let failed = f.studio.toast.token;
+            f.studio.paste_clips(None);
+            assert_eq!(f.studio.toast.kind, ToastKind::Done);
+            assert_eq!(f.studio.toast.message, success, "{code}: success notice");
+            assert_ne!(f.studio.toast.token, failed);
+            assert!(f.studio.toast.up);
+            crate::i18n::select("en", &f.studio.host.dirs);
+        }
     }
 
     #[test]

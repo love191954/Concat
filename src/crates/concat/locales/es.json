@@ -1277,6 +1277,7 @@
   "studio.paste": "Pegar",
   "studio.pasteFailed": "Paste failed: {0}",
   "studio.pasteSettings": "Pegar ajustes",
+  "studio.pasted": "Pasted {0} clip(s)",
   "studio.pickColourGone": "El clip ya no está bajo el cabezal de reproducción, así que no hay de dónde tomar el color.",
   "studio.pickColourGrey": "Ese color es un gris, sin tono que recortar. Para un fondo negro, usa Remove Black.",
   "studio.pickColourHint": "Haz clic o toca el clip en el monitor para tomar su color. Esc cancela.",

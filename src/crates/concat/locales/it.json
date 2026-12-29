@@ -1277,6 +1277,7 @@
   "studio.paste": "Incolla",
   "studio.pasteFailed": "Paste failed: {0}",
   "studio.pasteSettings": "Incolla impostazioni",
+  "studio.pasted": "Pasted {0} clip(s)",
   "studio.pickColourGone": "La clip non è più sotto la testina, quindi non c'è nulla da cui prelevare.",
   "studio.pickColourGrey": "Quel colore è un grigio, senza una tinta da scontornare. Per uno sfondo nero, usa Remove Black.",
   "studio.pickColourHint": "Fai clic o tocca la clip nel monitor per prelevarne il colore. Esc annulla.",

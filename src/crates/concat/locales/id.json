@@ -1277,6 +1277,7 @@
   "studio.paste": "Tempel",
   "studio.pasteFailed": "Paste failed: {0}",
   "studio.pasteSettings": "Tempel pengaturan",
+  "studio.pasted": "Pasted {0} clip(s)",
   "studio.pickColourGone": "Klip sudah tidak berada di bawah playhead, jadi tidak ada yang bisa diambil warnanya.",
   "studio.pickColourGrey": "Warna itu abu-abu, tanpa rona untuk di-key. Untuk latar hitam, gunakan Remove Black.",
   "studio.pickColourHint": "Klik atau ketuk klip di monitor untuk mengambil warnanya. Esc membatalkan.",

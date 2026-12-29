@@ -1277,6 +1277,7 @@
   "studio.paste": "Вставить",
   "studio.pasteFailed": "Paste failed: {0}",
   "studio.pasteSettings": "Вставить настройки",
+  "studio.pasted": "Pasted {0} clip(s)",
   "studio.pickColourGone": "Клип больше не под указателем воспроизведения, брать цвет не с чего.",
   "studio.pickColourGrey": "Этот цвет — серый, у него нет оттенка для ключа. Для чёрного фона используйте Remove Black.",
   "studio.pickColourHint": "Щёлкните или коснитесь клипа на мониторе, чтобы взять его цвет. Esc — отмена.",

@@ -1277,6 +1277,7 @@
   "studio.paste": "لصق",
   "studio.pasteFailed": "Paste failed: {0}",
   "studio.pasteSettings": "لصق الإعدادات",
+  "studio.pasted": "Pasted {0} clip(s)",
   "studio.pickColourGone": "لم يعد المقطع تحت رأس التشغيل، فلا شيء يُلتقط منه اللون.",
   "studio.pickColourGrey": "هذا اللون رمادي بلا تدرّج لوني يمكن إزالته. لخلفية سوداء استخدم Remove Black.",
   "studio.pickColourHint": "انقر على المقطع في الشاشة أو المسه لالتقاط لونه. يلغي Esc ذلك.",

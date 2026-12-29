@@ -1277,6 +1277,7 @@
   "studio.paste": "پیسٹ کریں",
   "studio.pasteFailed": "Paste failed: {0}",
   "studio.pasteSettings": "سیٹنگز پیسٹ کریں",
+  "studio.pasted": "Pasted {0} clip(s)",
   "studio.pickColourGone": "کلپ اب پلے ہیڈ کے نیچے نہیں ہے، اس لیے رنگ اٹھانے کو کچھ نہیں۔",
   "studio.pickColourGrey": "یہ رنگ سرمئی ہے، اس میں ہٹانے کے لیے کوئی رنگت نہیں۔ سیاہ پس منظر کے لیے Remove Black استعمال کریں۔",
   "studio.pickColourHint": "کلپ کا رنگ اٹھانے کے لیے مانیٹر میں اس پر کلک یا ٹیپ کریں۔ Esc منسوخ کرتا ہے۔",

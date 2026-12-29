@@ -1277,6 +1277,7 @@
   "studio.paste": "Coller",
   "studio.pasteFailed": "Paste failed: {0}",
   "studio.pasteSettings": "Coller les réglages",
+  "studio.pasted": "Pasted {0} clip(s)",
   "studio.pickColourGone": "Le clip n'est plus sous la tête de lecture : il n'y a rien à prélever.",
   "studio.pickColourGrey": "Cette couleur est un gris, sans teinte à incruster. Pour un fond noir, utilisez Remove Black.",
   "studio.pickColourHint": "Cliquez ou touchez le clip dans le moniteur pour prélever sa couleur. Échap annule.",

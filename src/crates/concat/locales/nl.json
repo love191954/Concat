@@ -1277,6 +1277,7 @@
   "studio.paste": "Plakken",
   "studio.pasteFailed": "Paste failed: {0}",
   "studio.pasteSettings": "Instellingen plakken",
+  "studio.pasted": "Pasted {0} clip(s)",
   "studio.pickColourGone": "De clip staat niet meer onder de afspeelkop, dus er valt niets op te pikken.",
   "studio.pickColourGrey": "Die kleur is een grijs, zonder tint om weg te keyen. Gebruik voor een zwarte achtergrond Remove Black.",
   "studio.pickColourHint": "Klik of tik op de clip in de monitor om de kleur ervan op te pikken. Esc annuleert.",

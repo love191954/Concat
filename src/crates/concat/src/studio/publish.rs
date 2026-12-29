@@ -27,6 +27,22 @@ impl Studio {
         self.toast.raise(message, ToastKind::Warning);
     }
 
+    /// A paste failure, marked as belonging to the paste topic so only a
+    /// later paste outcome from the same chain can replace it while it is up.
+    pub(super) fn notify_paste_failed(&mut self, message: &str) {
+        self.toast
+            .raise_for(message, ToastKind::Failed, Some(ToastTopic::Paste));
+    }
+
+    /// A paste that committed: its confirmation resolves an earlier paste
+    /// failure still on the card, but never an unrelated failure.
+    pub(super) fn notify_pasted(&mut self, count: usize) {
+        let count = count.to_string();
+        let message = tf("studio.pasted", &[&count]);
+        self.toast
+            .raise_for(&message, ToastKind::Done, Some(ToastTopic::Paste));
+    }
+
     // ── publishing ──
 
     pub fn publish_clip_press(&self, app: &App, models: &Models) {

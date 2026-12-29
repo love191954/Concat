@@ -1277,6 +1277,7 @@
   "studio.paste": "Einfügen",
   "studio.pasteFailed": "Paste failed: {0}",
   "studio.pasteSettings": "Einstellungen einfügen",
+  "studio.pasted": "Pasted {0} clip(s)",
   "studio.pickColourGone": "Der Clip liegt nicht mehr unter dem Abspielkopf, es gibt nichts aufzunehmen.",
   "studio.pickColourGrey": "Diese Farbe ist ein Grau ohne Farbton zum Ausstanzen. Für einen schwarzen Hintergrund nimm Remove Black.",
   "studio.pickColourHint": "Klicke oder tippe im Monitor auf den Clip, um seine Farbe aufzunehmen. Esc bricht ab.",

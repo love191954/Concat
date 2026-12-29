@@ -110,7 +110,7 @@ mod text;
 mod timeline_state;
 mod toast;
 pub(crate) mod tracks;
-pub use toast::ToastState;
+pub use toast::{ToastState, ToastTopic};
 mod vision;
 mod voice;
 use slint::{Model, ModelRc, SharedString, VecModel};
@@ -1276,6 +1276,10 @@ pub struct Studio {
     /// line of the activity trail; see `note_activity`.
     activity_burst: Option<crate::panes::Burst>,
     pub toast: ToastState,
+    /// Test-only count of pastes that actually went through the tail
+    /// `AppendCopies` fast path, so a test can prove that branch ran.
+    #[cfg(test)]
+    pub(super) append_copies_runs: usize,
 
     // ── the launch screen ──
     pub on_start: bool,
@@ -3278,6 +3282,8 @@ impl Studio {
             menu_token: 0,
             activity_burst: None,
             toast: ToastState::default(),
+            #[cfg(test)]
+            append_copies_runs: 0,
             on_start: true,
             start,
             recents,

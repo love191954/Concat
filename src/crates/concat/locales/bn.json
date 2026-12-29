@@ -1277,6 +1277,7 @@
   "studio.paste": "পেস্ট",
   "studio.pasteFailed": "Paste failed: {0}",
   "studio.pasteSettings": "সেটিংস পেস্ট করুন",
+  "studio.pasted": "Pasted {0} clip(s)",
   "studio.pickColourGone": "ক্লিপটি আর প্লেহেডের নিচে নেই, তাই রঙ নেওয়ার কিছু নেই।",
   "studio.pickColourGrey": "এই রঙটি ধূসর, এতে বাদ দেওয়ার মতো কোনো হিউ নেই। কালো ব্যাকগ্রাউন্ডের জন্য Remove Black ব্যবহার করুন।",
   "studio.pickColourHint": "ক্লিপের রঙ নিতে মনিটরে সেটিতে ক্লিক বা ট্যাপ করুন। Esc বাতিল করে।",

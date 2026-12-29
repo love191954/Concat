@@ -1296,6 +1296,7 @@
   "studio.paste": "粘贴",
   "studio.pasteFailed": "粘贴失败：{0}",
   "studio.pasteSettings": "粘贴属性…",
+  "studio.pasted": "已粘贴 {0} 个片段",
   "studio.pickColourGone": "片段已不在播放头下方，无从吸取颜色。",
   "studio.pickColourGrey": "该颜色是灰色，没有可抠除的色相。如需去除黑色背景，请使用 Remove Black。",
   "studio.pickColourHint": "在监视器中点击或轻点片段即可吸取其颜色。按 Esc 取消。",

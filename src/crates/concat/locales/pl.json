@@ -1277,6 +1277,7 @@
   "studio.paste": "Wklej",
   "studio.pasteFailed": "Paste failed: {0}",
   "studio.pasteSettings": "Wklej ustawienia",
+  "studio.pasted": "Pasted {0} clip(s)",
   "studio.pickColourGone": "Klip nie jest już pod głowicą odtwarzania, więc nie ma z czego pobrać koloru.",
   "studio.pickColourGrey": "Ten kolor to szarość, bez odcienia do kluczowania. Do czarnego tła użyj Remove Black.",
   "studio.pickColourHint": "Kliknij lub dotknij klipu na monitorze, aby pobrać jego kolor. Esc anuluje.",

@@ -1277,6 +1277,7 @@
   "studio.paste": "Yapışdır",
   "studio.pasteFailed": "Paste failed: {0}",
   "studio.pasteSettings": "Ayarları yapışdır",
+  "studio.pasted": "Pasted {0} clip(s)",
   "studio.pickColourGone": "Klip artıq oynatma başlığının altında deyil, rəng götürüləcək bir şey yoxdur.",
   "studio.pickColourGrey": "Bu rəng bozdur, açar üçün çaları yoxdur. Qara fon üçün Remove Black istifadə edin.",
   "studio.pickColourHint": "Rəngini götürmək üçün monitordakı klipə klikləyin və ya toxunun. Esc ləğv edir.",

@@ -1296,6 +1296,7 @@
   "studio.paste": "Paste",
   "studio.pasteFailed": "Paste failed: {0}",
   "studio.pasteSettings": "Paste attributes…",
+  "studio.pasted": "Pasted {0} clip(s)",
   "studio.pickColourGone": "The clip is no longer under the playhead, so there is nothing to pick from.",
   "studio.pickColourGrey": "That colour is a grey, with no hue to key. For a black background, use Remove Black.",
   "studio.pickColourHint": "Click or tap the clip in the monitor to take its colour. Esc cancels.",

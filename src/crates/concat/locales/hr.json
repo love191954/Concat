@@ -1277,6 +1277,7 @@
   "studio.paste": "Zalijepi",
   "studio.pasteFailed": "Paste failed: {0}",
   "studio.pasteSettings": "Zalijepi postavke",
+  "studio.pasted": "Pasted {0} clip(s)",
   "studio.pickColourGone": "Isječak više nije pod glavom za reprodukciju, pa nema odakle uzeti boju.",
   "studio.pickColourGrey": "Ta je boja siva, bez nijanse za ključ. Za crnu pozadinu upotrijebite Remove Black.",
   "studio.pickColourHint": "Kliknite ili dodirnite isječak na monitoru da uzmete njegovu boju. Esc odustaje.",

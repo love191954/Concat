@@ -1277,6 +1277,7 @@
   "studio.paste": "הדבקה",
   "studio.pasteFailed": "Paste failed: {0}",
   "studio.pasteSettings": "הדבקת הגדרות",
+  "studio.pasted": "Pasted {0} clip(s)",
   "studio.pickColourGone": "הקליפ כבר לא מתחת לראש ההפעלה, כך שאין ממה לקחת צבע.",
   "studio.pickColourGrey": "הצבע הזה אפור, בלי גוון שאפשר להסיר. לרקע שחור השתמשו ב-Remove Black.",
   "studio.pickColourHint": "לחצו או הקישו על הקליפ במוניטור כדי לקחת את הצבע שלו. Esc מבטל.",
