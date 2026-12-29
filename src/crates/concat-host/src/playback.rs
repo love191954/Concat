@@ -2029,8 +2029,15 @@ mod tests {
         shared.playing.store(true, Ordering::Relaxed);
         shared.driven.store(true, Ordering::Relaxed);
         shared.stamp(6.0);
+        // The live clock can advance between stamping and sampling, even
+        // on the same thread. Bound it by the measured interval at 2x.
+        let before = shared.now_micros();
         shared.stamp_heard(6.0, 6.0);
-        assert_eq!(shared.position_now(), 6.0);
+        let sampled = shared.position_now();
+        let elapsed = (shared.now_micros() - before) as f64 / 1_000_000.0;
+        assert_eq!(shared.position(), 6.0);
+        let limit = 6.0 + elapsed.min(COAST.as_secs_f64()) * 2.0;
+        assert!((6.0..=limit + 1e-12).contains(&sampled), "{sampled}");
         std::thread::sleep(COAST + std::time::Duration::from_millis(20));
         let stalled = shared.position_now();
         assert!(

@@ -275,7 +275,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-15
+          - os: macos-26
             verb: Compiles
           - os: windows-2022
             verb: Tests
@@ -289,7 +289,7 @@ jobs:
           # The corpus where the app is developed and on the one adapter
           # family the other two runners do not have, Metal: the third
           # system the harness has to be green on.
-          - os: macos-15
+          - os: macos-26
             verb: Corpus
     runs-on: ${{ matrix.os }}
     # Windows' steps that can run long have timeouts of their own, 115
