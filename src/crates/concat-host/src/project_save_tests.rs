@@ -555,6 +555,69 @@ fn r2h_unopened_waiting_file(edit: bool) {
     );
 }
 
+// "Not a regular file" is not enough to conclude that an unresolved
+// recovery conflict was cleared. Only this private scratch folder is used.
+#[test]
+fn r2i_an_ambiguous_probe_does_not_clear_a_recovery_guard() {
+    let scratch = tempfile::tempdir().unwrap();
+    let info = projects::create(
+        &text(scratch.path()),
+        "R2I",
+        1280,
+        720,
+        25,
+        1,
+        [0, 0, 0, 255],
+    )
+    .expect("create");
+    let root = Path::new(&info.path);
+    let main = root.join("project.concat");
+    let prev = root.join("project.concat.prev");
+    let manifest = root.join("concat.json");
+    let mut session = Session::open_info(&info).unwrap();
+    session.save(None).expect("A");
+    session.apply(&add()).expect("B edit");
+    session.save(None).expect("B");
+    drop(session);
+    let main_before = std::fs::read(&main).unwrap();
+    let prev_before = std::fs::read(&prev).unwrap();
+    let manifest_before = std::fs::read(&manifest).unwrap();
+    let waiting = root.join("project.concat.new");
+    let held = root.join("unread-test-input");
+    let bytes = b"{broken";
+    std::fs::write(&waiting, bytes).unwrap();
+    let mut session = Session::open_info(&projects::open(&info.path).unwrap()).unwrap();
+    assert!(!session.notes().is_empty());
+    let pending = session.prepare_save(None);
+    let guard = pending.unopened_waiting.as_ref().expect("unopened recovery");
+    assert!(guard.is_blocking());
+    std::fs::rename(&waiting, &held).unwrap();
+    std::fs::create_dir(&waiting).unwrap();
+    let first = crate::session::write_save(&pending);
+    let still_blocked = guard.is_blocking();
+    let files_intact = |main: &Path, prev: &Path, manifest: &Path| {
+        std::fs::read(main).is_ok_and(|v| v == main_before)
+            && std::fs::read(prev).is_ok_and(|v| v == prev_before)
+            && std::fs::read(manifest).is_ok_and(|v| v == manifest_before)
+    };
+    let all_intact = files_intact(&main, &prev, &manifest);
+    std::fs::remove_dir(&waiting).unwrap();
+    std::fs::rename(&held, &waiting).unwrap();
+    let retry = crate::session::write_save(&pending);
+    let intact = std::fs::read(&waiting).is_ok_and(|v| v.as_slice() == bytes);
+    let still_intact = files_intact(&main, &prev, &manifest);
+    eprintln!(
+        "R2I first={first:?} guard={still_blocked} files={all_intact} retry={retry:?} intact={intact} retry_files={still_intact}"
+    );
+    assert!(first.is_err() && still_blocked && all_intact);
+    assert!(retry.is_err() && intact && still_intact);
+    std::fs::rename(&waiting, &held).unwrap();
+    crate::session::write_save(&pending).expect("confirmed missing after resolution");
+    assert_eq!(std::fs::read(held).unwrap().as_slice(), bytes);
+    assert!(!waiting.exists());
+    assert!(!guard.is_blocking());
+}
+
 #[test]
 fn r2h_unchanged_close_protects_unopened_waiting_file() {
     r2h_unopened_waiting_file(false);

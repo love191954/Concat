@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use concat_doc::model::Model;
-use concat_doc::save::{self, Disk, SaveError, SaveStep, Saved, companion};
+use concat_doc::save::{self, Disk, PathPresence, SaveError, SaveStep, Saved, companion};
 use concat_doc::{Document, file};
 use fixture::*;
 
@@ -44,6 +44,8 @@ struct FakeDisk {
     fail_remove: Option<PathBuf>,
     /// A path whose read fails with a non-transient error.
     fail_read: Option<PathBuf>,
+    /// A path whose metadata probe reports an unreadable state.
+    unknown_probe: Option<PathBuf>,
     /// Bytes the disk gives back in place of the ones written.
     corrupt_reads: bool,
     waited: Duration,
@@ -147,6 +149,16 @@ impl Disk for FakeDisk {
 
     fn exists(&mut self, path: &Path) -> bool {
         self.files.contains_key(path)
+    }
+
+    fn probe(&mut self, path: &Path) -> PathPresence {
+        if self.unknown_probe.as_deref() == Some(path) {
+            PathPresence::Unknown
+        } else if self.files.contains_key(path) {
+            PathPresence::Present
+        } else {
+            PathPresence::Absent
+        }
     }
 
     fn wait(&mut self, how_long: Duration) {
@@ -702,6 +714,83 @@ fn a_controlled_read_failure_still_protects_the_recovery_file_once_readable() {
     assert_eq!(disk.files[&previous], file::write(&a).into_bytes());
     assert_eq!(disk.files[&moved], recovered);
     assert!(!disk.files.contains_key(&waiting));
+}
+
+/// A fake disk can tell a present waiting save from a missing one, but a
+/// metadata error leaves the answer unknown. Neither an unknown probe nor
+/// a path that is still occupied may clear a recovery guard: both the
+/// edited-save and unchanged-retire paths must wait until the path is
+/// definitely absent.
+#[test]
+fn an_unknown_or_occupied_waiting_path_keeps_the_recovery_guard_until_absent() {
+    for retire in [false, true] {
+        let (a, b, c) = three_versions();
+        let waiting = companion(&project(), ".new");
+        let previous = companion(&project(), ".prev");
+        let moved = PathBuf::from("/projects/film/recovery-moved.bin");
+        let mut disk = FakeDisk::with(&project(), file::write(&a).as_bytes());
+        disk.files
+            .insert(waiting.clone(), file::write(&b).into_bytes());
+        disk.fail_read = Some(waiting.clone());
+        let opened = save::open_on(&mut disk, &project()).expect("opens A");
+        let guard = opened.unopened_waiting.expect("the unreadable file is guarded");
+        disk.fail_read = None;
+        let before = disk.files.clone();
+
+        let check = |disk: &mut FakeDisk, guard: &save::UnopenedWaiting| {
+            if retire {
+                save::retire_pending_guarded_on(disk, &project(), Some(guard))
+            } else {
+                save::save_document_guarded_on(disk, &project(), &c, Some(guard)).map(|_| ())
+            }
+        };
+
+        // The path exists, but its state cannot be established: this is
+        // unknown, not missing, and must keep blocking both paths.
+        disk.unknown_probe = Some(waiting.clone());
+        assert_eq!(disk.probe(&waiting), PathPresence::Unknown);
+        let error = check(&mut disk, &guard).expect_err("an unknown probe must block");
+        assert!(
+            matches!(
+                error,
+                SaveError::UnopenedWaiting { waiting: ref w } if w == &waiting
+            ),
+            "retire={retire}: {error:?}"
+        );
+        assert!(guard.is_blocking(), "retire={retire}");
+        assert_eq!(disk.files, before, "retire={retire}: files changed");
+
+        // Metadata succeeds and the waiting path is occupied: present is
+        // also not absent, even if the bytes now parse as a valid project.
+        disk.unknown_probe = None;
+        assert_eq!(disk.probe(&waiting), PathPresence::Present);
+        let error = check(&mut disk, &guard).expect_err("a present file must block");
+        assert!(
+            matches!(error, SaveError::UnopenedWaiting { .. }),
+            "retire={retire}: {error:?}"
+        );
+        assert!(guard.is_blocking(), "retire={retire}");
+        assert_eq!(disk.files, before, "retire={retire}: files changed");
+
+        // Only a definite absence (here the fake's path really removed,
+        // with its bytes moved aside) releases the guard and lets retry
+        // continue.
+        let recovered = disk.files.remove(&waiting).expect("waiting");
+        disk.files.insert(moved.clone(), recovered.clone());
+        assert_eq!(disk.probe(&waiting), PathPresence::Absent);
+        check(&mut disk, &guard).unwrap_or_else(|error| panic!("retire={retire}: {error}"));
+        assert!(!guard.is_blocking(), "retire={retire}");
+        assert_eq!(disk.files[&moved], recovered, "retire={retire}");
+        assert!(!disk.files.contains_key(&waiting), "retire={retire}");
+        if retire {
+            assert_eq!(disk.files[&project()], file::write(&a).into_bytes());
+            assert!(!disk.files.contains_key(&previous));
+        } else {
+            assert_eq!(disk.files[&project()], file::write(&c).into_bytes());
+            assert_eq!(disk.files[&previous], file::write(&a).into_bytes());
+        }
+        assert_eq!(disk.files.len(), if retire { 2 } else { 3 }, "retire={retire}");
+    }
 }
 
 #[test]

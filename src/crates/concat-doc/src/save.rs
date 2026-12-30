@@ -371,11 +371,20 @@ fn check_unopened_waiting(
             ),
         });
     }
-    if !disk.exists(&waiting) {
-        guard.blocking.store(false, Ordering::Release);
-        return Ok(());
+    match disk.probe(&waiting) {
+        PathPresence::Absent => {
+            guard.blocking.store(false, Ordering::Release);
+            Ok(())
+        }
+        // A path that is still there -- including a directory or a link
+        // occupying the name -- and a path whose state could not be read
+        // both keep the recovery conflict blocking. Releasing it on an
+        // unknown answer would let a later save overwrite the unopened file
+        // once it became readable again.
+        PathPresence::Present | PathPresence::Unknown => {
+            Err(SaveError::UnopenedWaiting { waiting })
+        }
     }
-    Err(SaveError::UnopenedWaiting { waiting })
 }
 
 /// Why a project could not be opened.
@@ -473,6 +482,18 @@ pub fn open_on(disk: &mut dyn Disk, path: &Path) -> Result<Opened, OpenError> {
     })
 }
 
+/// What checking `path` on a [`Disk`] established.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PathPresence {
+    /// Something occupies the name: a file, directory, link, or other entry.
+    Present,
+    /// The disk definitely reports that nothing is at the name.
+    Absent,
+    /// The state of the name could not be established (for example a
+    /// metadata error or missing permission).
+    Unknown,
+}
+
 /// The file operations a save is made of: the real disk, or a test's that
 /// fails a chosen step.
 pub trait Disk {
@@ -498,6 +519,17 @@ pub trait Disk {
     fn remove(&mut self, path: &Path) -> io::Result<()>;
     /// Whether a file is at `path`.
     fn exists(&mut self, path: &Path) -> bool;
+    /// Whether something is at `path`, or that could not be established.
+    /// Callers that must not release a conflict on an error use this rather
+    /// than [`Disk::exists`], which cannot tell a missing path from one it
+    /// could not inspect.
+    fn probe(&mut self, path: &Path) -> PathPresence {
+        if self.exists(path) {
+            PathPresence::Present
+        } else {
+            PathPresence::Absent
+        }
+    }
     /// Waits before a refused replace is tried again.
     fn wait(&mut self, how_long: Duration);
 }
@@ -719,6 +751,14 @@ impl Disk for RealDisk {
 
     fn exists(&mut self, path: &Path) -> bool {
         path.is_file()
+    }
+
+    fn probe(&mut self, path: &Path) -> PathPresence {
+        match fs::symlink_metadata(path) {
+            Ok(_) => PathPresence::Present,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => PathPresence::Absent,
+            Err(_) => PathPresence::Unknown,
+        }
     }
 
     fn wait(&mut self, how_long: Duration) {
