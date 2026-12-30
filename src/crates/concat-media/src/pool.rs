@@ -2077,16 +2077,25 @@ pub(crate) mod tests {
     /// channel encodes the frame index (x2 to survive compression
     /// rounding).
     pub(crate) fn counting_video(name: &str, size: u32, frames: u32) -> PathBuf {
+        counting_video_with_keyint(name, size, frames, 0)
+    }
+
+    /// The same fixture with an explicit keyframe spacing, for tests that
+    /// need keyframes at a known distance instead of the encoder's default.
+    pub(crate) fn counting_video_with_keyint(
+        name: &str,
+        size: u32,
+        frames: u32,
+        keyint: u32,
+    ) -> PathBuf {
         let path =
             std::env::temp_dir().join(format!("concat-pool-{name}-{}.mp4", std::process::id()));
-        let mut encoder = Encoder::create(
-            &path,
-            size,
-            size,
-            FrameRate::THIRTY,
-            &EncodeOptions::default(),
-        )
-        .expect("the linked FFmpeg encodes h264");
+        let options = EncodeOptions {
+            keyint,
+            ..EncodeOptions::default()
+        };
+        let mut encoder = Encoder::create(&path, size, size, FrameRate::THIRTY, &options)
+            .expect("the linked FFmpeg encodes h264");
         for index in 0..frames {
             let mut frame = Frame::black(size, size);
             frame.fill([(index * 2).min(255) as u8, 40, 40, 255]);
@@ -2490,14 +2499,17 @@ pub(crate) mod tests {
     /// A scrub far from any frame decoded is shown the nearest keyframe, at
     /// once and said to be inexact; the frame itself, asked for exactly
     /// once the scrub rests, is the true one and not the keyframe cached
-    /// under its instant; and once it is cached a scrub gets it. Where the
-    /// keyframes fall is the encoder's to choose - a VideoToolbox clip has
-    /// one every twelve frames, an OpenH264 one every sixty - so the test
-    /// reads them from the index and scrubs between two of them, nearer
-    /// the first.
+    /// under its instant; and once it is cached a scrub gets it. The
+    /// fixture asks its encoder for a keyframe every thirty frames: the
+    /// production default leaves the spacing to the encoder, which on this
+    /// machine put none in 120 frames. The index may stamp a keyframe at
+    /// its decode time, a frame before the picture on a stream with
+    /// B-frames, so the test reads positions relative to the index and
+    /// checks the picture actually shown. The same clip trimmed to one
+    /// keyframe must still return to the exact picture after a preview.
     #[test]
     fn a_scrub_is_shown_the_nearest_keyframe_and_never_caches_it_as_the_frame() {
-        let path = counting_video("nearest", 64, 120);
+        let path = counting_video_with_keyint("nearest", 64, 120, 30);
         let pool = ReaderPool::new(64 * 1024 * 1024, 8);
         let facts = pool.facts_for(&path, false).expect("probes");
         let keys: Vec<i64> = facts
@@ -2505,6 +2517,7 @@ pub(crate) mod tests {
             .iter()
             .map(|at| (at.as_f64() * 30.0).round() as i64)
             .collect();
+        assert!(keys.len() >= 2, "the index names keyframes: {keys:?}");
         let Some((before, after)) = keys
             .windows(2)
             .map(|pair| (pair[0], pair[1]))
@@ -2542,11 +2555,56 @@ pub(crate) mod tests {
         let again = pool.frame_nearest(&at(target)).expect("cached");
         assert!(again.exact);
         assert!(Arc::ptr_eq(&again.frame, &exact));
+        let on_keyframe = pool.frame_nearest(&at(after)).expect("decodes");
+        assert!(on_keyframe.exact, "a keyframe is exact");
+        let shown = frame_of(&on_keyframe.frame);
         assert!(
-            pool.frame_nearest(&at(after)).expect("decodes").exact,
-            "a keyframe is exact"
+            (after - 1..=after + 1).contains(&shown),
+            "keyframe {after} showed frame {shown}, of {keys:?}"
         );
         let _ = std::fs::remove_file(&path);
+
+        // One keyframe for the whole clip: a scrub can only preview that
+        // one, and the exact request must still reach the picture asked
+        // for and be the one a later scrub is served from.
+        let single = counting_video_with_keyint("scrub-one", 64, 120, 1000);
+        let pool = ReaderPool::new(64 * 1024 * 1024, 8);
+        let facts = pool.facts_for(&single, false).expect("probes");
+        let keys: Vec<i64> = facts
+            .keyframes
+            .iter()
+            .map(|at| (at.as_f64() * 30.0).round() as i64)
+            .collect();
+        assert_eq!(keys.len(), 1, "one keyframe in the whole clip: {keys:?}");
+        let only = keys[0];
+        let target = 64;
+        let at = |index: i64| {
+            FrameRequest::new(&single, FrameRate::THIRTY.time_of_frame(index), 64, 64)
+                .at_any_size(true)
+        };
+        let preview = pool.frame_nearest(&at(target)).expect("decodes");
+        assert!(!preview.exact, "only the keyframe is shown at first");
+        let shown = frame_of(&preview.frame);
+        assert!(
+            (only - 1..=only + 1).contains(&shown),
+            "only keyframe {only} showed frame {shown}"
+        );
+        let exact = pool.frame(&at(target)).expect("decodes");
+        let read = frame_of(&exact);
+        assert!(
+            (target - 3..=target + 1).contains(&read) && read > only + 1,
+            "the frame itself, {target}, not the only keyframe {only}: {read}"
+        );
+        let again = pool.frame_nearest(&at(target)).expect("cached");
+        assert!(again.exact);
+        assert!(Arc::ptr_eq(&again.frame, &exact));
+        let elsewhere = pool.frame(&at(10)).expect("decodes");
+        let read = frame_of(&elsewhere);
+        assert!(
+            (7..=11).contains(&read),
+            "another exact frame from the only keyframe: {read}"
+        );
+        let _ = std::fs::remove_file(&single);
     }
 
     /// How a scrub feels on real footage: a pointer dragged across ten
