@@ -81,6 +81,7 @@ pub fn clock(
         intra: false,
         keyint: 0,
         software_only: true,
+        skip_encoder: None,
     };
     let fail =
         |what: &str, error: &dyn std::fmt::Display| format!("{what} {}: {error}", path.display());

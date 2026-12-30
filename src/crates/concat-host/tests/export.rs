@@ -101,6 +101,7 @@ fn picture(path: &Path, rate: FrameRate, seconds: u32, codec: VideoCodec) {
         intra: false,
         keyint: 0,
         software_only: false,
+        skip_encoder: None,
     };
     let mut encoder =
         Encoder::create(path, WIDTH, HEIGHT, rate, &options).expect("the linked FFmpeg encodes");
@@ -136,6 +137,7 @@ fn quadrants(path: &Path) {
         intra: false,
         keyint: 0,
         software_only: false,
+        skip_encoder: None,
     };
     let mut encoder = Encoder::create(path, WIDTH, HEIGHT, FrameRate::THIRTY, &options)
         .expect("the linked FFmpeg encodes");
@@ -1167,6 +1169,7 @@ fn solid(path: &Path, colour: [u8; 3]) {
         intra: false,
         keyint: 0,
         software_only: false,
+        skip_encoder: None,
     };
     let mut encoder = Encoder::create(path, WIDTH, HEIGHT, FrameRate::THIRTY, &options)
         .expect("the linked FFmpeg encodes");
@@ -1309,6 +1312,7 @@ fn an_hlg_clip_exports_through_the_gpu_conversion() {
             intra: false,
             keyint: 0,
             software_only: false,
+            skip_encoder: None,
         };
         let encoder = Encoder::create_mislabelled_hdr(
             &path,
@@ -1378,6 +1382,7 @@ fn an_hlg_timeline_exports_as_hdr_or_sdr() {
         intra: false,
         keyint: 0,
         software_only: false,
+        skip_encoder: None,
     };
     {
         let encoder = Encoder::create_hdr(
