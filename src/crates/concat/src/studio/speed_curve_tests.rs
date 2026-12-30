@@ -343,6 +343,7 @@ fn the_line_is_drawn_through_the_points_and_sixteen_steps_along_each_bend() {
 
 #[test]
 fn the_presets_are_listed_by_their_english_names() {
+    let _english = crate::i18n::language_lock();
     assert_eq!(
         preset_labels(),
         vec![
