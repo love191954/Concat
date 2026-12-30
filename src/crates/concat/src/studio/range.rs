@@ -2545,6 +2545,571 @@ mod tests {
         assert!(linked_audio_intact(&f.studio, &f));
     }
 
+    // Use the same Studio commands as the UI. Fixture A spans 22 seconds.
+    // B is a fresh timeline with its own 10-second clip, not a second host.
+    fn r2h_add_b(f: &mut EditFixture) -> ItemId {
+        let source = doc_view::item(f.studio.committed(), f.video).unwrap();
+        let media = doc_view::media_id(source).unwrap();
+        assert!(
+            f.studio
+                .apply_timeline_change(Command::AddTimeline)
+                .is_committed()
+        );
+        assert!(f.studio.selection.is_empty());
+        assert_eq!((f.studio.range_in, f.studio.range_out), (None, None));
+        assert_eq!(f.studio.playhead, 0.0);
+        let lane = doc_view::lanes(f.studio.committed())[0];
+        f.studio
+            .apply(Command::AddClip {
+                media,
+                lane,
+                start: doc_view::tick(0.0),
+                ripple: false,
+            })
+            .expect("B clip")
+            .typed::<ItemId>()
+            .expect("B id")
+    }
+
+    fn r2h_mark(s: &mut Studio, clip: ItemId, left: f32, right: f32, at: f32) {
+        s.range_clear();
+        s.playhead = left;
+        s.range_mark_in();
+        s.playhead = right;
+        s.range_mark_out();
+        s.playhead = at;
+        select_ids(s, &[clip]);
+        s.flush_commit();
+        assert_eq!(s.valid_range_bounds(), Some((left, right)));
+    }
+
+    #[test]
+    fn r2h_round_trip_preserves_two_selections_marks_and_playheads() {
+        let mut f = edit_fixture();
+        let a = doc_view::showing(f.studio.committed()).unwrap();
+        r2h_mark(&mut f.studio, f.independent, 2.0, 16.0, 14.0);
+        let clip_b = r2h_add_b(&mut f);
+        let b = doc_view::showing(f.studio.committed()).unwrap();
+        assert_ne!(a, b);
+        r2h_mark(&mut f.studio, clip_b, 1.0, 7.0, 4.0);
+        for _ in 0..3 {
+            for (seq, clip, left, right, at) in [
+                (a, f.independent, 2.0, 16.0, 14.0),
+                (b, clip_b, 1.0, 7.0, 4.0),
+            ] {
+                assert!(f.studio.switch_timeline(seq));
+                eprintln!(
+                    "R2H seq={seq:?} selection={:?} range={:?} playhead={}",
+                    f.studio.selection,
+                    f.studio.valid_range_bounds(),
+                    f.studio.playhead
+                );
+                assert_eq!(doc_view::showing(f.studio.committed()), Some(seq));
+                assert_eq!(f.studio.selection, [clip.to_string()]);
+                assert_eq!(f.studio.valid_range_bounds(), Some((left, right)));
+                assert_eq!(f.studio.playhead, at);
+            }
+        }
+        // No view-only undo steps: undo the actual AddClip, then redo it.
+        f.studio.undo();
+        assert!(doc_view::item(f.studio.committed(), clip_b).is_none());
+        assert!(f.studio.selection.is_empty());
+        assert_eq!(f.studio.playhead, 0.0);
+        assert!(f.studio.valid_range_bounds().is_none());
+        f.studio.redo();
+        assert!(doc_view::item(f.studio.committed(), clip_b).is_some());
+        assert!(f.studio.switch_timeline(a));
+        assert_eq!(f.studio.valid_range_bounds(), Some((2.0, 16.0)));
+    }
+
+    #[test]
+    fn r2h_same_names_tab_order_single_mark_and_missing_target() {
+        let mut f = edit_fixture();
+        let a = doc_view::showing(f.studio.committed()).unwrap();
+        r2h_mark(&mut f.studio, f.video, 1.0, 9.0, 3.0);
+        let clip_b = r2h_add_b(&mut f);
+        let b = doc_view::showing(f.studio.committed()).unwrap();
+        for sequence in [a, b] {
+            let _ = f.studio.apply(Command::RenameTimeline {
+                sequence,
+                name: "Twin".to_owned(),
+            });
+        }
+        f.studio.move_timeline(1, 0);
+        assert_eq!(f.studio.committed().view.tabs[0], b);
+        assert_eq!(f.studio.committed().sequences.get(a).unwrap().name, "Twin");
+        assert_eq!(f.studio.committed().sequences.get(b).unwrap().name, "Twin");
+        f.studio.playhead = 5.0;
+        f.studio.range_mark_in();
+        select_ids(&mut f.studio, &[clip_b]);
+        assert!(f.studio.switch_timeline(a));
+        assert_eq!(f.studio.selection, [f.video.to_string()]);
+        assert_eq!(f.studio.valid_range_bounds(), Some((1.0, 9.0)));
+        assert!(f.studio.switch_timeline(b));
+        assert_eq!(f.studio.selection, [clip_b.to_string()]);
+        assert_eq!((f.studio.range_in, f.studio.range_out), (Some(5.0), None));
+        assert!(f.studio.valid_range_bounds().is_none());
+        assert!(
+            f.studio
+                .apply_timeline_change(Command::RemoveTimeline { sequence: b })
+                .is_committed()
+        );
+        assert_eq!(doc_view::showing(f.studio.committed()), Some(a));
+        let state_before_missing_switch = edit_state(&f.studio);
+        assert!(!f.studio.switch_timeline(b));
+        assert_refused_unchanged(
+            &f.studio,
+            &state_before_missing_switch,
+            "switching to a removed timeline",
+        );
+        assert_eq!(f.studio.playhead, 3.0);
+        assert_eq!(f.studio.selection, [f.video.to_string()]);
+        assert_eq!(f.studio.valid_range_bounds(), Some((1.0, 9.0)));
+    }
+
+    #[test]
+    fn r2h_switch_requests_preview_at_restored_playhead() {
+        let mut f = edit_fixture();
+        let a = doc_view::showing(f.studio.committed()).unwrap();
+        r2h_mark(&mut f.studio, f.independent, 2.0, 16.0, 14.0);
+        let clip_b = r2h_add_b(&mut f);
+        let b = doc_view::showing(f.studio.committed()).unwrap();
+        r2h_mark(&mut f.studio, clip_b, 1.0, 7.0, 4.0);
+        let old_b_view = crate::panes::monitor::FrameView {
+            sequence: Some(b),
+            revision: f.studio.revision,
+        };
+
+        f.studio.monitor.requested.clear();
+        assert!(f.studio.switch_timeline(a));
+        assert_eq!(f.studio.playhead, 14.0);
+        assert_eq!(f.studio.selection, [f.independent.to_string()]);
+        assert_eq!(f.studio.valid_range_bounds(), Some((2.0, 16.0)));
+        let asked = f.studio.monitor.requested.last().copied();
+        assert_eq!(
+            asked,
+            Some((Some(a), 14.0)),
+            "switching to A must ask the monitor for A's restored playhead"
+        );
+
+        f.studio.monitor.requested.clear();
+        assert!(f.studio.switch_timeline(b));
+        assert_eq!(f.studio.playhead, 4.0);
+        assert_eq!(f.studio.selection, [clip_b.to_string()]);
+        assert_eq!(f.studio.valid_range_bounds(), Some((1.0, 7.0)));
+        let asked = f.studio.monitor.requested.last().copied();
+        assert_eq!(
+            asked,
+            Some((Some(b), 4.0)),
+            "switching to B must ask the monitor for B's restored playhead"
+        );
+
+        // A frame requested before the switch that lands afterwards must be
+        // dropped, not shown over the timeline now on screen.
+        let sequence = doc_view::sequence(f.studio.committed()).unwrap();
+        let spec = concat_host::preview::FrameSpec {
+            time: 4.0,
+            width: 320,
+            height: 180,
+            moving: false,
+            proxy: false,
+            color_space: concat_export::ColorSpace::of(&sequence.frame.color),
+            canvas: [0, 0, 0, 255],
+            nearest: false,
+        };
+        let toast_before = f.studio.toast.token;
+        f.studio.handle(crate::panes::Msg::Monitor(
+            crate::panes::monitor::MonitorMsg::Frame(
+                Err("late frame from the previous timeline".into()),
+                spec,
+                crate::panes::monitor::Lane::Main,
+                old_b_view,
+            ),
+        ));
+        assert_eq!(
+            f.studio.toast.token, toast_before,
+            "a late frame from the previous timeline is dropped"
+        );
+        let old_revision = crate::panes::monitor::FrameView {
+            sequence: Some(b),
+            revision: f.studio.revision.saturating_sub(1),
+        };
+        f.studio.handle(crate::panes::Msg::Monitor(
+            crate::panes::monitor::MonitorMsg::Frame(
+                Err("late frame from the previous revision".into()),
+                spec,
+                crate::panes::monitor::Lane::Main,
+                old_revision,
+            ),
+        ));
+        assert_eq!(
+            f.studio.toast.token, toast_before,
+            "a late frame from before the timeline revision is dropped"
+        );
+    }
+
+    #[test]
+    fn r2h_same_ids_in_two_projects_do_not_share_view_state() {
+        let mut f = edit_fixture();
+        let mut other = edit_fixture();
+        let a = doc_view::showing(f.studio.committed()).unwrap();
+        assert_eq!(
+            doc_view::showing(other.studio.committed()),
+            Some(a),
+            "two projects reuse the same timeline id"
+        );
+        assert_eq!(f.video, other.video);
+        assert_eq!(f.video_lane, other.video_lane);
+        r2h_mark(&mut f.studio, f.independent, 2.0, 16.0, 14.0);
+        let clip_b = r2h_add_b(&mut f);
+        let b = doc_view::showing(f.studio.committed()).unwrap();
+        r2h_mark(&mut f.studio, clip_b, 1.0, 7.0, 4.0);
+        assert!(!f.studio.timeline_states.is_empty());
+
+        other
+            .studio
+            .session
+            .as_mut()
+            .expect("other session")
+            .save(None)
+            .expect("other project saves");
+        let cross = f.root.join("cross-project");
+        copy_dir_all(&other.project_path, &cross.join("project")).expect("other project copy");
+        f.studio
+            .open_project_at(
+                cross
+                    .join("project")
+                    .to_str()
+                    .expect("copy path is Unicode"),
+            )
+            .expect("the other project opens");
+        assert_eq!(doc_view::showing(f.studio.committed()), Some(a));
+        assert!(
+            f.studio.timeline_states.is_empty(),
+            "view state of the previous project must be cleared even when ids repeat"
+        );
+        assert!(f.studio.selection.is_empty());
+        assert_eq!(f.studio.playhead, 0.0);
+        assert_eq!((f.studio.range_in, f.studio.range_out), (None, None));
+
+        r2h_mark(&mut f.studio, f.independent, 0.5, 5.0, 1.0);
+        let clip_b2 = r2h_add_b(&mut f);
+        let b2 = doc_view::showing(f.studio.committed()).unwrap();
+        assert_eq!(
+            b2, b,
+            "the second project's new timeline reuses the old second timeline id"
+        );
+        r2h_mark(&mut f.studio, clip_b2, 2.0, 6.0, 3.0);
+        assert!(f.studio.switch_timeline(a));
+        assert_eq!(f.studio.selection, [f.independent.to_string()]);
+        assert_eq!(f.studio.valid_range_bounds(), Some((0.5, 5.0)));
+        assert_eq!(f.studio.playhead, 1.0);
+        assert!(f.studio.switch_timeline(b2));
+        assert_eq!(f.studio.selection, [clip_b2.to_string()]);
+        assert_eq!(f.studio.valid_range_bounds(), Some((2.0, 6.0)));
+        assert_eq!(f.studio.playhead, 3.0);
+    }
+
+    #[test]
+    fn r2h_imported_timeline_has_fresh_ids_and_restores_its_own_view() {
+        let mut f = edit_fixture();
+        let a = doc_view::showing(f.studio.committed()).unwrap();
+        r2h_mark(&mut f.studio, f.independent, 2.0, 16.0, 14.0);
+        let source_doc = f.studio.session.as_ref().expect("session").document();
+        let source_items: Vec<ItemId> = doc_view::items(&source_doc)
+            .into_iter()
+            .map(|(id, _)| id)
+            .collect();
+        let capture =
+            concat_doc::commands::capture_timeline(&source_doc, a, Some("Imported".to_owned()))
+                .expect("plain timeline captures");
+        let outcome = f.studio.apply_timeline_change(Command::ImportTimeline {
+            timeline: Box::new(capture),
+        });
+        assert!(outcome.is_committed(), "imported timeline is applied");
+        let imported = doc_view::showing(f.studio.committed()).unwrap();
+        assert_ne!(imported, a);
+        assert!(f.studio.selection.is_empty());
+        assert_eq!(f.studio.playhead, 0.0);
+        assert!(f.studio.valid_range_bounds().is_none());
+        let doc = f.studio.committed();
+        let imported_items: Vec<ItemId> = doc_view::items_of(doc, imported)
+            .into_iter()
+            .map(|(id, _)| id)
+            .collect();
+        assert_eq!(imported_items.len(), 3);
+        assert!(
+            imported_items.iter().all(|id| !source_items.contains(id)),
+            "imported items get fresh ids: {imported_items:?}"
+        );
+        assert_eq!(f.studio.duration(), 22.0);
+        let imported_clip = imported_items[0];
+        r2h_mark(&mut f.studio, imported_clip, 1.0, 5.0, 2.5);
+        assert!(f.studio.switch_timeline(a));
+        assert_eq!(f.studio.selection, [f.independent.to_string()]);
+        assert_eq!(f.studio.valid_range_bounds(), Some((2.0, 16.0)));
+        assert_eq!(f.studio.playhead, 14.0);
+        assert!(f.studio.switch_timeline(imported));
+        assert_eq!(f.studio.selection, [imported_clip.to_string()]);
+        assert_eq!(f.studio.valid_range_bounds(), Some((1.0, 5.0)));
+        assert_eq!(f.studio.playhead, 2.5);
+    }
+
+    #[test]
+    fn r2h_nested_timeline_switch_preserves_parent_and_child_views() {
+        let mut f = edit_fixture();
+        let a = doc_view::showing(f.studio.committed()).unwrap();
+        let created = f
+            .studio
+            .apply(Command::MakeCompound {
+                items: vec![f.independent],
+                name: Some("Nested".to_owned()),
+                lane: Some(f.video_lane),
+            })
+            .expect("compound clip is made")
+            .typed::<ItemId>()
+            .expect("compound item id");
+        let child = match &doc_view::item(f.studio.committed(), created)
+            .expect("compound item")
+            .content
+        {
+            Content::Nest(nest) => nest.sequence,
+            other => panic!("expected a nested timeline, got {other:?}"),
+        };
+        assert_ne!(child, a);
+        r2h_mark(&mut f.studio, created, 2.0, 8.0, 5.0);
+        let child_clip = doc_view::items_of(f.studio.committed(), child)
+            .into_iter()
+            .next()
+            .map(|(id, _)| id)
+            .expect("compound has a child clip");
+        assert!(f.studio.switch_timeline(child));
+        assert_eq!(doc_view::showing(f.studio.committed()), Some(child));
+        assert!(f.studio.selection.is_empty());
+        assert_eq!(f.studio.playhead, 0.0);
+        assert!(f.studio.valid_range_bounds().is_none());
+        r2h_mark(&mut f.studio, child_clip, 0.5, 4.0, 2.0);
+        assert!(f.studio.switch_timeline(a));
+        assert_eq!(f.studio.selection, [created.to_string()]);
+        assert_eq!(f.studio.valid_range_bounds(), Some((2.0, 8.0)));
+        assert_eq!(f.studio.playhead, 5.0);
+        assert!(f.studio.switch_timeline(child));
+        assert_eq!(f.studio.selection, [child_clip.to_string()]);
+        assert_eq!(f.studio.valid_range_bounds(), Some((0.5, 4.0)));
+        assert_eq!(f.studio.playhead, 2.0);
+
+        // A parent that places a nested timeline is refused by the existing
+        // timeline import, and nothing changes: no duplicate entry is added.
+        let nested_doc = f.studio.session.as_ref().expect("session").document();
+        let error =
+            concat_doc::commands::capture_timeline(&nested_doc, a, Some("Nested copy".to_owned()))
+                .expect_err("nested timelines are refused by timeline import");
+        assert!(error.contains("nested"), "{error}");
+    }
+
+    #[test]
+    fn r2h_consecutive_undo_redo_edits_both_timelines_without_switching_views() {
+        let mut f = edit_fixture();
+        let a = doc_view::showing(f.studio.committed()).unwrap();
+        r2h_mark(&mut f.studio, f.independent, 2.0, 16.0, 14.0);
+        let clip_b = r2h_add_b(&mut f);
+        let b = doc_view::showing(f.studio.committed()).unwrap();
+        r2h_mark(&mut f.studio, clip_b, 1.0, 7.0, 4.0);
+        for (seq, id, name, left, right, at) in [
+            (a, f.independent, "A-edited", 2.0, 16.0, 14.0),
+            (b, clip_b, "B-edited", 1.0, 7.0, 4.0),
+        ] {
+            assert!(f.studio.switch_timeline(seq));
+            assert_eq!(f.studio.selection, [id.to_string()]);
+            assert_eq!(f.studio.valid_range_bounds(), Some((left, right)));
+            assert_eq!(f.studio.playhead, at);
+            assert!(
+                f.studio
+                    .apply_result(Command::UpdateClip {
+                        item: id,
+                        patch: ItemPatch {
+                            name: Some(name.to_owned()),
+                            ..ItemPatch::default()
+                        },
+                    })
+                    .is_committed()
+            );
+            assert_eq!(f.studio.selection, [id.to_string()]);
+            assert_eq!(f.studio.valid_range_bounds(), Some((left, right)));
+            assert_eq!(f.studio.playhead, at);
+        }
+        let clip_a = f.independent;
+        let names = |s: &Studio| {
+            let doc = s.committed();
+            (
+                doc_view::item(doc, clip_a).unwrap().name == "A-edited",
+                doc_view::item(doc, clip_b).unwrap().name == "B-edited",
+            )
+        };
+        let spans = |s: &Studio| {
+            let doc = s.committed();
+            let span = |seq| {
+                doc_view::items_of(doc, seq)
+                    .into_iter()
+                    .map(|(_, item)| doc_view::end_s(item))
+                    .fold(0.0f64, f64::max)
+            };
+            (span(a), span(b))
+        };
+        let ownership = |s: &Studio| {
+            let doc = s.committed();
+            (
+                doc_view::sequence_of(doc, doc_view::item(doc, clip_a).unwrap()),
+                doc_view::sequence_of(doc, doc_view::item(doc, clip_b).unwrap()),
+            )
+        };
+        assert_eq!(names(&f.studio), (true, true));
+        assert_eq!(spans(&f.studio), (22.0, 10.0));
+        assert_eq!(ownership(&f.studio), (Some(a), Some(b)));
+
+        // First undo edits only B and leaves B's view standing.
+        f.studio.undo();
+        assert_eq!(doc_view::showing(f.studio.committed()), Some(b));
+        assert_eq!(names(&f.studio), (true, false));
+        assert_eq!(ownership(&f.studio), (Some(a), Some(b)));
+        assert_eq!(spans(&f.studio), (22.0, 10.0));
+        assert_eq!(f.studio.selection, [clip_b.to_string()]);
+        assert_eq!(f.studio.valid_range_bounds(), Some((1.0, 7.0)));
+        assert_eq!(f.studio.playhead, 4.0);
+
+        // Second undo reaches A's edit without switching the view. History
+        // keeps the showing timeline; A's selection does not become a legal
+        // selection on B, so B's selection is cleared rather than corrupted.
+        f.studio.undo();
+        assert_eq!(doc_view::showing(f.studio.committed()), Some(b));
+        assert_eq!(names(&f.studio), (false, false));
+        assert_eq!(ownership(&f.studio), (Some(a), Some(b)));
+        assert_eq!(spans(&f.studio), (22.0, 10.0));
+        assert!(
+            f.studio.selection.is_empty(),
+            "no selection from timeline A survives on timeline B: {:?}",
+            f.studio.selection
+        );
+        assert_eq!(f.studio.valid_range_bounds(), Some((1.0, 7.0)));
+        assert_eq!(f.studio.playhead, 4.0);
+        assert!(f.studio.session.as_ref().unwrap().can_redo());
+
+        // First redo restores A's edit while B stays the showing timeline.
+        f.studio.redo();
+        assert_eq!(doc_view::showing(f.studio.committed()), Some(b));
+        assert_eq!(names(&f.studio), (true, false));
+        assert_eq!(ownership(&f.studio), (Some(a), Some(b)));
+        assert_eq!(spans(&f.studio), (22.0, 10.0));
+        assert!(f.studio.selection.is_empty());
+        assert_eq!(f.studio.valid_range_bounds(), Some((1.0, 7.0)));
+        assert_eq!(f.studio.playhead, 4.0);
+
+        // Second redo restores B's edit; B's own selection and marks are
+        // still in place and nothing of A's view crossed over.
+        f.studio.redo();
+        assert_eq!(doc_view::showing(f.studio.committed()), Some(b));
+        assert_eq!(names(&f.studio), (true, true));
+        assert_eq!(ownership(&f.studio), (Some(a), Some(b)));
+        assert_eq!(spans(&f.studio), (22.0, 10.0));
+        assert_eq!(f.studio.selection, [clip_b.to_string()]);
+        assert_eq!(f.studio.valid_range_bounds(), Some((1.0, 7.0)));
+        assert_eq!(f.studio.playhead, 4.0);
+        assert!(!f.studio.session.as_ref().unwrap().can_redo());
+
+        // Switching explicitly still restores A's own saved view and ids.
+        assert!(f.studio.switch_timeline(a));
+        assert_eq!(f.studio.selection, [f.independent.to_string()]);
+        assert_eq!(f.studio.valid_range_bounds(), Some((2.0, 16.0)));
+        assert_eq!(f.studio.playhead, 14.0);
+        assert!(f.studio.switch_timeline(b));
+        assert_eq!(f.studio.selection, [clip_b.to_string()]);
+        assert_eq!(f.studio.valid_range_bounds(), Some((1.0, 7.0)));
+        assert_eq!(f.studio.playhead, 4.0);
+
+        // Writing and repainting the same project adds no history step.
+        let doc_before_save = f.studio.session.as_ref().unwrap().document();
+        let revision = f.studio.revision;
+        let can_undo = f.studio.session.as_ref().unwrap().can_undo();
+        let can_redo = f.studio.session.as_ref().unwrap().can_redo();
+        f.studio
+            .session
+            .as_mut()
+            .expect("session")
+            .save(None)
+            .expect("project saves");
+        assert_eq!(doc_view::showing(f.studio.committed()), Some(b));
+        assert_eq!(f.studio.selection, [clip_b.to_string()]);
+        assert_eq!(f.studio.valid_range_bounds(), Some((1.0, 7.0)));
+        assert_eq!(f.studio.playhead, 4.0);
+        assert_eq!(f.studio.revision, revision);
+        assert!(
+            f.studio
+                .session
+                .as_ref()
+                .unwrap()
+                .document()
+                .same_content(&doc_before_save)
+        );
+        assert_eq!(f.studio.session.as_ref().unwrap().can_undo(), can_undo);
+        assert_eq!(f.studio.session.as_ref().unwrap().can_redo(), can_redo);
+    }
+
+    #[test]
+    fn r2h_interleaved_edits_history_and_project_reopen() {
+        let mut f = edit_fixture();
+        let a = doc_view::showing(f.studio.committed()).unwrap();
+        r2h_mark(&mut f.studio, f.independent, 2.0, 15.0, 14.0);
+        let clip_b = r2h_add_b(&mut f);
+        let b = doc_view::showing(f.studio.committed()).unwrap();
+        r2h_mark(&mut f.studio, clip_b, 1.0, 8.0, 3.0);
+        for (seq, id, name) in [(a, f.independent, "A-edited"), (b, clip_b, "B-edited")] {
+            assert!(f.studio.switch_timeline(seq));
+            assert!(
+                f.studio
+                    .apply_result(Command::UpdateClip {
+                        item: id,
+                        patch: ItemPatch {
+                            name: Some(name.to_owned()),
+                            ..ItemPatch::default()
+                        },
+                    })
+                    .is_committed()
+            );
+        }
+        let clip_a = f.independent;
+        let names = |s: &Studio| {
+            let doc = s.committed();
+            (
+                doc_view::item(doc, clip_a).unwrap().name == "A-edited",
+                doc_view::item(doc, clip_b).unwrap().name == "B-edited",
+            )
+        };
+        assert_eq!(names(&f.studio), (true, true));
+        f.studio.undo();
+        assert_eq!(names(&f.studio), (true, false));
+        assert!(f.studio.switch_timeline(a));
+        f.studio.undo();
+        assert_eq!(names(&f.studio), (false, false));
+        assert_eq!(f.studio.valid_range_bounds(), Some((2.0, 15.0)));
+        f.studio.redo();
+        assert_eq!(names(&f.studio), (true, false));
+        assert!(f.studio.switch_timeline(b));
+        assert!(f.studio.session.as_ref().unwrap().can_redo());
+        f.studio.redo();
+        assert_eq!(names(&f.studio), (true, true));
+        assert_eq!(f.studio.valid_range_bounds(), Some((1.0, 8.0)));
+        let mut reopened = save_and_reopen_fixture(&mut f, "r2h-reopened");
+        assert_eq!(names(&reopened), (true, true));
+        for (seq, id, seconds) in [(a, f.independent, 22.0), (b, clip_b, 10.0)] {
+            assert!(reopened.switch_timeline(seq));
+            let item = doc_view::item(reopened.committed(), id).unwrap();
+            assert_eq!(doc_view::sequence_of(reopened.committed(), item), Some(seq));
+            assert_eq!(reopened.duration(), seconds);
+            assert_eq!((reopened.range_in, reopened.range_out), (None, None));
+            assert!(reopened.selection.is_empty());
+        }
+    }
+
     #[test]
     fn r2d_cross_timeline_paste_changes_only_the_destination_timeline() {
         let mut f = edit_fixture();

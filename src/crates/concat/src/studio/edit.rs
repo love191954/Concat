@@ -691,7 +691,9 @@ impl Studio {
         self.schedule_autosave();
         self.sync_audio();
         self.request_media_art();
-        self.request_preview();
+        if !self.defer_preview {
+            self.request_preview();
+        }
         self.ensure_cutouts();
         self.ensure_stabilizers();
         self.ensure_voices();
@@ -728,8 +730,9 @@ impl Studio {
             log::debug!("edit: {word} was asked for with nothing to take");
             return;
         };
-        self.refresh_document();
         Asked::log(format_args!("edit: {word}"));
+        let resume_preview = std::mem::replace(&mut self.defer_preview, true);
+        self.refresh_document();
         self.after_change();
         let after_seq = doc_view::showing(self.committed());
         self.sync_timeline_after_history(before_seq);
@@ -739,6 +742,14 @@ impl Studio {
             // timeline's own saved selection.
             self.adopt_history_selection(change.applied.selection.as_deref());
         }
+        self.defer_preview = resume_preview;
+        if before_seq != after_seq {
+            if self.playing {
+                self.pause();
+            }
+            self.host.playback.seek(f64::from(self.playhead));
+        }
+        self.request_preview();
     }
 
     /// Starts a gesture's preview: the echo is a copy of the document the

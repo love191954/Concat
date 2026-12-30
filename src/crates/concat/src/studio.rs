@@ -1321,6 +1321,10 @@ pub struct Studio {
     /// by the stable timeline id within the open project. Cleared when the
     /// project opens or closes; never keyed by display name or tab index.
     timeline_states: HashMap<SequenceId, timeline_state::TimelineViewState>,
+    /// While true, `after_change` leaves the preview request to the caller:
+    /// a timeline switch or a history step restores the view state first,
+    /// then asks for the frame at the restored playhead.
+    pub(super) defer_preview: bool,
     /// The smart search box and its rows; see [`crate::smart_search`].
     pub search_query: String,
     pub search_hits: Vec<SearchHitData>,
@@ -1359,7 +1363,7 @@ pub struct Studio {
     audition: Option<String>,
     /// Counts every change to the document. What the flattened clip list
     /// below is keyed on, so a frame of an unchanged document reuses it.
-    revision: u64,
+    pub(crate) revision: u64,
     /// The last flattening of the document for the monitor - titles
     /// included - and the revision and output size it was made at. Shared
     /// with the monitor by pointer, so it can keep its plan for as long as
@@ -3304,6 +3308,7 @@ impl Studio {
             range_in: None,
             range_out: None,
             timeline_states: HashMap::new(),
+            defer_preview: false,
             search_query: String::new(),
             search_hits: Vec::new(),
             draft_choices: Vec::new(),

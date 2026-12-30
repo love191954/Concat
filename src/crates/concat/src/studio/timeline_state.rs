@@ -125,9 +125,14 @@ impl Studio {
             self.notify(&t("studio.timelineGone"), true);
             return false;
         }
+        if self.playing {
+            self.pause();
+        }
         self.leave_timeline_view();
         let old_state = self.capture_timeline_state();
+        let resume_preview = std::mem::replace(&mut self.defer_preview, true);
         let outcome = self.apply_result(Command::SelectTimeline { sequence: target });
+        self.defer_preview = resume_preview;
         match outcome {
             EditOutcome::Committed(_) => {
                 if self.committed().sequences.contains(current) {
@@ -141,6 +146,8 @@ impl Studio {
                 self.restore_timeline_state(target, next);
                 self.remember_removed_timelines();
                 self.sync_export_timeline();
+                self.host.playback.seek(f64::from(self.playhead));
+                self.request_preview();
                 true
             }
             EditOutcome::Unchanged(_) => true,
@@ -160,10 +167,15 @@ impl Studio {
     /// Run a command that may add, remove, import or otherwise switch the
     /// shown timeline, applying the same save-before/restore-after rule.
     pub(crate) fn apply_timeline_change(&mut self, command: Command) -> EditOutcome {
+        if self.playing {
+            self.pause();
+        }
         self.leave_timeline_view();
         let old_seq = doc_view::showing(self.committed());
         let old_state = self.capture_timeline_state();
+        let resume_preview = std::mem::replace(&mut self.defer_preview, true);
         let outcome = self.apply_result(command);
+        self.defer_preview = resume_preview;
         if outcome.is_committed() {
             let new_seq = doc_view::showing(self.committed());
             if let Some(old) = old_seq
@@ -185,6 +197,8 @@ impl Studio {
             }
             self.remember_removed_timelines();
             self.sync_export_timeline();
+            self.host.playback.seek(f64::from(self.playhead));
+            self.request_preview();
         } else if let EditOutcome::Refused(error) = &outcome {
             self.selection = old_state.selection;
             self.playhead = old_state.playhead;
