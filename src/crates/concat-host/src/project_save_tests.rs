@@ -489,6 +489,239 @@ fn autosaves_queued_before_a_close_never_land_after_it() {
 
 // ── failures ──
 
+// Use a newly created test project only. The manifest fault is present
+// before save starts. A known failure must not replace the good edit file.
+fn r2f_manifest_fault_before_save(malformed: bool) {
+    let scratch = tempfile::tempdir().expect("scratch");
+    let info = projects::create(
+        &text(scratch.path()),
+        "R2F",
+        1280,
+        720,
+        25,
+        1,
+        [0, 0, 0, 255],
+    )
+    .expect("creates");
+    let mut session = Session::open_info(&info).expect("opens");
+    session.save(None).expect("initial save");
+    session.apply(&add()).expect("first edit");
+    session.save(None).expect("a known good save");
+    let root = Path::new(&info.path);
+    let main = crate::session::document_path(root);
+    let prev = root.join("project.concat.prev");
+    let manifest = root.join("concat.json");
+    let good = std::fs::read(&main).expect("good document");
+    let previous = std::fs::read(&prev).expect("good previous version");
+    session.apply(&add()).expect("second edit");
+    std::fs::rename(&manifest, root.join("held-manifest.json")).expect("hold test manifest");
+    if malformed {
+        std::fs::write(&manifest, b"{broken").expect("malformed test input");
+    } else {
+        std::fs::create_dir(&manifest).expect("manifest is a folder");
+    }
+    let outcome = session.save(Some("Changed"));
+    let main_ok = std::fs::read(&main).is_ok_and(|bytes| bytes == good);
+    let prev_ok = std::fs::read(&prev).is_ok_and(|bytes| bytes == previous);
+    eprintln!(
+        "R2F malformed={malformed} save={outcome:?} main_unchanged={main_ok} prev_unchanged={prev_ok}"
+    );
+    assert!(outcome.is_err(), "invalid manifest must not be silently replaced");
+    assert!(main_ok, "a known invalid manifest allowed project.concat to change");
+    assert!(prev_ok, "a known invalid manifest allowed .prev to change");
+    if malformed {
+        assert_eq!(std::fs::read(manifest).unwrap(), b"{broken");
+    } else {
+        assert!(manifest.is_dir());
+    }
+}
+
+#[test]
+fn r2f_unreadable_manifest_keeps_the_good_edit_and_backup() {
+    r2f_manifest_fault_before_save(false);
+}
+
+#[test]
+fn r2f_malformed_manifest_keeps_the_good_edit_and_backup() {
+    r2f_manifest_fault_before_save(true);
+}
+
+#[test]
+fn r2f_unknown_manifest_metadata_survives_a_document_save() {
+    let scratch = tempfile::tempdir().expect("scratch");
+    let info = projects::create(
+        &text(scratch.path()),
+        "Metadata",
+        1280,
+        720,
+        25,
+        1,
+        [0, 0, 0, 255],
+    )
+    .expect("creates");
+    let root = Path::new(&info.path);
+    let manifest = root.join("concat.json");
+    let mut stored: Value =
+        serde_json::from_slice(&std::fs::read(&manifest).expect("reads")).expect("json");
+    stored["futureField"] = json!({"keep": ["a", 1]});
+    stored["video"]["futureVideo"] = json!("custom");
+    std::fs::write(&manifest, serde_json::to_vec_pretty(&stored).expect("encodes"))
+        .expect("writes");
+    let mut session = Session::open_info(&info).expect("opens");
+    session.apply(&add()).expect("edit");
+    session.save(Some("Named")).expect("saves");
+    let after: Value =
+        serde_json::from_slice(&std::fs::read(&manifest).expect("reads")).expect("json");
+    assert_eq!(after["futureField"], json!({"keep": ["a", 1]}));
+    assert_eq!(after["video"]["futureVideo"], "custom");
+    assert_eq!(after["name"], "Named");
+    assert!(projects::is_settings_only(&after), "{after}");
+    let reopened = Session::open_info(&info).expect("reopens");
+    assert_eq!(track_count(&reopened), track_count(&session));
+}
+
+#[test]
+fn r2f_late_older_capture_never_rolls_back_a_partially_saved_newer_edit() {
+    let scratch = tempfile::tempdir().expect("scratch");
+    let info = projects::create(
+        &text(scratch.path()),
+        "Partial",
+        1280,
+        720,
+        25,
+        1,
+        [0, 0, 0, 255],
+    )
+    .expect("creates");
+    let root = Path::new(&info.path);
+    let mut session = Session::open_info(&info).expect("opens");
+    session.save(None).expect("first save");
+    session.apply(&add()).expect("first edit");
+    session.save(None).expect("known good save");
+    let older = session.prepare_save(None);
+    session.apply(&add()).expect("newer edit");
+    let newer = session.prepare_save(Some("Changed"));
+    let main = crate::session::document_path(root);
+    let prev = root.join("project.concat.prev");
+    let good_main = std::fs::read(&main).expect("known good document");
+    let good_prev = std::fs::read(&prev).expect("known good previous");
+    let write = |pending: &crate::session::PendingSave| {
+        projects::save_document_ordered(
+            &pending.folder,
+            &crate::session::document_path(&pending.folder),
+            &pending.name,
+            &pending.frame,
+            &pending.document,
+            pending.ticket,
+        )
+    };
+    let newer_bytes = concat_doc::file::write(&newer.document);
+    projects::fail_next_manifest_write(root);
+    let failed = write(&newer);
+    eprintln!(
+        "R2F partial newer={:?} failed={failed:?} main_changed={} prev_kept={}",
+        newer.ticket,
+        std::fs::read(&main).is_ok_and(|bytes| bytes == newer_bytes.as_bytes()),
+        std::fs::read(&prev).is_ok_and(|bytes| bytes == good_main)
+    );
+    assert!(failed.is_err(), "the failed manifest write is reported");
+    assert_eq!(
+        std::fs::read(&main).expect("main"),
+        newer_bytes.as_bytes(),
+        "the newer document is the one on disk"
+    );
+    assert_eq!(
+        std::fs::read(&prev).expect("prev"),
+        good_main,
+        "the good previous version is still kept"
+    );
+    assert_eq!(
+        write(&older),
+        Ok(Saved::Superseded),
+        "an older capture does not roll the newer document back"
+    );
+    assert_eq!(std::fs::read(&main).expect("main"), newer_bytes.as_bytes());
+    assert_eq!(std::fs::read(&prev).expect("prev"), good_main);
+
+    // Retrying without another edit lands the manifest and keeps .prev.
+    session.save(Some("Changed")).expect("retry lands");
+    assert_eq!(std::fs::read(&main).expect("main"), newer_bytes.as_bytes());
+    assert_eq!(std::fs::read(&prev).expect("prev"), good_main);
+    let manifest: Value =
+        serde_json::from_slice(&std::fs::read(root.join("concat.json")).expect("reads"))
+            .expect("json");
+    assert_eq!(manifest["name"], "Changed");
+    let reopened = Session::open_info(&info).expect("reopens");
+    assert_eq!(track_count(&reopened), track_count(&session));
+    assert_ne!(good_prev, good_main);
+}
+
+#[test]
+fn r2f_preflight_failure_leaves_the_older_capture_free_to_write() {
+    let scratch = tempfile::tempdir().expect("scratch");
+    let info = projects::create(
+        &text(scratch.path()),
+        "Preflight",
+        1280,
+        720,
+        25,
+        1,
+        [0, 0, 0, 255],
+    )
+    .expect("creates");
+    let root = Path::new(&info.path);
+    let mut session = Session::open_info(&info).expect("opens");
+    session.save(None).expect("first save");
+    session.apply(&add()).expect("first edit");
+    session.save(None).expect("known good save");
+    let older = session.prepare_save(None);
+    session.apply(&add()).expect("newer edit");
+    let newer = session.prepare_save(None);
+    let manifest = root.join("concat.json");
+    let held = std::fs::read(&manifest).expect("manifest");
+    let main = crate::session::document_path(root);
+    let good_main = std::fs::read(&main).expect("known good document");
+    let prev = root.join("project.concat.prev");
+    let good_prev = std::fs::read(&prev).expect("known good previous");
+    std::fs::remove_file(&manifest).expect("moves aside");
+    std::fs::write(&manifest, b"{broken").expect("malformed manifest");
+    let write = |pending: &crate::session::PendingSave| {
+        projects::save_document_ordered(
+            &pending.folder,
+            &crate::session::document_path(&pending.folder),
+            &pending.name,
+            &pending.frame,
+            &pending.document,
+            pending.ticket,
+        )
+    };
+    let failed = write(&newer);
+    assert!(failed.is_err(), "preflight failure is reported");
+    assert_eq!(
+        std::fs::read(&manifest).expect("manifest"),
+        b"{broken",
+        "the malformed manifest is left for the person to see"
+    );
+    assert_eq!(
+        std::fs::read(&main).expect("main"),
+        good_main,
+        "the good document is untouched"
+    );
+    assert_eq!(
+        std::fs::read(&prev).expect("prev"),
+        good_prev,
+        "the good previous version is untouched"
+    );
+    std::fs::write(&manifest, &held).expect("restores manifest");
+    assert_eq!(
+        write(&older),
+        Ok(Saved::Written),
+        "nothing newer reached the disk, so the older capture lands"
+    );
+    assert_eq!(std::fs::read(&main).expect("main"), good_main);
+    assert_eq!(std::fs::read(&prev).expect("prev"), good_prev);
+}
+
 #[test]
 fn a_directory_where_the_manifest_goes_fails_and_is_left_alone() {
     let scratch = tempfile::tempdir().expect("scratch");
