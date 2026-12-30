@@ -1071,23 +1071,49 @@ impl Studio {
         }
         self.flush_commit();
         let before = self.selection.clone();
-        if self
-            .apply_within("duplicate", Command::DuplicateClips { items })
-            .is_none()
-        {
+        let base = match self.session.as_ref() {
+            Some(session) => session.document().clone(),
+            None => {
+                self.notify("没有打开的工程", true);
+                return;
+            }
+        };
+        // Duplicating and giving the copies their names is one edit, made
+        // on a scratch snapshot and committed once. Two applies under the
+        // same gesture name would make the second one rebase onto the step
+        // before the copies exist, taking them back out of the document
+        // while the window still showed them.
+        let (mut scratch, applied) =
+            match concat_doc::commands::made(&base, &Command::DuplicateClips { items }) {
+                Ok(made) => made,
+                Err(error) => {
+                    self.notify(&error.to_string(), true);
+                    self.selection = before;
+                    if let Some(session) = self.session.as_mut() {
+                        session.end_gesture();
+                    }
+                    return;
+                }
+            };
+        // The copies, earliest first, as the document edit selected them.
+        let copies: Vec<String> = applied
+            .selection
+            .unwrap_or_default()
+            .into_iter()
+            .map(|id| id.to_string())
+            .collect();
+        if copies.is_empty() {
             self.selection = before;
             if let Some(session) = self.session.as_mut() {
                 session.end_gesture();
             }
             return;
         }
-        // The copies, earliest first, as the edit selects them.
-        let copies = self.selection.clone();
         let renames: Vec<Command> = copies
             .iter()
             .filter_map(|id| {
-                let copy = self.clip(id)?;
-                if doc_view::title(copy).is_some() {
+                let copy = doc_view::item(&scratch, doc_view::parse(id)?)?.clone();
+                if doc_view::title(&copy).is_some() {
                     return None;
                 }
                 Some(Command::UpdateClip {
@@ -1100,13 +1126,27 @@ impl Studio {
             })
             .collect();
         if !renames.is_empty() {
-            self.apply_within("duplicate", Command::Batch { commands: renames });
+            match Self::compose_document(scratch.clone(), Command::Batch { commands: renames }) {
+                Ok((next, _)) => scratch = next,
+                Err(error) => {
+                    self.notify(&error, true);
+                    self.selection = before;
+                    if let Some(session) = self.session.as_mut() {
+                        session.end_gesture();
+                    }
+                    return;
+                }
+            }
+        }
+        let selected: Vec<String> = copies.into_iter().take(1).collect();
+        if let Err(error) = self.commit_composed(base, scratch, "Duplicate", selected) {
+            self.notify(&error, true);
+            self.selection = before;
         }
         // One step for the lot, and the next Duplicate a step of its own.
         if let Some(session) = self.session.as_mut() {
             session.end_gesture();
         }
-        self.selection = copies.into_iter().take(1).collect();
     }
 
     /// The clips the 联动设置 carries along with `ids`: when a main-track

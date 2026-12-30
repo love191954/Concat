@@ -1615,6 +1615,358 @@ mod tests {
         }
     }
 
+    // Compare the view, live session and the file separately. The second
+    // command of a gesture may otherwise leave a copy only in the view.
+    fn r2f_duplicate_and_reopen(from_menu: bool) {
+        let mut f = edit_fixture();
+        let source = f.video;
+        let source_key = source.to_string();
+        select_ids(&mut f.studio, &[source]);
+        f.studio.flush_commit();
+        let before = f.studio.session.as_ref().unwrap().document();
+        let ids = |doc: &concat_doc::model::Model| {
+            doc_view::items(doc)
+                .into_iter()
+                .map(|(id, _)| id)
+                .collect::<Vec<_>>()
+        };
+        let old = ids(&before);
+        if from_menu {
+            f.studio.menu_target = Some(source_key.clone());
+            f.studio.clip_action(&source_key, "duplicate");
+        } else {
+            f.studio.shortcut("duplicate");
+        }
+        let live = f.studio.session.as_ref().unwrap().document();
+        let drawn_ids = ids(f.studio.doc());
+        let cached_ids = ids(f.studio.committed());
+        let live_ids = ids(&live);
+        let selected = f.studio.selection.clone();
+        let reopened = save_and_reopen_fixture(&mut f, "r2f-reopened");
+        let disk = reopened.session.as_ref().unwrap().document();
+        let disk_ids = ids(&disk);
+        eprintln!(
+            "R2F menu={from_menu} old={old:?} drawn={drawn_ids:?} cached={cached_ids:?} live={live_ids:?} saved={disk_ids:?} selected={selected:?}"
+        );
+        assert_eq!(drawn_ids, live_ids, "a copy visible only in the UI");
+        assert_eq!(cached_ids, live_ids, "Studio and Session disagree");
+        assert_eq!(disk_ids, live_ids, "saved and reopened ids");
+        assert_eq!(live_ids.len(), old.len() + 1);
+        assert!(old.iter().all(|id| live_ids.contains(id)));
+        let copy = *live_ids.iter().find(|id| !old.contains(id)).unwrap();
+        assert_eq!(selected, [copy.to_string()]);
+        let item = doc_view::item(&live, copy).unwrap();
+        assert_eq!(item.lane, f.video_lane);
+        assert_eq!(doc_view::len_s(item), 10.0);
+        assert_eq!(doc_view::item(&disk, copy), Some(item));
+        for id in old {
+            assert_eq!(doc_view::item(&live, id), doc_view::item(&before, id));
+        }
+        f.studio.undo();
+        assert!(f.studio.session.as_ref().unwrap().document().same_content(&before));
+        f.studio.redo();
+        assert!(f.studio.session.as_ref().unwrap().document().same_content(&live));
+    }
+
+    #[test]
+    fn r2f_shortcut_duplicate_survives_save_and_reopen() {
+        r2f_duplicate_and_reopen(false);
+    }
+
+    #[test]
+fn r2f_menu_duplicate_survives_save_and_reopen() {
+        r2f_duplicate_and_reopen(true);
+    }
+
+    #[test]
+    fn r2f_duplicate_covers_detached_audio_title_and_mixed_selection() {
+        let mut f = edit_fixture();
+        let title = f
+            .studio
+            .apply(Command::AddTextClip {
+                start: doc_view::tick(0.0),
+                len: Some(doc_view::len(10.0)),
+                lane: None,
+                above: true,
+                offset_y: None,
+                title: None,
+            })
+            .expect("title is added")
+            .typed::<ItemId>()
+            .expect("title id");
+        let title_lane = doc_view::item(f.studio.committed(), title)
+            .expect("title clip")
+            .lane;
+        select_ids(&mut f.studio, &[f.video, f.sound, title, f.independent]);
+        f.studio.flush_commit();
+        let before = f.studio.session.as_ref().unwrap().document();
+        let old_items: Vec<(ItemId, Item)> = doc_view::items(&before)
+            .into_iter()
+            .map(|(id, item)| (id, item.clone()))
+            .collect();
+        let title_before = doc_view::item(&before, title).unwrap().clone();
+        f.studio.clip_action(&f.video.to_string(), "duplicate");
+        let live = f.studio.session.as_ref().unwrap().document();
+        let drawn_ids: Vec<ItemId> = doc_view::items(f.studio.doc())
+            .into_iter()
+            .map(|(id, _)| id)
+            .collect();
+        let cached_ids: Vec<ItemId> = doc_view::items(f.studio.committed())
+            .into_iter()
+            .map(|(id, _)| id)
+            .collect();
+        let live_ids: Vec<ItemId> = doc_view::items(&live)
+            .into_iter()
+            .map(|(id, _)| id)
+            .collect();
+        assert_eq!(drawn_ids, live_ids, "drawn equals live");
+        assert_eq!(cached_ids, live_ids, "cached equals live");
+        let after_items: Vec<(ItemId, Item)> = doc_view::items(&live)
+            .into_iter()
+            .map(|(id, item)| (id, item.clone()))
+            .collect();
+        let added: Vec<(ItemId, Item)> = after_items
+            .iter()
+            .filter(|(id, _)| old_items.iter().all(|(old, _)| old != id))
+            .cloned()
+            .collect();
+        assert_eq!(added.len(), 4, "one copy for each selected clip: {added:?}");
+        for (id, item) in &old_items {
+            assert_eq!(
+                doc_view::item(&live, *id),
+                Some(item),
+                "original {id} is unchanged"
+            );
+        }
+        assert!(linked_audio_intact(&f.studio, &f));
+        let title_copy = added
+            .iter()
+            .find(|(_, item)| item.lane == title_lane)
+            .expect("title copy");
+        assert_eq!(
+            doc_view::title(&title_copy.1),
+            doc_view::title(&title_before),
+            "title content is not rewritten"
+        );
+        assert_eq!(title_copy.1.name, title_before.name, "title name is kept");
+        for (_, item) in added.iter().filter(|(_, item)| item.lane != title_lane) {
+            assert_eq!(item.name, "interview.mov copy", "one suffix only");
+        }
+        assert_eq!(f.studio.selection.len(), 1);
+        assert!(added.iter().any(|(id, _)| f.studio.selection[0] == id.to_string()));
+        f.studio.undo();
+        assert!(f
+            .studio
+            .session
+            .as_ref()
+            .unwrap()
+            .document()
+            .same_content(&before));
+        f.studio.redo();
+        assert!(f
+            .studio
+            .session
+            .as_ref()
+            .unwrap()
+            .document()
+            .same_content(&live));
+    }
+
+    #[test]
+    fn r2f_duplicate_menu_target_without_selection_copies_only_that_clip() {
+        let mut f = edit_fixture();
+        select_ids(&mut f.studio, &[]);
+        f.studio.flush_commit();
+        let before = f.studio.session.as_ref().unwrap().document();
+        let source = doc_view::item(&before, f.independent).unwrap().clone();
+        f.studio.menu_target = Some(f.independent.to_string());
+        f.studio.clip_action(&f.independent.to_string(), "duplicate");
+        let live = f.studio.session.as_ref().unwrap().document();
+        let added: Vec<(ItemId, Item)> = doc_view::items(&live)
+            .into_iter()
+            .filter(|(id, _)| doc_view::item(&before, *id).is_none())
+            .map(|(id, item)| (id, item.clone()))
+            .collect();
+        assert_eq!(added.len(), 1, "exactly one copy");
+        assert_eq!(added[0].1.name, format!("{} copy", source.name));
+        assert_eq!(f.studio.selection, vec![added[0].0.to_string()]);
+        assert_eq!(
+            doc_view::item(&live, f.independent),
+            Some(&source),
+            "the source is unchanged"
+        );
+        f.studio.undo();
+        assert!(f
+            .studio
+            .session
+            .as_ref()
+            .unwrap()
+            .document()
+            .same_content(&before));
+    }
+
+    #[test]
+    fn r2f_duplicate_skips_locked_lane_and_keeps_fresh_group() {
+        let mut f = edit_fixture();
+        f.studio.toggle_lock(&f.sound_lane.to_string());
+        select_ids(&mut f.studio, &[f.video, f.sound]);
+        f.studio.flush_commit();
+        let before = f.studio.session.as_ref().unwrap().document();
+        f.studio.clip_action(&f.video.to_string(), "duplicate");
+        let live = f.studio.session.as_ref().unwrap().document();
+        let added: Vec<(ItemId, Item)> = doc_view::items(&live)
+            .into_iter()
+            .filter(|(id, _)| doc_view::item(&before, *id).is_none())
+            .map(|(id, item)| (id, item.clone()))
+            .collect();
+        assert_eq!(added.len(), 1, "only the unlocked clip is copied");
+        assert_eq!(added[0].1.lane, f.video_lane);
+        assert_eq!(
+            doc_view::item(&live, f.sound),
+            doc_view::item(&before, f.sound),
+            "locked S is untouched"
+        );
+
+        let mut f = edit_fixture();
+        f.studio.apply(Command::GroupClips {
+            items: vec![f.video, f.sound],
+        });
+        assert!(
+            doc_view::item(f.studio.committed(), f.video)
+                .unwrap()
+                .group
+                .is_some(),
+            "fixture group is in place"
+        );
+        select_ids(&mut f.studio, &[f.video, f.sound]);
+        f.studio.flush_commit();
+        let before = f.studio.session.as_ref().unwrap().document();
+        let originals = doc_view::items(&before)
+            .into_iter()
+            .filter(|(id, _item)| *id == f.video || *id == f.sound)
+            .map(|(_, item)| item.clone())
+            .collect::<Vec<_>>();
+        let original_group = originals[0].group.clone().expect("a group");
+        f.studio.clip_action(&f.video.to_string(), "duplicate");
+        let live = f.studio.session.as_ref().unwrap().document();
+        let added: Vec<Item> = doc_view::items(&live)
+            .into_iter()
+            .filter(|(id, _)| doc_view::item(&before, *id).is_none())
+            .map(|(_, item)| item.clone())
+            .collect();
+        assert_eq!(added.len(), 2, "both group members are copied");
+        for item in &added {
+            assert_eq!(item.group.as_deref(), added[0].group.as_deref());
+            assert!(item.group.is_some(), "copies keep a group of their own");
+            assert_eq!(item.name, "interview.mov copy");
+        }
+        assert_ne!(added[0].group.as_deref(), Some(original_group.as_str()));
+    }
+
+    #[test]
+    fn r2f_consecutive_duplicates_are_independent_steps() {
+        let mut f = edit_fixture();
+        select_ids(&mut f.studio, &[f.independent]);
+        f.studio.flush_commit();
+        let d0 = f.studio.session.as_ref().unwrap().document();
+        f.studio.shortcut("duplicate");
+        let d1 = f.studio.session.as_ref().unwrap().document();
+        let copy1: ItemId = f.studio.selection[0].parse().expect("copy1 id");
+        assert_eq!(doc_view::item(&d1, copy1).unwrap().name, "interview.mov copy");
+        f.studio.shortcut("duplicate");
+        let d2 = f.studio.session.as_ref().unwrap().document();
+        let copy2: ItemId = f.studio.selection[0].parse().expect("copy2 id");
+        assert_eq!(
+            doc_view::item(&d2, copy2).unwrap().name,
+            "interview.mov copy copy"
+        );
+        assert_eq!(doc_view::items(&d1).len() + 1, doc_view::items(&d2).len());
+        f.studio.undo();
+        assert!(f
+            .studio
+            .session
+            .as_ref()
+            .unwrap()
+            .document()
+            .same_content(&d1));
+        f.studio.undo();
+        assert!(f
+            .studio
+            .session
+            .as_ref()
+            .unwrap()
+            .document()
+            .same_content(&d0));
+        f.studio.redo();
+        assert!(f
+            .studio
+            .session
+            .as_ref()
+            .unwrap()
+            .document()
+            .same_content(&d1));
+        f.studio.redo();
+        assert!(f
+            .studio
+            .session
+            .as_ref()
+            .unwrap()
+            .document()
+            .same_content(&d2));
+    }
+
+    #[test]
+    fn r2f_plain_paste_still_works_after_duplicate_change() {
+        let mut f = edit_fixture();
+        select_ids(&mut f.studio, &[f.independent]);
+        f.studio.copy_clips(None);
+        assert_eq!(f.studio.clipboard.len(), 1);
+        f.studio.flush_commit();
+        let before = f.studio.session.as_ref().unwrap().document();
+        let before_count = doc_view::items(&before).len();
+        f.studio.paste_clips(Some(&f.independent.to_string()));
+        let after = f.studio.session.as_ref().unwrap().document();
+        assert_eq!(doc_view::items(&after).len(), before_count + 1);
+        let added: Vec<ItemId> = doc_view::items(&after)
+            .into_iter()
+            .map(|(id, _)| id)
+            .filter(|id| doc_view::item(&before, *id).is_none())
+            .collect();
+        assert_eq!(added.len(), 1);
+        assert_eq!(f.studio.selection, vec![added[0].to_string()]);
+        assert_eq!(
+            doc_view::item(&after, added[0]).unwrap().name,
+            "interview.mov copy"
+        );
+        f.studio.undo();
+        assert!(f
+            .studio
+            .session
+            .as_ref()
+            .unwrap()
+            .document()
+            .same_content(&before));
+    }
+
+    #[test]
+    fn r2f_dragging_a_clip_away_and_back_to_its_origin_leaves_no_step() {
+        let mut f = edit_fixture();
+        let id = f.independent.to_string();
+        select_ids(&mut f.studio, &[f.independent]);
+        f.studio.flush_commit();
+        let before = f.studio.session.as_ref().unwrap().document();
+        let before_revision = f.studio.revision;
+        let before_record = edit_state(&f.studio);
+        f.studio.clip_pressed(&id, false, -1, 0.0, false);
+        f.studio.clip_dragged(3.0, 0.0);
+        f.studio.clip_dragged(-3.0, 0.0);
+        f.studio.clip_released(false);
+        let after = f.studio.session.as_ref().unwrap().document();
+        assert!(after.same_content(&before), "drag back to origin restores content");
+        assert_eq!(f.studio.revision, before_revision, "drag back makes no edit step");
+        assert_eq!(f.studio.selection, before_record.selection);
+    }
+
     #[test]
     fn l4_unlocked_linked_pair_cuts_once_and_undo_redo_restore_the_relation() {
         for (magnetic, target) in [(false, 0.0_f32), (false, 30.0), (true, 30.0)] {
