@@ -439,7 +439,12 @@ export component Button inherits Rectangle {
         : Theme.fg;
 
     HorizontalLayout {
-        alignment: center;
+        // `center` lays every child out at its preferred width and ignores
+        // stretch factors. A label-only button instead stretches the layout
+        // and lets the text fill the measured rounded button; otherwise a
+        // short measurement on the fallback font leaves only a clipped
+        // glyph of the word. Icon-and-label buttons keep their centred pair.
+        alignment: (root.glyph == Glyph.none && !root.square) ? LayoutAlignment.stretch : LayoutAlignment.center;
         spacing: root.gap;
 
         if root.glyph != Glyph.none: VerticalLayout {
