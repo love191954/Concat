@@ -1058,10 +1058,12 @@ fn media_foundation_rate_control(encoder_name: &str, cbr: bool, average: bool) -
 }
 
 /// The CBR VBV size asked of an NVENC encoder. The half-second buffer is
-/// kept only for HEVC NVENC, where R2K measured it; H.264 and AV1 NVENC
-/// restore the one-second buffer they had before that change.
+/// kept for HEVC NVENC (R2K) and H.264 NVENC: in the R2L same-condition
+/// matrix H.264 NVENC with the restored one-second buffer wrote 1334.6
+/// kb/s for a 1000 target, outside 700-1300, while the half-second buffer
+/// wrote 1158.2. AV1 NVENC has no such measurement and restores one second.
 fn nvenc_cbr_buffer_kbps(encoder_name: &str, bitrate_kbps: u32) -> u32 {
-    if encoder_name == "hevc_nvenc" {
+    if encoder_name == "hevc_nvenc" || encoder_name == "h264_nvenc" {
         (bitrate_kbps / 2).max(1)
     } else {
         bitrate_kbps
@@ -1327,6 +1329,9 @@ fn open_video(
     // keeps the first second at 1274 and still holds ten seconds to 1032
     // (measured on NVENC's HEVC encoder, 320x176, 30 fps). Only CBR's
     // buffer changes; Average keeps the two-second window meant for it.
+    // The R2L matrix extended this to H.264 NVENC CBR, where one second
+    // gave 1334.6 kb/s and half a second 1158.2 against 700-1300; AV1
+    // NVENC keeps its one-second buffer until measured.
     let nvenc_cbr_bufsize = format!(
         "{}k",
         nvenc_cbr_buffer_kbps(encoder_name, options.bitrate_kbps)
@@ -1335,8 +1340,15 @@ fn open_video(
         // Kvazaar, steered by the bitrate on the context (above). Its own
         // preset names match x264's, and "medium" is its default; the
         // export's preset is passed on as it is for the other CPU encoders.
+        // The overlap window is turned off and the instant OBA rate control
+        // selected: default look-ahead burst 5314 kb/s for a 2500 target on
+        // the R2L 640x360 busy clip and 14458 for 4000 at 1280x720, while
+        // this pair wrote 2536 and 4522, and 19.7 on black (target 1000).
         "libkvazaar" => ffmpeg::dict! {
-            "kvazaar-params" => &format!("preset={}", kvazaar_preset(&options.preset)),
+            "kvazaar-params" => &format!(
+                "preset={},owf=0,rc-algorithm=oba",
+                kvazaar_preset(&options.preset)
+            ),
         },
         // Cisco's OpenH264, steered by the bitrate on the context.
         "libopenh264" => ffmpeg::dict! {
@@ -3196,7 +3208,7 @@ mod tests {
             "u_vbr"
         );
         assert_eq!(nvenc_cbr_buffer_kbps("hevc_nvenc", 1000), 500);
-        assert_eq!(nvenc_cbr_buffer_kbps("h264_nvenc", 1000), 1000);
+        assert_eq!(nvenc_cbr_buffer_kbps("h264_nvenc", 1000), 500);
         assert_eq!(nvenc_cbr_buffer_kbps("av1_nvenc", 1000), 1000);
     }
 
