@@ -438,6 +438,10 @@ impl Studio {
     /// Lets the open project go, unsaved: what `close_project` does once
     /// the save has landed, and what quitting without saving does instead.
     pub(super) fn release_project(&mut self) {
+        // Any confirmation about the project being released (a replace target
+        // or a close warning) is stale once the session is gone; drop it so
+        // it cannot be answered against the next project.
+        self.confirm = None;
         self.placement = Default::default();
         self.host.cutouts.cancel();
         self.host.stabilizers.cancel();

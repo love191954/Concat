@@ -122,9 +122,9 @@ impl Studio {
             Some(Confirm::RemoveTrack { lane }) => {
                 self.apply(Command::RemoveTrack { lane });
             }
-            Some(Confirm::ReplaceExport { .. }) => {
+            Some(Confirm::ReplaceExport { ticket, .. }) => {
                 self.handle(crate::panes::Msg::Export(
-                    crate::panes::export::ExportMsg::Overwrite,
+                    crate::panes::export::ExportMsg::OverwriteConfirmed(ticket),
                 ));
             }
             Some(Confirm::Restart) => {
@@ -173,7 +173,7 @@ impl Studio {
                     ..Default::default()
                 }
             }
-            Confirm::ReplaceExport { path } => crate::ui::ConfirmData {
+            Confirm::ReplaceExport { path, .. } => crate::ui::ConfirmData {
                 open: true,
                 title: t("export.replaceFileTitle").into(),
                 message: tf("export.replaceFileMessage", &[path]).into(),

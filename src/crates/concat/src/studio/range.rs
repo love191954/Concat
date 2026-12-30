@@ -2622,6 +2622,347 @@ mod tests {
         assert_eq!(f.studio.valid_range_bounds(), Some((2.0, 16.0)));
     }
 
+    fn r2j_pending_confirmation() -> EditFixture {
+        use crate::panes::{Msg, export::ExportMsg};
+        let mut f = edit_fixture();
+        f.studio.export.folder = f.root.to_string_lossy().into_owned();
+        f.studio.export.name = "original".into();
+        r2h_mark(&mut f.studio, f.video, 2.0, 8.0, 3.0);
+        std::fs::write(f.root.join("original.mp4"), b"keep-original").unwrap();
+        std::fs::write(f.root.join("other.mp4"), b"keep-other").unwrap();
+        f.studio.handle(Msg::Export(ExportMsg::Open));
+        f.studio.handle(Msg::Export(ExportMsg::Start));
+        assert!(matches!(
+            f.studio.confirm.as_ref(),
+            Some(crate::studio::Confirm::ReplaceExport { path, .. }) if path.ends_with("original.mp4")
+        ));
+        assert!(!f.studio.host.exporter.is_busy());
+        f
+    }
+
+    // Hold the slot, so a stale consent can never start a real export.
+    // If it reaches the slot its busy error tells us the check was missed.
+    fn r2j_accept(f: &mut EditFixture) -> bool {
+        let reservation = f.studio.host.exporter.begin().expect("reserve slot");
+        let busy = f.studio.host.exporter.begin().err().expect("slot in use");
+        f.studio.export.message.clear();
+        f.studio.confirm_accepted();
+        let reached = f.studio.export.message == busy;
+        eprintln!(
+            "R2J reached job slot={reached} message={:?}",
+            f.studio.export.message
+        );
+        drop(reservation);
+        assert_eq!(
+            std::fs::read(f.root.join("original.mp4")).unwrap(),
+            b"keep-original"
+        );
+        assert_eq!(
+            std::fs::read(f.root.join("other.mp4")).unwrap(),
+            b"keep-other"
+        );
+        reached
+    }
+
+    #[test]
+    fn r2j_current_confirmation_reaches_the_job_slot() {
+        let mut f = r2j_pending_confirmation();
+        assert!(r2j_accept(&mut f));
+        assert!(f.studio.confirm.is_none());
+    }
+
+    #[test]
+    fn r2j_confirming_one_path_cannot_replace_another() {
+        use crate::panes::{Msg, export::ExportMsg};
+        let mut f = r2j_pending_confirmation();
+        f.studio
+            .handle(Msg::Export(ExportMsg::NameEdited("other".into())));
+        assert!(
+            !r2j_accept(&mut f),
+            "an answer for original.mp4 reached the job slot for other.mp4"
+        );
+    }
+
+    #[test]
+    fn r2j_a_closed_sheet_cannot_reuse_an_old_confirmation() {
+        use crate::panes::{Msg, export::ExportMsg};
+        let mut f = r2j_pending_confirmation();
+        f.studio.handle(Msg::Export(ExportMsg::Close));
+        assert!(!f.studio.export.open);
+        f.studio.handle(Msg::Export(ExportMsg::Open));
+        assert!(
+            !r2j_accept(&mut f),
+            "a reopened sheet accepted the previous answer"
+        );
+    }
+
+    #[test]
+    fn r2j_a_changed_range_needs_its_own_confirmation() {
+        let mut f = r2j_pending_confirmation();
+        r2h_mark(&mut f.studio, f.video, 1.0, 5.0, 3.0);
+        assert!(
+            !r2j_accept(&mut f),
+            "a different effective range reached the job slot"
+        );
+    }
+
+    fn r2j_open_second_project_with_item(f: &mut EditFixture) -> PathBuf {
+        let path = f.root.join("second-project");
+        let info = projects::create(
+            path.to_str().expect("second project path"),
+            "second",
+            320,
+            180,
+            30,
+            1,
+            [0, 0, 0, 255],
+        )
+        .expect("second project");
+        f.studio.open_project(info).expect("second opens");
+        let media = Media {
+            path: "/media/second.mov".to_owned(),
+            name: "second.mov".to_owned(),
+            size: Size::new(1920, 1080),
+            kind: MediaKind::Video,
+            length: Some(doc_view::len(10.0)),
+            has_sound: false,
+            ..Media::default()
+        };
+        let media_id = f
+            .studio
+            .apply(Command::AddMedia { media })
+            .expect("second media")
+            .typed::<MediaId>()
+            .expect("media id");
+        let lane = doc_view::lanes(f.studio.committed())[0];
+        f.studio
+            .apply(Command::AddClip {
+                media: media_id,
+                lane,
+                start: doc_view::tick(0.0),
+                ripple: false,
+            })
+            .expect("second clip");
+        f.studio.flush_commit();
+        path
+    }
+
+    fn r2j_accept_ticket(f: &mut EditFixture, ticket: crate::studio::ReplaceExportTicket) -> bool {
+        let reservation = f.studio.host.exporter.begin().expect("reserve slot");
+        let busy = f.studio.host.exporter.begin().err().expect("slot in use");
+        f.studio.export.message.clear();
+        f.studio.handle(crate::panes::Msg::Export(
+            crate::panes::export::ExportMsg::OverwriteConfirmed(ticket),
+        ));
+        let reached = f.studio.export.message == busy;
+        eprintln!(
+            "R2J stale ticket reached job slot={reached} message={:?}",
+            f.studio.export.message
+        );
+        drop(reservation);
+        reached
+    }
+
+    #[test]
+    fn r2j_old_project_confirmation_cannot_replace_same_id_timeline_in_new_project() {
+        use crate::panes::{Msg, export::ExportMsg};
+        let mut f = r2j_pending_confirmation();
+        let a = doc_view::showing(f.studio.committed()).unwrap();
+        let Some(crate::studio::Confirm::ReplaceExport { ticket, .. }) = f.studio.confirm.take()
+        else {
+            panic!("fixture has a replace confirmation");
+        };
+        let second_path = r2j_open_second_project_with_item(&mut f);
+        let b = doc_view::showing(f.studio.committed()).unwrap();
+        assert_eq!(a, b, "two projects can share the same timeline id");
+        assert!(
+            f.studio.confirm.is_none(),
+            "switching project drops the old confirmation"
+        );
+        let old_ticket_path = ticket.path.clone();
+        let second_out = second_path.join("original.mp4");
+        std::fs::write(&second_out, b"keep-second").unwrap();
+        // State callback: a delayed answer from the old project's dialog
+        // arrives after the new project is open. A real modal dialog is torn
+        // down by the project switch, so this out-of-order delivery is tested
+        // directly rather than claimed as a clickable UI path.
+        assert!(
+            !r2j_accept_ticket(&mut f, ticket),
+            "old project A ticket for {old_ticket_path} reached the new project's job slot"
+        );
+        assert_eq!(std::fs::read(second_out.as_path()).unwrap(), b"keep-second");
+        assert_eq!(
+            std::fs::read(f.root.join("original.mp4")).unwrap(),
+            b"keep-original"
+        );
+        // Submitting the new project again asks afresh rather than reusing
+        // the old confirmation.
+        f.studio.export.folder = second_path.to_string_lossy().into_owned();
+        f.studio.export.name = "original".into();
+        f.studio.handle(Msg::Export(ExportMsg::Open));
+        f.studio.handle(Msg::Export(ExportMsg::Start));
+        assert!(matches!(
+            f.studio.confirm.as_ref(),
+            Some(crate::studio::Confirm::ReplaceExport { path, .. })
+                if path.ends_with("original.mp4")
+        ));
+        assert!(!f.studio.host.exporter.is_busy());
+    }
+
+    #[test]
+    fn r2j_late_folder_choice_from_old_sheet_does_not_change_new_project_preference() {
+        use crate::panes::{Msg, export::ExportMsg};
+        let mut f = edit_fixture();
+        let first_project = f.studio.session.as_ref().unwrap().path().to_owned();
+        f.studio.export.folder = f.root.to_string_lossy().into_owned();
+        f.studio.handle(Msg::Export(ExportMsg::Open));
+        let (old_open, old_form) = f.studio.export.folder_choice_token();
+        let _second_project_path = r2j_open_second_project_with_item(&mut f);
+        let second_project = f.studio.session.as_ref().unwrap().path().to_owned();
+        assert_ne!(first_project, second_project);
+        f.studio.handle(Msg::Export(ExportMsg::Open));
+        let folder_before = f.studio.export.folder.clone();
+        let prefs_before = f.studio.prefs.export_folders.clone();
+        // Simulate the picker callback from project A's old sheet arriving
+        // now (the real dialog is asynchronous; the current sheet in B stays
+        // untouched and no preference for B is recorded).
+        f.studio.handle(Msg::Export(ExportMsg::FolderChosen {
+            folder: f.root.join("stale-pick").to_string_lossy().into_owned(),
+            open: old_open,
+            form: old_form,
+            project: Some(first_project.clone()),
+        }));
+        assert_eq!(f.studio.export.folder, folder_before);
+        assert_eq!(f.studio.prefs.export_folders, prefs_before);
+        assert!(!f.studio.prefs.export_folders.contains_key(&second_project));
+
+        // A choice carrying this sheet's own token is still applied.
+        let chosen = f.root.join("fresh-destination");
+        std::fs::create_dir_all(&chosen).unwrap();
+        let (open, form) = f.studio.export.folder_choice_token();
+        f.studio.handle(Msg::Export(ExportMsg::FolderChosen {
+            folder: chosen.to_string_lossy().into_owned(),
+            open,
+            form,
+            project: Some(second_project.clone()),
+        }));
+        assert_eq!(f.studio.export.folder, chosen.to_string_lossy());
+        assert_eq!(
+            f.studio
+                .prefs
+                .export_folders
+                .get(&second_project)
+                .map(String::as_str),
+            Some(chosen.to_string_lossy().as_ref())
+        );
+    }
+
+    #[test]
+    fn r2j_switch_consume_prompt_then_old_answer_cannot_write() {
+        use crate::panes::{Msg, export::ExportMsg};
+        let mut f = r2j_pending_confirmation();
+        let a = doc_view::showing(f.studio.committed()).unwrap();
+        let clip_b = r2h_add_b(&mut f);
+        let b = doc_view::showing(f.studio.committed()).unwrap();
+        r2h_mark(&mut f.studio, clip_b, 1.0, 5.0, 3.0);
+        // Switch away and back first, so the old confirmation might look
+        // identical by path/range/sequence except for its form generation.
+        assert!(f.studio.switch_timeline(a));
+        assert!(f.studio.switch_timeline(b));
+        // Consume the one-time timeline-changed prompt with Start. This must
+        // not create a write or silently accept the old confirmation.
+        f.studio.handle(Msg::Export(ExportMsg::Start));
+        assert_eq!(
+            f.studio.export.message,
+            crate::i18n::t("export.timelineChangedConfirm")
+        );
+        assert!(!f.studio.host.exporter.is_busy());
+        // Now deliver the old answer. It is refused, and a fresh Start still
+        // works for the new timeline.
+        assert!(
+            !r2j_accept(&mut f),
+            "an old confirmation answered after consuming the switch prompt reached the slot"
+        );
+        f.studio.handle(Msg::Export(ExportMsg::Start));
+        assert!(matches!(
+            f.studio.confirm.as_ref(),
+            Some(crate::studio::Confirm::ReplaceExport { path, .. }) if path.ends_with("original.mp4")
+        ));
+        assert!(
+            r2j_accept(&mut f),
+            "a fresh confirmation for the current timeline is still retryable"
+        );
+    }
+
+    #[test]
+    fn r2j_round_trip_switch_invalidates_old_confirmation_even_with_same_form_values() {
+        use crate::panes::{Msg, export::ExportMsg};
+        let mut f = r2j_pending_confirmation();
+        let a = doc_view::showing(f.studio.committed()).unwrap();
+        let _clip_b = r2h_add_b(&mut f);
+        assert!(f.studio.switch_timeline(a));
+        assert_eq!(f.studio.valid_range_bounds(), Some((2.0, 8.0)));
+        f.studio.handle(Msg::Export(ExportMsg::Start));
+        assert_eq!(
+            f.studio.export.message,
+            crate::i18n::t("export.timelineChangedConfirm")
+        );
+        assert!(!r2j_accept(&mut f));
+    }
+
+    #[test]
+    fn r2j_changed_kind_or_batch_needs_its_own_confirmation() {
+        use crate::panes::{Msg, export::ExportMsg};
+        let mut f = r2j_pending_confirmation();
+        f.studio.handle(Msg::Export(ExportMsg::KindChanged(1)));
+        assert!(
+            !r2j_accept(&mut f),
+            "audio kind inherited a video confirmation"
+        );
+
+        let mut g = r2j_pending_confirmation();
+        g.studio.handle(Msg::Export(ExportMsg::BatchToggled(true)));
+        assert!(
+            !r2j_accept(&mut g),
+            "batch mode inherited a single-file confirmation"
+        );
+    }
+
+    #[test]
+    fn r2j_batch_items_keep_submitted_project_directory_across_project_switch() {
+        let mut f = edit_fixture();
+        f.studio.export.folder = f.root.to_string_lossy().into_owned();
+        let a = doc_view::showing(f.studio.committed()).unwrap();
+        let _clip_b = r2h_add_b(&mut f);
+        let original_project = f.studio.session.as_ref().unwrap().path().to_owned();
+        let items = f
+            .studio
+            .export
+            .batch_items(&f.studio)
+            .expect("batch queue items");
+        assert_eq!(items.len(), 2);
+        for item in &items {
+            assert_eq!(item.project_dir, original_project);
+            assert_eq!(doc_view::showing(&item.document), Some(item.sequence));
+        }
+        let second_path = r2j_open_second_project_with_item(&mut f);
+        let live_project = f.studio.session.as_ref().unwrap().path().to_owned();
+        assert_ne!(original_project, live_project);
+        assert_eq!(
+            f.studio
+                .export
+                .project_dir_for_export(Some(&items[0]), &f.studio),
+            Some(original_project.clone()),
+            "a queued batch item keeps its submitted project folder"
+        );
+        assert_eq!(
+            f.studio.export.project_dir_for_export(None, &f.studio),
+            Some(live_project),
+            "a new single export uses the live project"
+        );
+        let _ = (a, second_path);
+    }
+
     #[test]
     fn r2i_explicit_whole_stays_whole_across_refresh() {
         use crate::panes::{Msg, export::ExportMsg};

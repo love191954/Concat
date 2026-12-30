@@ -3075,13 +3075,34 @@ fn retired_effects(doc: &Doc) -> Vec<String> {
     names
 }
 
+/// The exact export intention a replace-export confirmation was asked for.
+/// A consent is only valid while every part still matches: the target file
+/// path, the open project and timeline, the sheet generation it was asked
+/// from, the export kind/mode, and the effective in/out range. This stops a
+/// delayed answer for one target from authorising a later, different write.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ReplaceExportTicket {
+    pub path: String,
+    pub project: Option<String>,
+    pub sequence: Option<SequenceId>,
+    pub open: u32,
+    pub form: u64,
+    pub kind: crate::panes::export::ExportKind,
+    pub range: Option<(f32, f32)>,
+    pub batch: bool,
+}
+
 /// What the confirmation sheet can ask about.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Confirm {
     /// Deleting a whole lane, and every clip on it.
     RemoveTrack { lane: LaneId },
-    /// Exporting over a file that is already at `path`.
-    ReplaceExport { path: String },
+    /// Exporting over a file that is already at `path`, for this exact
+    /// export intention.
+    ReplaceExport {
+        path: String,
+        ticket: ReplaceExportTicket,
+    },
     /// Quitting though the project could not be saved, for `error`. A
     /// close that cannot write the project keeps the window, and without
     /// this a disk unplugged, full or read-only made a window that would

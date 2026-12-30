@@ -33,8 +33,13 @@ pub(crate) struct BatchItem {
     pub(crate) document: Document<Model>,
     /// Timeline name, shown in the batch progress line.
     label: String,
+    /// Project folder the batch was submitted from, used by every queued
+    /// item even if another project is opened before that item starts.
+    pub(crate) project_dir: String,
+    /// Destination folder chosen when the batch was submitted.
+    folder: String,
     /// Final output path, already made unique.
-    output: String,
+    pub(crate) output: String,
     width: u32,
     height: u32,
     rate: (i64, i64),
@@ -152,6 +157,39 @@ fn unique_batch_stem(
     }
 }
 
+/// A queued batch item's destination was unique when the batch was built,
+/// but another process can create that file before its turn. Never replace
+/// it silently: move this item to the next free name while keeping every
+/// other queued item's reserved target untouched.
+fn retarget_occupied_batch_item(queue: &mut [BatchItem], index: usize) -> bool {
+    let Some(item) = queue.get(index) else {
+        return false;
+    };
+    if !std::path::Path::new(&item.output).exists() {
+        return false;
+    }
+    let extension = item.codec.container();
+    let folder = item.folder.clone();
+    let label = item.label.clone();
+    let mut taken = HashSet::new();
+    for (at, other) in queue.iter().enumerate() {
+        if at == index {
+            continue;
+        }
+        if let Some(name) = std::path::Path::new(&other.output).file_name() {
+            taken.insert(name.to_string_lossy().to_lowercase());
+        }
+    }
+    let (_, path) = unique_batch_stem(&label, &folder, extension, &mut taken);
+    log::debug!(
+        "export: batch target {} was taken after queueing; using {} instead",
+        item.output,
+        path
+    );
+    queue[index].output = path;
+    true
+}
+
 /// The frame of the sequence showing, as an export of it is made; HD when
 /// nothing is showing.
 fn showing_frame(studio: &Studio) -> Frame {
@@ -203,7 +241,9 @@ use crate::host::{on_ui, spawn_export};
 use crate::i18n::{self, t, tf};
 use crate::panes::Msg;
 use crate::platform;
-use crate::studio::{AUDIO_BPS, EXPORT_CRF, EXPORT_SHORT_SIDES, RATES, Studio, home_folder};
+use crate::studio::{
+    AUDIO_BPS, EXPORT_CRF, EXPORT_SHORT_SIDES, RATES, ReplaceExportTicket, Studio, home_folder,
+};
 use crate::ui::{ExportData, ExportPhase};
 use slint::{ModelRc, SharedString, VecModel};
 
@@ -299,13 +339,23 @@ pub enum ExportMsg {
     Again,
     /// Pick the destination folder.
     Browse,
-    /// The folder the picker answered with.
-    FolderChosen(String),
+    /// The folder the picker answered with for this sheet generation and
+    /// project. Carrying the sheet token means a delayed answer from a closed
+    /// or replaced sheet (or another project) is ignored instead of changing
+    /// the current destination and its remembered preference.
+    FolderChosen {
+        folder: String,
+        open: u32,
+        form: u64,
+        project: Option<String>,
+    },
     /// Show the finished file in the file manager.
     Reveal,
     Start,
-    /// Start over a file already there: the confirmation sheet's answer.
+    /// A legacy, unbound overwrite answer: never authorises a write.
     Overwrite,
+    /// The confirmation sheet's answer, bound to the exact target it showed.
+    OverwriteConfirmed(ReplaceExportTicket),
     Cancel,
     /// The render's worker reporting where it is.
     Progress {
@@ -324,7 +374,11 @@ pub struct ExportPane {
     pub kind: ExportKind,
     /// Every Open bumping this lets the sheet rebuild its kind picker, whose
     /// `Select.current` takes over its binding once the user picks an option.
-    opens: u32,
+    pub(crate) opens: u32,
+    /// Bumped whenever the sheet's bound timeline/project or open state
+    /// changes, so a confirmation from before the change cannot come back
+    /// after switching away and returning to the same timeline.
+    form_epoch: u64,
     pub name: String,
     pub folder: String,
     pub resolution: usize,
@@ -391,6 +445,7 @@ impl Default for ExportPane {
             open: false,
             kind: ExportKind::Video,
             opens: 0,
+            form_epoch: 0,
             name: "Untitled".into(),
             folder: home_folder("Movies"),
             resolution: 2,
@@ -477,6 +532,7 @@ impl ExportPane {
     /// carry its form, destination, or confirmation state across.
     pub fn reset_for_project(&mut self) {
         self.open = false;
+        self.form_epoch = self.form_epoch.wrapping_add(1);
         if self.phase == ExportPhase::Running || self.is_batch_running() {
             return;
         }
@@ -513,6 +569,7 @@ impl ExportPane {
         if self.bound_sequence == current && self.bound_project.as_deref() == project {
             return;
         }
+        self.form_epoch = self.form_epoch.wrapping_add(1);
         let had_bound = self.bound_sequence.is_some() || self.bound_project.is_some();
         self.bound_sequence = current;
         self.bound_project = project.map(str::to_owned);
@@ -537,6 +594,7 @@ impl ExportPane {
             ExportMsg::Open => {
                 self.open = true;
                 self.opens = self.opens.wrapping_add(1);
+                self.form_epoch = self.form_epoch.wrapping_add(1);
                 self.phase = ExportPhase::Idle;
                 self.message.clear();
                 self.kind = ExportKind::Video;
@@ -559,7 +617,10 @@ impl ExportPane {
                 self.footage_bpp = footage_bpp(studio);
                 self.follow_canvas(studio);
             }
-            ExportMsg::Close => self.open = false,
+            ExportMsg::Close => {
+                self.open = false;
+                self.form_epoch = self.form_epoch.wrapping_add(1);
+            }
             ExportMsg::RangeOnly(on) => {
                 self.range_only = on;
                 self.range_choice_made = true;
@@ -623,16 +684,43 @@ impl ExportPane {
             ExportMsg::Browse => {
                 let title = i18n::t("export.exportTo");
                 let current = self.folder.clone();
+                let open = self.opens;
+                let form = self.form_epoch;
+                let project = studio
+                    .session
+                    .as_ref()
+                    .map(|session| session.path().to_owned());
                 crate::host::after_dialog(
                     move || platform::pick_folder(&title, &current),
-                    |studio, _, _, folder| {
-                        studio.handle(Msg::Export(ExportMsg::FolderChosen(
-                            folder.to_string_lossy().into_owned(),
-                        )));
+                    move |studio, _, _, folder| {
+                        studio.handle(Msg::Export(ExportMsg::FolderChosen {
+                            folder: folder.to_string_lossy().into_owned(),
+                            open,
+                            form,
+                            project: project.clone(),
+                        }));
                     },
                 );
             }
-            ExportMsg::FolderChosen(folder) => {
+            ExportMsg::FolderChosen {
+                folder,
+                open,
+                form,
+                project,
+            } => {
+                let current_project = studio
+                    .session
+                    .as_ref()
+                    .map(|session| session.path().to_owned());
+                if !self.open
+                    || open != self.opens
+                    || form != self.form_epoch
+                    || project != current_project
+                    || self.bound_project != current_project
+                {
+                    log::debug!("export: ignored a folder choice for a stale sheet or project");
+                    return;
+                }
                 self.folder = folder;
                 // Remember the Browse pick for this project so the next open
                 // uses it instead of the project folder (#836).
@@ -659,7 +747,15 @@ impl ExportPane {
                     self.start(studio);
                 }
             }
-            ExportMsg::Overwrite => self.begin(studio, true),
+            ExportMsg::Overwrite => {
+                // An answer without the ticket of the confirmation it came
+                // from cannot authorise replacing anything. It still retires
+                // the one-time switch notice, since this refusal is that notice.
+                self.needs_confirm = false;
+                self.phase = ExportPhase::Failed;
+                self.message = t("export.timelineChangedConfirm");
+            }
+            ExportMsg::OverwriteConfirmed(ticket) => self.confirm_overwrite(studio, ticket),
             ExportMsg::Cancel => {
                 studio.host.exporter.cancel();
                 self.phase = ExportPhase::Idle;
@@ -1083,6 +1179,7 @@ impl ExportPane {
             });
         };
         let base = session.document();
+        let project_dir = session.path().to_owned();
         let folder = self.folder.trim_end_matches('/');
         let picked_rate = (self.rate != 0).then(|| self.rate(studio));
         let mut taken: HashSet<String> = HashSet::new();
@@ -1125,6 +1222,8 @@ impl ExportPane {
                 sequence,
                 document: snapshot,
                 label: entry.name.clone(),
+                project_dir: project_dir.clone(),
+                folder: folder.to_owned(),
                 output,
                 width,
                 height,
@@ -1182,19 +1281,22 @@ impl ExportPane {
     }
 
     fn launch_next_batch(&mut self, studio: &mut Studio) {
-        let Some(item) = self.batch_queue.get(self.batch_index).cloned() else {
+        if let Some(item) = self.batch_queue.get(self.batch_index).cloned() {
+            self.stage = format!(
+                "批量 {}/{} · {} · {}",
+                self.batch_index + 1,
+                self.batch_total,
+                item.label,
+                t("export.preparing")
+            );
+        } else {
             self.finish_batch(studio, true);
             return;
-        };
-        self.stage = format!(
-            "批量 {}/{} · {} · {}",
-            self.batch_index + 1,
-            self.batch_total,
-            item.label,
-            t("export.preparing")
-        );
-        // The queue names each file uniquely when it is built, so the
-        // overwrite confirmation is never needed for a batch item.
+        }
+        // The queue names each file uniquely when it is built. If an
+        // unrelated file has since taken that exact name, move this item to
+        // the next unique name rather than overwriting it without asking.
+        retarget_occupied_batch_item(&mut self.batch_queue, self.batch_index);
         self.begin(studio, true);
         if self.phase == ExportPhase::Failed {
             // Could not even claim the exporter slot: count it and move on.
@@ -1255,6 +1357,104 @@ impl ExportPane {
         self.batch_index = total;
     }
 
+    /// The single-file output path the current form would write.
+    fn current_single_output(&self, studio: &Studio) -> Option<String> {
+        let extension = match self.kind {
+            ExportKind::Video => self.codec(studio).container(),
+            other => other.extension(),
+        };
+        let name = file_name(&self.name)?;
+        Some(format!(
+            "{}/{name}.{extension}",
+            self.folder.trim_end_matches('/')
+        ))
+    }
+
+    /// The exact intention a replace-export confirmation is being asked for.
+    fn replace_ticket(&self, studio: &Studio, output: &str) -> ReplaceExportTicket {
+        ReplaceExportTicket {
+            path: output.to_owned(),
+            project: studio
+                .session
+                .as_ref()
+                .map(|session| session.path().to_owned()),
+            sequence: doc_view::showing(studio.committed()),
+            open: self.opens,
+            form: self.form_epoch,
+            kind: self.kind,
+            range: if self.range_effective(studio) {
+                studio.valid_range_bounds()
+            } else {
+                None
+            },
+            batch: self.batch,
+        }
+    }
+
+    /// Accept a replace confirmation only if every part of the form and the
+    /// project still matches the ticket it was asked for. A stale answer
+    /// stops with a retryable error; it never starts a write for a newer
+    /// target.
+    fn confirm_overwrite(&mut self, studio: &mut Studio, ticket: ReplaceExportTicket) {
+        let current_path = self.current_single_output(studio);
+        let current = ReplaceExportTicket {
+            path: current_path.clone().unwrap_or_default(),
+            project: studio
+                .session
+                .as_ref()
+                .map(|session| session.path().to_owned()),
+            sequence: doc_view::showing(studio.committed()),
+            open: self.opens,
+            form: self.form_epoch,
+            kind: self.kind,
+            range: if self.range_effective(studio) {
+                studio.valid_range_bounds()
+            } else {
+                None
+            },
+            batch: self.batch,
+        };
+        if !self.open
+            || self.batch
+            || current_path.is_none()
+            || ticket != current
+            || self.bound_project
+                != studio
+                    .session
+                    .as_ref()
+                    .map(|session| session.path().to_owned())
+            || self.bound_sequence != doc_view::showing(studio.committed())
+        {
+            self.phase = ExportPhase::Failed;
+            self.message = t("export.timelineChangedConfirm");
+            return;
+        }
+        self.begin(studio, true);
+    }
+
+    /// The token a Browse callback must carry back for this sheet state.
+    #[cfg(test)]
+    pub(crate) fn folder_choice_token(&self) -> (u32, u64) {
+        (self.opens, self.form_epoch)
+    }
+
+    /// The project folder a single export or a queued batch item reads its
+    /// media from: a batch item keeps the folder of the project it was
+    /// submitted for, never the live session of whatever project is showing.
+    pub(crate) fn project_dir_for_export(
+        &self,
+        batch_item: Option<&BatchItem>,
+        studio: &Studio,
+    ) -> Option<String> {
+        match batch_item {
+            Some(item) => Some(item.project_dir.clone()),
+            None => studio
+                .session
+                .as_ref()
+                .map(|session| session.path().to_owned()),
+        }
+    }
+
     /// Starts the render on a worker, once the name is a file's and no
     /// file is already there; its reports come back as messages.
     fn start(&mut self, studio: &mut Studio) {
@@ -1264,14 +1464,14 @@ impl ExportPane {
     /// [`ExportPane::start`], with `overwrite` saying the person has
     /// answered the sheet that asked about the file already there.
     fn begin(&mut self, studio: &mut Studio, overwrite: bool) {
-        if studio.session.is_none() {
-            return;
-        }
         let batch_item = if self.is_batch_running() {
             self.batch_queue.get(self.batch_index).cloned()
         } else {
             None
         };
+        if batch_item.is_none() && studio.session.is_none() {
+            return;
+        }
         if batch_item.is_none() {
             let showing = doc_view::showing(studio.committed());
             let project_changed = self.bound_project.as_deref()
@@ -1350,7 +1550,11 @@ impl ExportPane {
         // beside the file and renames over it at the end. Batch items are
         // given unique names when the queue is built, so they never ask.
         if batch_item.is_none() && !overwrite && std::path::Path::new(&output).exists() {
-            studio.confirm = Some(crate::studio::Confirm::ReplaceExport { path: output });
+            let ticket = self.replace_ticket(studio, &output);
+            studio.confirm = Some(crate::studio::Confirm::ReplaceExport {
+                path: output,
+                ticket,
+            });
             return;
         }
         let job = match studio.host.exporter.begin() {
@@ -1410,7 +1614,7 @@ impl ExportPane {
                 }
             }
         };
-        let Some(session) = studio.session.as_ref() else {
+        let Some(project_dir) = self.project_dir_for_export(batch_item.as_ref(), studio) else {
             return;
         };
         let spec = if let Some(item) = &batch_item {
@@ -1441,7 +1645,7 @@ impl ExportPane {
                 hdr: self.hdr(studio),
             }
         };
-        let project_dir = std::path::PathBuf::from(session.path());
+        let project_dir = std::path::PathBuf::from(project_dir);
         let (width, height) = match &batch_item {
             Some(item) => (item.width, item.height),
             None => self.size(studio),
@@ -2659,5 +2863,62 @@ mod tests {
             wrong.reason.contains("still shows another timeline"),
             "{wrong:?}"
         );
+    }
+
+    #[test]
+    fn r2j_batch_target_taken_after_queueing_is_renamed_not_overwritten() {
+        let (base, a, b) = two_timeline_export_fixture();
+        let dir = std::env::temp_dir().join(format!(
+            "concat-batch-retarget-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let folder = dir.to_string_lossy().into_owned();
+        let item = |sequence, output: String| BatchItem {
+            sequence,
+            document: base.clone(),
+            label: "A".into(),
+            project_dir: folder.clone(),
+            folder: folder.clone(),
+            output,
+            width: 640,
+            height: 360,
+            rate: (30, 1),
+            hdr: false,
+            deep: false,
+            codec: concat_media::VideoCodec::H264,
+            bitrate_kbps: 8_000,
+        };
+        let existing = dir.join("A.mp4");
+        std::fs::write(&existing, b"keep-existing").unwrap();
+        let reserved_second = dir.join("A-2.mp4");
+        let mut queue = vec![
+            item(a, existing.to_string_lossy().into_owned()),
+            item(b, reserved_second.to_string_lossy().into_owned()),
+        ];
+        assert!(
+            retarget_occupied_batch_item(&mut queue, 0),
+            "a file that appeared after queueing must trigger a fresh name"
+        );
+        assert!(
+            queue[0].output.ends_with("A-3.mp4"),
+            "must keep the other queued A-2 reserved: {}",
+            queue[0].output
+        );
+        assert_eq!(
+            std::fs::read(&existing).unwrap(),
+            b"keep-existing",
+            "the post-queue file is untouched"
+        );
+        assert_eq!(queue[1].output, reserved_second.to_string_lossy());
+        assert!(
+            !retarget_occupied_batch_item(&mut queue, 1),
+            "a free queued target keeps its submitted name"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
