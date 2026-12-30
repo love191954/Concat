@@ -2963,6 +2963,115 @@ mod tests {
         let _ = (a, second_path);
     }
 
+    fn r2j_duration_clip(studio: &mut Studio, name: &str, seconds: f64) -> ItemId {
+        let media = Media {
+            path: format!("/media/{name}.mov"),
+            name: format!("{name}.mov"),
+            size: Size::new(1920, 1080),
+            kind: MediaKind::Video,
+            length: Some(doc_view::len(seconds)),
+            has_sound: false,
+            ..Media::default()
+        };
+        let media_id = studio
+            .apply(Command::AddMedia { media })
+            .expect("duration media")
+            .typed::<MediaId>()
+            .expect("duration media id");
+        let lane = doc_view::lanes(studio.committed())[0];
+        let clip = studio
+            .apply(Command::AddClip {
+                media: media_id,
+                lane,
+                start: doc_view::tick(0.0),
+                ripple: false,
+            })
+            .expect("duration clip")
+            .typed::<ItemId>()
+            .expect("duration clip id");
+        studio.flush_commit();
+        clip
+    }
+
+    #[test]
+    fn r2j_range_chips_separate_whole_timeline_from_output_duration() {
+        use crate::panes::{Msg, export::ExportMsg};
+        let mut f = edit_fixture();
+        let path = f.root.join("duration-project");
+        let info = projects::create(
+            path.to_str().expect("duration project path"),
+            "duration",
+            320,
+            180,
+            30,
+            1,
+            [0, 0, 0, 255],
+        )
+        .expect("duration project");
+        f.studio.open_project(info).expect("duration project opens");
+
+        // A: a 60 s timeline with an explicit 10–30 s selection. The range
+        // chip and the summary report the 20 s that will be written, while
+        // the whole-timeline choice keeps advertising the timeline's 1:00.
+        let a = r2j_duration_clip(&mut f.studio, "a60", 60.0);
+        r2h_mark(&mut f.studio, a, 10.0, 30.0, 15.0);
+        f.studio.handle(Msg::Export(ExportMsg::Open));
+        let a_range = f.studio.export.data(&f.studio);
+        assert!(a_range.range_available && a_range.range_only);
+        assert_eq!(a_range.duration, "0:20", "A range output duration");
+        assert_eq!(
+            a_range.timeline_duration, "1:00",
+            "A whole timeline duration"
+        );
+        let a_range_size = a_range.size_chosen.clone();
+
+        f.studio.handle(Msg::Export(ExportMsg::RangeOnly(false)));
+        f.studio.sync_export_timeline();
+        let a_whole = f.studio.export.data(&f.studio);
+        assert!(!a_whole.range_only);
+        assert_eq!(a_whole.duration, "1:00", "A whole output duration");
+        assert_eq!(
+            a_whole.timeline_duration, "1:00",
+            "A whole timeline duration"
+        );
+        assert_ne!(
+            a_range_size, a_whole.size_chosen,
+            "estimate follows the 20 s output, not the 60 s timeline"
+        );
+
+        // B: a 45 s timeline with a 5–15 s selection.
+        assert!(
+            f.studio
+                .apply_timeline_change(Command::AddTimeline)
+                .is_committed()
+        );
+        let b = r2j_duration_clip(&mut f.studio, "b45", 45.0);
+        r2h_mark(&mut f.studio, b, 5.0, 15.0, 10.0);
+        f.studio.handle(Msg::Export(ExportMsg::Open));
+        let b_range = f.studio.export.data(&f.studio);
+        assert!(b_range.range_available && b_range.range_only);
+        assert_eq!(b_range.duration, "0:10", "B range output duration");
+        assert_eq!(
+            b_range.timeline_duration, "0:45",
+            "B whole timeline duration"
+        );
+        let b_range_size = b_range.size_chosen.clone();
+
+        f.studio.handle(Msg::Export(ExportMsg::RangeOnly(false)));
+        f.studio.sync_export_timeline();
+        let b_whole = f.studio.export.data(&f.studio);
+        assert!(!b_whole.range_only);
+        assert_eq!(b_whole.duration, "0:45", "B whole output duration");
+        assert_eq!(
+            b_whole.timeline_duration, "0:45",
+            "B whole timeline duration"
+        );
+        assert_ne!(
+            b_range_size, b_whole.size_chosen,
+            "B estimate follows the 10 s output, not the 45 s timeline"
+        );
+    }
+
     #[test]
     fn r2i_explicit_whole_stays_whole_across_refresh() {
         use crate::panes::{Msg, export::ExportMsg};

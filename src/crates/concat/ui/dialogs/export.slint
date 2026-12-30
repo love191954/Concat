@@ -46,6 +46,10 @@ export struct ExportData {
     /// "1920 x 1080 · 30.00 fps"
     format: string,
     duration: string,
+    /// The whole timeline's own running time, independent of the current
+    /// range choice; the "whole timeline" range chip shows this while
+    /// `duration` stays the output this submission will write.
+    timeline-duration: string,
     /// "8 clips · 3 titles"
     contents: string,
     resolution: int,
@@ -294,17 +298,26 @@ component DestinationSection inherits DialogSection {
 
     title: I18n.t("export.destination");
 
-    if root.data.export-kind == 0 && (root.data.batch-count > 1 || root.data.batch): DialogRow {
-        label: "批量导出全部时间线";
-        HorizontalLayout {
-            alignment: end;
-            VerticalLayout {
-                alignment: center;
-                Switch {
-                    checked: root.data.batch;
-                    enabled: root.data.phase != ExportPhase.running;
-                    toggled(on) => { root.batch-toggled(on); }
-                }
+    if root.data.export-kind == 0 && (root.data.batch-count > 1 || root.data.batch): HorizontalLayout {
+        min-height: 28px;
+        spacing: 10px;
+        // No fixed 78px label column here: the batch label wraps across the
+        // row's width instead of being elided, so what the switch does stays
+        // readable in English and Chinese layouts alike.
+        Text {
+            horizontal-stretch: 1;
+            text: "批量导出全部时间线";
+            color: Theme.fg-muted;
+            font-size: Theme.fs;
+            vertical-alignment: center;
+            wrap: word-wrap;
+        }
+        VerticalLayout {
+            alignment: center;
+            Switch {
+                checked: root.data.batch;
+                enabled: root.data.phase != ExportPhase.running;
+                toggled(on) => { root.batch-toggled(on); }
             }
         }
     }
@@ -392,10 +405,13 @@ component PresetChip inherits Rectangle {
 component RangeChip inherits Rectangle {
     in property <string> label;
     in property <bool> active;
+    /// Never wider than the space the range box offers: a long label wraps
+    /// onto a second line instead of pushing the button out of the column.
+    in property <length> max-w: 100000px;
     callback clicked();
 
-    height: 28px;
-    width: label-text.preferred-width + 24px;
+    height: label-text.preferred-height + 12px;
+    width: Math.min(label-text.preferred-width + 24px, root.max-w);
     border-radius: Theme.r-sm;
     background: root.active
         ? Theme.accent-soft
@@ -404,11 +420,16 @@ component RangeChip inherits Rectangle {
     border-color: root.active ? Theme.accent : Theme.line;
 
     label-text := Text {
+        x: 12px;
+        y: (parent.height - self.height) / 2;
+        width: parent.width - 24px;
+        height: self.preferred-height;
         text: root.label;
         color: root.active ? Theme.accent : Theme.fg;
         font-size: Theme.fs-sm;
         horizontal-alignment: center;
         vertical-alignment: center;
+        wrap: word-wrap;
     }
     touch := TouchArea {
         mouse-cursor: pointer;
@@ -459,16 +480,22 @@ component OutputSection inherits DialogSection {
                     vertical-alignment: center;
                 }
             }
-            HorizontalLayout {
+            // Stack the two choices so each has the column's full width:
+            // in a 1400×900 English window the three-column output pane is
+            // too narrow for both fixed-width chips side by side, and the
+            // whole-timeline button and its duration must not be clipped.
+            VerticalLayout {
                 spacing: 6px;
                 alignment: start;
                 RangeChip {
+                    max-w: parent.width;
                     label: I18n.t("export.rangeOnly") + " · " + root.data.range-label;
                     active: root.data.range-only;
                     clicked => { root.range-only-changed(true); }
                 }
                 RangeChip {
-                    label: I18n.t("export.rangeAll") + " · " + root.data.duration;
+                    max-w: parent.width;
+                    label: I18n.t("export.rangeAll") + " · " + root.data.timeline-duration;
                     active: !root.data.range-only;
                     clicked => { root.range-only-changed(false); }
                 }

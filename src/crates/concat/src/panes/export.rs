@@ -2188,6 +2188,13 @@ impl ExportPane {
                 let whole = export_secs.max(0.0) as i32;
                 format!("{}:{:02}", whole / 60, whole % 60).into()
             },
+            // The whole timeline's own length, never the range output's
+            // length, so the "whole timeline" choice keeps saying how long
+            // choosing it would export.
+            timeline_duration: {
+                let whole = studio.duration().max(0.0) as i32;
+                format!("{}:{:02}", whole / 60, whole % 60).into()
+            },
             contents: match kind {
                 ExportKind::Srt | ExportKind::Txt => format!("{cue_count} 条文字").into(),
                 _ if titles > 0 => tf("export.contentsClipsTitles", &[&clips, &titles]).into(),
