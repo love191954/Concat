@@ -1252,6 +1252,14 @@ fn open_video(
     // makes a CBR a CBR; `bufsize == bitrate` is where it starts
     // holding the target.
     let bufsize = format!("{}k", options.bitrate_kbps);
+    // NVENC's CBR fills a whole VBV before it settles: with a one-second
+    // buffer a two-second clip spends 1609 kb/s in its first second and
+    // 1095 in its second (1359 overall for 1000 asked), and a ten-second
+    // one starts at the same 1609 before averaging 1074. Half a second
+    // keeps the first second at 1274 and still holds ten seconds to 1032
+    // (measured on NVENC's HEVC encoder, 320x176, 30 fps). Only CBR's
+    // buffer changes; Average keeps the two-second window meant for it.
+    let nvenc_cbr_bufsize = format!("{}k", (options.bitrate_kbps / 2).max(1));
     let settings = match encoder_name {
         // Kvazaar, steered by the bitrate on the context (above). Its own
         // preset names match x264's, and "medium" is its default; the
@@ -1359,15 +1367,20 @@ fn open_video(
             },
         },
         // Microsoft's software encoder, through Media Foundation. An
-        // average is held as a peak-constrained VBR: the target, the
-        // ceiling and the buffer on the context (above) are what it keeps
-        // to. Unconstrained VBR, the mode it had, ignores the ceiling and
-        // the buffer by definition, and holds to the target only loosely.
+        // average is asked as its CBR: the peak-constrained VBR mode it
+        // used to be given ignores the ceiling and buffer on the context
+        // here (maxrate 1000k/1500k/2000k, buffer 500k/1000k/2000k and
+        // quality 50 all wrote the same 98,288 bytes for two seconds of
+        // busy pictures), came out at 393 kb/s against 1000 asked, then
+        // spent 1583-1819 kb/s in seconds three to five; it matched the
+        // unconstrained mode byte for byte. CBR, with the same context
+        // target, wrote 992 kb/s on busy pictures and 10.6 kb/s on black
+        // ones in two seconds, and 1061 kb/s over ten, so it holds the
+        // target without padding calm pictures. Unconstrained VBR stays
+        // for quality exports, which have no target to hold.
         _ if family == Family::MediaFoundation => ffmpeg::dict! {
-            "rate_control" => if cbr {
+            "rate_control" => if cbr || average {
                 "cbr"
-            } else if average {
-                "pc_vbr"
             } else {
                 "u_vbr"
             },
@@ -1380,7 +1393,7 @@ fn open_video(
             "rc" => "cbr",
             "b" => bitrate.as_str(),
             "maxrate" => bitrate.as_str(),
-            "bufsize" => bufsize.as_str(),
+            "bufsize" => nvenc_cbr_bufsize.as_str(),
         },
         _ if family == Family::Nvenc && average => ffmpeg::dict! {
             "preset" => "p5",
