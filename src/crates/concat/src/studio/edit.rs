@@ -116,6 +116,24 @@ impl Studio {
         self.confirm = Some(Confirm::RemoveTrack { lane });
     }
 
+    /// A fresh identity for a replace-export question; never reused.
+    pub(crate) fn next_replace_question(&mut self) -> u64 {
+        self.next_replace_question = self.next_replace_question.wrapping_add(1).max(1);
+        self.next_replace_question
+    }
+
+    /// Consume the one-shot consent for exactly this replace-export ticket.
+    /// A missing or different ticket is rejected without touching any newer
+    /// question that may be waiting on the sheet.
+    pub(crate) fn take_replace_consent(&mut self, ticket: &ReplaceExportTicket) -> bool {
+        if self.replace_consent.as_ref() == Some(ticket) {
+            self.replace_consent = None;
+            true
+        } else {
+            false
+        }
+    }
+
     /// The confirmation sheet's answer: go ahead with what it asked about.
     pub fn confirm_accepted(&mut self) {
         match self.confirm.take() {
@@ -123,9 +141,11 @@ impl Studio {
                 self.apply(Command::RemoveTrack { lane });
             }
             Some(Confirm::ReplaceExport { ticket, .. }) => {
+                self.replace_consent = Some(ticket.clone());
                 self.handle(crate::panes::Msg::Export(
                     crate::panes::export::ExportMsg::OverwriteConfirmed(ticket),
                 ));
+                self.replace_consent = None;
             }
             Some(Confirm::Restart) => {
                 let project = self

@@ -1247,6 +1247,13 @@ pub struct Studio {
     pub unread_pending: Option<String>,
     /// What the confirmation sheet is asking about, while it is up.
     pub confirm: Option<Confirm>,
+    /// The one-shot consent produced when the window accepted the replace-export
+    /// prompt currently on the sheet. It is consumed synchronously by
+    /// `OverwriteConfirmed`; a delayed replay, a dismissed prompt or a newer
+    /// prompt at the same path has no matching consent.
+    pub(crate) replace_consent: Option<ReplaceExportTicket>,
+    /// Counter for replace-export question identities; never reused.
+    next_replace_question: u64,
     /// The clip whose incoming transition is selected, while no clip is:
     /// a transition is picked on its own, not as part of the clip it rides
     /// into. Read through [`Studio::selected_transition`], which holds it
@@ -3082,6 +3089,9 @@ fn retired_effects(doc: &Doc) -> Vec<String> {
 /// delayed answer for one target from authorising a later, different write.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ReplaceExportTicket {
+    /// Which replace-export question this ticket answers; a new question
+    /// for the same path gets a new identity so an old answer cannot match.
+    pub question: u64,
     pub path: String,
     pub project: Option<String>,
     pub sequence: Option<SequenceId>,
@@ -3295,6 +3305,8 @@ impl Studio {
             relink: crate::panes::relink::RelinkPane::default(),
             unread_pending: None,
             confirm: None,
+            replace_consent: None,
+            next_replace_question: 0,
             transition_selected: None,
             placement: Default::default(),
             preview_full: false,

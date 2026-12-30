@@ -2763,6 +2763,56 @@ mod tests {
         reached
     }
 
+    fn r2k_ticket(f: &EditFixture) -> crate::studio::ReplaceExportTicket {
+        match f.studio.confirm.as_ref() {
+            Some(crate::studio::Confirm::ReplaceExport { ticket, .. }) => ticket.clone(),
+            _ => panic!("expected replace confirmation"),
+        }
+    }
+
+    #[test]
+    fn r2k_a_consumed_confirmation_cannot_be_delivered_twice() {
+        let mut f = r2j_pending_confirmation();
+        let old = r2k_ticket(&f);
+        assert!(
+            r2j_accept(&mut f),
+            "the first answer must reach the reserved slot"
+        );
+        assert!(f.studio.confirm.is_none());
+        assert!(
+            !r2j_accept_ticket(&mut f, old),
+            "consumed answer reached the slot again"
+        );
+    }
+
+    #[test]
+    fn r2k_a_dismissed_confirmation_cannot_arrive_late() {
+        let mut f = r2j_pending_confirmation();
+        let old = r2k_ticket(&f);
+        // Mirrors the window's dismissal at this revision.
+        f.studio.confirm = None;
+        assert!(
+            !r2j_accept_ticket(&mut f, old),
+            "cancelled answer reached the slot"
+        );
+    }
+
+    #[test]
+    fn r2k_same_target_new_question_rejects_the_previous_answer() {
+        use crate::panes::{Msg, export::ExportMsg};
+        let mut f = r2j_pending_confirmation();
+        let old = r2k_ticket(&f);
+        f.studio.confirm = None;
+        f.studio.handle(Msg::Export(ExportMsg::Start));
+        let fresh = r2k_ticket(&f);
+        assert!(
+            !r2j_accept_ticket(&mut f, old),
+            "an older identical prompt was still usable"
+        );
+        assert_eq!(r2k_ticket(&f), fresh, "keep the new question");
+        assert!(r2j_accept(&mut f), "the new answer still works");
+    }
+
     #[test]
     fn r2j_old_project_confirmation_cannot_replace_same_id_timeline_in_new_project() {
         use crate::panes::{Msg, export::ExportMsg};

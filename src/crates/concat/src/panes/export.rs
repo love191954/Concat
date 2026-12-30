@@ -1371,8 +1371,9 @@ impl ExportPane {
     }
 
     /// The exact intention a replace-export confirmation is being asked for.
-    fn replace_ticket(&self, studio: &Studio, output: &str) -> ReplaceExportTicket {
+    fn replace_ticket(&self, studio: &Studio, output: &str, question: u64) -> ReplaceExportTicket {
         ReplaceExportTicket {
+            question,
             path: output.to_owned(),
             project: studio
                 .session
@@ -1396,8 +1397,14 @@ impl ExportPane {
     /// stops with a retryable error; it never starts a write for a newer
     /// target.
     fn confirm_overwrite(&mut self, studio: &mut Studio, ticket: ReplaceExportTicket) {
+        if !studio.take_replace_consent(&ticket) {
+            self.phase = ExportPhase::Failed;
+            self.message = t("export.timelineChangedConfirm");
+            return;
+        }
         let current_path = self.current_single_output(studio);
         let current = ReplaceExportTicket {
+            question: ticket.question,
             path: current_path.clone().unwrap_or_default(),
             project: studio
                 .session
@@ -1550,7 +1557,8 @@ impl ExportPane {
         // beside the file and renames over it at the end. Batch items are
         // given unique names when the queue is built, so they never ask.
         if batch_item.is_none() && !overwrite && std::path::Path::new(&output).exists() {
-            let ticket = self.replace_ticket(studio, &output);
+            let question = studio.next_replace_question();
+            let ticket = self.replace_ticket(studio, &output, question);
             studio.confirm = Some(crate::studio::Confirm::ReplaceExport {
                 path: output,
                 ticket,

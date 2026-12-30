@@ -442,6 +442,7 @@ impl Studio {
         // or a close warning) is stale once the session is gone; drop it so
         // it cannot be answered against the next project.
         self.confirm = None;
+        self.replace_consent = None;
         self.placement = Default::default();
         self.host.cutouts.cancel();
         self.host.stabilizers.cancel();
