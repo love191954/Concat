@@ -1617,12 +1617,7 @@ impl<'a> Feed<'a> {
         let Some(mut packet) = self.next.take() else {
             return Ok(());
         };
-        let end = packet_presentation_end(
-            packet.pts(),
-            packet.dts(),
-            packet.duration(),
-            self.from,
-        );
+        let end = packet_presentation_end(packet.pts(), packet.dts(), packet.duration(), self.from);
         self.end = keep_latest_end(self.end, end);
         packet.set_stream(self.stream);
         packet.rescale_ts(self.from, self.to);
@@ -1904,9 +1899,8 @@ mod tests {
                     let index = written + at as i64;
                     *sample = match (tail_tone, tone_from) {
                         (Some(hz), Some(from)) if index >= from && index < total => {
-                            (2.0 * std::f64::consts::PI * hz * index as f64
-                                / f64::from(MIX_RATE))
-                            .sin() as f32
+                            (2.0 * std::f64::consts::PI * hz * index as f64 / f64::from(MIX_RATE))
+                                .sin() as f32
                                 * 0.4
                         }
                         _ => 0.0,
@@ -1984,10 +1978,8 @@ mod tests {
         use concat_core::frame::Frame;
         use concat_core::time::FrameRate;
 
-        let dir = std::env::temp_dir().join(format!(
-            "concat-mux-short-tail-{}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("concat-mux-short-tail-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("test directory");
         let video = dir.join("picture.mp4");
