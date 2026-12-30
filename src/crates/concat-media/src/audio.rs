@@ -1528,8 +1528,31 @@ struct Feed<'a> {
     path: &'a Path,
     next: Option<ffmpeg::Packet>,
     done: bool,
-    /// When the packet last written stops showing, in seconds.
+    /// The latest presentation endpoint among all packets written so far,
+    /// in seconds. Packet order is decode order: with reordered frames the
+    /// last packet written may show earlier than one already written.
     end: Rational,
+}
+
+/// When a packet stops showing, in seconds: presentation time when the
+/// container gives it, otherwise decode time, plus the packet's duration.
+/// `None` when no timestamp is usable, or the arithmetic overflows.
+fn packet_presentation_end(
+    pts: Option<i64>,
+    dts: Option<i64>,
+    duration: i64,
+    from: ffmpeg::Rational,
+) -> Option<Rational> {
+    let ticks = pts.or(dts)?;
+    ffi::seconds(ticks.checked_add(duration)?, from)
+}
+
+/// The later of the endpoint already reached and the newest packet's end.
+fn keep_latest_end(current: Rational, candidate: Option<Rational>) -> Rational {
+    match candidate {
+        Some(end) if end > current => end,
+        _ => current,
+    }
 }
 
 impl<'a> Feed<'a> {
@@ -1594,11 +1617,13 @@ impl<'a> Feed<'a> {
         let Some(mut packet) = self.next.take() else {
             return Ok(());
         };
-        if let Some(ticks) = packet.pts().or(packet.dts())
-            && let Some(end) = ffi::seconds(ticks + packet.duration(), self.from)
-        {
-            self.end = end;
-        }
+        let end = packet_presentation_end(
+            packet.pts(),
+            packet.dts(),
+            packet.duration(),
+            self.from,
+        );
+        self.end = keep_latest_end(self.end, end);
         packet.set_stream(self.stream);
         packet.rescale_ts(self.from, self.to);
         packet.set_position(-1);
@@ -1812,8 +1837,9 @@ mod tests {
         }
     }
 
-    /// Silence for `seconds`, as the AAC file the mix writes.
-    fn silent_aac(destination: &Path, seconds: f64) {
+    /// Audio for `seconds`: an AAC file the mix writes, silent or with a
+    /// tone over its last 150 ms.
+    fn coded_aac(destination: &Path, seconds: f64, tail_tone: Option<f64>) {
         ffi::init();
         let codec = encoder::find_by_name("aac").expect("the linked FFmpeg encodes aac");
         let mut output = ffmpeg::format::output(destination).expect("creates");
@@ -1859,6 +1885,7 @@ mod tests {
             }
         };
         let total = (seconds * f64::from(MIX_RATE)) as i64;
+        let tone_from = tail_tone.map(|_| total - (0.15 * f64::from(MIX_RATE)) as i64);
         let mut written: i64 = 0;
         while written < total {
             let mut frame = Audio::new(
@@ -1872,7 +1899,19 @@ mod tests {
             // NaN: silence is written, one plane a channel. By sample, not
             // by byte: the byte view knows the length of plane 0 only.
             for plane in 0..frame.planes() {
-                frame.plane_mut::<f32>(plane).fill(0.0);
+                let samples = frame.plane_mut::<f32>(plane);
+                for (at, sample) in samples.iter_mut().enumerate() {
+                    let index = written + at as i64;
+                    *sample = match (tail_tone, tone_from) {
+                        (Some(hz), Some(from)) if index >= from && index < total => {
+                            (2.0 * std::f64::consts::PI * hz * index as f64
+                                / f64::from(MIX_RATE))
+                            .sin() as f32
+                                * 0.4
+                        }
+                        _ => 0.0,
+                    };
+                }
             }
             frame.set_pts(Some(written));
             written += frame_size as i64;
@@ -1884,6 +1923,11 @@ mod tests {
         output.write_trailer().expect("writes the trailer");
     }
 
+    /// Silence for `seconds`, as the AAC file the mix writes.
+    fn silent_aac(destination: &Path, seconds: f64) {
+        coded_aac(destination, seconds, None);
+    }
+
     /// Packets per output stream, in stream order.
     fn packets_of(path: &Path) -> Vec<usize> {
         let mut input = ffmpeg::format::input(path).expect("opens");
@@ -1893,6 +1937,117 @@ mod tests {
             counts[stream.index()] += 1;
         }
         counts
+    }
+
+    #[test]
+    fn the_mux_endpoint_keeps_the_latest_presentation_when_tail_pts_go_back() {
+        let time_base = ffmpeg::Rational::new(1, 30);
+        let mut end = Rational::ZERO;
+        // A B-frame tail can write a frame whose presentation ends earlier
+        // than a frame already written (598/30 < 600/30).
+        for (pts, dts) in [(599, 597), (597, 599)] {
+            end = keep_latest_end(
+                end,
+                packet_presentation_end(Some(pts), Some(dts), 1, time_base),
+            );
+        }
+        assert_eq!(end, ffi::seconds(600, time_base).expect("20 s"));
+        assert!(end > ffi::seconds(598, time_base).expect("19.933 s"));
+    }
+
+    #[test]
+    fn the_mux_endpoint_advances_in_order_and_falls_back_to_dts_without_pts() {
+        let time_base = ffmpeg::Rational::new(1, 30);
+        let mut end = Rational::ZERO;
+        for pts in 0..3 {
+            end = keep_latest_end(
+                end,
+                packet_presentation_end(Some(pts), Some(pts), 1, time_base),
+            );
+        }
+        assert_eq!(end, ffi::seconds(3, time_base).expect("0.1 s"));
+        // No presentation timestamp: use decode time as the existing
+        // fallback did. Neither timestamp: leave the endpoint alone.
+        let dts_only = packet_presentation_end(None, Some(4), 1, time_base);
+        assert_eq!(dts_only, ffi::seconds(5, time_base));
+        assert_eq!(keep_latest_end(end, dts_only), dts_only.expect("dts end"));
+        let missing = packet_presentation_end(None, None, 1, time_base);
+        assert!(missing.is_none());
+        assert_eq!(keep_latest_end(end, missing), end);
+    }
+
+    /// The sound's tail signal has to survive the short-stream cutoff, and
+    /// the picture must stop at the sound's end rather than run to its own.
+    #[test]
+    fn a_shorter_sound_ends_the_mux_and_keeps_its_tail_signal() {
+        use crate::{AudioDecoder, AudioOptions, EncodeOptions, Encoder, FrameSink, SampleFormat};
+        use concat_core::frame::Frame;
+        use concat_core::time::FrameRate;
+
+        let dir = std::env::temp_dir().join(format!(
+            "concat-mux-short-tail-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("test directory");
+        let video = dir.join("picture.mp4");
+        let audio = dir.join("sound.m4a");
+        let output = dir.join("joined.mp4");
+
+        let frames = 90;
+        let options = EncodeOptions {
+            preset: "ultrafast".to_owned(),
+            ..EncodeOptions::default()
+        };
+        let mut encoder = Encoder::create(&video, 64, 64, FrameRate::THIRTY, &options)
+            .expect("the linked FFmpeg encodes h264");
+        let frame = Frame::black(64, 64);
+        for _ in 0..frames {
+            encoder.write_frame(&frame).expect("writes");
+        }
+        encoder.finish().expect("finishes");
+        coded_aac(&audio, 1.5, Some(2_000.0));
+
+        mux(&video, &audio, &output).expect("muxes");
+        let counts = packets_of(&output);
+        assert!(
+            (45..=47).contains(&counts[0]),
+            "picture should stop near 1.5 s, got {} of {frames} packets",
+            counts[0]
+        );
+        assert!(
+            counts[1] >= 70,
+            "the sound's packets are present, got {}",
+            counts[1]
+        );
+
+        let options = AudioOptions {
+            rate: 8_000,
+            channels: 1,
+            format: SampleFormat::F32,
+            ..AudioOptions::default()
+        };
+        let mut decoder = AudioDecoder::open(&output, &options).expect("opens the mux");
+        let mut samples: Vec<f32> = Vec::new();
+        while let Some(frame) = decoder.next_frame().expect("decodes") {
+            let bytes = &frame.data(0)[..frame.samples() * 4];
+            samples.extend(
+                bytes
+                    .chunks_exact(4)
+                    .map(|b| f32::from_ne_bytes([b[0], b[1], b[2], b[3]])),
+            );
+        }
+        let seconds = samples.len() as f64 / 8_000.0;
+        assert!(
+            (1.45..1.55).contains(&seconds),
+            "the shorter sound ends the file at {seconds:.3} s"
+        );
+        let from = samples.len().saturating_sub(1_600);
+        let peak = samples[from..]
+            .iter()
+            .fold(0.0f32, |peak, sample| peak.max(sample.abs()));
+        assert!(peak > 0.1, "the tail tone survived, peak was {peak}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Issue #112: a 60 fps export froze at three-quarters of its length.
