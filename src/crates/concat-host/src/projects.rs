@@ -825,13 +825,18 @@ pub fn save_document_ordered(
     // The document on disk is already what this save has. Rewriting it
     // would copy the same good version into .prev and lose the real
     // previous one (for example when a save whose manifest write failed is
-    // retried without an edit in between).
+    // retried without an edit in between). It still supersedes any earlier
+    // waiting save: leaving that `.new` would make the next open choose the
+    // older version. Failing to retire it is a failed save, not success.
     let encoded_document = concat_doc::file::write(document);
     let document_unchanged =
         std::fs::read(document_file).is_ok_and(|on_disk| on_disk == encoded_document.as_bytes());
-    if !document_unchanged
-        && let Err(error) = concat_doc::save::save_document(document_file, document)
-    {
+    let document_result = if document_unchanged {
+        concat_doc::save::retire_pending(document_file)
+    } else {
+        concat_doc::save::save_document(document_file, document).map(|_| ())
+    };
+    if let Err(error) = document_result {
         // A save left waiting as .new or put in place with a failed
         // folder flush already has the newer document on disk; an
         // older snapshot must not overwrite it. A failure before that

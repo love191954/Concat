@@ -489,6 +489,184 @@ fn autosaves_queued_before_a_close_never_land_after_it() {
 
 // ── failures ──
 
+// Only in this test's new project. A temporary directory in the .prev
+// slot makes the real backup step fail, leaving an actual checked .new.
+enum R2gNext {
+    ReopenWaiting,
+    SaveNewEdit,
+    SaveOriginal,
+}
+
+fn r2g_after_held_save(next: R2gNext) {
+    let scratch = tempfile::tempdir().expect("scratch");
+    let info = projects::create(
+        &text(scratch.path()),
+        "R2G",
+        1280,
+        720,
+        25,
+        1,
+        [0, 0, 0, 255],
+    )
+    .expect("creates");
+    let root = Path::new(&info.path);
+    let main = crate::session::document_path(root);
+    let prev = root.join("project.concat.prev");
+    let waiting = root.join("project.concat.new");
+    let mut session = Session::open_info(&info).expect("opens");
+    session.save(None).expect("save A");
+    let original = session.document();
+    let a = std::fs::read(&main).expect("A");
+    assert!(!prev.exists() && !waiting.exists());
+
+    std::fs::create_dir(&prev).expect("block only the test backup slot");
+    session.apply(&add()).expect("edit B");
+    let b = concat_doc::file::write(&session.document()).into_bytes();
+    assert_ne!(a, b);
+    let held = session.save(None);
+    eprintln!("R2G save B={held:?}");
+    assert!(held.is_err());
+    assert_eq!(std::fs::read(&main).expect("main A"), a);
+    assert_eq!(std::fs::read(&waiting).expect("waiting B"), b);
+    std::fs::remove_dir(&prev).expect("release our empty test slot");
+
+    let (label, expected) = match next {
+        R2gNext::ReopenWaiting => ("B", b),
+        R2gNext::SaveNewEdit => {
+            session.apply(&add()).expect("edit C");
+            let c = concat_doc::file::write(&session.document()).into_bytes();
+            assert_ne!(c, b);
+            assert_ne!(c, a);
+            session.save(None).expect("save C after the fault ended");
+            ("C", c)
+        }
+        R2gNext::SaveOriginal => {
+            session.restore_document(original);
+            assert_eq!(
+                concat_doc::file::write(&session.document()).as_bytes(),
+                a.as_slice()
+            );
+            session.save(None).expect("explicitly save A again");
+            ("A", a)
+        }
+    };
+
+    let expected_doc = session.document();
+    let tracks = track_count(&session);
+    let before_main = std::fs::read(&main).expect("before reopen");
+    let before_waiting = std::fs::read(&waiting).ok();
+    drop(session);
+    let actual_info = projects::open(&info.path).expect("read manifest from disk");
+    let reopened = Session::open_info(&actual_info).expect("fresh session");
+    let opened = reopened.document();
+    let saved = std::fs::read(&main).expect("after reopen");
+    eprintln!(
+        "R2G expected={label} main_before_matches={} waiting_before={} tracks_expected={tracks} tracks_opened={} opened_matches={} main_after_matches={}",
+        before_main == expected,
+        before_waiting.is_some(),
+        track_count(&reopened),
+        opened.same_content(&expected_doc),
+        saved == expected
+    );
+    assert_eq!(track_count(&reopened), tracks, "wrong version on reopen");
+    assert!(opened.same_content(&expected_doc), "opened the wrong edit");
+    assert!(opened.mint() == expected_doc.mint());
+    assert_eq!(saved, expected, "opening replaced the latest good file");
+    assert!(
+        !waiting.exists(),
+        "obsolete pending file still takes priority"
+    );
+}
+
+#[test]
+fn r2g_reopen_waiting_b_without_a_later_save() {
+    r2g_after_held_save(R2gNext::ReopenWaiting);
+}
+
+#[test]
+fn r2g_saved_c_survives_waiting_b() {
+    r2g_after_held_save(R2gNext::SaveNewEdit);
+}
+
+#[test]
+fn r2g_explicit_return_to_a_survives_waiting_b() {
+    r2g_after_held_save(R2gNext::SaveOriginal);
+}
+
+#[cfg(windows)]
+#[test]
+fn r2g_explicit_return_to_a_reports_when_waiting_b_cannot_be_retired() {
+    let scratch = tempfile::tempdir().expect("scratch");
+    let info = projects::create(
+        &text(scratch.path()),
+        "R2G",
+        1280,
+        720,
+        25,
+        1,
+        [0, 0, 0, 255],
+    )
+    .expect("creates");
+    let root = Path::new(&info.path);
+    let main = crate::session::document_path(root);
+    let prev = root.join("project.concat.prev");
+    let waiting = root.join("project.concat.new");
+    let mut session = Session::open_info(&info).expect("opens");
+    session.save(None).expect("save A");
+    let original = session.document();
+    let a = std::fs::read(&main).expect("A");
+
+    std::fs::create_dir(&prev).expect("block only the test backup slot");
+    session.apply(&add()).expect("edit B");
+    let b = concat_doc::file::write(&session.document()).into_bytes();
+    assert!(session.save(None).is_err());
+    assert_eq!(std::fs::read(&main).expect("main A"), a);
+    assert_eq!(std::fs::read(&waiting).expect("waiting B"), b);
+    std::fs::remove_dir(&prev).expect("release our empty test slot");
+
+    session.restore_document(original);
+    let held = {
+        use std::os::windows::fs::OpenOptionsExt;
+        std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&waiting)
+            .expect("hold the waiting save open without delete sharing")
+    };
+    let failed = session.save(None);
+    eprintln!("R2G retire failure={failed:?}");
+    assert!(
+        failed.is_err(),
+        "must not report success while B would win on reopen"
+    );
+    assert!(
+        failed
+            .as_ref()
+            .is_err_and(|why| why.contains("waiting save")),
+        "the error names the waiting save: {failed:?}"
+    );
+    assert_eq!(std::fs::read(&main).expect("main stays A"), a);
+
+    drop(held);
+    assert_eq!(
+        std::fs::read(&waiting).expect("waiting B is kept"),
+        b,
+        "the older recoverable version stays until it can be retired"
+    );
+    session.save(None).expect("retry retires B and saves A");
+    assert!(!waiting.exists(), "the superseded waiting save is gone");
+    assert_eq!(std::fs::read(&main).expect("main A"), a);
+
+    let expected = session.document();
+    let tracks = track_count(&session);
+    drop(session);
+    let reopened =
+        Session::open_info(&projects::open(&info.path).expect("manifest")).expect("fresh session");
+    assert_eq!(track_count(&reopened), tracks, "reopened A");
+    assert!(reopened.document().same_content(&expected));
+    assert_eq!(std::fs::read(&main).expect("main after reopen"), a);
+}
+
 // Use a newly created test project only. The manifest fault is present
 // before save starts. A known failure must not replace the good edit file.
 fn r2f_manifest_fault_before_save(malformed: bool) {

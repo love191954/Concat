@@ -38,6 +38,10 @@ struct FakeDisk {
     cut: Option<(SaveStep, Cut)>,
     /// Renames over the project's file refused as held, before one passes.
     refuse_replace: u32,
+    /// The next rename onto a waiting `.new` name fails outright.
+    fail_waiting_replace: bool,
+    /// A path whose removal fails with a non-transient error.
+    fail_remove: Option<PathBuf>,
     /// Bytes the disk gives back in place of the ones written.
     corrupt_reads: bool,
     waited: Duration,
@@ -106,7 +110,11 @@ impl Disk for FakeDisk {
     }
 
     fn rename(&mut self, from: &Path, to: &Path) -> io::Result<()> {
-        if !to.to_string_lossy().ends_with(".new") {
+        if to.to_string_lossy().ends_with(".new") {
+            if self.fail_waiting_replace {
+                return Err(io::Error::other("cannot replace waiting save"));
+            }
+        } else {
             self.at(SaveStep::Replace, |_| {})?;
             if self.refuse_replace > 0 {
                 self.refuse_replace -= 1;
@@ -122,8 +130,14 @@ impl Disk for FakeDisk {
         self.at(SaveStep::FlushFolder, |_| {})
     }
 
-    fn remove(&mut self, path: &Path) {
-        self.files.remove(path);
+    fn remove(&mut self, path: &Path) -> io::Result<()> {
+        if self.fail_remove.as_deref() == Some(path) {
+            return Err(io::Error::other("cannot remove"));
+        }
+        match self.files.remove(path) {
+            Some(_) => Ok(()),
+            None => Err(io::ErrorKind::NotFound.into()),
+        }
     }
 
     fn exists(&mut self, path: &Path) -> bool {
@@ -272,6 +286,210 @@ fn a_file_held_too_long_leaves_the_save_waiting_and_the_next_open_adopts_it() {
     assert_eq!(disk.files[&project()], NEW);
     assert_eq!(disk.files[&companion(&project(), ".prev")], OLD);
     assert!(!disk.files.contains_key(&waiting));
+}
+
+#[test]
+fn a_later_save_replaces_an_earlier_waiting_save() {
+    let (a, b, c) = three_versions();
+    let waiting = companion(&project(), ".new");
+    let previous = companion(&project(), ".prev");
+    let mut disk = FakeDisk::with(&project(), file::write(&a).as_bytes());
+    disk.files
+        .insert(waiting.clone(), file::write(&b).into_bytes());
+
+    save::save_document_on(&mut disk, &project(), &c).expect("saved C over waiting B");
+
+    assert_eq!(disk.files[&project()], file::write(&c).into_bytes());
+    assert_eq!(disk.files[&previous], file::write(&a).into_bytes());
+    assert!(
+        !disk.files.contains_key(&waiting),
+        "stale waiting save remains"
+    );
+    assert_eq!(disk.files.len(), 2, "{:?}", disk.files.keys());
+}
+
+#[test]
+fn a_save_that_cannot_replace_the_earlier_waiting_save_changes_nothing() {
+    let (a, b, c) = three_versions();
+    let waiting = companion(&project(), ".new");
+    let mut disk = FakeDisk::with(&project(), file::write(&a).as_bytes());
+    disk.files
+        .insert(waiting.clone(), file::write(&b).into_bytes());
+    disk.fail_waiting_replace = true;
+
+    let error = save::save_document_on(&mut disk, &project(), &c)
+        .expect_err("the earlier waiting save could not be replaced");
+    assert!(
+        matches!(
+            error,
+            SaveError::Failed {
+                step: SaveStep::Replace,
+                ..
+            }
+        ),
+        "{error:?}"
+    );
+    assert!(
+        error.to_string().contains("earlier waiting save"),
+        "{error}"
+    );
+    assert_eq!(disk.files[&project()], file::write(&a).into_bytes());
+    assert_eq!(disk.files[&waiting], file::write(&b).into_bytes());
+    assert_eq!(
+        disk.files.len(),
+        2,
+        "no temporary remains: {:?}",
+        disk.files.keys()
+    );
+
+    disk.fail_waiting_replace = false;
+    save::save_document_on(&mut disk, &project(), &c).expect("retry saves C");
+    assert_eq!(disk.files[&project()], file::write(&c).into_bytes());
+    assert!(!disk.files.contains_key(&waiting));
+    assert_eq!(
+        disk.files[&companion(&project(), ".prev")],
+        file::write(&a).into_bytes()
+    );
+}
+
+#[test]
+fn a_failure_after_replacing_the_waiting_save_keeps_the_newer_save_waiting() {
+    for step in [SaveStep::KeepPrevious, SaveStep::Replace] {
+        let (a, b, c) = three_versions();
+        let waiting = companion(&project(), ".new");
+        let mut disk = FakeDisk::with(&project(), file::write(&a).as_bytes());
+        disk.files
+            .insert(waiting.clone(), file::write(&b).into_bytes());
+        disk.cut = Some((step, Cut::Error));
+
+        let result = save::save_document_on(&mut disk, &project(), &c);
+        assert!(
+            matches!(result, Err(SaveError::Held { .. })),
+            "{step:?}: {result:?}"
+        );
+        assert_eq!(
+            disk.files[&project()],
+            file::write(&a).into_bytes(),
+            "{step:?}: main stays A"
+        );
+        assert_eq!(
+            disk.files[&waiting],
+            file::write(&c).into_bytes(),
+            "{step:?}: C supersedes B in .new"
+        );
+
+        disk.cut = None;
+        let opened = save::open_on(&mut disk, &project()).expect("opens C");
+        assert!(
+            same(&opened.document, &c),
+            "{step:?}: reopened wrong version"
+        );
+        assert!(!disk.files.contains_key(&waiting), "{step:?}");
+        assert_eq!(disk.files[&project()], file::write(&c).into_bytes());
+        assert_eq!(
+            disk.files[&companion(&project(), ".prev")],
+            file::write(&a).into_bytes()
+        );
+    }
+}
+
+#[test]
+fn a_crash_never_reopens_the_old_waiting_save_after_a_newer_one_took_its_place() {
+    for step in SaveStep::ALL {
+        let (a, b, c) = three_versions();
+        let waiting = companion(&project(), ".new");
+        let mut disk = FakeDisk::with(&project(), file::write(&a).as_bytes());
+        disk.files
+            .insert(waiting.clone(), file::write(&b).into_bytes());
+        disk.cut = Some((step, Cut::Crash));
+        let died = catch_unwind(AssertUnwindSafe(|| {
+            save::save_document_on(&mut disk, &project(), &c)
+        }));
+        assert!(died.is_err(), "{step:?} was cut");
+        disk.cut = None;
+
+        let opened =
+            save::open_on(&mut disk, &project()).unwrap_or_else(|why| panic!("{step:?}: {why}"));
+        let expected = if matches!(step, SaveStep::Write | SaveStep::Flush | SaveStep::ReadBack) {
+            &b
+        } else {
+            &c
+        };
+        assert!(
+            same(&opened.document, expected),
+            "{step:?}: opened the wrong whole version"
+        );
+        assert!(!disk.files.contains_key(&waiting), "{step:?}");
+        assert_eq!(
+            disk.files[&project()],
+            file::write(expected).into_bytes(),
+            "{step:?}"
+        );
+    }
+}
+
+#[test]
+fn retiring_a_waiting_save_leaves_the_project_file_and_previous_alone() {
+    let waiting = companion(&project(), ".new");
+    let previous = companion(&project(), ".prev");
+    let mut disk = FakeDisk::with(&project(), OLD);
+    disk.files.insert(waiting.clone(), NEW.to_vec());
+
+    save::retire_pending_on(&mut disk, &project()).expect("retired");
+    assert_eq!(disk.files[&project()], OLD);
+    assert!(!disk.files.contains_key(&waiting));
+    assert!(!disk.files.contains_key(&previous));
+    assert_eq!(disk.files.len(), 1);
+
+    save::retire_pending_on(&mut disk, &project()).expect("a missing waiting save is fine");
+
+    disk.files.insert(waiting.clone(), NEW.to_vec());
+    disk.fail_remove = Some(waiting.clone());
+    let error = save::retire_pending_on(&mut disk, &project())
+        .expect_err("a waiting save that cannot be retired is reported");
+    assert!(matches!(error, SaveError::Failed { .. }), "{error:?}");
+    assert!(error.to_string().contains("waiting save"), "{error}");
+    assert_eq!(disk.files[&project()], OLD);
+    assert_eq!(
+        disk.files[&waiting], NEW,
+        "the earlier waiting save is kept"
+    );
+
+    disk.fail_remove = None;
+    save::retire_pending_on(&mut disk, &project()).expect("retry retires it");
+    assert!(!disk.files.contains_key(&waiting));
+    assert_eq!(disk.files.len(), 1);
+}
+
+/// Three distinct whole documents for waiting-save tests.
+fn three_versions() -> (Document<Model>, Document<Model>, Document<Model>) {
+    use concat_doc::commands::{Command, made};
+    use concat_doc::model::SequenceId;
+
+    let empty = Document::<Model>::new();
+    let (a, applied) = made(&empty, &Command::AddTimeline).expect("timeline");
+    let sequence = applied
+        .created
+        .expect("a timeline")
+        .typed::<SequenceId>()
+        .expect("timeline id");
+    let (b, _) = made(
+        &a,
+        &Command::RenameTimeline {
+            sequence,
+            name: "Version B".into(),
+        },
+    )
+    .expect("B");
+    let (c, _) = made(
+        &b,
+        &Command::RenameTimeline {
+            sequence,
+            name: "Version C".into(),
+        },
+    )
+    .expect("C");
+    (a, b, c)
 }
 
 #[test]

@@ -250,6 +250,65 @@ mod tests {
     }
 
     #[test]
+    fn after_a_newer_save_import_reads_it_without_touching_the_source() {
+        use concat_doc::commands::{Command, made};
+        use concat_doc::model::{Model, SequenceId};
+        let scratch = tempfile::tempdir().expect("scratch");
+        let source = scratch.path().join("Source");
+        let dest = scratch.path().join("Dest");
+        std::fs::create_dir_all(&source).unwrap();
+        std::fs::create_dir_all(&dest).unwrap();
+        let empty = concat_doc::Document::<Model>::new();
+        let (original, applied) = made(&empty, &Command::AddTimeline).unwrap();
+        let sequence = applied
+            .created
+            .expect("a timeline")
+            .typed::<SequenceId>()
+            .unwrap();
+        let (waiting_doc, _) = made(
+            &original,
+            &Command::RenameTimeline {
+                sequence,
+                name: "Waiting save".into(),
+            },
+        )
+        .unwrap();
+        let (newer, _) = made(
+            &waiting_doc,
+            &Command::RenameTimeline {
+                sequence,
+                name: "Later save".into(),
+            },
+        )
+        .unwrap();
+        let file = source.join("project.concat");
+        concat_doc::save::save_document(&file, &original).unwrap();
+        let waiting = concat_doc::save::companion(&file, ".new");
+        std::fs::write(&waiting, concat_doc::file::write(&waiting_doc).into_bytes()).unwrap();
+
+        concat_doc::save::save_document(&file, &newer).expect("the later save supersedes waiting");
+        assert!(
+            concat_doc::save::pending(&file).is_none(),
+            "the waiting save was retired"
+        );
+        let main_before = std::fs::read(&file).unwrap();
+        let imported = read_for(
+            &dest.to_string_lossy(),
+            &source.to_string_lossy(),
+            None,
+            None,
+        )
+        .expect("reads the latest save");
+        assert_eq!(imported.name, "Later save");
+        assert_eq!(
+            std::fs::read(&file).unwrap(),
+            main_before,
+            "import does not change the source"
+        );
+        assert!(!waiting.exists());
+    }
+
+    #[test]
     fn a_nested_draft_is_refused_rather_than_imported_half_working() {
         use concat_doc::model::{Content, Item, LaneId, Nest, OrderKey, Sequence, TimeMap};
         use concat_doc::{Document, Origin, TickLen};
