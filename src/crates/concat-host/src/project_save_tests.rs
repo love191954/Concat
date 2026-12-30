@@ -446,6 +446,7 @@ fn autosaves_queued_before_a_close_never_land_after_it() {
             &pending.frame,
             &pending.document,
             pending.ticket,
+            pending.unopened_waiting.as_ref(),
         )
     };
 
@@ -461,6 +462,7 @@ fn autosaves_queued_before_a_close_never_land_after_it() {
                     &pending.frame,
                     &pending.document,
                     pending.ticket,
+                    pending.unopened_waiting.as_ref(),
                 )
             };
             let a = write(&second);
@@ -488,6 +490,80 @@ fn autosaves_queued_before_a_close_never_land_after_it() {
 }
 
 // ── failures ──
+
+// A failed read is not proof that the waiting document is obsolete.
+// Cover the same prepare_save/write_save path used on closing a project.
+fn r2h_unopened_waiting_file(edit: bool) {
+    let scratch = tempfile::tempdir().expect("scratch");
+    let info = projects::create(
+        &text(scratch.path()),
+        "R2H",
+        1280,
+        720,
+        25,
+        1,
+        [0, 0, 0, 255],
+    )
+    .expect("create");
+    let root = Path::new(&info.path);
+    let main = crate::session::document_path(root);
+    let prev = root.join("project.concat.prev");
+    let waiting = root.join("project.concat.new");
+    let manifest = root.join("concat.json");
+    let mut first = Session::open_info(&info).expect("new session");
+    first.save(None).expect("first save");
+    first.apply(&add()).expect("known edit");
+    first
+        .save(None)
+        .expect("good project with a previous version");
+    drop(first);
+    let a = std::fs::read(&main).unwrap();
+    let previous = std::fs::read(&prev).unwrap();
+    let config = std::fs::read(&manifest).unwrap();
+    let damaged = br#"{"concat-project":1,"items":{"c9001":"#;
+    std::fs::write(&waiting, damaged).unwrap();
+    let mut opened = Session::open_info(&projects::open(&info.path).unwrap()).expect("open A");
+    assert!(!opened.notes().is_empty(), "explain the failed recovery");
+    assert_eq!(std::fs::read(&waiting).unwrap(), damaged);
+    if edit {
+        opened.apply(&add()).expect("edit after opening A");
+    }
+    let pending = opened.prepare_save(None);
+    let outcome = crate::session::write_save(&pending);
+    let intact = std::fs::read(&waiting).is_ok_and(|bytes| bytes == damaged);
+    let main_unchanged = std::fs::read(&main).is_ok_and(|bytes| bytes == a);
+    eprintln!(
+        "R2H edit={edit} result={outcome:?} waiting_intact={intact} main_unchanged={main_unchanged}"
+    );
+    assert!(intact, "a recovery file that did not open was destroyed");
+    assert!(
+        outcome.is_err(),
+        "an unresolved recovery conflict must be reported"
+    );
+    assert!(main_unchanged);
+    assert_eq!(std::fs::read(&prev).unwrap(), previous);
+    assert_eq!(std::fs::read(&manifest).unwrap(), config);
+
+    // The user's recovery decision is simulated only inside this test.
+    std::fs::rename(&waiting, root.join("preserved-test-input.bin")).unwrap();
+    crate::session::write_save(&pending).expect("the exact capture can be retried");
+    let again = Session::open_info(&projects::open(&info.path).unwrap()).expect("reopen");
+    assert!(again.document().same_content(&opened.document()));
+    assert_eq!(
+        std::fs::read(root.join("preserved-test-input.bin")).unwrap(),
+        damaged
+    );
+}
+
+#[test]
+fn r2h_unchanged_close_protects_unopened_waiting_file() {
+    r2h_unopened_waiting_file(false);
+}
+
+#[test]
+fn r2h_edited_save_protects_unopened_waiting_file() {
+    r2h_unopened_waiting_file(true);
+}
 
 // Only in this test's new project. A temporary directory in the .prev
 // slot makes the real backup step fail, leaving an actual checked .new.
@@ -800,6 +876,7 @@ fn r2f_late_older_capture_never_rolls_back_a_partially_saved_newer_edit() {
             &pending.frame,
             &pending.document,
             pending.ticket,
+            pending.unopened_waiting.as_ref(),
         )
     };
     let newer_bytes = concat_doc::file::write(&newer.document);
@@ -880,6 +957,7 @@ fn r2f_preflight_failure_leaves_the_older_capture_free_to_write() {
             &pending.frame,
             &pending.document,
             pending.ticket,
+            pending.unopened_waiting.as_ref(),
         )
     };
     let failed = write(&newer);

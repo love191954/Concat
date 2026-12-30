@@ -42,6 +42,8 @@ struct FakeDisk {
     fail_waiting_replace: bool,
     /// A path whose removal fails with a non-transient error.
     fail_remove: Option<PathBuf>,
+    /// A path whose read fails with a non-transient error.
+    fail_read: Option<PathBuf>,
     /// Bytes the disk gives back in place of the ones written.
     corrupt_reads: bool,
     waited: Duration,
@@ -84,6 +86,9 @@ impl Disk for FakeDisk {
 
     fn read(&mut self, path: &Path) -> io::Result<Vec<u8>> {
         self.at(SaveStep::ReadBack, |_| {})?;
+        if self.fail_read.as_deref() == Some(path) {
+            return Err(io::Error::other("controlled read failure"));
+        }
         let mut bytes = self
             .files
             .get(path)
@@ -630,6 +635,73 @@ fn a_waiting_save_that_does_not_open_is_left_where_it_is_and_said() {
         opened.notes[0]
     );
     assert!(disk.files.contains_key(&waiting));
+    let guard = opened
+        .unopened_waiting
+        .expect("the failed recovery is guarded");
+    assert!(guard.is_blocking());
+}
+
+#[test]
+fn a_controlled_read_failure_still_protects_the_recovery_file_once_readable() {
+    let (a, b, c) = three_versions();
+    let waiting = companion(&project(), ".new");
+    let previous = companion(&project(), ".prev");
+    let moved = PathBuf::from("/projects/film/recovery-moved.bin");
+    let mut disk = FakeDisk::with(&project(), file::write(&a).as_bytes());
+    disk.files
+        .insert(waiting.clone(), file::write(&b).into_bytes());
+    disk.fail_read = Some(waiting.clone());
+
+    // The open fails to read a perfectly readable waiting save; no lock or
+    // sharing violation exists to accidentally protect it later.
+    let opened = save::open_on(&mut disk, &project()).expect("opens A");
+    assert!(same(&opened.document, &a));
+    assert_eq!(opened.notes.len(), 1);
+    assert!(
+        opened.notes[0].what.contains("could not be read"),
+        "{}",
+        opened.notes[0]
+    );
+    let guard = opened.unopened_waiting.expect("the failed read is guarded");
+    assert!(guard.is_blocking());
+    disk.fail_read = None;
+    assert_eq!(disk.files[&waiting], file::write(&b).into_bytes());
+
+    // Even though the waiting bytes now read and parse as a valid project,
+    // neither an edited save nor retiring it for unchanged bytes may touch it.
+    let error = save::save_document_guarded_on(&mut disk, &project(), &c, Some(&guard))
+        .expect_err("the unopened recovery blocks an edited save");
+    assert!(
+        matches!(
+            error,
+            SaveError::UnopenedWaiting { waiting: ref w } if w == &waiting
+        ),
+        "{error:?}"
+    );
+    assert!(error.to_string().contains("recovery file"), "{error}");
+    assert!(guard.is_blocking());
+    let error = save::retire_pending_guarded_on(&mut disk, &project(), Some(&guard))
+        .expect_err("the unopened recovery blocks an unchanged save");
+    assert!(
+        matches!(error, SaveError::UnopenedWaiting { .. }),
+        "{error:?}"
+    );
+    assert_eq!(disk.files[&project()], file::write(&a).into_bytes());
+    assert_eq!(disk.files[&waiting], file::write(&b).into_bytes());
+    assert!(!disk.files.contains_key(&previous));
+    assert_eq!(disk.files.len(), 2, "{:?}", disk.files.keys());
+
+    // Only after the person moves the recovery file aside does the same
+    // capture save, leaving the moved recovery bytes intact.
+    let recovered = disk.files.remove(&waiting).expect("waiting");
+    disk.files.insert(moved.clone(), recovered.clone());
+    save::save_document_guarded_on(&mut disk, &project(), &c, Some(&guard))
+        .expect("the retry saves after the recovery is moved");
+    assert!(!guard.is_blocking());
+    assert_eq!(disk.files[&project()], file::write(&c).into_bytes());
+    assert_eq!(disk.files[&previous], file::write(&a).into_bytes());
+    assert_eq!(disk.files[&moved], recovered);
+    assert!(!disk.files.contains_key(&waiting));
 }
 
 #[test]

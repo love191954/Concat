@@ -120,6 +120,8 @@ pub struct PendingSave {
     /// Where this save stands in this process's write order: an older
     /// snapshot that reaches the disk after a newer one is skipped.
     pub ticket: projects::Ticket,
+    /// A recovery file that could not be opened with this project, if any.
+    pub unopened_waiting: Option<concat_doc::save::UnopenedWaiting>,
 }
 
 /// One open project: its folder, its settings, its document and its undo
@@ -133,6 +135,9 @@ pub struct Session {
     history: History<Model, Command, Selection, GestureKey>,
     /// What the open set aside or put right, for the window to say.
     notes: Vec<Note>,
+    /// The waiting save that was present but could not be opened, if any:
+    /// saves refuse to retire or replace it until the person moves it aside.
+    unopened_waiting: Option<concat_doc::save::UnopenedWaiting>,
     /// What making the document of an earlier Concat's project carried
     /// over approximately or could not; `None` when the project opened
     /// from a document of its own.
@@ -163,7 +168,9 @@ impl Session {
         let root = Path::new(path);
         let file = document_path(root);
         let mut imported = None;
-        let (document, notes) = if file.is_file() || concat_doc::save::pending(&file).is_some() {
+        let (document, notes, unopened_waiting) = if file.is_file()
+            || concat_doc::save::pending(&file).is_some()
+        {
             // The file as this open found it, kept before any save of this
             // run can replace it.
             if file.is_file()
@@ -174,16 +181,16 @@ impl Session {
                 );
             }
             let opened = concat_doc::save::open(&file).map_err(|error| error.to_string())?;
-            (opened.document, opened.notes)
+            (opened.document, opened.notes, opened.unopened_waiting)
         } else {
             match projects::read_document_as_stored(path)? {
                 Some((manifest, bytes)) if !projects::is_settings_only(&manifest) => {
                     let (document, notes) = import_earlier(path, &settings, &bytes)?;
                     imported = Some(notes);
-                    (document, Vec::new())
+                    (document, Vec::new(), None)
                 }
                 // A manifest and no document: a project made moments ago.
-                Some(_) | None => (fresh(&settings.frame)?, Vec::new()),
+                Some(_) | None => (fresh(&settings.frame)?, Vec::new(), None),
             }
         };
         if !notes.is_empty() {
@@ -201,6 +208,7 @@ impl Session {
             settings,
             history: History::new(document, Budget::default()),
             notes,
+            unopened_waiting,
             imported,
             upgraded,
             selection: Vec::new(),
@@ -485,6 +493,7 @@ impl Session {
             frame: self.frame(),
             document: self.document(),
             ticket: projects::ticket(),
+            unopened_waiting: self.unopened_waiting.clone(),
         }
     }
 
@@ -519,6 +528,7 @@ pub fn write_save(pending: &PendingSave) -> Result<(), String> {
         &pending.frame,
         &pending.document,
         pending.ticket,
+        pending.unopened_waiting.as_ref(),
     )
     .map(|_| ())
 }
@@ -609,6 +619,7 @@ fn import_earlier(
         &settings.frame,
         &document,
         projects::ticket(),
+        None,
     )
     .map_err(|error| {
         format!(

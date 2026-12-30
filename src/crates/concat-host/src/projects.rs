@@ -806,6 +806,7 @@ pub fn save_document_ordered(
     frame: &concat_doc::model::Frame,
     document: &concat_doc::Document<concat_doc::model::Model>,
     ticket: Ticket,
+    unopened_waiting: Option<&concat_doc::save::UnopenedWaiting>,
 ) -> Result<Saved, String> {
     std::fs::create_dir_all(root)
         .map_err(|error| format!("could not create {}: {error}", root.display()))?;
@@ -832,9 +833,10 @@ pub fn save_document_ordered(
     let document_unchanged =
         std::fs::read(document_file).is_ok_and(|on_disk| on_disk == encoded_document.as_bytes());
     let document_result = if document_unchanged {
-        concat_doc::save::retire_pending(document_file)
+        concat_doc::save::retire_pending_guarded(document_file, unopened_waiting)
     } else {
-        concat_doc::save::save_document(document_file, document).map(|_| ())
+        concat_doc::save::save_document_guarded(document_file, document, unopened_waiting)
+            .map(|_| ())
     };
     if let Err(error) = document_result {
         // A save left waiting as .new or put in place with a failed

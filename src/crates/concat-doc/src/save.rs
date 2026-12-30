@@ -53,10 +53,12 @@ use std::fmt;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use crate::document::Document;
-use crate::file::{self, Note, Opened, Refused};
+use crate::file::{self, Note, Refused};
 use crate::model::Model;
 
 /// How long a replace refused by another program is tried again.
@@ -132,6 +134,13 @@ pub enum SaveError {
     },
     /// The save is in place, but the folder could not be flushed.
     FolderNotFlushed(io::Error),
+    /// A recovery file was waiting beside the project when it opened and could
+    /// not be opened. It is still there, untouched, and must be moved aside
+    /// before another save may supersede it.
+    UnopenedWaiting {
+        /// Where the unopened recovery file waits.
+        waiting: PathBuf,
+    },
 }
 
 impl fmt::Display for SaveError {
@@ -154,6 +163,11 @@ impl fmt::Display for SaveError {
                     "the save is in place, but the folder could not be flushed: {error}"
                 )
             }
+            SaveError::UnopenedWaiting { waiting } => write!(
+                f,
+                "a recovery file at {} could not be opened when the project loaded and is still there, untouched; move or rename it before saving again",
+                waiting.display()
+            ),
         }
     }
 }
@@ -167,6 +181,45 @@ pub struct Saved {
     pub kept_previous: bool,
     /// How many times the replace was refused before it went through.
     pub refusals: u32,
+}
+
+/// A waiting save that was present when a project opened but could not be
+/// opened, kept byte for byte until the person moves it aside.
+///
+/// The guard travels with the opened project, not with the file format: the
+/// byte store never parses a project, and a later save cannot mistake a file
+/// that was unreadable at open for an obsolete earlier save even if it has
+/// become readable since.
+#[derive(Clone, Debug)]
+pub struct UnopenedWaiting {
+    waiting: PathBuf,
+    blocking: Arc<AtomicBool>,
+}
+
+impl UnopenedWaiting {
+    fn new(waiting: PathBuf) -> Self {
+        Self {
+            waiting,
+            blocking: Arc::new(AtomicBool::new(true)),
+        }
+    }
+
+    /// Whether this conflict still stops saves.
+    pub fn is_blocking(&self) -> bool {
+        self.blocking.load(Ordering::Acquire)
+    }
+}
+
+/// A file that was opened, with the state of any waiting save found beside
+/// it.
+#[derive(Debug)]
+pub struct Opened {
+    /// The document: it keeps every rule.
+    pub document: Document<Model>,
+    /// What was set aside or put right, and why, for the person to read.
+    pub notes: Vec<Note>,
+    /// The waiting save that was found but could not be opened, if any.
+    pub unopened_waiting: Option<UnopenedWaiting>,
 }
 
 /// The project's file's companions: `<name>.prev`, `<name>.new`, and the
@@ -201,6 +254,25 @@ pub fn adopt(path: &Path) -> Result<Saved, SaveError> {
 /// reporting success while the next open would choose the stale version.
 pub fn retire_pending(path: &Path) -> Result<(), SaveError> {
     retire_pending_on(&mut RealDisk, path)
+}
+
+/// [`retire_pending`] on `disk`, refusing while an unopened recovery file
+/// from the open still blocks this project.
+pub fn retire_pending_guarded(
+    path: &Path,
+    unopened_waiting: Option<&UnopenedWaiting>,
+) -> Result<(), SaveError> {
+    retire_pending_guarded_on(&mut RealDisk, path, unopened_waiting)
+}
+
+/// [`retire_pending_guarded`] on `disk`.
+pub fn retire_pending_guarded_on(
+    disk: &mut dyn Disk,
+    path: &Path,
+    unopened_waiting: Option<&UnopenedWaiting>,
+) -> Result<(), SaveError> {
+    check_unopened_waiting(disk, path, unopened_waiting)?;
+    retire_pending_on(disk, path)
 }
 
 /// [`retire_pending`] on `disk`.
@@ -247,7 +319,63 @@ pub fn save_document_on(
     path: &Path,
     document: &Document<Model>,
 ) -> Result<Saved, SaveError> {
+    save_document_guarded_on(disk, path, document, None)
+}
+
+/// Saves a document as the file at `path`, refusing while an unopened
+/// recovery file from the open still blocks this project.
+pub fn save_document_guarded(
+    path: &Path,
+    document: &Document<Model>,
+    unopened_waiting: Option<&UnopenedWaiting>,
+) -> Result<Saved, SaveError> {
+    save_document_guarded_on(&mut RealDisk, path, document, unopened_waiting)
+}
+
+/// [`save_document_guarded`] on `disk`.
+pub fn save_document_guarded_on(
+    disk: &mut dyn Disk,
+    path: &Path,
+    document: &Document<Model>,
+    unopened_waiting: Option<&UnopenedWaiting>,
+) -> Result<Saved, SaveError> {
+    check_unopened_waiting(disk, path, unopened_waiting)?;
     save_on(disk, path, file::write(document).as_bytes())
+}
+
+/// Refuses to save over, retire or otherwise touch a waiting file that could
+/// not be opened when the project loaded. Once the person has moved that
+/// file aside, the guard is cleared and later saves proceed normally.
+fn check_unopened_waiting(
+    disk: &mut dyn Disk,
+    path: &Path,
+    unopened_waiting: Option<&UnopenedWaiting>,
+) -> Result<(), SaveError> {
+    let Some(guard) = unopened_waiting else {
+        return Ok(());
+    };
+    if !guard.is_blocking() {
+        return Ok(());
+    }
+    let waiting = companion(path, ".new");
+    if guard.waiting != waiting {
+        return Err(SaveError::Failed {
+            step: SaveStep::Write,
+            error: io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!(
+                    "the unopened recovery file {} does not belong to {}",
+                    guard.waiting.display(),
+                    path.display()
+                ),
+            ),
+        });
+    }
+    if !disk.exists(&waiting) {
+        guard.blocking.store(false, Ordering::Release);
+        return Ok(());
+    }
+    Err(SaveError::UnopenedWaiting { waiting })
 }
 
 /// Why a project could not be opened.
@@ -285,6 +413,7 @@ pub fn open(path: &Path) -> Result<Opened, OpenError> {
 pub fn open_on(disk: &mut dyn Disk, path: &Path) -> Result<Opened, OpenError> {
     let waiting = companion(path, ".new");
     let mut said = Vec::new();
+    let mut unopened_waiting = None;
     if disk.exists(&waiting) {
         match disk.read(&waiting).map(|bytes| file::read(&bytes)) {
             Ok(Ok(mut opened)) => {
@@ -304,31 +433,44 @@ pub fn open_on(disk: &mut dyn Disk, path: &Path) -> Result<Opened, OpenError> {
                         what,
                     },
                 );
-                return Ok(opened);
+                return Ok(Opened {
+                    document: opened.document,
+                    notes: opened.notes,
+                    unopened_waiting: None,
+                });
             }
-            Ok(Err(refused)) => said.push(Note {
-                place: String::new(),
-                what: format!(
-                    "a save waiting beside the project at {} does not open ({refused}); it is \
-                     left as it is",
-                    waiting.display()
-                ),
-            }),
-            Err(error) => said.push(Note {
-                place: String::new(),
-                what: format!(
-                    "a save waiting beside the project at {} could not be read ({error}); it \
-                     is left as it is",
-                    waiting.display()
-                ),
-            }),
+            Ok(Err(refused)) => {
+                unopened_waiting = Some(UnopenedWaiting::new(waiting.clone()));
+                said.push(Note {
+                    place: String::new(),
+                    what: format!(
+                        "a save waiting beside the project at {} does not open ({refused}); it is \
+                         left as it is",
+                        waiting.display()
+                    ),
+                });
+            }
+            Err(error) => {
+                unopened_waiting = Some(UnopenedWaiting::new(waiting.clone()));
+                said.push(Note {
+                    place: String::new(),
+                    what: format!(
+                        "a save waiting beside the project at {} could not be read ({error}); it \
+                         is left as it is",
+                        waiting.display()
+                    ),
+                });
+            }
         }
     }
     let bytes = disk.read(path).map_err(OpenError::Unread)?;
     let mut opened = file::read(&bytes).map_err(OpenError::Refused)?;
     said.append(&mut opened.notes);
-    opened.notes = said;
-    Ok(opened)
+    Ok(Opened {
+        document: opened.document,
+        notes: said,
+        unopened_waiting,
+    })
 }
 
 /// The file operations a save is made of: the real disk, or a test's that

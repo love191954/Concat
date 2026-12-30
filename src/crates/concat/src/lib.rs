@@ -4301,6 +4301,7 @@ mod tests {
             &pending.frame,
             &pending.document,
             pending.ticket,
+            pending.unopened_waiting.as_ref(),
         )
     }
 
