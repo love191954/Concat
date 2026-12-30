@@ -2379,6 +2379,7 @@ fn render_picture(
         // the preview cache are the ones that ask for a short GOP.
         keyint: 0,
         software_only: false,
+        skip_encoder: None,
     };
     // An HDR file comes out of the compositor as its signal, sixteen bits a
     // channel; anything else, SDR - an HDR timeline's tone-mapped.
@@ -3154,23 +3155,33 @@ pub const RENDERING_IN_SOFTWARE: &str = "rendering in software";
 
 /// Whether an export goes again after its encoder failed with `error`,
 /// `frame` frames of `total` in, having opened it with `options`: once,
-/// and only when it was the platform's hardware encoder that stopped
-/// taking frames (#491) - a phone's chip that took the export's settings
-/// and then went quiet. `options` is then set to the CPU's encoder alone,
-/// and the export starts again from its first frame. Anything else ends
-/// the export with its reason.
+/// when the platform's hardware encoder stopped taking frames (#491), or
+/// when the encoder opened and refused its very first frame. On the retry
+/// `options` asks for the CPU alone and skips the encoder that refused
+/// that first frame; the export starts again from its first frame. Any
+/// other failure, including a packet write or I/O error, ends the export.
 fn again_in_software(
     error: &concat_media::Error,
     options: &mut EncodeOptions,
     frame: i64,
     total: i64,
 ) -> Result<(), String> {
-    if options.software_only || !error.stalled_on_hardware() {
+    let refused = error.first_frame_refused().filter(|_| frame == 0);
+    if options.software_only || !(error.stalled_on_hardware() || refused.is_some()) {
         return Err(failed_encoding(error, options));
     }
-    log::warn!(
-        "export: {error}, {frame} frames of {total} in; starting again on the software encoder"
-    );
+    if let Some((encoder, _)) = refused {
+        // Skip only the encoder that refused the first frame; the next
+        // software encoder of the same codec, depth and colour is tried.
+        options.skip_encoder = Some(encoder);
+        log::warn!(
+            "export: {error}, {frame} frames of {total} in; starting again on the next software encoder"
+        );
+    } else {
+        log::warn!(
+            "export: {error}, {frame} frames of {total} in; starting again on the software encoder"
+        );
+    }
     options.software_only = true;
     Ok(())
 }
@@ -3178,7 +3189,12 @@ fn again_in_software(
 /// What an export says when its encoder failed with `error`: the reason,
 /// and on the CPU's encoder, that this was the second try.
 fn failed_encoding(error: &concat_media::Error, options: &EncodeOptions) -> String {
-    if options.software_only {
+    if options.software_only && options.skip_encoder.is_some() {
+        format!(
+            "the encoder opened but refused its first frame, and the fallback software \
+             encoder failed too: {error}"
+        )
+    } else if options.software_only {
         format!(
             "the hardware encoder stopped taking frames part way through, and the slower \
              software encoder the export went on with failed too: {error}"
@@ -6319,6 +6335,45 @@ mod tests {
         let mut options = EncodeOptions::default();
         assert!(again_in_software(&refused, &mut options, 30, 480).is_err());
         assert!(!cpu_first.software_only && !options.software_only);
+    }
+
+    /// An encoder that opens and refuses its first frame gets one retry on
+    /// the next software encoder, skipping the one that refused. A refusal
+    /// reported after frame zero, and I/O or cancellation, never retry.
+    #[test]
+    fn a_first_frame_refusal_is_retried_once_without_the_refusing_encoder() {
+        let refused = concat_media::Error::FirstFrameRefused {
+            operation: "encode",
+            path: "out.mp4".into(),
+            detail: "Generic error in an external library".to_owned(),
+            encoder: "hevc_mf",
+            hardware: false,
+        };
+        let mut options = EncodeOptions::default();
+        again_in_software(&refused, &mut options, 0, 60)
+            .expect("a first-frame refusal goes again on the next software encoder");
+        assert!(options.software_only);
+        assert_eq!(options.skip_encoder, Some("hevc_mf"));
+        let error = again_in_software(&refused, &mut options, 0, 60)
+            .expect_err("only one retry, never a loop over encoders");
+        assert!(error.contains("refused its first frame"), "{error}");
+        assert!(error.contains("fallback"), "{error}");
+
+        let mut late = EncodeOptions::default();
+        assert!(again_in_software(&refused, &mut late, 1, 60).is_err());
+        assert!(!late.software_only && late.skip_encoder.is_none());
+
+        let other = concat_media::Error::Ffi {
+            operation: "write packet",
+            path: "out.mp4".into(),
+            detail: "No space left on device".to_owned(),
+        };
+        let mut io = EncodeOptions::default();
+        assert!(again_in_software(&other, &mut io, 0, 60).is_err());
+        assert!(!io.software_only && io.skip_encoder.is_none());
+        let mut cancelled = EncodeOptions::default();
+        assert!(again_in_software(&concat_media::Error::Cancelled, &mut cancelled, 0, 60).is_err());
+        assert!(!cancelled.software_only && cancelled.skip_encoder.is_none());
     }
 
     /// Only Linux is told to install a software renderer: a phone has

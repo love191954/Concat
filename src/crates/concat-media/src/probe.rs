@@ -515,6 +515,7 @@ mod tests {
             intra: false,
             keyint: 0,
             software_only: false,
+            skip_encoder: None,
         };
         let rate = FrameRate::from_int(25);
         for (name, hdr, want) in [

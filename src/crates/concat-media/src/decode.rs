@@ -2101,6 +2101,7 @@ mod tests {
             intra: false,
             keyint: 0,
             software_only: false,
+            skip_encoder: None,
         };
         let encoder = Encoder::create_tagged(
             &path,

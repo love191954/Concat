@@ -452,6 +452,11 @@ pub struct EncodeOptions {
     /// For an export going again after the hardware encoder stopped taking
     /// frames part way through (see [`Error::Stalled`]); off otherwise.
     pub software_only: bool,
+    /// An encoder that already refused the first frame in this export: never
+    /// offered again on the retry pass. Set by the export retry, not by a
+    /// person, so a broken software encoder is passed over for the next one
+    /// of the same codec and depth.
+    pub skip_encoder: Option<&'static str>,
 }
 
 impl Default for EncodeOptions {
@@ -469,6 +474,7 @@ impl Default for EncodeOptions {
             intra: false,
             keyint: 0,
             software_only: false,
+            skip_encoder: None,
         }
     }
 }
@@ -1037,6 +1043,68 @@ fn plain_kbps(width: u32, height: u32) -> u32 {
     }
 }
 
+/// The rate-control mode asked of a Media Foundation encoder. R2K's
+/// measurement that CBR holds H.264's average target was made on `h264_mf`;
+/// HEVC through Media Foundation keeps its original peak-constrained VBR,
+/// because no such measurement covered that encoder.
+fn media_foundation_rate_control(encoder_name: &str, cbr: bool, average: bool) -> &'static str {
+    if cbr || (average && encoder_name == "h264_mf") {
+        "cbr"
+    } else if average {
+        "pc_vbr"
+    } else {
+        "u_vbr"
+    }
+}
+
+/// The CBR VBV size asked of an NVENC encoder. The half-second buffer is
+/// kept only for HEVC NVENC, where R2K measured it; H.264 and AV1 NVENC
+/// restore the one-second buffer they had before that change.
+fn nvenc_cbr_buffer_kbps(encoder_name: &str, bitrate_kbps: u32) -> u32 {
+    if encoder_name == "hevc_nvenc" {
+        (bitrate_kbps / 2).max(1)
+    } else {
+        bitrate_kbps
+    }
+}
+
+/// Sends one zeroed picture to a just-opened encoder to see whether it
+/// accepts input at all. Media Foundation's HEVC encoder on this machine
+/// opens successfully but rejects every first frame with E_FAIL; probing
+/// it here, before the export is handed the encoder, lets the next software
+/// encoder of the same codec and depth be chosen with an honest name.
+fn accepts_first_frame(
+    encoder_name: &'static str,
+    hardware: bool,
+    encoder: &mut encoder::video::Encoder,
+    pixel_format: Pixel,
+    width: u32,
+    height: u32,
+    color_range: ffmpeg::color::Range,
+    path: &Path,
+) -> Result<()> {
+    let mut probe = Video::new(pixel_format, width, height);
+    probe.set_pts(Some(0));
+    // SAFETY: `probe` is a live frame with its picture allocated; range is
+    // a plain field the encoder reads with the picture.
+    unsafe {
+        (*probe.as_mut_ptr()).color_range = color_range.into();
+    }
+    match encoder.send_frame(&probe) {
+        Ok(()) => Ok(()),
+        // A busy encoder has not refused yet: opening alone was the
+        // question this probe asks.
+        Err(error) if ffi::is_again(&error) => Ok(()),
+        Err(error) => Err(Error::FirstFrameRefused {
+            operation: "encode",
+            path: path.to_path_buf(),
+            detail: error.to_string(),
+            encoder: encoder_name,
+            hardware,
+        }),
+    }
+}
+
 fn open_video(
     encoder_name: &'static str,
     codec: ffmpeg::Codec,
@@ -1259,7 +1327,10 @@ fn open_video(
     // keeps the first second at 1274 and still holds ten seconds to 1032
     // (measured on NVENC's HEVC encoder, 320x176, 30 fps). Only CBR's
     // buffer changes; Average keeps the two-second window meant for it.
-    let nvenc_cbr_bufsize = format!("{}k", (options.bitrate_kbps / 2).max(1));
+    let nvenc_cbr_bufsize = format!(
+        "{}k",
+        nvenc_cbr_buffer_kbps(encoder_name, options.bitrate_kbps)
+    );
     let settings = match encoder_name {
         // Kvazaar, steered by the bitrate on the context (above). Its own
         // preset names match x264's, and "medium" is its default; the
@@ -1366,8 +1437,8 @@ fn open_video(
                 "codec_name" => component,
             },
         },
-        // Microsoft's software encoder, through Media Foundation. An
-        // average is asked as its CBR: the peak-constrained VBR mode it
+        // Microsoft's software encoder, through Media Foundation. H.264's
+        // average is held as its CBR: the peak-constrained VBR mode it
         // used to be given ignores the ceiling and buffer on the context
         // here (maxrate 1000k/1500k/2000k, buffer 500k/1000k/2000k and
         // quality 50 all wrote the same 98,288 bytes for two seconds of
@@ -1376,14 +1447,12 @@ fn open_video(
         // unconstrained mode byte for byte. CBR, with the same context
         // target, wrote 992 kb/s on busy pictures and 10.6 kb/s on black
         // ones in two seconds, and 1061 kb/s over ten, so it holds the
-        // target without padding calm pictures. Unconstrained VBR stays
-        // for quality exports, which have no target to hold.
+        // target without padding calm pictures. That measurement was on
+        // H.264 only; HEVC Media Foundation keeps its peak-constrained VBR
+        // until measured. Unconstrained VBR stays for quality exports,
+        // which have no target to hold.
         _ if family == Family::MediaFoundation => ffmpeg::dict! {
-            "rate_control" => if cbr || average {
-                "cbr"
-            } else {
-                "u_vbr"
-            },
+            "rate_control" => media_foundation_rate_control(encoder_name, cbr, average),
         },
         // The GPUs' own. Each is told the CRF as its own constant quality
         // in VBR - NVENC's CQ, Quick Sync's ICQ and AMF's QP all run on
@@ -1835,6 +1904,7 @@ impl Encoder {
         let candidates: Vec<(&'static str, ffmpeg::Codec)> = options
             .codec
             .linked(options.hardware, options.ten_bit)
+            .filter(|name| options.skip_encoder != Some(*name))
             .filter_map(|name| encoder::find_by_name(name).map(|codec| (name, codec)))
             .collect();
         if candidates.is_empty() {
@@ -1863,7 +1933,58 @@ impl Encoder {
                     global_header,
                     attempt,
                 ) {
-                    Ok((encoder, pixel_format)) => {
+                    Ok((mut encoder, mut pixel_format)) => {
+                        // A system encoder can open yet refuse its first
+                        // frame (Media Foundation's HEVC encoder did on this
+                        // machine). Probe only that observed backend, and
+                        // then open a fresh encoder for the export itself:
+                        // the probe frame must never become the file's
+                        // first frame.
+                        if Family::of(name) == Family::MediaFoundation
+                            && options.codec == VideoCodec::Hevc
+                        {
+                            if let Err(error) = accepts_first_frame(
+                                name,
+                                !attempt.in_software(name),
+                                &mut encoder,
+                                pixel_format,
+                                width,
+                                height,
+                                options.color_range.as_ffmpeg(),
+                                path,
+                            ) {
+                                log::warn!(
+                                    "{name} opened but refused its first frame: {error}; trying the next encoder"
+                                );
+                                failure = Some(error);
+                                continue;
+                            }
+                            drop(encoder);
+                            match open_video(
+                                name,
+                                codec,
+                                path,
+                                (width, height),
+                                rate,
+                                options,
+                                tags,
+                                hdr,
+                                global_header,
+                                attempt,
+                            ) {
+                                Ok((fresh, format)) => {
+                                    encoder = fresh;
+                                    pixel_format = format;
+                                }
+                                Err(error) => {
+                                    log::warn!(
+                                        "{name} would not open again after its first-frame probe: {error}"
+                                    );
+                                    failure = Some(error);
+                                    continue;
+                                }
+                            }
+                        }
                         // Opening proves the chip, for the export sheet's
                         // label. A refusal is not remembered: it may be
                         // this export's size or depth, not the machine.
@@ -2147,6 +2268,18 @@ impl Encoder {
             ENCODER_PATIENCE,
         )?;
         sent.map_err(|refused| match refused {
+            // Only the encoder's own refusal of the very first frame is
+            // marked: a packet-write or drain error arrived through `?`
+            // above, and a later frame is not a first-frame refusal.
+            Refused::Error(error) if frame.is_some() && self.written == 0 => {
+                Error::FirstFrameRefused {
+                    operation: "encode",
+                    path: self.path.clone(),
+                    detail: error.to_string(),
+                    encoder: self.encoder_name,
+                    hardware: self.hardware,
+                }
+            }
             Refused::Error(error) => ffi::fail("encode", &self.path, error),
             Refused::Stalled => self.stalled(format!(
                 "the encoder took no {} for {} seconds",
@@ -2812,6 +2945,7 @@ mod tests {
             intra: false,
             keyint: 0,
             software_only: false,
+            skip_encoder: None,
         };
         let rate = FrameRate::new(concat_core::time::Rational::new(25, 1));
         const FRAMES: u32 = 150;
@@ -3044,6 +3178,152 @@ mod tests {
             stall(true).to_string(),
             "encode failed for out.mp4: the encoder took no frame for 10 seconds"
         );
+    }
+
+    /// Rate-control changes are kept to the encoder and mode R2K actually
+    /// measured: H.264 Media Foundation Average and HEVC NVENC CBR. HEVC
+    /// Media Foundation Average and H.264/AV1 NVENC CBR stay as before.
+    #[test]
+    fn rate_control_changes_stay_inside_measured_encoders() {
+        assert_eq!(media_foundation_rate_control("h264_mf", false, true), "cbr");
+        assert_eq!(
+            media_foundation_rate_control("hevc_mf", false, true),
+            "pc_vbr"
+        );
+        assert_eq!(media_foundation_rate_control("h264_mf", true, false), "cbr");
+        assert_eq!(
+            media_foundation_rate_control("h264_mf", false, false),
+            "u_vbr"
+        );
+        assert_eq!(nvenc_cbr_buffer_kbps("hevc_nvenc", 1000), 500);
+        assert_eq!(nvenc_cbr_buffer_kbps("h264_nvenc", 1000), 1000);
+        assert_eq!(nvenc_cbr_buffer_kbps("av1_nvenc", 1000), 1000);
+    }
+
+    /// A first-frame refusal is its own kind of error, and neither a later
+    /// frame's refusal nor a packet-write failure gains that mark.
+    #[test]
+    fn first_frame_refusal_is_told_apart_from_other_errors() {
+        let refused = Error::FirstFrameRefused {
+            operation: "encode",
+            path: PathBuf::from("out.mp4"),
+            detail: "Generic error in an external library".to_owned(),
+            encoder: "hevc_mf",
+            hardware: false,
+        };
+        assert_eq!(refused.first_frame_refused(), Some(("hevc_mf", false)));
+        assert!(!refused.stalled_on_hardware());
+        assert_eq!(
+            refused.to_string(),
+            "encode failed for out.mp4: Generic error in an external library"
+        );
+        let other = Error::Ffi {
+            operation: "write packet",
+            path: PathBuf::from("out.mp4"),
+            detail: "No space left on device".to_owned(),
+        };
+        assert_eq!(other.first_frame_refused(), None);
+        assert_eq!(Error::Cancelled.first_frame_refused(), None);
+    }
+
+    /// On this Windows machine Media Foundation's HEVC encoder opens and
+    /// then refuses its first frame. Asking for HEVC on the CPU alone must
+    /// pass it over for Kvazaar: no 44-byte file, no silent H.264 fallback.
+    /// With Kvazaar also unavailable the refusal is returned; a fresh job
+    /// afterwards still works.
+    #[test]
+    fn a_media_foundation_hevc_that_refuses_its_first_frame_is_skipped_for_kvazaar() {
+        if !cfg!(target_os = "windows") {
+            return;
+        }
+        if encoder::find_by_name("hevc_mf").is_none() {
+            return;
+        }
+        let dir =
+            std::env::temp_dir().join(format!("concat-media-mf-hevc-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("scratch dir");
+        let options = EncodeOptions {
+            codec: VideoCodec::Hevc,
+            preset: "ultrafast".to_owned(),
+            rate_mode: RateMode::Average,
+            bitrate_kbps: 1_000,
+            hardware: false,
+            software_only: true,
+            ..EncodeOptions::default()
+        };
+        let only_mf = dir.join("only-mf.mp4");
+        let mut without_fallback = options.clone();
+        without_fallback.skip_encoder = Some("libkvazaar");
+        match Encoder::create(&only_mf, 320, 176, FrameRate::THIRTY, &without_fallback) {
+            Ok(_) => {
+                eprintln!("hevc_mf accepted a first frame here; fallback not exercised");
+                let _ = std::fs::remove_dir_all(&dir);
+                return;
+            }
+            Err(error) => {
+                assert_eq!(
+                    error.first_frame_refused(),
+                    Some(("hevc_mf", false)),
+                    "{error}"
+                );
+                assert!(!only_mf.exists() || std::fs::metadata(&only_mf).expect("meta").len() == 0);
+            }
+        }
+        let path = dir.join("fallback.mp4");
+        let mut encoder = Encoder::create(&path, 320, 176, FrameRate::THIRTY, &options)
+            .expect("the next same-codec software encoder opens");
+        assert_eq!(encoder.encoder_name(), "libkvazaar");
+        assert!(!encoder.on_hardware());
+        for _ in 0..10 {
+            encoder
+                .write_frame(&Frame::black(320, 176))
+                .expect("writes");
+        }
+        encoder.finish().expect("finishes");
+        drop(encoder);
+        assert!(std::fs::metadata(&path).expect("written").len() > 1_000);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Ten-bit HEVC has no software encoder linked here. Asking for the CPU
+    /// alone must fail rather than quietly writing eight-bit Kvazaar.
+    #[test]
+    fn unsupported_ten_bit_software_hevc_never_drops_to_eight_bit() {
+        if !cfg!(target_os = "windows") {
+            return;
+        }
+        let dir =
+            std::env::temp_dir().join(format!("concat-media-tenbit-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("scratch dir");
+        let path = dir.join("ten.mp4");
+        let options = EncodeOptions {
+            codec: VideoCodec::Hevc,
+            ten_bit: true,
+            hardware: false,
+            software_only: true,
+            ..EncodeOptions::default()
+        };
+        let error = match Encoder::create(&path, 64, 64, FrameRate::THIRTY, &options) {
+            Ok(encoder) => panic!(
+                "unexpected 10-bit software encoder {}",
+                encoder.encoder_name()
+            ),
+            Err(error) => error,
+        };
+        assert!(
+            matches!(
+                error,
+                Error::Missing {
+                    what: "software encoder",
+                    ..
+                }
+            ),
+            "{error}"
+        );
+        assert!(encoder::find_by_name("libkvazaar").is_some_and(|_| !takes_ten_bits("libkvazaar")));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Asked for the CPU alone, an export opens on the platform's software
@@ -3534,6 +3814,7 @@ mod tests {
                     intra: false,
                     keyint: 0,
                     software_only: false,
+                    skip_encoder: None,
                 };
                 let mut encoder = match Encoder::create(&path, 64, 64, FrameRate::THIRTY, &options)
                 {
@@ -3588,6 +3869,7 @@ mod tests {
             intra: false,
             keyint: 0,
             software_only: false,
+            skip_encoder: None,
         };
         let refused = std::env::temp_dir().join("concat-encode-hdr-h264.mp4");
         assert!(

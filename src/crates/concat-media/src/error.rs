@@ -42,6 +42,24 @@ pub enum Error {
         hardware: bool,
     },
 
+    /// An encoder opened, then refused the very first frame sent to it.
+    /// Kept apart from a stalled encoder and from a failed packet write: an
+    /// export may try the next encoder of the same codec and depth once,
+    /// starting the file over, where an I/O or later encode failure ends it.
+    #[error("{operation} failed for {path}: {detail}")]
+    FirstFrameRefused {
+        /// The step that stopped: "encode".
+        operation: &'static str,
+        /// The file being written.
+        path: PathBuf,
+        /// FFmpeg's own description of the error.
+        detail: String,
+        /// Which FFmpeg encoder refused it.
+        encoder: &'static str,
+        /// Whether that encoder was the platform's hardware.
+        hardware: bool,
+    },
+
     /// An IO error on a file this crate reads or writes itself.
     #[error("io error on {path}")]
     Io {
@@ -128,6 +146,18 @@ impl Error {
     /// not one that going again would mend.
     pub fn stalled_on_hardware(&self) -> bool {
         matches!(self, Error::Stalled { hardware: true, .. })
+    }
+
+    /// The encoder and whether it was hardware, when an encoder opened and
+    /// then refused its first frame. An export may go again once with the
+    /// next software encoder; every other failure is final.
+    pub fn first_frame_refused(&self) -> Option<(&'static str, bool)> {
+        match self {
+            Error::FirstFrameRefused {
+                encoder, hardware, ..
+            } => Some((encoder, *hardware)),
+            _ => None,
+        }
     }
 }
 
