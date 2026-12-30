@@ -537,7 +537,12 @@ fn prepare_manifest(
             height: frame.height.get(),
             rate_num: i64::from(frame.rate.num()),
             rate_den: i64::from(frame.rate.den()),
-            canvas: [frame.canvas.r, frame.canvas.g, frame.canvas.b, frame.canvas.a],
+            canvas: [
+                frame.canvas.r,
+                frame.canvas.g,
+                frame.canvas.b,
+                frame.canvas.a,
+            ],
         },
         rest: serde_json::Map::new(),
     };
@@ -580,7 +585,16 @@ fn prepare_manifest(
             }
         }
     }
-    for key in ["concat", "wolfcut", "name", "video", "timelines", "tracks", "clips", "media"] {
+    for key in [
+        "concat",
+        "wolfcut",
+        "name",
+        "video",
+        "timelines",
+        "tracks",
+        "clips",
+        "media",
+    ] {
         object.remove(key);
     }
     object.insert(
@@ -618,9 +632,7 @@ mod test_faults {
     pub(super) fn take(root: &Path) -> bool {
         FAIL_MANIFEST_WRITE.with(|slot| {
             let mut slot = slot.borrow_mut();
-            let matches = slot
-                .as_deref()
-                .is_some_and(|armed| armed == root);
+            let matches = slot.as_deref().is_some_and(|armed| armed == root);
             if matches {
                 *slot = None;
             }
@@ -815,26 +827,26 @@ pub fn save_document_ordered(
     // previous one (for example when a save whose manifest write failed is
     // retried without an edit in between).
     let encoded_document = concat_doc::file::write(document);
-    let document_unchanged = std::fs::read(document_file)
-        .is_ok_and(|on_disk| on_disk == encoded_document.as_bytes());
-    if !document_unchanged {
-        if let Err(error) = concat_doc::save::save_document(document_file, document) {
-            // A save left waiting as .new or put in place with a failed
-            // folder flush already has the newer document on disk; an
-            // older snapshot must not overwrite it. A failure before that
-            // point did not reach the disk and does not count as written.
-            if matches!(
-                error,
-                concat_doc::save::SaveError::Held { .. }
-                    | concat_doc::save::SaveError::FolderNotFlushed(_)
-            ) {
-                state.written.store(ticket.0, Ordering::Release);
-            }
-            return Err(format!(
-                "could not save {}: {error}",
-                document_file.display()
-            ));
+    let document_unchanged =
+        std::fs::read(document_file).is_ok_and(|on_disk| on_disk == encoded_document.as_bytes());
+    if !document_unchanged
+        && let Err(error) = concat_doc::save::save_document(document_file, document)
+    {
+        // A save left waiting as .new or put in place with a failed
+        // folder flush already has the newer document on disk; an
+        // older snapshot must not overwrite it. A failure before that
+        // point did not reach the disk and does not count as written.
+        if matches!(
+            error,
+            concat_doc::save::SaveError::Held { .. }
+                | concat_doc::save::SaveError::FolderNotFlushed(_)
+        ) {
+            state.written.store(ticket.0, Ordering::Release);
         }
+        return Err(format!(
+            "could not save {}: {error}",
+            document_file.display()
+        ));
     }
     // The document (the project's latest edit) is in place from here on:
     // even if the manifest write below fails, an older capture must be

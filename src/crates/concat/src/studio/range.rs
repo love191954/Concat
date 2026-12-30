@@ -1663,9 +1663,23 @@ mod tests {
             assert_eq!(doc_view::item(&live, id), doc_view::item(&before, id));
         }
         f.studio.undo();
-        assert!(f.studio.session.as_ref().unwrap().document().same_content(&before));
+        assert!(
+            f.studio
+                .session
+                .as_ref()
+                .unwrap()
+                .document()
+                .same_content(&before)
+        );
         f.studio.redo();
-        assert!(f.studio.session.as_ref().unwrap().document().same_content(&live));
+        assert!(
+            f.studio
+                .session
+                .as_ref()
+                .unwrap()
+                .document()
+                .same_content(&live)
+        );
     }
 
     #[test]
@@ -1674,7 +1688,7 @@ mod tests {
     }
 
     #[test]
-fn r2f_menu_duplicate_survives_save_and_reopen() {
+    fn r2f_menu_duplicate_survives_save_and_reopen() {
         r2f_duplicate_and_reopen(true);
     }
 
@@ -1753,23 +1767,29 @@ fn r2f_menu_duplicate_survives_save_and_reopen() {
             assert_eq!(item.name, "interview.mov copy", "one suffix only");
         }
         assert_eq!(f.studio.selection.len(), 1);
-        assert!(added.iter().any(|(id, _)| f.studio.selection[0] == id.to_string()));
+        assert!(
+            added
+                .iter()
+                .any(|(id, _)| f.studio.selection[0] == id.to_string())
+        );
         f.studio.undo();
-        assert!(f
-            .studio
-            .session
-            .as_ref()
-            .unwrap()
-            .document()
-            .same_content(&before));
+        assert!(
+            f.studio
+                .session
+                .as_ref()
+                .unwrap()
+                .document()
+                .same_content(&before)
+        );
         f.studio.redo();
-        assert!(f
-            .studio
-            .session
-            .as_ref()
-            .unwrap()
-            .document()
-            .same_content(&live));
+        assert!(
+            f.studio
+                .session
+                .as_ref()
+                .unwrap()
+                .document()
+                .same_content(&live)
+        );
     }
 
     #[test]
@@ -1780,7 +1800,8 @@ fn r2f_menu_duplicate_survives_save_and_reopen() {
         let before = f.studio.session.as_ref().unwrap().document();
         let source = doc_view::item(&before, f.independent).unwrap().clone();
         f.studio.menu_target = Some(f.independent.to_string());
-        f.studio.clip_action(&f.independent.to_string(), "duplicate");
+        f.studio
+            .clip_action(&f.independent.to_string(), "duplicate");
         let live = f.studio.session.as_ref().unwrap().document();
         let added: Vec<(ItemId, Item)> = doc_view::items(&live)
             .into_iter()
@@ -1796,13 +1817,14 @@ fn r2f_menu_duplicate_survives_save_and_reopen() {
             "the source is unchanged"
         );
         f.studio.undo();
-        assert!(f
-            .studio
-            .session
-            .as_ref()
-            .unwrap()
-            .document()
-            .same_content(&before));
+        assert!(
+            f.studio
+                .session
+                .as_ref()
+                .unwrap()
+                .document()
+                .same_content(&before)
+        );
     }
 
     #[test]
@@ -1872,7 +1894,10 @@ fn r2f_menu_duplicate_survives_save_and_reopen() {
         f.studio.shortcut("duplicate");
         let d1 = f.studio.session.as_ref().unwrap().document();
         let copy1: ItemId = f.studio.selection[0].parse().expect("copy1 id");
-        assert_eq!(doc_view::item(&d1, copy1).unwrap().name, "interview.mov copy");
+        assert_eq!(
+            doc_view::item(&d1, copy1).unwrap().name,
+            "interview.mov copy"
+        );
         f.studio.shortcut("duplicate");
         let d2 = f.studio.session.as_ref().unwrap().document();
         let copy2: ItemId = f.studio.selection[0].parse().expect("copy2 id");
@@ -1882,37 +1907,41 @@ fn r2f_menu_duplicate_survives_save_and_reopen() {
         );
         assert_eq!(doc_view::items(&d1).len() + 1, doc_view::items(&d2).len());
         f.studio.undo();
-        assert!(f
-            .studio
-            .session
-            .as_ref()
-            .unwrap()
-            .document()
-            .same_content(&d1));
+        assert!(
+            f.studio
+                .session
+                .as_ref()
+                .unwrap()
+                .document()
+                .same_content(&d1)
+        );
         f.studio.undo();
-        assert!(f
-            .studio
-            .session
-            .as_ref()
-            .unwrap()
-            .document()
-            .same_content(&d0));
+        assert!(
+            f.studio
+                .session
+                .as_ref()
+                .unwrap()
+                .document()
+                .same_content(&d0)
+        );
         f.studio.redo();
-        assert!(f
-            .studio
-            .session
-            .as_ref()
-            .unwrap()
-            .document()
-            .same_content(&d1));
+        assert!(
+            f.studio
+                .session
+                .as_ref()
+                .unwrap()
+                .document()
+                .same_content(&d1)
+        );
         f.studio.redo();
-        assert!(f
-            .studio
-            .session
-            .as_ref()
-            .unwrap()
-            .document()
-            .same_content(&d2));
+        assert!(
+            f.studio
+                .session
+                .as_ref()
+                .unwrap()
+                .document()
+                .same_content(&d2)
+        );
     }
 
     #[test]
@@ -1939,13 +1968,14 @@ fn r2f_menu_duplicate_survives_save_and_reopen() {
             "interview.mov copy"
         );
         f.studio.undo();
-        assert!(f
-            .studio
-            .session
-            .as_ref()
-            .unwrap()
-            .document()
-            .same_content(&before));
+        assert!(
+            f.studio
+                .session
+                .as_ref()
+                .unwrap()
+                .document()
+                .same_content(&before)
+        );
     }
 
     #[test]
@@ -1962,8 +1992,14 @@ fn r2f_menu_duplicate_survives_save_and_reopen() {
         f.studio.clip_dragged(-3.0, 0.0);
         f.studio.clip_released(false);
         let after = f.studio.session.as_ref().unwrap().document();
-        assert!(after.same_content(&before), "drag back to origin restores content");
-        assert_eq!(f.studio.revision, before_revision, "drag back makes no edit step");
+        assert!(
+            after.same_content(&before),
+            "drag back to origin restores content"
+        );
+        assert_eq!(
+            f.studio.revision, before_revision,
+            "drag back makes no edit step"
+        );
         assert_eq!(f.studio.selection, before_record.selection);
     }
 

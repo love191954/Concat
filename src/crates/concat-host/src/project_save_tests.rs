@@ -526,8 +526,14 @@ fn r2f_manifest_fault_before_save(malformed: bool) {
     eprintln!(
         "R2F malformed={malformed} save={outcome:?} main_unchanged={main_ok} prev_unchanged={prev_ok}"
     );
-    assert!(outcome.is_err(), "invalid manifest must not be silently replaced");
-    assert!(main_ok, "a known invalid manifest allowed project.concat to change");
+    assert!(
+        outcome.is_err(),
+        "invalid manifest must not be silently replaced"
+    );
+    assert!(
+        main_ok,
+        "a known invalid manifest allowed project.concat to change"
+    );
     assert!(prev_ok, "a known invalid manifest allowed .prev to change");
     if malformed {
         assert_eq!(std::fs::read(manifest).unwrap(), b"{broken");
@@ -565,8 +571,11 @@ fn r2f_unknown_manifest_metadata_survives_a_document_save() {
         serde_json::from_slice(&std::fs::read(&manifest).expect("reads")).expect("json");
     stored["futureField"] = json!({"keep": ["a", 1]});
     stored["video"]["futureVideo"] = json!("custom");
-    std::fs::write(&manifest, serde_json::to_vec_pretty(&stored).expect("encodes"))
-        .expect("writes");
+    std::fs::write(
+        &manifest,
+        serde_json::to_vec_pretty(&stored).expect("encodes"),
+    )
+    .expect("writes");
     let mut session = Session::open_info(&info).expect("opens");
     session.apply(&add()).expect("edit");
     session.save(Some("Named")).expect("saves");
