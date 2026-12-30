@@ -171,6 +171,7 @@ impl Studio {
                 }
                 self.session = Some(session);
                 self.refresh_document();
+                self.export.reset_for_project();
                 // The relink dialog belongs to the project that opened it;
                 // this project's own check follows below.
                 self.relink = Default::default();
@@ -498,6 +499,7 @@ impl Studio {
         self.range_in = None;
         self.range_out = None;
         self.clear_timeline_states();
+        self.export.reset_for_project();
         self.sync_export_timeline();
         self.gesture = Gesture::None;
         self.handle(crate::panes::Msg::Monitor(

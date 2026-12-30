@@ -589,7 +589,10 @@ fn r2i_an_ambiguous_probe_does_not_clear_a_recovery_guard() {
     let mut session = Session::open_info(&projects::open(&info.path).unwrap()).unwrap();
     assert!(!session.notes().is_empty());
     let pending = session.prepare_save(None);
-    let guard = pending.unopened_waiting.as_ref().expect("unopened recovery");
+    let guard = pending
+        .unopened_waiting
+        .as_ref()
+        .expect("unopened recovery");
     assert!(guard.is_blocking());
     std::fs::rename(&waiting, &held).unwrap();
     std::fs::create_dir(&waiting).unwrap();

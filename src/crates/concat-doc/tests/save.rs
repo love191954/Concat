@@ -733,7 +733,9 @@ fn an_unknown_or_occupied_waiting_path_keeps_the_recovery_guard_until_absent() {
             .insert(waiting.clone(), file::write(&b).into_bytes());
         disk.fail_read = Some(waiting.clone());
         let opened = save::open_on(&mut disk, &project()).expect("opens A");
-        let guard = opened.unopened_waiting.expect("the unreadable file is guarded");
+        let guard = opened
+            .unopened_waiting
+            .expect("the unreadable file is guarded");
         disk.fail_read = None;
         let before = disk.files.clone();
 
@@ -789,7 +791,11 @@ fn an_unknown_or_occupied_waiting_path_keeps_the_recovery_guard_until_absent() {
             assert_eq!(disk.files[&project()], file::write(&c).into_bytes());
             assert_eq!(disk.files[&previous], file::write(&a).into_bytes());
         }
-        assert_eq!(disk.files.len(), if retire { 2 } else { 3 }, "retire={retire}");
+        assert_eq!(
+            disk.files.len(),
+            if retire { 2 } else { 3 },
+            "retire={retire}"
+        );
     }
 }
 

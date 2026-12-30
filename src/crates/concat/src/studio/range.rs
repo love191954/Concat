@@ -2623,6 +2623,466 @@ mod tests {
     }
 
     #[test]
+    fn r2i_explicit_whole_stays_whole_across_refresh() {
+        use crate::panes::{Msg, export::ExportMsg};
+        let mut f = edit_fixture();
+        r2h_mark(&mut f.studio, f.video, 2.0, 8.0, 3.0);
+        f.studio.handle(Msg::Export(ExportMsg::Open));
+        let initial = f.studio.export.data(&f.studio);
+        assert!(initial.range_available && initial.range_only);
+        f.studio.handle(Msg::Export(ExportMsg::RangeOnly(false)));
+        f.studio
+            .handle(Msg::Export(ExportMsg::NameEdited("QA-full".into())));
+        for _ in 0..3 {
+            f.studio.sync_export_timeline();
+            let current = f.studio.export.data(&f.studio);
+            assert!(current.range_available && !current.range_only);
+        }
+        assert_eq!(f.studio.valid_range_bounds(), Some((2.0, 8.0)));
+    }
+
+    #[test]
+    fn r2i_export_sheet_rebinds_and_does_not_borrow_a_range() {
+        use crate::panes::{Msg, export::ExportMsg};
+        let mut f = edit_fixture();
+        let a = doc_view::showing(f.studio.committed()).unwrap();
+        r2h_mark(&mut f.studio, f.video, 2.0, 8.0, 3.0);
+        let id = r2h_add_b(&mut f);
+        let b = doc_view::showing(f.studio.committed()).unwrap();
+        assert!(f.studio.switch_timeline(a));
+        f.studio.handle(Msg::Export(ExportMsg::Open));
+        assert!(f.studio.export.data(&f.studio).range_only);
+        assert!(f.studio.switch_timeline(b));
+        let initial_b = f.studio.export.data(&f.studio);
+        assert!(!initial_b.range_only && !initial_b.range_available);
+        assert!(!f.studio.export.message.is_empty());
+        assert!(f.studio.valid_range_bounds().is_none());
+        r2h_mark(&mut f.studio, id, 1.0, 6.0, 2.0);
+        assert!(f.studio.export.data(&f.studio).range_only);
+        assert!(f.studio.switch_timeline(a));
+        assert_eq!(f.studio.valid_range_bounds(), Some((2.0, 8.0)));
+        assert!(f.studio.switch_timeline(b));
+        assert_eq!(f.studio.valid_range_bounds(), Some((1.0, 6.0)));
+    }
+
+    #[test]
+    fn r2i_invalidated_explicit_range_never_becomes_whole() {
+        use crate::panes::{Msg, export::ExportMsg};
+        let mut f = edit_fixture();
+        r2h_mark(&mut f.studio, f.video, 2.0, 8.0, 3.0);
+        f.studio.handle(Msg::Export(ExportMsg::Open));
+        f.studio.handle(Msg::Export(ExportMsg::RangeOnly(true)));
+        for (left, right) in [
+            (Some(2.0), None),
+            (None, Some(2.0)),
+            (Some(2.0), Some(2.0)),
+            (Some(2.0), Some(30.0)),
+        ] {
+            f.studio.range_in = left;
+            f.studio.range_out = right;
+            assert!(f.studio.valid_range_bounds().is_none());
+            let view = f.studio.export.data(&f.studio);
+            assert!(view.range_only && view.range_available);
+            assert!(!view.range_label.is_empty());
+        }
+        f.studio.range_in = Some(8.0);
+        f.studio.range_out = Some(2.0);
+        assert_eq!(f.studio.valid_range_bounds(), Some((2.0, 8.0)));
+    }
+
+    fn project_span(project: &concat_doc::Document<concat_doc::model::Model>) -> f64 {
+        doc_view::items(project)
+            .iter()
+            .map(|(_, item)| doc_view::end_s(item))
+            .fold(0.0_f64, f64::max)
+    }
+
+    #[test]
+    fn r2i_export_submit_checks_ranges_at_the_boundary_before_any_job() {
+        use crate::panes::{Msg, export::ExportMsg};
+        let mut f = edit_fixture();
+        f.studio.export.folder = f.root.to_string_lossy().into_owned();
+        f.studio.export.name = "QA-range".into();
+        let out = f.root.join("QA-range.mp4");
+        let document_bytes = |studio: &Studio| {
+            concat_doc::file::write(&studio.session.as_ref().unwrap().document()).into_bytes()
+        };
+
+        // Invalid explicit selections reach the real Start entry and are
+        // refused by the range check before any confirm or job is created.
+        for (label, left, right) in [
+            ("single-in", Some(2.0), None),
+            ("single-out", None, Some(2.0)),
+            ("cleared", None, None),
+            ("equal-points", Some(2.0), Some(2.0)),
+            ("outside-timeline", Some(2.0), Some(30.0)),
+        ] {
+            std::fs::write(&out, b"keep-old-output").unwrap();
+            f.studio.range_in = left;
+            f.studio.range_out = right;
+            f.studio.confirm = None;
+            f.studio.handle(Msg::Export(ExportMsg::Open));
+            f.studio.handle(Msg::Export(ExportMsg::RangeOnly(true)));
+            let view = f.studio.export.data(&f.studio);
+            assert!(
+                view.range_only && view.range_available && !view.range_label.is_empty(),
+                "{label}: explicit invalid range remains visible: {:?}",
+                view.range_label
+            );
+            assert!(f.studio.valid_range_bounds().is_none(), "{label}");
+            let before = document_bytes(&f.studio);
+            f.studio.handle(Msg::Export(ExportMsg::Start));
+            assert!(
+                f.studio.export.phase == crate::ui::ExportPhase::Failed,
+                "{label}: rejected at the real Start entry"
+            );
+            assert_eq!(
+                f.studio.export.message,
+                crate::i18n::t("export.rangeInvalid"),
+                "{label}: must be the range branch, not missing media"
+            );
+            assert!(f.studio.confirm.is_none(), "{label}: no overwrite confirm");
+            assert!(!f.studio.host.exporter.is_busy(), "{label}: no job");
+            assert_eq!(std::fs::read(&out).unwrap(), b"keep-old-output", "{label}");
+            assert_eq!(document_bytes(&f.studio), before, "{label}: live document");
+        }
+
+        // Default selection at Open only turns on for a *valid* range:
+        // out-of-range or single marks must leave the whole timeline as the
+        // default and allow submission to reach the overwrite boundary.
+        for (label, left, right) in [
+            ("default-outside", Some(2.0), Some(30.0)),
+            ("default-single", Some(2.0), None),
+        ] {
+            std::fs::write(&out, b"keep-old-output").unwrap();
+            f.studio.range_in = left;
+            f.studio.range_out = right;
+            f.studio.confirm = None;
+            f.studio.handle(Msg::Export(ExportMsg::Open));
+            let view = f.studio.export.data(&f.studio);
+            assert!(
+                !view.range_only && !view.range_available && view.range_label.is_empty(),
+                "{label}: invalid marks must not default to a range"
+            );
+            let project = f
+                .studio
+                .export
+                .project_for_export(&f.studio)
+                .expect("whole snapshot");
+            assert!((project_span(&project) - f64::from(f.studio.duration())).abs() < 1e-3);
+            f.studio.handle(Msg::Export(ExportMsg::Start));
+            assert!(
+                matches!(
+                    f.studio.confirm,
+                    Some(crate::studio::Confirm::ReplaceExport { .. })
+                ),
+                "{label}: whole mode reaches overwrite confirmation"
+            );
+        }
+
+        // A mark that was valid when chosen becomes invalid after a real
+        // edit shortens the timeline: still the range error, never whole.
+        let mut g = edit_fixture();
+        g.studio.export.folder = g.root.to_string_lossy().into_owned();
+        g.studio.export.name = "QA-trimmed".into();
+        let out_trimmed = g.root.join("QA-trimmed.mp4");
+        std::fs::write(&out_trimmed, b"keep-old-output").unwrap();
+        r2h_mark(&mut g.studio, g.video, 8.0, 15.0, 9.0);
+        g.studio.handle(Msg::Export(ExportMsg::Open));
+        g.studio.handle(Msg::Export(ExportMsg::RangeOnly(true)));
+        assert_eq!(g.studio.valid_range_bounds(), Some((8.0, 15.0)));
+        let mut to_remove = vec![g.independent];
+        to_remove.extend(g.studio.committed().items.index().tied_to(g.independent));
+        g.studio
+            .apply_remote(Command::RemoveClips {
+                items: to_remove,
+                ripple: false,
+            })
+            .expect("remove the later clip");
+        g.studio.flush_commit();
+        assert!(f64::from(g.studio.duration()) < 15.0);
+        assert!(g.studio.valid_range_bounds().is_none());
+        let before = document_bytes(&g.studio);
+        g.studio.handle(Msg::Export(ExportMsg::Start));
+        assert_eq!(g.studio.export.phase, crate::ui::ExportPhase::Failed);
+        assert_eq!(
+            g.studio.export.message,
+            crate::i18n::t("export.rangeInvalid")
+        );
+        assert!(g.studio.confirm.is_none());
+        assert!(!g.studio.host.exporter.is_busy());
+        assert_eq!(std::fs::read(&out_trimmed).unwrap(), b"keep-old-output");
+        assert_eq!(document_bytes(&g.studio), before);
+
+        // Reversed marks sort; negative marks clamp to zero first. Both
+        // produce the expected source-offset snapshot and are accepted.
+        let mut h = edit_fixture();
+        h.studio.export.folder = h.root.to_string_lossy().into_owned();
+        h.studio.export.name = "QA-order".into();
+        let out_order = h.root.join("QA-order.mp4");
+        h.studio.range_in = Some(8.0);
+        h.studio.range_out = Some(2.0);
+        h.studio.handle(Msg::Export(ExportMsg::Open));
+        let view = h.studio.export.data(&h.studio);
+        assert!(view.range_only && view.range_available);
+        assert_eq!(view.range_label.as_str(), "2.00s – 8.00s");
+        let project = h
+            .studio
+            .export
+            .project_for_export(&h.studio)
+            .expect("reversed range snapshot");
+        assert!((project_span(&project) - 6.0).abs() < 0.01);
+        let kept = doc_view::items(&project);
+        assert_eq!(kept.len(), 2, "video and linked sound kept");
+        for (_, item) in &kept {
+            assert!(doc_view::start_s(item).abs() < 0.01);
+            assert!((doc_view::in_point_s(item) - 2.0).abs() < 0.01);
+        }
+        std::fs::write(&out_order, b"keep-old-output").unwrap();
+        h.studio.confirm = None;
+        h.studio.handle(Msg::Export(ExportMsg::Start));
+        assert!(
+            matches!(
+                h.studio.confirm,
+                Some(crate::studio::Confirm::ReplaceExport { .. })
+            ),
+            "reversed valid marks reach overwrite confirmation"
+        );
+
+        h.studio.confirm = None;
+        h.studio.handle(Msg::Export(ExportMsg::Close));
+        h.studio.range_in = Some(-3.0);
+        h.studio.range_out = Some(5.0);
+        h.studio.handle(Msg::Export(ExportMsg::Open));
+        let view = h.studio.export.data(&h.studio);
+        assert!(view.range_only && view.range_available);
+        assert_eq!(view.range_label.as_str(), "0.00s – 5.00s");
+        let project = h
+            .studio
+            .export
+            .project_for_export(&h.studio)
+            .expect("clamped range snapshot");
+        assert!((project_span(&project) - 5.0).abs() < 0.01);
+        assert!(
+            doc_view::items(&project)
+                .iter()
+                .all(|(_, item)| doc_view::in_point_s(item).abs() < 0.01)
+        );
+
+        // End tolerance is about one frame, not a guessed fudge: half a
+        // frame and one frame plus 0.5 ms are accepted, 1.002 frames past
+        // the end is refused. The numbers are printed as frame evidence.
+        let duration = f.studio.duration();
+        let fps = f.studio.frame_rate();
+        let frame = 1.0 / fps;
+        let slack = frame + 0.001;
+        eprintln!(
+            "R2I frame fps={fps} frame={frame:.6}s slack={slack:.6}s duration={duration:.6}s"
+        );
+        f.studio.range_in = Some(2.0);
+        f.studio.range_out = Some(duration + 0.5 * frame);
+        eprintln!(
+            "R2I half-frame mark={:.6}s valid={:?}",
+            duration + 0.5 * frame,
+            f.studio.valid_range_bounds()
+        );
+        assert!(f.studio.valid_range_bounds().is_some());
+        f.studio.range_out = Some(duration + frame + 0.0005);
+        eprintln!(
+            "R2I one-frame+0.5ms mark={:.6}s valid={:?}",
+            duration + frame + 0.0005,
+            f.studio.valid_range_bounds()
+        );
+        assert!(f.studio.valid_range_bounds().is_some());
+        let past = duration + frame + 0.002;
+        f.studio.range_out = Some(past);
+        eprintln!(
+            "R2I past mark={past:.6}s valid={:?}",
+            f.studio.valid_range_bounds()
+        );
+        assert!(f.studio.valid_range_bounds().is_none());
+        f.studio.handle(Msg::Export(ExportMsg::Open));
+        f.studio.handle(Msg::Export(ExportMsg::RangeOnly(true)));
+        std::fs::write(&out, b"keep-old-output").unwrap();
+        f.studio.confirm = None;
+        f.studio.handle(Msg::Export(ExportMsg::Start));
+        assert_eq!(f.studio.export.phase, crate::ui::ExportPhase::Failed);
+        assert_eq!(
+            f.studio.export.message,
+            crate::i18n::t("export.rangeInvalid")
+        );
+        assert_eq!(std::fs::read(&out).unwrap(), b"keep-old-output");
+    }
+
+    #[test]
+    fn r2i_switch_and_confirm_stale_callbacks_and_cross_project_same_id() {
+        use crate::panes::{Msg, export::ExportMsg};
+        let mut f = edit_fixture();
+        f.studio.export.folder = f.root.to_string_lossy().into_owned();
+        f.studio.export.name = "QA-switch".into();
+        let out = f.root.join("QA-switch.mp4");
+        let a = doc_view::showing(f.studio.committed()).unwrap();
+        r2h_mark(&mut f.studio, f.video, 2.0, 8.0, 3.0);
+        let clip_b = r2h_add_b(&mut f);
+        let b = doc_view::showing(f.studio.committed()).unwrap();
+        assert!(f.studio.switch_timeline(a));
+        f.studio.handle(Msg::Export(ExportMsg::Open));
+        assert!(f.studio.export.data(&f.studio).range_only);
+        std::fs::write(&out, b"keep-old-output").unwrap();
+
+        // Switching A -> B resets the default range and asks for a new
+        // confirmation. A stale Start from the old form is refused here.
+        assert!(f.studio.switch_timeline(b));
+        let view = f.studio.export.data(&f.studio);
+        assert!(!view.range_only && !view.range_available && view.range_label.is_empty());
+        assert!(!f.studio.export.message.is_empty());
+        let before = concat_doc::file::write(&f.studio.session.as_ref().unwrap().document());
+        f.studio.confirm = None;
+        f.studio.handle(Msg::Export(ExportMsg::Start));
+        assert_eq!(f.studio.export.phase, crate::ui::ExportPhase::Failed);
+        assert_eq!(
+            f.studio.export.message,
+            crate::i18n::t("export.timelineChangedConfirm")
+        );
+        assert!(f.studio.confirm.is_none());
+        assert!(!f.studio.host.exporter.is_busy());
+        assert_eq!(std::fs::read(&out).unwrap(), b"keep-old-output");
+        assert_eq!(
+            concat_doc::file::write(&f.studio.session.as_ref().unwrap().document()),
+            before
+        );
+
+        // A stale Overwrite confirmation for the old timeline is also
+        // refused: switch back and forth first, then send Overwrite.
+        assert!(f.studio.switch_timeline(a));
+        assert!(f.studio.switch_timeline(b));
+        f.studio.confirm = None;
+        f.studio.handle(Msg::Export(ExportMsg::Overwrite));
+        assert_eq!(f.studio.export.phase, crate::ui::ExportPhase::Failed);
+        assert_eq!(
+            f.studio.export.message,
+            crate::i18n::t("export.timelineChangedConfirm")
+        );
+        assert!(f.studio.confirm.is_none());
+        assert!(!f.studio.host.exporter.is_busy());
+        assert_eq!(std::fs::read(&out).unwrap(), b"keep-old-output");
+
+        // After the person confirms B by submitting again, the new choice
+        // proceeds to the overwrite confirmation, not the stale-range error.
+        f.studio.handle(Msg::Export(ExportMsg::Start));
+        assert!(
+            matches!(
+                f.studio.confirm,
+                Some(crate::studio::Confirm::ReplaceExport { .. })
+            ),
+            "confirmed current timeline reaches overwrite confirmation"
+        );
+        assert_ne!(
+            f.studio.export.message,
+            crate::i18n::t("export.rangeInvalid")
+        );
+
+        // Two projects can both contain tl1. Opening the second project
+        // destroys the old panel and never lets its form bind to the new one.
+        let seq_a = a;
+        let second = projects::create(
+            f.root.join("second-project").to_str().unwrap(),
+            "second",
+            320,
+            180,
+            30,
+            1,
+            [0, 0, 0, 255],
+        )
+        .expect("second project");
+        f.studio.open_project(second).expect("second opens");
+        let seq_b = doc_view::showing(f.studio.committed()).unwrap();
+        eprintln!("R2I same sequence id check: {seq_a} vs {seq_b}");
+        assert_eq!(seq_a, seq_b, "fixture proves two projects share tl1");
+        assert!(!f.studio.export.open, "old export panel was destroyed");
+        assert_eq!(f.studio.export.message, "");
+        f.studio.handle(Msg::Export(ExportMsg::Open));
+        let fresh = f.studio.export.data(&f.studio);
+        assert!(!fresh.range_only && !fresh.range_available);
+        assert!(fresh.range_label.is_empty());
+        assert!(!fresh.duration.to_string().is_empty());
+        let _ = clip_b;
+    }
+
+    #[test]
+    fn r2i_batch_snapshots_are_whole_and_survive_live_edits() {
+        use crate::panes::{Msg, export::ExportMsg};
+        let mut f = edit_fixture();
+        f.studio.export.folder = f.root.to_string_lossy().into_owned();
+        let a = doc_view::showing(f.studio.committed()).unwrap();
+        r2h_mark(&mut f.studio, f.video, 2.0, 8.0, 3.0);
+        let clip_b = r2h_add_b(&mut f);
+        let b = doc_view::showing(f.studio.committed()).unwrap();
+        let a_live_count = doc_view::items_of(f.studio.committed(), a).len();
+        let b_live_count = doc_view::items_of(f.studio.committed(), b).len();
+        assert!(a_live_count >= 2 && b_live_count >= 1);
+        assert!(f.studio.switch_timeline(a));
+        f.studio.handle(Msg::Export(ExportMsg::Open));
+        assert!(f.studio.export.data(&f.studio).range_only);
+        f.studio.handle(Msg::Export(ExportMsg::RangeOnly(true)));
+        f.studio.handle(Msg::Export(ExportMsg::BatchToggled(true)));
+        let view = f.studio.export.data(&f.studio);
+        assert!(!view.range_only && !view.range_available);
+
+        let items = f
+            .studio
+            .export
+            .batch_items(&f.studio)
+            .expect("batch queue snapshots");
+        assert_eq!(items.len(), 2);
+        let mut spans = Vec::new();
+        for item in &items {
+            assert_eq!(doc_view::showing(&item.document), Some(item.sequence));
+            let list = doc_view::items_of(&item.document, item.sequence);
+            assert!(
+                list.iter()
+                    .all(|(_, clip)| doc_view::in_point_s(clip).abs() < 0.01)
+            );
+            spans.push((item.sequence, project_span(&item.document), list.len()));
+        }
+        let a_span = spans.iter().find(|(seq, _, _)| *seq == a).unwrap();
+        let b_span = spans.iter().find(|(seq, _, _)| *seq == b).unwrap();
+        assert!(
+            (a_span.1 - 22.0).abs() < 0.02,
+            "A whole snapshot: {a_span:?}"
+        );
+        assert!(
+            (b_span.1 - 10.0).abs() < 0.02,
+            "B whole snapshot: {b_span:?}"
+        );
+        assert_eq!(
+            a_span.2, a_live_count,
+            "A keeps every live item in snapshot"
+        );
+        assert_eq!(
+            b_span.2, b_live_count,
+            "B keeps every live item in snapshot"
+        );
+
+        // Delete B's clip (and its linked sound) from the live project
+        // after queueing; the queued snapshot keeps its items and duration.
+        assert!(f.studio.switch_timeline(b));
+        let mut b_items = vec![clip_b];
+        b_items.extend(f.studio.committed().items.index().tied_to(clip_b));
+        f.studio
+            .apply_remote(Command::RemoveClips {
+                items: b_items,
+                ripple: false,
+            })
+            .expect("delete B clip after snapshot");
+        f.studio.flush_commit();
+        assert!(doc_view::items_of(f.studio.committed(), b).is_empty());
+        let after_b = items.iter().find(|item| item.sequence == b).unwrap();
+        assert!(!doc_view::items_of(&after_b.document, b).is_empty());
+        assert!((project_span(&after_b.document) - 10.0).abs() < 0.02);
+    }
+
+    #[test]
     fn r2h_same_names_tab_order_single_mark_and_missing_target() {
         let mut f = edit_fixture();
         let a = doc_view::showing(f.studio.committed()).unwrap();

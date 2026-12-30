@@ -50,11 +50,16 @@ impl Studio {
             return;
         }
         let showing = doc_view::showing(self.committed());
-        let valid = self.range_bounds().is_some();
+        let project = self
+            .session
+            .as_ref()
+            .map(|session| session.path().to_owned());
+        let valid = self.valid_range_bounds().is_some();
         let name = doc_view::sequence(self.committed())
             .map(|sequence| sequence.name.clone())
             .unwrap_or_default();
-        self.export.sync_timeline(showing, valid, &name);
+        self.export
+            .sync_timeline(showing, project.as_deref(), valid, &name);
     }
 
     fn capture_timeline_state(&self) -> TimelineViewState {

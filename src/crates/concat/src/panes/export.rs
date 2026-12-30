@@ -25,12 +25,12 @@ use crate::doc_view;
 
 /// One timeline waiting in the batch export queue.
 #[derive(Clone, Debug)]
-struct BatchItem {
-    sequence: SequenceId,
+pub(crate) struct BatchItem {
+    pub(crate) sequence: SequenceId,
     /// The project snapshot taken when the batch was submitted, already
     /// switched to this item's timeline. Later edits or switches cannot
     /// change what a queued item renders.
-    document: Document<Model>,
+    pub(crate) document: Document<Model>,
     /// Timeline name, shown in the batch progress line.
     label: String,
     /// Final output path, already made unique.
@@ -48,7 +48,7 @@ struct BatchItem {
 /// timeline name is kept separately from the reason so the sheet can
 /// name the target in every locale.
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct BatchSnapshotError {
+pub(crate) struct BatchSnapshotError {
     timeline: String,
     reason: String,
 }
@@ -346,9 +346,12 @@ pub struct ExportPane {
     /// sheet is open default to range-only on their own.
     range_choice_made: bool,
     /// The timeline this sheet's range and settings belong to. Switching
-    /// tabs invalidates the old form so a stale Submit cannot export the
-    /// wrong timeline's range.
+    /// tabs or projects invalidates the old form so a stale Submit cannot
+    /// export the wrong timeline's range.
     bound_sequence: Option<SequenceId>,
+    /// The project path the bound timeline came from: two projects may both
+    /// contain a timeline with the same id, and must not share a form.
+    bound_project: Option<String>,
     /// Set when a switch reset the form under an open sheet: the next
     /// Submit is refused once so the person confirms the new timeline.
     needs_confirm: bool,
@@ -399,6 +402,7 @@ impl Default for ExportPane {
             range_only: false,
             range_choice_made: false,
             bound_sequence: None,
+            bound_project: None,
             needs_confirm: false,
             bitrate: 8000,
             phase: ExportPhase::Idle,
@@ -467,12 +471,38 @@ impl ExportPane {
         self.sdr = true;
     }
 
-    /// Tell an open sheet that the shown timeline may have changed. When it
-    /// has, the old form is invalidated: range defaults are recomputed for
-    /// the new timeline and the next Submit asks the person to confirm.
+    /// Invalidate and close the export sheet when another project opens or
+    /// the current one closes. The bound timeline id alone cannot identify
+    /// a project (two projects can share `tl1`); the old panel must not
+    /// carry its form, destination, or confirmation state across.
+    pub fn reset_for_project(&mut self) {
+        self.open = false;
+        if self.phase == ExportPhase::Running || self.is_batch_running() {
+            return;
+        }
+        self.phase = ExportPhase::Idle;
+        self.progress = 0.0;
+        self.stage.clear();
+        self.message.clear();
+        self.written.clear();
+        self.written_bytes = 0;
+        self.started_at = None;
+        self.bound_sequence = None;
+        self.bound_project = None;
+        self.range_only = false;
+        self.range_choice_made = false;
+        self.needs_confirm = false;
+        self.reset_batch();
+    }
+
+    /// Tell an open sheet that the shown timeline or project may have
+    /// changed. When it has, the old form is invalidated: range defaults
+    /// are recomputed for the new timeline and the next Submit asks the
+    /// person to confirm.
     pub fn sync_timeline(
         &mut self,
         current: Option<SequenceId>,
+        project: Option<&str>,
         valid_range: bool,
         timeline_name: &str,
     ) {
@@ -480,11 +510,12 @@ impl ExportPane {
         {
             return;
         }
-        if self.bound_sequence == current {
+        if self.bound_sequence == current && self.bound_project.as_deref() == project {
             return;
         }
-        let had_bound = self.bound_sequence.is_some();
+        let had_bound = self.bound_sequence.is_some() || self.bound_project.is_some();
         self.bound_sequence = current;
+        self.bound_project = project.map(str::to_owned);
         self.range_only = valid_range;
         self.range_choice_made = false;
         self.needs_confirm = had_bound;
@@ -516,7 +547,11 @@ impl ExportPane {
                 self.resolution = Self::own_rung(studio);
                 self.rate = 0;
                 self.bound_sequence = doc_view::showing(studio.committed());
-                self.range_only = studio.range_bounds().is_some();
+                self.bound_project = studio
+                    .session
+                    .as_ref()
+                    .map(|session| session.path().to_owned());
+                self.range_only = studio.valid_range_bounds().is_some();
                 self.range_choice_made = false;
                 self.needs_confirm = false;
                 self.batch = false;
@@ -852,7 +887,20 @@ impl ExportPane {
     /// that becomes invalid is an error, never a silent fallback to whole.
     fn range_effective(&self, studio: &Studio) -> bool {
         !self.batch
-            && (self.range_only || (!self.range_choice_made && studio.range_bounds().is_some()))
+            && (self.range_only
+                || (!self.range_choice_made && studio.valid_range_bounds().is_some()))
+    }
+
+    /// Build the immutable project snapshot a queued render receives. This is
+    /// the task boundary: edits, timeline switches or deletions after it can
+    /// no longer change the export's media, range or duration.
+    pub(crate) fn project_for_export(&self, studio: &Studio) -> Result<Document<Model>, String> {
+        let Some(session) = studio.session.as_ref() else {
+            return Err("no project is open".into());
+        };
+        let mut project = session.document();
+        trim_project_range(&mut project, studio, self.range_effective(studio))?;
+        Ok(project)
     }
 
     /// Why a range export cannot be written now, if it cannot.
@@ -1024,7 +1072,10 @@ impl ExportPane {
     /// Every item's snapshot comes from the same committed document the
     /// queue was listed from, and its showing id is verified before it is
     /// queued.
-    fn batch_items(&self, studio: &Studio) -> Result<Vec<BatchItem>, BatchSnapshotError> {
+    pub(crate) fn batch_items(
+        &self,
+        studio: &Studio,
+    ) -> Result<Vec<BatchItem>, BatchSnapshotError> {
         let Some(session) = studio.session.as_ref() else {
             return Err(BatchSnapshotError {
                 timeline: String::new(),
@@ -1223,9 +1274,15 @@ impl ExportPane {
         };
         if batch_item.is_none() {
             let showing = doc_view::showing(studio.committed());
-            if self.bound_sequence != showing {
+            let project_changed = self.bound_project.as_deref()
+                != studio.session.as_ref().map(|session| session.path());
+            if self.bound_sequence != showing || project_changed {
                 self.bound_sequence = showing;
-                self.range_only = studio.range_bounds().is_some();
+                self.bound_project = studio
+                    .session
+                    .as_ref()
+                    .map(|session| session.path().to_owned());
+                self.range_only = studio.valid_range_bounds().is_some();
                 self.range_choice_made = false;
                 self.needs_confirm = false;
                 self.phase = ExportPhase::Failed;
@@ -1344,18 +1401,14 @@ impl ExportPane {
         let project = if let Some(item) = &batch_item {
             item.document.clone()
         } else {
-            let Some(session) = studio.session.as_ref() else {
-                return;
-            };
-            let mut project = session.document();
-            if let Err(error) =
-                trim_project_range(&mut project, studio, self.range_effective(studio))
-            {
-                self.phase = ExportPhase::Failed;
-                self.message = error;
-                return;
+            match self.project_for_export(studio) {
+                Ok(project) => project,
+                Err(error) => {
+                    self.phase = ExportPhase::Failed;
+                    self.message = error;
+                    return;
+                }
             }
-            project
         };
         let Some(session) = studio.session.as_ref() else {
             return;
@@ -1559,16 +1612,21 @@ impl ExportPane {
     /// AAC encoder as a video's soundtrack, stopping after the audio stream
     /// is written to M4A.
     fn spawn_audio(&mut self, studio: &mut Studio, job: concat_host::jobs::Job, spec: ExportSpec) {
-        let Some(session) = studio.session.as_ref() else {
+        let Some(project_dir) = studio
+            .session
+            .as_ref()
+            .map(|session| std::path::PathBuf::from(session.path()))
+        else {
             return;
         };
-        let mut project = session.document();
-        if let Err(error) = trim_project_range(&mut project, studio, self.range_effective(studio)) {
-            self.phase = ExportPhase::Failed;
-            self.message = error;
-            return;
-        }
-        let project_dir = std::path::PathBuf::from(session.path());
+        let project = match self.project_for_export(studio) {
+            Ok(project) => project,
+            Err(error) => {
+                self.phase = ExportPhase::Failed;
+                self.message = error;
+                return;
+            }
+        };
         studio.pause();
         self.phase = ExportPhase::Running;
         self.progress = 0.0;
@@ -1616,16 +1674,21 @@ impl ExportPane {
         width: u32,
         height: u32,
     ) {
-        let Some(session) = studio.session.as_ref() else {
+        let Some(project_dir) = studio
+            .session
+            .as_ref()
+            .map(|session| std::path::PathBuf::from(session.path()))
+        else {
             return;
         };
-        let mut project = session.document();
-        if let Err(error) = trim_project_range(&mut project, studio, self.range_effective(studio)) {
-            self.phase = ExportPhase::Failed;
-            self.message = error;
-            return;
-        }
-        let project_dir = std::path::PathBuf::from(session.path());
+        let project = match self.project_for_export(studio) {
+            Ok(project) => project,
+            Err(error) => {
+                self.phase = ExportPhase::Failed;
+                self.message = error;
+                return;
+            }
+        };
         let titles = std::sync::Arc::clone(&studio.host.titles);
         let monitor = studio.host.monitor.clone();
         studio.pause();
@@ -2439,6 +2502,36 @@ mod tests {
             .iter()
             .map(|(_, item)| doc_view::len_s(item))
             .collect()
+    }
+
+    #[test]
+    fn r2i_range_snapshots_keep_source_offsets_on_both_timelines() {
+        let (base, a, b) = two_timeline_export_fixture();
+        let before = concat_doc::file::write(&base);
+        for (sequence, other, label, start, end) in [
+            (a, b, "A", 10.0_f32, 30.0_f32),
+            (b, a, "B", 5.0_f32, 15.0_f32),
+        ] {
+            let mut scratch = snapshot_timeline(&base, sequence, label).expect("snapshot");
+            let untouched = clip_lengths(&scratch, other);
+            trim_document_range(&mut scratch, start, end).expect("trim");
+            let items = doc_view::items(&scratch);
+            assert_eq!(items.len(), 2);
+            for (_, item) in items {
+                let source = doc_view::media_of(&scratch, item).expect("source");
+                assert!(
+                    source.name.starts_with(label),
+                    "wrong source {}",
+                    source.path
+                );
+                assert_eq!(doc_view::sequence_of(&scratch, item), Some(sequence));
+                assert!(doc_view::start_s(item).abs() < 1e-6);
+                assert!((doc_view::len_s(item) - f64::from(end - start)).abs() < 1e-6);
+                assert!((doc_view::in_point_s(item) - f64::from(start)).abs() < 1e-6);
+            }
+            assert_eq!(clip_lengths(&scratch, other), untouched);
+            assert_eq!(concat_doc::file::write(&base), before);
+        }
     }
 
     #[test]
