@@ -341,9 +341,99 @@ pub struct Listed {
     /// Online preview URL (Freesound or Free Music Archive), empty for offline sounds.
     #[serde(default)]
     pub preview: String,
+    /// The name in the source's own words (SFX Kit ships English names; the
+    /// shelf shows `name`). Empty when the manifest only has one name.
+    #[serde(default)]
+    pub name_en: String,
+    /// Search words: the source's tags plus the Chinese keywords the import
+    /// script adds.
+    #[serde(default)]
+    pub tags: Vec<String>,
+    /// One line on what the sound is, when the manifest says.
+    #[serde(default)]
+    pub description: String,
+    /// Moments the sound suits, for choosing between similar sounds.
+    #[serde(default)]
+    pub use_for: Vec<String>,
+    /// Moments the sound does not suit (including "on top of speech").
+    #[serde(default)]
+    pub avoid_for: Vec<String>,
+    /// Seconds from the start of the file at which the sound's sync point
+    /// sits: the hit, the start of a gesture, the loudest point of a move,
+    /// or the arrival. Placement aims this at the playhead or drop.
+    #[serde(default)]
+    pub sync_at: f64,
+    /// What kind of moment the sync point meets: `instant`, `action-start`,
+    /// `move-peak`, `arrival` or `release`.
+    #[serde(default)]
+    pub sync_meets: String,
+    /// The kit's own sentence on how to line the sync point up.
+    #[serde(default)]
+    pub sync_how: String,
+    /// dB to lower the sound by when it plays under a voiceover.
+    #[serde(default)]
+    pub under_voiceover_db: Option<f64>,
+    /// Loudest 150 ms, K-weighted, in LUFS.
+    #[serde(default)]
+    pub lufs: Option<f64>,
+    /// The stretch of a moment (seconds) the sound fits at rate 1; a whoosh's
+    /// are the lengths of move it suits.
+    #[serde(default)]
+    pub fits_seconds: Vec<f64>,
+    /// The rates the sound may be played at without breaking up, [low, high].
+    #[serde(default)]
+    pub adapt_rate: Vec<f64>,
+    /// Key the sound sits in, when it is tuned (C major, C major pentatonic…).
+    #[serde(default)]
+    pub tuning: String,
+    /// Tone in a word or two ("warm, bright").
+    #[serde(default)]
+    pub character: String,
+    /// Categories (kit ids) it pairs with.
+    #[serde(default)]
+    pub pairs_with: Vec<String>,
 }
 
+/// The `category` the SFX Kit entries carry in the bank's catalogue.
+pub const SFX_KIT_CATEGORY: &str = "SFX Kit";
+
 impl Listed {
+    /// Whether this entry is one of Wyzowl's SFX Kit sounds.
+    pub fn is_sfx_kit(&self) -> bool {
+        self.category == SFX_KIT_CATEGORY
+    }
+
+    /// How far before the moment it should meet a sound starts: its own sync
+    /// point for SFX Kit, zero (the file's first sample) for everything else.
+    /// Never past the sound's end, never negative.
+    pub fn sync_offset(&self) -> f64 {
+        if !self.is_sfx_kit() {
+            return 0.0;
+        }
+        let offset = self.sync_at.max(0.0);
+        if self.duration > 0.0 {
+            offset.min(self.duration)
+        } else {
+            offset
+        }
+    }
+
+    /// Whether any of the search words matches `needle` (already lowercase).
+    /// Looks at both names, the description, tags and the kit/category ids.
+    pub fn matches_words(&self, needle: &str) -> bool {
+        let haystack = [
+            self.name.as_str(),
+            self.name_en.as_str(),
+            self.description.as_str(),
+            self.subcategory.as_str(),
+            self.author.as_str(),
+        ];
+        if haystack.iter().any(|text| text.to_lowercase().contains(needle)) {
+            return true;
+        }
+        self.tags.iter().any(|tag| tag.to_lowercase().contains(needle))
+    }
+
     /// Whether the entry can be offered: a plain file name, an id of the
     /// shape the cache keys on, and a licence this app will stand behind.
     /// Shipped sounds must be CC0 with a digest to check; online entries
@@ -604,6 +694,41 @@ mod tests {
             Path::new("/cache/sounds/aaaaaaaaaaaa-w.ogg")
         );
         assert!(Catalogue::parse(b"not json").is_err());
+    }
+
+    /// An SFX Kit entry keeps the placement data the import script writes,
+    /// is offered like any other CC0 pack sound, and reports its own sync
+    /// offset — while a bank sound with no sync data reports none.
+    #[test]
+    fn an_sfx_kit_entry_keeps_its_placement_data() {
+        let digest = "b".repeat(64);
+        let bytes = format!(
+            r#"{{"version":1,"sounds":[
+                {{"id":"pack-sfx-whoosh-fast-hard","name":"呼啸·快速·硬朗","name_en":"Whoosh, fast and hard","category":"SFX Kit","subcategory":"whooshes","file":"sfx-whoosh-fast-hard.wav","duration":0.2515,"license":"CC0-1.0","sha256":"{digest}","tags":["whoosh","呼啸转场","转场"],"sync_at":0.092,"sync_meets":"move-peak","under_voiceover_db":-4,"fits_seconds":[0.12,0.44],"adapt_rate":[0.85,1.2],"tuning":"C major","character":"balanced, airy","pairs_with":["impacts","pops"]}},
+                {{"id":"pack-music-1","name":"暗夜变装","category":"Music","file":"m.mp3","duration":30.0,"license":"CC0-1.0","sha256":"{digest}"}}
+            ]}}"#
+        );
+        let catalogue = Catalogue::parse(bytes.as_bytes()).expect("parses");
+        assert_eq!(catalogue.sounds.len(), 2);
+        let sfx = catalogue.get("pack-sfx-whoosh-fast-hard").unwrap();
+        assert!(sfx.is_sfx_kit());
+        assert_eq!(sfx.sync_meets, "move-peak");
+        assert_eq!(sfx.under_voiceover_db, Some(-4.0));
+        assert_eq!(sfx.fits_seconds, vec![0.12, 0.44]);
+        assert_eq!(sfx.tuning, "C major");
+        assert!((sfx.sync_offset() - 0.092).abs() < 1e-9);
+        assert!(sfx.matches_words("呼啸"));
+        assert!(sfx.matches_words("转场"));
+        assert!(sfx.matches_words("whoosh"));
+        assert!(!sfx.matches_words("键盘"));
+        let music = catalogue.get("pack-music-1").unwrap();
+        assert!(!music.is_sfx_kit());
+        assert_eq!(music.sync_offset(), 0.0, "bank sounds start at their first sample");
+        // A pack- entry resolves beside the exe's audio-bank, if the bank is
+        // there; the path shape is what matters here.
+        let mut late = sfx.clone();
+        late.sync_at = 9.0;
+        assert_eq!(late.sync_offset(), 0.2515, "the offset never runs past the sound's end");
     }
 
     /// An index that names a file outside the folder is not believed.

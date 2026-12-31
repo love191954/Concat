@@ -19,3 +19,15 @@ py tools/audio/music_library.py --library <library.json 所在目录> --bank <au
 ## 本地验收
 
 断网后搜索“转场”，试听并拖入一条。切换背景音乐，搜索“钢琴”并加到播放头。联网搜索“掌声”，试听后重启并断网，检查“已缓存”。保存、重开工程并导出十秒，检查两轨音量和起止点。升级前请备份工程，本构建继承 fe39c26，未包含另外的多机剪辑代码。
+
+## SFX Kit 音效架（0.40.0 起）
+
+侧栏“SFX Kit 音效库”分组按 28 个中文类别列出 Wyzowl 的 [SFX Kit](https://github.com/wyzowl/sfx-kit) 共 320 条原创音效（CC0-1.0，48 kHz / 24-bit PCM WAV，无需署名），另有“全部 SFX”跨类列表。列表按中文名、英文原名、中文关键词与英文标签过滤；单击试听，双击或按加号放到播放头，也可拖到时间线。卡片详情显示类别与同步点。打开“同步点落位”（默认开）时，播放头或落点对准音效的同步点（`sync_at`，击打、动作起始、运动峰值或抵达的那一帧），起点自动前移 `sync_at`，不早于 0；关闭则按音效起点落位后自行微调。
+
+导入与校验（`--src` 指向完整 SFX Kit 仓库检出，`--bank` 指向 `audio-bank` 目录）：
+
+```
+python -B tools/audio/sfx_kit.py --src <sfx-kit 检出目录> --bank <audio-bank 目录>
+```
+
+脚本只接受固定提交 `92780e7ab0cdfb557497a988089c47f46e8c7412` 的清单：先逐条校验 48 kHz / 24-bit PCM 头、字节数与 SHA-256，320 条全部通过才写入。320 个 `sfx-<id>.wav` 平铺进 `audio-bank/`，向 `catalogue.json` 追加 `pack-sfx-*` 条目（中文名、英文原名、中文类别、中文关键词、sync_at / sync_meets / sync_how、under_voiceover_db、fits_seconds、adapt_rate、tuning、lufs、character、use_for / avoid_for、pairs_with），并把许可证、原始 `sounds.json` 与来源记录放进 `audio-bank/sfx-kit/`。重复执行只替换这 320 条，不碰其他条目；`--dry-run` 只校验不写入。

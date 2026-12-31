@@ -1865,11 +1865,13 @@ export component MediaPane inherits Rectangle {
     /// The Audio page is up, or not: a drop of sound files on the window
     /// goes into the library while it is.
     changed tab => { Sounds.shown(root.tab == 8); }
-    /// The Audio page's shelf: 0 = Mine, 10 = Voices, 11 = Styles. 1 was
-    /// Concat's own sounds, off the page until their list is published (#60).
+    /// The Audio page's shelf: 0 = Mine, 10 = Voices, 11 = Styles. 1 is
+    /// Concat's own sounds (offline bank, built-in music, online search);
+    /// 2 is the SFX Kit's own shelf.
     property <int> audio-category: 1;
     property <bool> sounds-open: true;
     property <bool> music-open: true;
+    property <bool> sfx-open: true;
     property <bool> voices-open: true;
     /// How far left the page strip can be pushed: nothing, while its chips
     /// fit. See `strip`.
@@ -2284,6 +2286,36 @@ export component MediaPane inherits Rectangle {
                                 clicked => {
                                     root.audio-category = 1;
                                     Sounds.music-category-changed(i);
+                                }
+                            }
+                        }
+                        // SFX Kit: Wyzowl's 320 CC0 sounds by the kit's 28
+                        // shelves, then the user's own under it.
+                        CategoryHeading {
+                            height: 26px;
+                            title: "SFX Kit 音效库";
+                            open: root.sfx-open;
+                            toggled => { root.sfx-open = !root.sfx-open; }
+                        }
+                        if root.sfx-open: CategoryRow {
+                            height: 24px;
+                            label: "全部 SFX";
+                            current: root.audio-category == 2 && Sounds.sfx-category == 0;
+                            clicked => {
+                                root.audio-category = 2;
+                                Sounds.sfx-category-changed(0);
+                            }
+                        }
+                        if root.sfx-open: VerticalLayout {
+                            spacing: 1px;
+                            for shelf[i] in Sounds.sfx-categories: CategoryRow {
+                                height: 24px;
+                                label: shelf;
+                                count: Sounds.sfx-counts[i];
+                                current: root.audio-category == 2 && Sounds.sfx-category == 1 + i;
+                                clicked => {
+                                    root.audio-category = 2;
+                                    Sounds.sfx-category-changed(1 + i);
                                 }
                             }
                         }
@@ -2836,6 +2868,58 @@ export component MediaPane inherits Rectangle {
                         wrap: word-wrap;
                     }
                     SoundList { items: Sounds.concat; }
+                }
+
+                // SFX Kit: Wyzowl's 320 CC0 sounds, all on disk. Its own
+                // search box narrows the list only - never the network.
+                if root.tab == 8 && root.audio-category == 2: VerticalLayout {
+                    padding: 8px;
+                    spacing: 6px;
+                    SearchField {
+                        height: 28px;
+                        text <=> Sounds.sfx-text;
+                        placeholder: "搜索 SFX 音效 · 中文 / 英文关键词";
+                        edited(q) => { Sounds.filter-sfx(q); }
+                    }
+                    Rectangle {
+                        height: 28px;
+                        border-radius: Theme.r-sm;
+                        background: sync-toggle.has-hover ? Theme.field : Colors.transparent;
+                        HorizontalLayout {
+                            padding-left: 6px;
+                            padding-right: 6px;
+                            spacing: 6px;
+                            Text {
+                                horizontal-stretch: 1;
+                                text: Sounds.sfx-sync-place
+                                    ? "同步点落位：开 · 播放头对准音效同步点"
+                                    : "同步点落位：关 · 按音效起点放置";
+                                color: Sounds.sfx-sync-place ? Theme.accent : Theme.fg-muted;
+                                font-size: Theme.fs-sm;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+                        }
+                        sync-toggle := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { Sounds.sfx-sync-place-changed(!Sounds.sfx-sync-place); }
+                        }
+                    }
+                    Text {
+                        text: "Wyzowl SFX Kit · CC0 可商用、无需署名 · 单击试听，双击或按 + 放到播放头，也可拖到时间线";
+                        color: Theme.fg-muted;
+                        font-size: Theme.fs-prose;
+                        wrap: word-wrap;
+                    }
+                    if Sounds.sfx.length == 0: Text {
+                        text: Sounds.sfx-categories.length == 0
+                            ? "SFX Kit 音效库未安装：在 audio-bank 目录运行 tools/audio/sfx_kit.py 导入后重启。"
+                            : "本类暂无匹配，换个关键词或切到「全部 SFX」试试。";
+                        color: Theme.fg-muted;
+                        font-size: Theme.fs-prose;
+                        wrap: word-wrap;
+                    }
+                    SoundList { items: Sounds.sfx; }
                 }
 
                 if root.tab == 8 && root.audio-category == 0: VerticalLayout {

@@ -90,6 +90,22 @@ export global Sounds {
     in property <[int]> music-counts;
     callback music-category-changed(index: int);
 
+    /// The SFX Kit shelf: the kit's 320 sounds, narrowed to the shelf picked
+    /// and the words typed. Empty `sfx-categories` means the kit is not
+    /// installed in the bank beside the app.
+    in property <[SoundCardData]> sfx;
+    in property <[string]> sfx-categories;
+    in property <[int]> sfx-counts;
+    /// 0 all of the kit, then 1..=28 into `sfx-categories`.
+    in property <int> sfx-category;
+    in-out property <string> sfx-text;
+    callback filter-sfx(string);
+    callback sfx-category-changed(index: int);
+    /// On: a placed SFX starts early so its sync point meets the playhead
+    /// or the drop.
+    in property <bool> sfx-sync-place;
+    callback sfx-sync-place-changed(on: bool);
+
     /// The Import button: the system's picker, for sound files.
     callback import();
     /// A row clicked: play it, or pause it when it is the one playing.

@@ -6,6 +6,7 @@ use concat_doc::model::{CutIn, MediaKind};
 
 use super::placement::Placement;
 use super::*;
+use crate::panes::sounds::sync_start;
 
 impl Studio {
     // ── placing things ──
@@ -163,6 +164,13 @@ impl Studio {
                 plan.start = (cut - half).max(0.0) as f32;
             }
         }
+        // A sound from the Audio page: the drop names the moment the sound
+        // should meet. An SFX Kit card with sync-point placement on starts
+        // that much earlier, so its sync point lands on the drop.
+        if let Some(card) = plan.media.strip_prefix("sound:") {
+            let offset = self.sound_sync_offset(card);
+            plan.start = sync_start(f64::from(plan.start), offset, true) as f32;
+        }
         Some(plan)
     }
 
@@ -318,7 +326,8 @@ impl Studio {
         };
         let seconds = f64::from(self.playhead.max(0.0));
         if let Some(card) = plan.media.strip_prefix("sound:") {
-            self.place_card(card, None, seconds);
+            let start = sync_start(seconds, self.sound_sync_offset(card), true);
+            self.place_card(card, None, start);
             return;
         }
         if let Some(transition) = plan.media.strip_prefix("transition:") {

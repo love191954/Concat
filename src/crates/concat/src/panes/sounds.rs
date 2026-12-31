@@ -67,6 +67,40 @@ pub const MUSIC_SHELVES: [&str; 16] = [
     "口播解说",
 ];
 
+/// SFX Kit's shelves: the kit's category ids as the import script writes them
+/// into the catalogue's `subcategory`, with the Chinese names the sidebar and
+/// the cards show. The order is the order of the sidebar rows.
+pub const SFX_SHELVES: [(&str, &str); 28] = [
+    ("whooshes", "呼啸转场"),
+    ("swishes-and-zips", "急掠拉链"),
+    ("swipes", "屏幕滑动"),
+    ("reverse-whooshes", "反向呼啸"),
+    ("risers-and-fallers", "上升下降"),
+    ("bounce-spin-zoom", "弹跳缩放"),
+    ("impacts", "撞击"),
+    ("cinematic-hits", "电影重击"),
+    ("booms-and-bass", "低频轰鸣"),
+    ("pops", "弹出"),
+    ("appear-and-vanish", "出现消失"),
+    ("shape-changes", "形状变化"),
+    ("interface", "界面点击"),
+    ("keyboard", "键盘输入"),
+    ("writing-and-drawing", "书写绘画"),
+    ("phone", "手机"),
+    ("mechanical", "机械"),
+    ("foley", "拟音"),
+    ("everyday-props", "日常道具"),
+    ("notifications", "通知提示"),
+    ("tones", "单音"),
+    ("shimmers", "闪耀"),
+    ("logo-stings", "Logo 标识音"),
+    ("celebration", "庆祝"),
+    ("time", "时间"),
+    ("money", "金钱"),
+    ("digital", "数字科技"),
+    ("data", "数据"),
+];
+
 /// The category number of the first music shelf; the rows before it are
 /// [`CATEGORIES`].
 const MUSIC_BASE: usize = 20;
@@ -128,6 +162,15 @@ pub enum SoundsMsg {
     /// One of the built-in music library's shelves picked (index into
     /// [`MUSIC_SHELVES`]).
     MusicCategory(usize),
+    /// A shelf of the SFX Kit picked: 0 for all of the kit, then 1..=28 into
+    /// [`SFX_SHELVES`].
+    SfxCategory(usize),
+    /// Words typed in the SFX Kit's search box. The kit is all local, so this
+    /// only narrows the list; it never reaches the network.
+    SfxFilter(String),
+    /// The sync-point placement switch flipped (on: a placed card's sync
+    /// point meets the playhead or the drop).
+    SyncPlace(bool),
     /// A Concat sound's download, how far.
     Fetching(String, f32),
     /// A Concat sound's download is done.
@@ -135,7 +178,6 @@ pub enum SoundsMsg {
 }
 
 /// The page's state.
-#[derive(Default)]
 pub struct SoundsPane {
     query: String,
     results: Vec<String>,
@@ -152,6 +194,14 @@ pub struct SoundsPane {
     /// The category shown: 0 All, then a row of [`CATEGORIES`], then the
     /// music shelves from [`MUSIC_BASE`].
     pub category: usize,
+    /// The SFX Kit's shelf: 0 all of the kit, then 1..=28 into
+    /// [`SFX_SHELVES`].
+    pub sfx_category: usize,
+    /// What was typed in the SFX Kit's own search box, trimmed and lowercase.
+    pub sfx_query: String,
+    /// On: a placed SFX Kit card is laid so its sync point meets the playhead
+    /// or the drop, the sound's start moving back by its `sync_at`.
+    pub sync_place: bool,
     /// Bumped whenever the query changes; a worker sleeps on it and gives
     /// up before asking the network when a newer keystroke came in.
     search_gen: Arc<AtomicU64>,
@@ -167,6 +217,32 @@ pub struct SoundsPane {
     /// published on every frame of playback, and the path is the one
     /// expensive line of one.
     waves: RefCell<HashMap<String, SharedString>>,
+}
+
+impl Default for SoundsPane {
+    fn default() -> Self {
+        SoundsPane {
+            query: String::new(),
+            results: Vec::new(),
+            library: Library::default(),
+            shown: false,
+            importing: false,
+            catalogue: Catalogue::default(),
+            concat: ConcatState::default(),
+            category: 0,
+            sfx_category: 0,
+            sfx_query: String::new(),
+            // Sync-point placement is the point of the kit's data: on unless
+            // the user turns it off.
+            sync_place: true,
+            search_gen: Arc::default(),
+            search_seq: 0,
+            fetching: HashMap::new(),
+            cancel: Arc::new(AtomicBool::new(false)),
+            dirs: None,
+            waves: RefCell::new(HashMap::new()),
+        }
+    }
 }
 
 impl SoundsPane {
@@ -283,6 +359,15 @@ impl SoundsPane {
             SoundsMsg::MusicCategory(index) => {
                 self.category = MUSIC_BASE + index.min(MUSIC_SHELVES.len().saturating_sub(1));
             }
+            SoundsMsg::SfxCategory(index) => {
+                self.sfx_category = index.min(SFX_SHELVES.len());
+            }
+            SoundsMsg::SfxFilter(q) => {
+                self.sfx_query = q.trim().to_lowercase();
+            }
+            SoundsMsg::SyncPlace(on) => {
+                self.sync_place = on;
+            }
             SoundsMsg::Fetching(card, done) => {
                 if let Some((progress, _)) = self.fetching.get_mut(&card) {
                     *progress = done;
@@ -360,7 +445,11 @@ impl SoundsPane {
                 }
             }
             SoundsMsg::Add(card) => {
-                let start = f64::from(studio.playhead.max(0.0));
+                let start = sync_start(
+                    f64::from(studio.playhead.max(0.0)),
+                    self.sync_offset(&card),
+                    self.sync_place,
+                );
                 if let Some((name, path)) = self.file_of(&card) {
                     studio.place_sound(&name, &path, None, start);
                 } else {
@@ -586,6 +675,11 @@ impl SoundsPane {
         let mut rows = Vec::new();
         let mut seen = HashSet::new();
         for sound in &self.catalogue.sounds {
+            // SFX Kit has its own shelf and its own search; it must not slip
+            // into "all offline", a category, or the music shelves.
+            if sound.is_sfx_kit() {
+                continue;
+            }
             let online = sound.category == "Online";
             let include = if online_only {
                 self.results.contains(&sound.id)
@@ -623,6 +717,93 @@ impl SoundsPane {
             }
         }
         rows
+    }
+
+    /// How many SFX Kit sounds sit in each of the kit's 28 shelves, in the
+    /// sidebar's order. Counts ignore the search box, as category counts
+    /// elsewhere do; the rows themselves are what the search narrows. Empty
+    /// when the bank beside the app holds no kit sounds at all.
+    pub fn sfx_counts(&self) -> Vec<i32> {
+        if !self.has_sfx_kit() {
+            return Vec::new();
+        }
+        SFX_SHELVES
+            .iter()
+            .map(|(id, _)| {
+                self.catalogue
+                    .sounds
+                    .iter()
+                    .filter(|s| s.is_sfx_kit() && s.subcategory == *id)
+                    .count() as i32
+            })
+            .collect()
+    }
+
+    /// The SFX Kit's shelves by their Chinese names: what the sidebar's rows
+    /// show, after "全部 SFX". Empty when the bank holds no kit sounds, which
+    /// the page reads as "not installed".
+    pub fn sfx_categories(&self) -> Vec<SharedString> {
+        if !self.has_sfx_kit() {
+            return Vec::new();
+        }
+        SFX_SHELVES
+            .iter()
+            .map(|(_, name)| SharedString::from(*name))
+            .collect()
+    }
+
+    /// Whether the catalogue beside the app ships any SFX Kit sound.
+    fn has_sfx_kit(&self) -> bool {
+        self.catalogue.sounds.iter().any(|s| s.is_sfx_kit())
+    }
+
+    /// How far before the moment it should meet this card's sound starts.
+    /// Only the SFX Kit ships a sync point; every other card is zero.
+    pub fn sync_offset(&self, card: &str) -> f64 {
+        self.listed(card).map_or(0.0, |sound| sound.sync_offset())
+    }
+
+    /// The SFX Kit's cards: the whole kit, or the shelf picked, narrowed by
+    /// the SFX search box (Chinese names, English names, Chinese keywords and
+    /// English tags). Each card reads "类别 · 同步点 0.09s（运动峰值）", or
+    /// its category alone for a sound without a sync point.
+    pub fn sfx_rows(&self) -> Vec<SoundCardData> {
+        let Some(dirs) = self.dirs.as_ref() else {
+            return Vec::new();
+        };
+        let wanted = self
+            .sfx_category
+            .checked_sub(1)
+            .and_then(|index| SFX_SHELVES.get(index))
+            .map(|(id, _)| *id);
+        self.catalogue
+            .sounds
+            .iter()
+            .filter(|sound| sound.is_sfx_kit())
+            .filter(|sound| wanted.is_none_or(|id| sound.subcategory == id))
+            .filter(|sound| self.sfx_query.is_empty() || sound.matches_words(&self.sfx_query))
+            .map(|sound| {
+                let id = format!("{CONCAT}{}", sound.id);
+                let progress = self.fetching.get(&id).map_or(-1.0, |(done, _)| *done);
+                let shelf = sfx_shelf_label(&sound.subcategory);
+                let meets = meets_label(&sound.sync_meets);
+                let detail = if meets.is_empty() {
+                    shelf.to_owned()
+                } else {
+                    format!("{shelf} · 同步点 {:.2}s（{meets}）", sound.sync_offset())
+                };
+                SoundCardData {
+                    ready: sounds::cached_file(dirs, sound).is_file(),
+                    id: id.into(),
+                    name: sound.name.as_str().into(),
+                    duration: sound.duration as f32,
+                    wave: SharedString::new(),
+                    detail: detail.into(),
+                    removable: false,
+                    progress,
+                }
+            })
+            .collect()
     }
 
     /// The Mine shelf's cards.
@@ -669,6 +850,28 @@ fn online_source(sound: &sounds::Listed) -> &'static str {
     }
 }
 
+/// The Chinese name of an SFX Kit shelf, from the kit's category id. Falls
+/// back to the id itself for a category this build does not know, so a newer
+/// kit still lists its sounds.
+pub fn sfx_shelf_label(id: &str) -> &str {
+    SFX_SHELVES
+        .iter()
+        .find(|(shelf, _)| *shelf == id)
+        .map_or(id, |(_, name)| *name)
+}
+
+/// What kind of moment an SFX Kit sync point meets, in the card's words.
+fn meets_label(meets: &str) -> &str {
+    match meets {
+        "instant" => "瞬间",
+        "action-start" => "动作起始",
+        "move-peak" => "运动峰值",
+        "arrival" => "抵达",
+        "release" => "释放",
+        _ => "",
+    }
+}
+
 /// A category as the interface says it: one of the five in its language,
 /// or the manifest's own word.
 pub fn category_label(category: &str) -> String {
@@ -680,7 +883,22 @@ pub fn category_label(category: &str) -> String {
         "riser" => t("sounds.catRiser"),
         "ambience" => t("sounds.catAmbience"),
         "music" => t("sounds.catMusic"),
+        "sfx kit" => sounds::SFX_KIT_CATEGORY.into(),
         _ => category.to_owned(),
+    }
+}
+
+/// Where a sound starts so that its sync point meets `moment`. With `align`
+/// the start moves back by `offset` (the sound's own `sync_at`), never before
+/// zero: a sync point that would fall before the timeline's start is laid at
+/// zero instead, as the SFX Kit's guide says. Without it the sound starts
+/// exactly at `moment`.
+pub(crate) fn sync_start(moment: f64, offset: f64, align: bool) -> f64 {
+    let moment = moment.max(0.0);
+    if align {
+        (moment - offset.max(0.0)).max(0.0)
+    } else {
+        moment
     }
 }
 
@@ -802,6 +1020,16 @@ impl Studio {
         self.sounds.summary(card)
     }
 
+    /// How far before the moment it should meet a sound of this card starts:
+    /// its SFX Kit sync point while sync-point placement is on, zero for
+    /// every other card and when the switch is off.
+    pub fn sound_sync_offset(&self, card: &str) -> f64 {
+        if !self.sounds.sync_place {
+            return 0.0;
+        }
+        self.sounds.sync_offset(card)
+    }
+
     /// A card dropped on a lane, or added at the playhead: see
     /// [`Studio::place_sound`].
     pub fn place_card(&mut self, card: &str, track_id: Option<String>, start: f64) {
@@ -896,5 +1124,108 @@ impl Studio {
             .and_then(|id| id.typed::<MediaId>())
             .or_else(|| in_bin(self))
             .ok_or_else(|| tf("sounds.couldNotCopy", &[&name, &"?"]))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn catalogue() -> Catalogue {
+        let digest = "c".repeat(64);
+        let json = format!(
+            r#"{{"version":1,"sounds":[
+                {{"id":"pack-sfx-whoosh-fast-hard","name":"呼啸·快速·硬朗","name_en":"Whoosh, fast and hard","category":"SFX Kit","subcategory":"whooshes","file":"sfx-whoosh-fast-hard.wav","duration":0.2515,"license":"CC0-1.0","sha256":"{digest}","tags":["whoosh","呼啸转场","转场"],"sync_at":0.092,"sync_meets":"move-peak"}},
+                {{"id":"pack-sfx-whoosh-slow-soft","name":"呼啸·慢速·轻柔","name_en":"Whoosh, slow and soft","category":"SFX Kit","subcategory":"whooshes","file":"sfx-whoosh-slow-soft.wav","duration":0.9,"license":"CC0-1.0","sha256":"{digest}","tags":["whoosh","呼啸转场"],"sync_at":0.4,"sync_meets":"move-peak"}},
+                {{"id":"pack-sfx-keyboard-letter-firm","name":"字母键·干脆","name_en":"Letter key, firm","category":"SFX Kit","subcategory":"keyboard","file":"sfx-keyboard-letter-firm.wav","duration":0.1,"license":"CC0-1.0","sha256":"{digest}","tags":["keyboard","键盘","打字"],"sync_at":0.009,"sync_meets":"instant"}},
+                {{"id":"pack-music-01-hot-beat-01","name":"暗夜变装","category":"Music","subcategory":"热门卡点","file":"m-01.mp3","duration":30.0,"license":"CC0-1.0","sha256":"{digest}"}}
+            ]}}"#
+        );
+        Catalogue::parse(json.as_bytes()).expect("parses")
+    }
+
+    fn pane() -> SoundsPane {
+        let dir = std::env::temp_dir().join(format!("concat-sfx-pane-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let dirs = concat_host::AppDirs::under(&dir);
+        let mut pane = SoundsPane::open(&dirs);
+        pane.catalogue = catalogue();
+        pane
+    }
+
+    /// The SFX shelf lists the kit and nothing else: 28 shelves in the
+    /// catalogue's order with their counts, then the shelf picked, then the
+    /// search words over Chinese names, Chinese keywords and English names.
+    #[test]
+    fn the_sfx_shelf_lists_the_kit_by_shelf_and_by_words() {
+        let mut pane = pane();
+        let all = pane.sfx_rows();
+        assert_eq!(all.len(), 3);
+        assert_eq!(all[0].id.as_str(), "concat-pack-sfx-whoosh-fast-hard");
+        assert!(all[0].detail.contains("呼啸转场"), "{}", all[0].detail);
+        assert!(all[0].detail.contains("同步点 0.09s"), "{}", all[0].detail);
+        assert!(all[0].detail.contains("运动峰值"), "{}", all[0].detail);
+        assert!(!all[0].ready, "the staged bank is not beside the test exe");
+
+        let counts = pane.sfx_counts();
+        assert_eq!(counts.len(), 28);
+        assert_eq!(counts[0], 2, "whooshes");
+        assert_eq!(counts[13], 1, "keyboard");
+        assert_eq!(counts.iter().sum::<i32>(), 3, "music is not counted");
+        let names = pane.sfx_categories();
+        assert_eq!(names.len(), 28);
+        assert_eq!(names[0].as_str(), "呼啸转场");
+        assert_eq!(names[13].as_str(), "键盘输入");
+
+        pane.sfx_category = 14;
+        let keyboard = pane.sfx_rows();
+        assert_eq!(keyboard.len(), 1);
+        assert_eq!(keyboard[0].name.as_str(), "字母键·干脆");
+        assert!(keyboard[0].detail.contains("瞬间"), "{}", keyboard[0].detail);
+
+        pane.sfx_category = 1;
+        assert_eq!(pane.sfx_rows().len(), 2);
+        pane.sfx_query = "呼啸".into();
+        assert_eq!(pane.sfx_rows().len(), 2);
+        pane.sfx_query = "键盘".into();
+        assert_eq!(pane.sfx_rows().len(), 0, "search stays inside the shelf picked");
+        pane.sfx_category = 0;
+        assert_eq!(pane.sfx_rows().len(), 1);
+        pane.sfx_query = "letter key".into();
+        assert_eq!(pane.sfx_rows().len(), 1, "the English name still matches");
+        pane.sfx_query = "zzz".into();
+        assert!(pane.sfx_rows().is_empty());
+    }
+
+    /// The old shelf leaves the kit out of "all offline" and the categories,
+    /// so the kit's 320 rows show only under its own shelf.
+    #[test]
+    fn the_old_shelf_leaves_the_kit_out() {
+        let pane = pane();
+        let rows = pane.concat_rows();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].name.as_str(), "暗夜变装");
+        assert_eq!(category_label("SFX Kit"), "SFX Kit");
+        assert_eq!(sfx_shelf_label("data"), "数据");
+        assert_eq!(sfx_shelf_label("something-new"), "something-new");
+    }
+
+    /// Placement moves a card's start back by its sync point only while the
+    /// switch is on, and never before the timeline's zero.
+    #[test]
+    fn sync_placement_starts_a_sound_early_but_never_before_zero() {
+        assert_eq!(sync_start(5.0, 0.25, true), 4.75);
+        assert_eq!(sync_start(0.1, 0.25, true), 0.0);
+        assert_eq!(sync_start(5.0, 0.25, false), 5.0, "off: start where told");
+        assert_eq!(sync_start(5.0, 0.0, true), 5.0, "no sync point: start where told");
+        assert_eq!(sync_start(-1.0, 0.25, true), 0.0);
+
+        let pane = pane();
+        assert!(pane.sync_place, "on by default");
+        assert!((pane.sync_offset("concat-pack-sfx-whoosh-fast-hard") - 0.092).abs() < 1e-9);
+        assert_eq!(pane.sync_offset("concat-pack-sfx-whoosh-slow-soft"), 0.4);
+        assert_eq!(pane.sync_offset("concat-pack-music-01-hot-beat-01"), 0.0);
+        assert_eq!(pane.sync_offset("mine-abc"), 0.0);
     }
 }

@@ -712,6 +712,12 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
         app.global::<Sounds>()
             .set_music_counts(ModelRc::from(models.music_counts.clone()));
         app.global::<Sounds>()
+            .set_sfx(ModelRc::from(models.sfx_cards.clone()));
+        app.global::<Sounds>()
+            .set_sfx_categories(ModelRc::from(models.sfx_categories.clone()));
+        app.global::<Sounds>()
+            .set_sfx_counts(ModelRc::from(models.sfx_counts.clone()));
+        app.global::<Sounds>()
             .set_voices_builtin(ModelRc::from(models.voices_builtin.clone()));
         app.global::<Sounds>()
             .set_styles(ModelRc::from(models.voice_styles.clone()));
@@ -2439,6 +2445,15 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
         }));
         sounds.on_music_category_changed(on_window!(|state, index: i32| {
             state.handle(Msg::Sounds(SoundsMsg::MusicCategory(index.max(0) as usize)));
+        }));
+        sounds.on_sfx_category_changed(on_window!(|state, index: i32| {
+            state.handle(Msg::Sounds(SoundsMsg::SfxCategory(index.max(0) as usize)));
+        }));
+        sounds.on_filter_sfx(on_window!(|state, q: SharedString| {
+            state.handle(Msg::Sounds(SoundsMsg::SfxFilter(q.to_string())));
+        }));
+        sounds.on_sfx_sync_place_changed(on_window!(|state, on: bool| {
+            state.handle(Msg::Sounds(SoundsMsg::SyncPlace(on)));
         }));
         sounds.on_voice_open(on_window!(|state, id: SharedString| {
             state.open_voice(id.as_str());
