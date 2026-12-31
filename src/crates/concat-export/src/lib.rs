@@ -1535,11 +1535,14 @@ enum TestTrigger {
 }
 
 #[cfg(test)]
+type TestBackendLog = std::sync::Arc<std::sync::Mutex<Vec<(String, bool)>>>;
+
+#[cfg(test)]
 #[derive(Clone, Default)]
 struct TestEncoderHook {
     trigger: Option<TestTrigger>,
     detail: &'static str,
-    backends: Option<std::sync::Arc<std::sync::Mutex<Vec<(String, bool)>>>>,
+    backends: Option<TestBackendLog>,
 }
 
 #[cfg(test)]
@@ -2497,46 +2500,44 @@ fn render_picture(
     // slower, but it takes every frame - and the progress says so.
     'pass: loop {
         #[cfg(test)]
-        if let Some(hook) = &test_hook {
-            if !options.software_only {
-                let simulated = match hook.trigger {
-                    Some(TestTrigger::HardwareRefusesFirstFrame) => {
-                        Some(concat_media::Error::FirstFrameRefused {
-                            operation: "encode",
-                            path: destination.to_path_buf(),
-                            detail: if hook.detail.is_empty() {
-                                "simulated hardware first-frame refusal".to_owned()
-                            } else {
-                                hook.detail.to_owned()
-                            },
-                            encoder: "hevc_nvenc",
-                            hardware: true,
-                        })
-                    }
-                    Some(TestTrigger::HardwareStallsFirstPass) => {
-                        Some(concat_media::Error::Stalled {
-                            operation: "encode",
-                            path: destination.to_path_buf(),
-                            detail: if hook.detail.is_empty() {
-                                "simulated hardware stall".to_owned()
-                            } else {
-                                hook.detail.to_owned()
-                            },
-                            hardware: true,
-                        })
-                    }
-                    Some(TestTrigger::AllCandidatesRefuse) | None => None,
-                };
-                if let Some(error) = simulated {
-                    if let Some(backends) = &hook.backends {
-                        if let Ok(mut log) = backends.lock() {
-                            log.push((format!("refused before software pass: {error}"), true));
-                        }
-                    }
-                    again_in_software(&error, &mut options, 0, total_frames)?;
-                    reporter.emit(0, total_frames, RENDERING_IN_SOFTWARE);
-                    continue 'pass;
+        if let Some(hook) = &test_hook
+            && !options.software_only
+        {
+            let simulated = match hook.trigger {
+                Some(TestTrigger::HardwareRefusesFirstFrame) => {
+                    Some(concat_media::Error::FirstFrameRefused {
+                        operation: "encode",
+                        path: destination.to_path_buf(),
+                        detail: if hook.detail.is_empty() {
+                            "simulated hardware first-frame refusal".to_owned()
+                        } else {
+                            hook.detail.to_owned()
+                        },
+                        encoder: "hevc_nvenc",
+                        hardware: true,
+                    })
                 }
+                Some(TestTrigger::HardwareStallsFirstPass) => Some(concat_media::Error::Stalled {
+                    operation: "encode",
+                    path: destination.to_path_buf(),
+                    detail: if hook.detail.is_empty() {
+                        "simulated hardware stall".to_owned()
+                    } else {
+                        hook.detail.to_owned()
+                    },
+                    hardware: true,
+                }),
+                Some(TestTrigger::AllCandidatesRefuse) | None => None,
+            };
+            if let Some(error) = simulated {
+                if let Some(backends) = &hook.backends
+                    && let Ok(mut log) = backends.lock()
+                {
+                    log.push((format!("refused before software pass: {error}"), true));
+                }
+                again_in_software(&error, &mut options, 0, total_frames)?;
+                reporter.emit(0, total_frames, RENDERING_IN_SOFTWARE);
+                continue 'pass;
             }
         }
         let stage = if options.software_only {
@@ -2580,11 +2581,9 @@ fn render_picture(
                     ..
                 }),
             ) = (&created, &open_hook)
+                && let Ok(mut log) = backends.lock()
             {
-                if let Ok(mut log) = backends.lock() {
-                    let _ = &log;
-                    log.push((encoder.encoder_name().to_owned(), encoder.on_hardware()));
-                }
+                log.push((encoder.encoder_name().to_owned(), encoder.on_hardware()));
             }
             created
         });
@@ -7577,7 +7576,7 @@ mod tests {
         assert!(std::fs::remove_dir_all(&dir).is_ok(), "resources released");
     }
 
-    fn r2m_hook_backends() -> std::sync::Arc<std::sync::Mutex<Vec<(String, bool)>>> {
+    fn r2m_hook_backends() -> TestBackendLog {
         std::sync::Arc::new(std::sync::Mutex::new(Vec::new()))
     }
 
