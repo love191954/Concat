@@ -178,6 +178,12 @@ pub fn join_video(parts: &[Part], output: &Path) -> Result<()> {
     Ok(())
 }
 
+/// `seconds` in ticks of `base`, to the nearest tick.
+fn ticks_of(seconds: Rational, base: ffmpeg::Rational) -> i64 {
+    let ticks = seconds * Rational::new(i64::from(base.denominator()), i64::from(base.numerator()));
+    (ticks + Rational::new(1, 2)).floor()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -246,10 +252,4 @@ mod tests {
         );
         let _ = std::fs::remove_dir_all(&dir);
     }
-}
-
-/// `seconds` in ticks of `base`, to the nearest tick.
-fn ticks_of(seconds: Rational, base: ffmpeg::Rational) -> i64 {
-    let ticks = seconds * Rational::new(i64::from(base.denominator()), i64::from(base.numerator()));
-    (ticks + Rational::new(1, 2)).floor()
 }

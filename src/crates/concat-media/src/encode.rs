@@ -1128,7 +1128,7 @@ fn prepare_probe_frame(
     }
     for plane in 0..expected_planes {
         let stride = probe.stride(plane);
-        if stride <= 0 || probe.data_mut(plane).is_empty() {
+        if stride == 0 || probe.data_mut(plane).is_empty() {
             return Err(Error::Ffi {
                 operation: "prepare probe frame",
                 path: path.to_path_buf(),
