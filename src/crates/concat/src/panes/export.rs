@@ -480,6 +480,28 @@ impl Default for ExportPane {
     }
 }
 
+/// R2M test-only view of the export sheet's private fields. The stale-answer
+/// tests in `studio/range.rs` compare the whole pane across a replayed
+/// answer, including bookkeeping that is not part of the rendered form.
+#[cfg(test)]
+#[derive(Debug, PartialEq)]
+pub(crate) struct R2mPrivateSnapshot {
+    pub(crate) form_epoch: u64,
+    pub(crate) needs_confirm: bool,
+    pub(crate) bound_sequence: Option<SequenceId>,
+    pub(crate) bound_project: Option<String>,
+    pub(crate) range_choice_made: bool,
+    pub(crate) written_bytes: u64,
+    pub(crate) started_at_present: bool,
+    pub(crate) batch_queue: Vec<(String, String)>,
+    pub(crate) batch_index: usize,
+    pub(crate) batch_total: usize,
+    pub(crate) batch_done: usize,
+    pub(crate) batch_failed: usize,
+    pub(crate) batch_first_error: Option<String>,
+    pub(crate) batch_outputs: Vec<String>,
+}
+
 impl ExportPane {
     /// Applies one of the destination presets: a short side, rate, bitrate
     /// and H.264, leaving the timeline's own aspect ratio alone. The exact
@@ -583,6 +605,59 @@ impl ExportPane {
             self.phase = ExportPhase::Failed;
             self.message = tf("export.timelineChanged", &[&timeline_name]);
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn r2m_test_private_snapshot(&self) -> R2mPrivateSnapshot {
+        R2mPrivateSnapshot {
+            form_epoch: self.form_epoch,
+            needs_confirm: self.needs_confirm,
+            bound_sequence: self.bound_sequence,
+            bound_project: self.bound_project.clone(),
+            range_choice_made: self.range_choice_made,
+            written_bytes: self.written_bytes,
+            started_at_present: self.started_at.is_some(),
+            batch_queue: self
+                .batch_queue
+                .iter()
+                .map(|item| (item.label.clone(), item.output.clone()))
+                .collect(),
+            batch_index: self.batch_index,
+            batch_total: self.batch_total,
+            batch_done: self.batch_done,
+            batch_failed: self.batch_failed,
+            batch_first_error: self.batch_first_error.clone(),
+            batch_outputs: self.batch_outputs.clone(),
+        }
+    }
+
+    /// Put the sheet into a real batch-running shape for the stale-answer
+    /// tests, using the same queue builder a batch export uses.
+    #[cfg(test)]
+    pub(crate) fn r2m_test_mark_batch_running(&mut self, studio: &Studio) {
+        let items = self
+            .batch_items(studio)
+            .expect("R2M batch test needs a valid project snapshot");
+        assert!(
+            !items.is_empty(),
+            "R2M batch test needs at least one non-empty timeline"
+        );
+        self.batch = true;
+        self.phase = ExportPhase::Running;
+        self.progress = 0.375;
+        self.stage = format!("批量 1/{} · {} · 编码中", items.len(), items[0].label);
+        self.message = "R2M batch export in progress".into();
+        self.written = items[0].output.clone();
+        self.written_bytes = 123_456;
+        self.started_at = Some(std::time::Instant::now());
+        self.batch_queue = items;
+        self.batch_total = self.batch_queue.len();
+        self.batch_index = 0;
+        self.batch_done = 0;
+        self.batch_failed = 0;
+        self.batch_first_error = None;
+        self.batch_outputs.clear();
+        self.needs_confirm = false;
     }
 
     /// Applies one message. The studio is the rest of the window, for
@@ -748,6 +823,25 @@ impl ExportPane {
                 }
             }
             ExportMsg::Overwrite => {
+                // A ticketless answer is always stale relative to a live
+                // export or a newer replace question. It must not fail the
+                // running task, clobber its progress/target/message, or
+                // consume the current question.
+                if self.overwrite_answer_blocked() {
+                    log::debug!(
+                        "export: ignored a ticketless overwrite answer while a task is running"
+                    );
+                    return;
+                }
+                if matches!(
+                    studio.confirm,
+                    Some(crate::studio::Confirm::ReplaceExport { .. })
+                ) {
+                    log::debug!(
+                        "export: ignored a ticketless overwrite answer while a replace question is pending"
+                    );
+                    return;
+                }
                 // An answer without the ticket of the confirmation it came
                 // from cannot authorise replacing anything. It still retires
                 // the one-time switch notice, since this refusal is that notice.
@@ -1139,6 +1233,13 @@ impl ExportPane {
             && self.batch_index < self.batch_total
     }
 
+    /// Whether an overwrite answer is looking at a live single or batch
+    /// job whose phase, progress, target, message and job slot must stay
+    /// exactly as the worker reports them.
+    fn overwrite_answer_blocked(&self) -> bool {
+        self.phase == ExportPhase::Running || self.is_batch_running()
+    }
+
     fn reset_batch(&mut self) {
         self.batch_queue.clear();
         self.batch_index = 0;
@@ -1397,6 +1498,22 @@ impl ExportPane {
     /// stops with a retryable error; it never starts a write for a newer
     /// target.
     fn confirm_overwrite(&mut self, studio: &mut Studio, ticket: ReplaceExportTicket) {
+        // A delayed/replayed answer must not fail a newer running task,
+        // alter its progress/target/message, or consume the consent/slot
+        // belonging to the current job or question.
+        if self.overwrite_answer_blocked() {
+            log::debug!("export: ignored an overwrite confirmation while a task is running");
+            return;
+        }
+        if matches!(
+            studio.confirm,
+            Some(crate::studio::Confirm::ReplaceExport { .. })
+        ) {
+            log::debug!(
+                "export: ignored an overwrite confirmation while a replace question is pending"
+            );
+            return;
+        }
         if !studio.take_replace_consent(&ticket) {
             self.phase = ExportPhase::Failed;
             self.message = t("export.timelineChangedConfirm");

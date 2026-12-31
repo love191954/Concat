@@ -2813,6 +2813,291 @@ mod tests {
         assert!(r2j_accept(&mut f), "the new answer still works");
     }
 
+    #[derive(Debug, PartialEq)]
+    struct R2mPaneSnapshot {
+        open: bool,
+        phase: crate::ui::ExportPhase,
+        progress: f32,
+        stage: String,
+        message: String,
+        written: String,
+        batch: bool,
+        folder: String,
+        name: String,
+        kind: crate::panes::export::ExportKind,
+        confirm: Option<crate::studio::Confirm>,
+        replace_consent: Option<crate::studio::ReplaceExportTicket>,
+        private: crate::panes::export::R2mPrivateSnapshot,
+    }
+
+    fn r2m_snapshot(f: &EditFixture) -> R2mPaneSnapshot {
+        let export = &f.studio.export;
+        R2mPaneSnapshot {
+            open: export.open,
+            phase: export.phase,
+            progress: export.progress,
+            stage: export.stage.clone(),
+            message: export.message.clone(),
+            written: export.written.clone(),
+            batch: export.batch,
+            folder: export.folder.clone(),
+            name: export.name.clone(),
+            kind: export.kind,
+            confirm: f.studio.confirm.clone(),
+            replace_consent: f.studio.replace_consent.clone(),
+            private: export.r2m_test_private_snapshot(),
+        }
+    }
+
+    enum R2mStaleReply {
+        Ticket(crate::studio::ReplaceExportTicket),
+        Ticketless,
+    }
+
+    /// Recreate one of the stale-answer situations on a fresh fixture: a
+    /// ticket whose one-time answer was already consumed, a question that
+    /// was dismissed, an answer whose form/target went stale, or the
+    /// ticketless legacy message.
+    fn r2m_stale_answer(f: &mut EditFixture, kind: &str) -> R2mStaleReply {
+        let old = r2k_ticket(f);
+        match kind {
+            "consumed" => {
+                assert!(
+                    r2j_accept(f),
+                    "consumed fixture must deliver its one-time answer once"
+                );
+                R2mStaleReply::Ticket(old)
+            }
+            "dismissed" => {
+                f.studio.confirm = None;
+                R2mStaleReply::Ticket(old)
+            }
+            "expired" => {
+                // The target/name changed after the question was asked; the
+                // old ticket no longer matches the form it would replace.
+                f.studio.handle(crate::panes::Msg::Export(
+                    crate::panes::export::ExportMsg::NameEdited("other".into()),
+                ));
+                f.studio.confirm = None;
+                R2mStaleReply::Ticket(old)
+            }
+            "no-ticket" => {
+                f.studio.confirm = None;
+                R2mStaleReply::Ticketless
+            }
+            other => panic!("unknown stale answer kind {other}"),
+        }
+    }
+
+    fn r2m_record_targets(f: &EditFixture) -> (Vec<u8>, Vec<u8>, String) {
+        (
+            std::fs::read(f.root.join("original.mp4")).unwrap(),
+            std::fs::read(f.root.join("other.mp4")).unwrap(),
+            concat_doc::file::write(&f.studio.session.as_ref().unwrap().document()),
+        )
+    }
+
+    fn r2m_assert_targets_untouched(
+        f: &EditFixture,
+        before: &(Vec<u8>, Vec<u8>, String),
+        label: &str,
+    ) {
+        let (original, other, document) = r2m_record_targets(f);
+        assert_eq!(original, before.0, "{label}: original.mp4 was written");
+        assert_eq!(other, before.1, "{label}: other.mp4 was written");
+        assert_eq!(document, before.2, "{label}: live document changed");
+    }
+
+    #[test]
+    fn r2m_stale_answers_do_not_touch_a_running_single_export() {
+        use crate::panes::{Msg, export::ExportMsg};
+        use crate::ui::ExportPhase;
+        for kind in ["consumed", "dismissed", "expired", "no-ticket"] {
+            let mut f = r2j_pending_confirmation();
+            let reply = r2m_stale_answer(&mut f, kind);
+            let targets = r2m_record_targets(&f);
+            // Hold the job slot while the new task is marked running: any
+            // stale answer that reaches `begin` must report the slot busy
+            // instead of preserving the running progress/target/message.
+            let reservation = f.studio.host.exporter.begin().expect("reserve slot");
+            let busy = f.studio.host.exporter.begin().err().expect("slot in use");
+            f.studio.export.open = true;
+            f.studio.export.batch = false;
+            f.studio.export.phase = ExportPhase::Running;
+            f.studio.export.progress = 0.4375;
+            f.studio.export.stage = "R2M 单任务编码中".into();
+            f.studio.export.message = "R2M 单任务进行中".into();
+            f.studio.export.written = f
+                .root
+                .join("running-single.mp4")
+                .to_string_lossy()
+                .into_owned();
+            let before = r2m_snapshot(&f);
+            match reply {
+                R2mStaleReply::Ticket(ticket) => f
+                    .studio
+                    .handle(Msg::Export(ExportMsg::OverwriteConfirmed(ticket))),
+                R2mStaleReply::Ticketless => f.studio.handle(Msg::Export(ExportMsg::Overwrite)),
+            }
+            assert_eq!(
+                r2m_snapshot(&f),
+                before,
+                "{kind}: stale answer changed a running single export"
+            );
+            assert_eq!(f.studio.export.phase, ExportPhase::Running, "{kind}");
+            assert_eq!(f.studio.export.progress, 0.4375, "{kind}");
+            assert_eq!(
+                f.studio
+                    .host
+                    .exporter
+                    .begin()
+                    .err()
+                    .expect("slot stays held"),
+                busy,
+                "{kind}: stale answer replaced the held job slot"
+            );
+            r2m_assert_targets_untouched(&f, &targets, kind);
+            drop(reservation);
+            assert!(
+                !f.studio.host.exporter.is_busy(),
+                "{kind}: stale answer leaked/replaced the job slot"
+            );
+        }
+    }
+
+    #[test]
+    fn r2m_stale_answers_do_not_touch_a_running_batch_export() {
+        use crate::panes::{Msg, export::ExportMsg};
+        use crate::ui::ExportPhase;
+        for kind in ["consumed", "dismissed", "expired", "no-ticket"] {
+            let mut f = r2j_pending_confirmation();
+            let reply = r2m_stale_answer(&mut f, kind);
+            let targets = r2m_record_targets(&f);
+            let reservation = f.studio.host.exporter.begin().expect("reserve slot");
+            let busy = f.studio.host.exporter.begin().err().expect("slot in use");
+            f.studio.export.open = true;
+            f.studio.export.folder = f.root.to_string_lossy().into_owned();
+            f.studio.export.name = "original".into();
+            let mut pane = std::mem::take(&mut f.studio.export);
+            pane.r2m_test_mark_batch_running(&f.studio);
+            f.studio.export = pane;
+            assert!(f.studio.export.batch);
+            assert_eq!(f.studio.export.phase, ExportPhase::Running);
+            let before = r2m_snapshot(&f);
+            match reply {
+                R2mStaleReply::Ticket(ticket) => f
+                    .studio
+                    .handle(Msg::Export(ExportMsg::OverwriteConfirmed(ticket))),
+                R2mStaleReply::Ticketless => f.studio.handle(Msg::Export(ExportMsg::Overwrite)),
+            }
+            assert_eq!(
+                r2m_snapshot(&f),
+                before,
+                "{kind}: stale answer changed a running batch export"
+            );
+            assert_eq!(f.studio.export.phase, ExportPhase::Running, "{kind}");
+            assert!(f.studio.export.batch, "{kind}");
+            assert_eq!(
+                f.studio
+                    .host
+                    .exporter
+                    .begin()
+                    .err()
+                    .expect("slot stays held"),
+                busy,
+                "{kind}: stale answer replaced the held batch job slot"
+            );
+            r2m_assert_targets_untouched(&f, &targets, kind);
+            drop(reservation);
+            assert!(
+                !f.studio.host.exporter.is_busy(),
+                "{kind}: stale answer leaked/replaced the batch job slot"
+            );
+        }
+    }
+
+    #[test]
+    fn r2m_stale_answers_keep_a_current_replace_question_and_its_answer() {
+        use crate::panes::{Msg, export::ExportMsg};
+        let mut f = r2j_pending_confirmation();
+        let old = r2k_ticket(&f);
+        f.studio.confirm = None;
+        f.studio.handle(Msg::Export(ExportMsg::Start));
+        let fresh = r2k_ticket(&f);
+        assert_ne!(old.question, fresh.question);
+        assert_ne!(old, fresh);
+        let before = r2m_snapshot(&f);
+        let targets = r2m_record_targets(&f);
+
+        f.studio
+            .handle(Msg::Export(ExportMsg::OverwriteConfirmed(old.clone())));
+        assert_eq!(
+            r2m_snapshot(&f),
+            before,
+            "an expired answer changed the state behind the current question"
+        );
+        assert_eq!(
+            r2k_ticket(&f),
+            fresh,
+            "an expired answer swallowed the current question"
+        );
+
+        f.studio.handle(Msg::Export(ExportMsg::Overwrite));
+        assert_eq!(
+            r2m_snapshot(&f),
+            before,
+            "a ticketless answer changed the state behind the current question"
+        );
+        assert_eq!(
+            r2k_ticket(&f),
+            fresh,
+            "a ticketless answer swallowed the current question"
+        );
+        r2m_assert_targets_untouched(&f, &targets, "pending question");
+
+        assert!(
+            r2j_accept(&mut f),
+            "the current question's answer must still reach the job slot"
+        );
+        assert!(f.studio.confirm.is_none());
+        r2m_assert_targets_untouched(&f, &targets, "accepted current question");
+    }
+
+    #[test]
+    fn r2m_an_invalid_current_form_still_prompts_to_confirm_again() {
+        use crate::panes::{Msg, export::ExportMsg};
+        use crate::ui::ExportPhase;
+        let mut f = r2j_pending_confirmation();
+        let old = r2k_ticket(&f);
+        f.studio.confirm = None;
+        f.studio
+            .handle(Msg::Export(ExportMsg::NameEdited("other".into())));
+        let targets = r2m_record_targets(&f);
+
+        f.studio
+            .handle(Msg::Export(ExportMsg::OverwriteConfirmed(old)));
+        assert_eq!(f.studio.export.phase, ExportPhase::Failed);
+        assert_eq!(
+            f.studio.export.message,
+            crate::i18n::t("export.timelineChangedConfirm")
+        );
+        assert!(f.studio.confirm.is_none());
+        assert!(!f.studio.host.exporter.is_busy());
+        r2m_assert_targets_untouched(&f, &targets, "expired ticket, no current question");
+
+        f.studio.export.phase = ExportPhase::Idle;
+        f.studio.export.message.clear();
+        f.studio.handle(Msg::Export(ExportMsg::Overwrite));
+        assert_eq!(f.studio.export.phase, ExportPhase::Failed);
+        assert_eq!(
+            f.studio.export.message,
+            crate::i18n::t("export.timelineChangedConfirm")
+        );
+        assert!(f.studio.confirm.is_none());
+        assert!(!f.studio.host.exporter.is_busy());
+        r2m_assert_targets_untouched(&f, &targets, "ticketless answer, no current question");
+    }
+
     #[test]
     fn r2j_old_project_confirmation_cannot_replace_same_id_timeline_in_new_project() {
         use crate::panes::{Msg, export::ExportMsg};
