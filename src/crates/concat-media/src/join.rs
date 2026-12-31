@@ -178,6 +178,76 @@ pub fn join_video(parts: &[Part], output: &Path) -> Result<()> {
     Ok(())
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::encode::{EncodeOptions, Encoder, FrameSink, VideoCodec};
+    use concat_core::frame::Frame;
+    use concat_core::time::FrameRate;
+
+    fn tiny_part(path: &Path, width: u32, height: u32) {
+        let mut encoder = Encoder::create(
+            path,
+            width,
+            height,
+            FrameRate::THIRTY,
+            &EncodeOptions {
+                codec: VideoCodec::H264,
+                preset: "ultrafast".into(),
+                hardware: false,
+                ..EncodeOptions::default()
+            },
+        )
+        .expect("an H.264 test part");
+        let frame = Frame::black(width, height);
+        encoder.write_frame(&frame).expect("writes");
+        encoder.write_frame(&frame).expect("writes");
+        encoder.finish().expect("finishes");
+    }
+
+    /// R2M M2: parts with different stream headers must be refused by the
+    /// join before the destination file is even created, so stale parts from
+    /// another backend can never be glued into a corrupt export.
+    #[test]
+    fn r2m_join_refuses_parts_encoded_with_a_different_header() {
+        let dir = std::env::temp_dir().join(format!(
+            "concat-join-header-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |since| since.as_nanos())
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("scratch dir");
+        let first = dir.join("first.mp4");
+        let second = dir.join("second.mp4");
+        tiny_part(&first, 64, 64);
+        tiny_part(&second, 128, 64);
+        let output = dir.join("joined.mp4");
+        let error = join_video(
+            &[
+                Part {
+                    path: first,
+                    start: Rational::ZERO,
+                },
+                Part {
+                    path: second,
+                    start: Rational::ZERO,
+                },
+            ],
+            &output,
+        )
+        .expect_err("different shapes must not join");
+        let message = error.to_string();
+        assert!(message.contains("encoded differently"), "{message}");
+        assert!(
+            !output.exists(),
+            "no destination written for mismatched parts"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
 /// `seconds` in ticks of `base`, to the nearest tick.
 fn ticks_of(seconds: Rational, base: ffmpeg::Rational) -> i64 {
     let ticks = seconds * Rational::new(i64::from(base.denominator()), i64::from(base.numerator()));

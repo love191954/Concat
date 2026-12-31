@@ -1171,7 +1171,24 @@ pub fn render(request: &ExportRequest, reporter: Reporter<'_>) -> Result<String,
 pub fn render_on(
     request: &ExportRequest,
     compositor: Option<WgpuCompositor>,
+    reporter: Reporter<'_>,
+) -> Result<String, Halt> {
+    #[cfg(test)]
+    {
+        render_on_inner(request, compositor, reporter, None)
+    }
+    #[cfg(not(test))]
+    {
+        render_on_inner(request, compositor, reporter, None)
+    }
+}
+
+fn render_on_inner(
+    request: &ExportRequest,
+    compositor: Option<WgpuCompositor>,
     mut reporter: Reporter<'_>,
+    #[cfg(test)] test_hook: Option<TestEncoderHook>,
+    #[cfg(not(test))] _test_hook: Option<()>,
 ) -> Result<String, Halt> {
     // A clear canvas bound for a format that keeps no alpha is laid over
     // black first, as the frame is drawn, rather than having its alpha
@@ -1383,6 +1400,10 @@ pub fn render_on(
         let buses = audio_buses(&resolved);
         let cancel = reporter.cancel;
         let picture_failed = AtomicBool::new(false);
+        #[cfg(test)]
+        let picture_hook = test_hook.clone();
+        #[cfg(not(test))]
+        let picture_hook = _test_hook;
         let (picture, sound_mixed) = std::thread::scope(|scope| {
             let mixing = (!sound.is_empty()).then(|| {
                 let (mix, buses, mixed, picture_failed) = (&mix, &buses, &mixed, &picture_failed);
@@ -1408,6 +1429,7 @@ pub fn render_on(
                 plan.as_ref(),
                 &mut reporter,
                 &mut spent,
+                picture_hook,
             );
             if picture.is_err() {
                 picture_failed.store(true, Ordering::Relaxed);
@@ -1430,6 +1452,15 @@ pub fn render_on(
         });
         picture?;
 
+        // Announcing `muxing` is the last progress callback before the file is
+        // published. It can cancel the task, so read the flag immediately
+        // before and after it, and again after the mux has written its scratch
+        // file. Silent exports take the same path: they used to skip both the
+        // announcement and these checks.
+        op.step("mux");
+        reporter.cancelled()?;
+        reporter.emit(total_frames, total_frames, "muxing");
+        reporter.cancelled()?;
         let finished = match sound_mixed {
             None => &silent,
             Some(took) => {
@@ -1437,16 +1468,18 @@ pub fn render_on(
                     "sound mixed alongside the picture in {}",
                     concat_log::span(took?)
                 ));
-                reporter.cancelled()?;
-                reporter.emit(total_frames, total_frames, "muxing");
-                op.step("mux");
                 audio::mux(&silent, &mixed, &muxed).map_err(|error| error.to_string())?;
                 &muxed
             }
         };
+        // The last cancellation read is inside `commit_output`, immediately
+        // before the single rename that replaces the old target. If that
+        // rename succeeds the export is committed and returns success; there
+        // is no cancellation check afterwards that could misreport a finished
+        // file as withdrawn.
+        reporter.cancelled()?;
         op.end_step();
-        std::fs::rename(finished, &output)
-            .map_err(|error| format!("could not write {}: {error}", output.display()))?;
+        commit_output(finished, &output, reporter.cancel)?;
         Ok(())
     })();
     spent.note(&mut op);
@@ -1488,6 +1521,35 @@ pub fn render_on(
     }
 
     result.map(|()| output.to_string_lossy().into_owned())
+}
+
+/// Test-only, task-local fault injection for the M2/R2M export tests. It
+/// exists only in `cfg(test)` builds; production code takes `Option<()>`
+/// and has no switch or environment variable for any of this.
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TestTrigger {
+    HardwareRefusesFirstFrame,
+    HardwareStallsFirstPass,
+    AllCandidatesRefuse,
+}
+
+#[cfg(test)]
+#[derive(Clone, Default)]
+struct TestEncoderHook {
+    trigger: Option<TestTrigger>,
+    detail: &'static str,
+    backends: Option<std::sync::Arc<std::sync::Mutex<Vec<(String, bool)>>>>,
+}
+
+#[cfg(test)]
+fn render_on_with_hook(
+    request: &ExportRequest,
+    compositor: Option<WgpuCompositor>,
+    reporter: Reporter<'_>,
+    hook: TestEncoderHook,
+) -> Result<String, Halt> {
+    render_on_inner(request, compositor, reporter, Some(hook))
 }
 
 /// Renders only the timeline's sound, without drawing or encoding a single
@@ -1579,11 +1641,33 @@ pub fn render_audio(
         return Err(Halt::Cancelled);
     }
     progress(total_frames, total_frames, "muxing");
-    if let Err(error) = std::fs::rename(&temp, &output) {
+    if let Err(halt) = commit_output(&temp, &output, cancel) {
         let _ = std::fs::remove_file(&temp);
-        return Err(format!("could not write {}: {error}", output.display()).into());
+        return Err(halt);
     }
     Ok(output.to_string_lossy().into_owned())
+}
+
+/// The single commit point of an export: check cancellation once more, rename
+/// the finished scratch file onto the destination, and log how long the last
+/// cancellation read to rename took. A cancellation observed before this
+/// returns `Halt::Cancelled` and leaves both files alone. Once the rename has
+/// returned, success is final - there is deliberately no cancellation read
+/// afterwards, because a completed replacement cannot be undone by a late
+/// cancel.
+fn commit_output(finished: &Path, output: &Path, cancel: &AtomicBool) -> Result<(), Halt> {
+    let checked = std::time::Instant::now();
+    if cancel.load(Ordering::Relaxed) {
+        return Err(Halt::Cancelled);
+    }
+    std::fs::rename(finished, output)
+        .map_err(|error| format!("could not write {}: {error}", output.display()))?;
+    log::info!(
+        "export: published {} {:?} after the last cancellation check",
+        output.display(),
+        checked.elapsed()
+    );
+    Ok(())
 }
 
 /// The timeline's end and how many frames it runs for, on the frame grid the
@@ -2311,6 +2395,8 @@ fn render_picture(
     plan: Option<&parts::Plan>,
     reporter: &mut Reporter<'_>,
     spent: &mut Spent,
+    #[cfg(test)] test_hook: Option<TestEncoderHook>,
+    #[cfg(not(test))] _test_hook: Option<()>,
 ) -> Result<(), Halt> {
     let effect_offset = quantise(request.effect_time_offset, rate);
     // Whether the window lent its device: a death under the export is then
@@ -2410,18 +2496,97 @@ fn render_picture(
     // never finish, so the file is started again on the CPU's encoder -
     // slower, but it takes every frame - and the progress says so.
     'pass: loop {
+        #[cfg(test)]
+        if let Some(hook) = &test_hook {
+            if !options.software_only {
+                let simulated = match hook.trigger {
+                    Some(TestTrigger::HardwareRefusesFirstFrame) => {
+                        Some(concat_media::Error::FirstFrameRefused {
+                            operation: "encode",
+                            path: destination.to_path_buf(),
+                            detail: if hook.detail.is_empty() {
+                                "simulated hardware first-frame refusal".to_owned()
+                            } else {
+                                hook.detail.to_owned()
+                            },
+                            encoder: "hevc_nvenc",
+                            hardware: true,
+                        })
+                    }
+                    Some(TestTrigger::HardwareStallsFirstPass) => {
+                        Some(concat_media::Error::Stalled {
+                            operation: "encode",
+                            path: destination.to_path_buf(),
+                            detail: if hook.detail.is_empty() {
+                                "simulated hardware stall".to_owned()
+                            } else {
+                                hook.detail.to_owned()
+                            },
+                            hardware: true,
+                        })
+                    }
+                    Some(TestTrigger::AllCandidatesRefuse) | None => None,
+                };
+                if let Some(error) = simulated {
+                    if let Some(backends) = &hook.backends {
+                        if let Ok(mut log) = backends.lock() {
+                            log.push((format!("refused before software pass: {error}"), true));
+                        }
+                    }
+                    again_in_software(&error, &mut options, 0, total_frames)?;
+                    reporter.emit(0, total_frames, RENDERING_IN_SOFTWARE);
+                    continue 'pass;
+                }
+            }
+        }
         let stage = if options.software_only {
             RENDERING_IN_SOFTWARE
         } else {
             "rendering"
         };
         let (size, settings) = ((request.width, request.height), options.clone());
+        #[cfg(test)]
+        let open_hook = test_hook.clone();
         let open: parts::Open = Arc::new(move |path: &Path| {
-            if hdr {
+            #[cfg(test)]
+            if let Some(TestEncoderHook {
+                trigger: Some(TestTrigger::AllCandidatesRefuse),
+                detail,
+                ..
+            }) = &open_hook
+            {
+                return Err(concat_media::Error::FirstFrameRefused {
+                    operation: "encode",
+                    path: path.to_path_buf(),
+                    detail: if detail.is_empty() {
+                        "all encoding candidates refused (simulated)".to_owned()
+                    } else {
+                        (*detail).to_owned()
+                    },
+                    encoder: "all candidates",
+                    hardware: false,
+                });
+            }
+            let created = if hdr {
                 Encoder::create_hdr(path, size.0, size.1, rate, &settings, signal)
             } else {
                 Encoder::create(path, size.0, size.1, rate, &settings)
+            };
+            #[cfg(test)]
+            if let (
+                Ok(encoder),
+                Some(TestEncoderHook {
+                    backends: Some(backends),
+                    ..
+                }),
+            ) = (&created, &open_hook)
+            {
+                if let Ok(mut log) = backends.lock() {
+                    let _ = &log;
+                    log.push((encoder.encoder_name().to_owned(), encoder.on_hardware()));
+                }
             }
+            created
         });
         // Whole, or in parts taken up where a stopped export left them;
         // what it encodes with is part of what the parts are for, so a
@@ -2435,7 +2600,7 @@ fn render_picture(
             parts::warm_up(rate, !cutouts.is_empty()),
             open,
         )
-        .map_err(|error| failed_encoding(&error, &options))?;
+        .map_err(|error| format!("{}: {}", failed_encoding(&error, &options), ENCODING_ADVICE))?;
         let first = writer.first();
         spent.first = first;
         if writer.taken_up() {
@@ -3185,6 +3350,10 @@ fn again_in_software(
     options.software_only = true;
     Ok(())
 }
+
+/// Appended when opening or encoding with every candidate fails, so the error
+/// keeps the original reason and still says what a person can do next.
+const ENCODING_ADVICE: &str = "Try exporting again; if it keeps failing, choose another format or resolution, or free up disk space.";
 
 /// What an export says when its encoder failed with `error`: the reason,
 /// and on the CPU's encoder, that this was the second try.
@@ -6646,5 +6815,1097 @@ mod tests {
             begun.elapsed().as_secs_f64(),
             std::fs::metadata(&written).map_or(0, |meta| meta.len())
         );
+    }
+
+    // ---- R2M M2: existing-file protection and failure safety ---------------
+
+    fn r2m_sha256(bytes: &[u8]) -> String {
+        const K: [u32; 64] = [
+            0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4,
+            0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe,
+            0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f,
+            0x4a7484aa, 0x5cb0a9dc, 0x76f988da, 0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7,
+            0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967, 0x27b70a85, 0x2e1b2138, 0x4d2c6dfc,
+            0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85, 0xa2bfe8a1, 0xa81a664b,
+            0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070, 0x19a4c116,
+            0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+            0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7,
+            0xc67178f2,
+        ];
+        let mut h: [u32; 8] = [
+            0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab,
+            0x5be0cd19,
+        ];
+        let bit_len = (bytes.len() as u64).wrapping_mul(8);
+        let mut data = bytes.to_vec();
+        data.push(0x80);
+        while data.len() % 64 != 56 {
+            data.push(0);
+        }
+        data.extend_from_slice(&bit_len.to_be_bytes());
+        for chunk in data.chunks_exact(64) {
+            let mut w = [0u32; 64];
+            for (i, word) in chunk.chunks_exact(4).enumerate() {
+                w[i] = u32::from_be_bytes(word.try_into().expect("four bytes"));
+            }
+            for i in 16..64 {
+                let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
+                let s1 = w[i - 2].rotate_right(17) ^ w[i - 2].rotate_right(19) ^ (w[i - 2] >> 10);
+                w[i] = w[i - 16]
+                    .wrapping_add(s0)
+                    .wrapping_add(w[i - 7])
+                    .wrapping_add(s1);
+            }
+            let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut hh] = h;
+            for i in 0..64 {
+                let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
+                let ch = (e & f) ^ (!e & g);
+                let t1 = hh
+                    .wrapping_add(s1)
+                    .wrapping_add(ch)
+                    .wrapping_add(K[i])
+                    .wrapping_add(w[i]);
+                let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
+                let maj = (a & b) ^ (a & c) ^ (b & c);
+                let t2 = s0.wrapping_add(maj);
+                hh = g;
+                g = f;
+                f = e;
+                e = d.wrapping_add(t1);
+                d = c;
+                c = b;
+                b = a;
+                a = t1.wrapping_add(t2);
+            }
+            for (slot, value) in h.iter_mut().zip([a, b, c, d, e, f, g, hh]) {
+                *slot = slot.wrapping_add(value);
+            }
+        }
+        h.iter().map(|word| format!("{word:08x}")).collect()
+    }
+
+    fn r2m_file_record(path: &Path) -> serde_json::Value {
+        match std::fs::read(path) {
+            Ok(bytes) => serde_json::json!({
+                "exists": true,
+                "bytes": bytes.len(),
+                "sha256": r2m_sha256(&bytes),
+            }),
+            Err(_) => serde_json::json!({ "exists": false }),
+        }
+    }
+
+    fn r2m_scratch(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "concat-r2m-{tag}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |since| since.as_nanos())
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("a fresh test directory");
+        dir
+    }
+
+    fn r2m_video_source(dir: &Path, frames: u32) -> PathBuf {
+        let path = dir.join("source.mp4");
+        let options = EncodeOptions {
+            codec: VideoCodec::H264,
+            preset: "ultrafast".into(),
+            crf: 30,
+            hardware: false,
+            ..EncodeOptions::default()
+        };
+        let mut encoder = Encoder::create(&path, 64, 64, FrameRate::THIRTY, &options)
+            .expect("a synthetic H.264 source");
+        let mut frame = Frame::black(64, 64);
+        for index in 0..frames {
+            frame.fill([
+                (40 + index * 13) as u8,
+                (90 + index * 5) as u8,
+                (160 - index * 7) as u8,
+                255,
+            ]);
+            encoder.write_frame(&frame).expect("writes a source frame");
+        }
+        encoder.finish().expect("finishes the source");
+        path
+    }
+
+    fn r2m_tone(dir: &Path, seconds: f64) -> PathBuf {
+        let path = dir.join("tone.wav");
+        let rate = 48_000_u32;
+        let count = (seconds * f64::from(rate)).round() as u32;
+        let samples: Vec<u8> = (0..count)
+            .flat_map(|index| {
+                let t = f64::from(index) / f64::from(rate);
+                let value = (0.4 * (std::f64::consts::TAU * 440.0 * t).sin() * 32767.0) as i16;
+                let [low, high] = value.to_le_bytes();
+                [low, high, low, high]
+            })
+            .collect();
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(b"RIFF");
+        bytes.extend_from_slice(&(36 + samples.len() as u32).to_le_bytes());
+        bytes.extend_from_slice(b"WAVEfmt ");
+        for (value, width) in [
+            (16u32, 4),
+            (1, 2),
+            (2, 2),
+            (48_000, 4),
+            (192_000, 4),
+            (4, 2),
+            (16, 2),
+        ] {
+            bytes.extend_from_slice(&value.to_le_bytes()[..width]);
+        }
+        bytes.extend_from_slice(b"data");
+        bytes.extend_from_slice(&(samples.len() as u32).to_le_bytes());
+        bytes.extend_from_slice(&samples);
+        std::fs::write(&path, bytes).expect("writes the tone");
+        path
+    }
+
+    fn r2m_export_request(
+        output: &Path,
+        footage: &ExportClip,
+        sound: Option<&ExportClip>,
+        resume: Option<parts::Resume>,
+    ) -> ExportRequest {
+        let mut clips = vec![footage.clone()];
+        if let Some(sound) = sound {
+            clips.push(sound.clone());
+        }
+        ExportRequest {
+            canvas: [0, 0, 0, 255],
+            output: output.to_string_lossy().into_owned(),
+            width: 64,
+            height: 64,
+            rate_num: 30,
+            rate_den: 1,
+            crf: 30,
+            preset: "ultrafast".into(),
+            codec: VideoCodec::H264,
+            ten_bit: false,
+            rate_mode: RateMode::Vbr,
+            bitrate_kbps: 0,
+            color_range: concat_media::ColorRange::Limited,
+            color_space: ColorSpace::Sdr,
+            hdr: false,
+            effect_time_offset: 0.0,
+            clips,
+            resume,
+        }
+    }
+
+    fn r2m_leftovers(dir: &Path) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(dir)
+            .expect("lists the test directory")
+            .filter_map(|entry| entry.ok())
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .filter(|name| name.contains(".concat-"))
+            .collect();
+        names.sort();
+        names
+    }
+
+    fn r2m_record(name: &str, record: &serde_json::Value) {
+        eprintln!("R2M_PROTECTION|{name}|{record}");
+        if let Some(dir) = std::env::var_os("CONCAT_R2M_PROTECTION_OUT") {
+            let dir = PathBuf::from(dir);
+            std::fs::create_dir_all(&dir).expect("protection evidence directory");
+            std::fs::write(
+                dir.join(format!("{name}.json")),
+                serde_json::to_vec_pretty(record).expect("json"),
+            )
+            .expect("writes a protection record");
+        }
+    }
+
+    /// The SHA-256 helper used in the M2 records must itself be right.
+    #[test]
+    fn r2m_record_hash_helper_matches_sha256() {
+        assert_eq!(
+            r2m_sha256(b"abc"),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+        assert_eq!(
+            r2m_sha256(b""),
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        );
+    }
+
+    /// The commit point checks cancellation before the rename and never
+    /// consults it afterwards, so a finished replacement cannot be reported
+    /// as cancelled.
+    #[test]
+    fn r2m_commit_is_final_once_the_rename_has_returned() {
+        let dir = r2m_scratch("commit-point");
+        let temp = dir.join("finished.tmp");
+        let output = dir.join("published.mp4");
+        std::fs::write(&temp, b"new-export").expect("finished scratch");
+        std::fs::write(&output, b"old-export").expect("old target");
+        let cancel = AtomicBool::new(false);
+        let record = commit_output(&temp, &output, &cancel).is_ok();
+        cancel.store(true, Ordering::SeqCst);
+        let after_rename = r2m_file_record(&output);
+        let temp_gone = !temp.exists();
+
+        let temp2 = dir.join("finished2.tmp");
+        let output2 = dir.join("published2.mp4");
+        std::fs::write(&temp2, b"new-export-2").expect("second scratch");
+        std::fs::write(&output2, b"old-export-2").expect("second old target");
+        let cancel2 = AtomicBool::new(true);
+        let refused = commit_output(&temp2, &output2, &cancel2);
+        let refused_old = r2m_file_record(&output2);
+        let refused_temp_kept = temp2.exists();
+        let json = serde_json::json!({
+            "case": "commit_point",
+            "renamed": record,
+            "cancel_set_after_rename": cancel.load(Ordering::SeqCst),
+            "after_rename": after_rename,
+            "scratch_gone": temp_gone,
+            "cancel_before_rename": format!("{refused:?}"),
+            "cancelled_target": refused_old,
+            "cancelled_scratch_kept": refused_temp_kept,
+        });
+        r2m_record("commit-point", &json);
+        assert!(record, "the rename committed the export");
+        assert_eq!(after_rename["bytes"], 10, "published file is the new one");
+        assert!(temp_gone, "scratch name was moved away");
+        assert_eq!(refused, Err(Halt::Cancelled));
+        assert_eq!(refused_old["bytes"], 12, "cancelled target kept");
+        assert_eq!(
+            r2m_sha256(b"old-export-2"),
+            refused_old["sha256"].as_str().unwrap_or("")
+        );
+        assert!(refused_temp_kept, "cancelled scratch is left for cleanup");
+        assert!(std::fs::remove_dir_all(&dir).is_ok());
+    }
+
+    /// M2: cancelling from the progress callback that first announces `muxing`
+    /// must stop before the rename, leave the old target byte-for-byte intact,
+    /// leave no scratch files, and release the export so a fresh job succeeds.
+    #[test]
+    fn r2m_cancelling_when_muxing_begins_keeps_the_existing_export() {
+        if WgpuCompositor::new().is_none() {
+            eprintln!("R2M_PROTECTION|cancel-av-muxing|skipped: no renderer");
+            return;
+        }
+        let dir = r2m_scratch("cancel-av-muxing");
+        let source = r2m_video_source(&dir, 12);
+        let tone = r2m_tone(&dir, 0.4);
+        let mut footage = clip("video", 0, 0.0, 0.4, 0.0);
+        footage.path = source.to_string_lossy().into_owned();
+        footage.media_width = Some(64);
+        footage.media_height = Some(64);
+        footage.has_audio = Some(false);
+        let mut sound = clip("audio", 1, 0.0, 0.4, 0.0);
+        sound.path = tone.to_string_lossy().into_owned();
+        sound.has_audio = Some(true);
+        let output = dir.join("out.mp4");
+        std::fs::write(&output, b"existing-export-before-cancellation").expect("old target");
+        let before = r2m_file_record(&output);
+        let request = r2m_export_request(&output, &footage, Some(&sound), None);
+
+        let cancel = AtomicBool::new(false);
+        let mut stages = Vec::new();
+        let mut mux_hits = 0usize;
+        let mut mux_frames = None;
+        let result = {
+            let mut progress = |frame: i64, total: i64, stage: &'static str| {
+                stages.push(stage.to_owned());
+                if stage == "muxing" {
+                    mux_hits += 1;
+                    mux_frames = Some((frame, total));
+                    cancel.store(true, Ordering::SeqCst);
+                }
+            };
+            render_on(
+                &request,
+                None,
+                Reporter {
+                    progress: &mut progress,
+                    cancel: &cancel,
+                },
+            )
+        };
+        let after_cancel = r2m_file_record(&output);
+        let leftovers = r2m_leftovers(&dir);
+
+        let next_output = dir.join("next.mp4");
+        let next_request = r2m_export_request(&next_output, &footage, Some(&sound), None);
+        let next_cancel = AtomicBool::new(false);
+        let mut next_progress = |_: i64, _: i64, _: &'static str| {};
+        let next_result = render_on(
+            &next_request,
+            None,
+            Reporter {
+                progress: &mut next_progress,
+                cancel: &next_cancel,
+            },
+        );
+        let next_info = concat_media::probe(&next_output).ok();
+        let next_has_audio = next_info
+            .as_ref()
+            .and_then(|info| info.audio.as_ref())
+            .is_some();
+        let next_has_video = next_info
+            .as_ref()
+            .and_then(|info| info.video.as_ref())
+            .is_some();
+        let next_cleanup = std::fs::remove_dir_all(&dir).is_ok();
+        let record = serde_json::json!({
+            "case": "cancel_on_first_muxing_with_sound",
+            "return": format!("{result:?}"),
+            "mux_hits": mux_hits,
+            "mux_frames": mux_frames,
+            "stages": stages,
+            "before": before,
+            "after_cancel": after_cancel,
+            "leftovers": leftovers,
+            "next_task": {
+                "return": format!("{next_result:?}"),
+                "has_video": next_has_video,
+                "has_audio": next_has_audio,
+            },
+            "cleanup_removed_all": next_cleanup,
+        });
+        r2m_record("cancel-av-muxing", &record);
+        assert_eq!(mux_hits, 1, "muxing progress was announced once");
+        assert_eq!(mux_frames, Some((12, 12)), "muxing announces the end");
+        assert_eq!(result, Err(Halt::Cancelled), "cancel during muxing wins");
+        assert_eq!(before, after_cancel, "old target is untouched");
+        assert!(leftovers.is_empty(), "no scratch left: {leftovers:?}");
+        assert!(next_result.is_ok(), "next task: {next_result:?}");
+        assert!(
+            next_has_video && next_has_audio,
+            "next task wrote video+audio"
+        );
+        assert!(next_cleanup, "resources released before cleanup");
+    }
+
+    /// M2: the silent path announces `muxing` too and honours the same
+    /// cancellation guard, rather than bypassing it into the rename.
+    #[test]
+    fn r2m_cancelling_a_silent_export_at_muxing_keeps_the_existing_file() {
+        if WgpuCompositor::new().is_none() {
+            eprintln!("R2M_PROTECTION|cancel-silent-muxing|skipped: no renderer");
+            return;
+        }
+        let dir = r2m_scratch("cancel-silent-muxing");
+        let source = r2m_video_source(&dir, 12);
+        let mut footage = clip("video", 0, 0.0, 0.4, 0.0);
+        footage.path = source.to_string_lossy().into_owned();
+        footage.media_width = Some(64);
+        footage.media_height = Some(64);
+        footage.has_audio = Some(false);
+        let output = dir.join("silent.mp4");
+        std::fs::write(&output, b"old-silent-export").expect("old silent target");
+        let before = r2m_file_record(&output);
+        let request = r2m_export_request(&output, &footage, None, None);
+
+        let cancel = AtomicBool::new(false);
+        let mut mux_hits = 0usize;
+        let result = {
+            let mut progress = |frame: i64, total: i64, stage: &'static str| {
+                if stage == "muxing" {
+                    assert_eq!((frame, total), (12, 12));
+                    mux_hits += 1;
+                    cancel.store(true, Ordering::SeqCst);
+                }
+            };
+            render_on(
+                &request,
+                None,
+                Reporter {
+                    progress: &mut progress,
+                    cancel: &cancel,
+                },
+            )
+        };
+        let after_cancel = r2m_file_record(&output);
+        let leftovers = r2m_leftovers(&dir);
+        let record = serde_json::json!({
+            "case": "cancel_on_first_muxing_silent",
+            "return": format!("{result:?}"),
+            "mux_hits": mux_hits,
+            "before": before,
+            "after_cancel": after_cancel,
+            "leftovers": leftovers,
+        });
+        r2m_record("cancel-silent-muxing", &record);
+        assert_eq!(mux_hits, 1, "the silent path announces muxing once");
+        assert_eq!(result, Err(Halt::Cancelled));
+        assert_eq!(before, after_cancel, "the old silent target is untouched");
+        assert!(leftovers.is_empty(), "no scratch left: {leftovers:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// M2: cancel during audio-only rendering at its `muxing` callback; the
+    /// old file stays and a fresh independent audio export works afterwards.
+    #[test]
+    fn r2m_cancelling_audio_muxing_keeps_the_existing_m4a() {
+        let dir = r2m_scratch("cancel-audio-muxing");
+        let tone = r2m_tone(&dir, 0.4);
+        let mut sound = clip("audio", 0, 0.0, 0.4, 0.0);
+        sound.path = tone.to_string_lossy().into_owned();
+        sound.has_audio = Some(true);
+        let output = dir.join("out.m4a");
+        std::fs::write(&output, b"old-audio-export").expect("old audio target");
+        let before = r2m_file_record(&output);
+        let request = r2m_export_request(&output, &sound, None, None);
+
+        let cancel = AtomicBool::new(false);
+        let mut mux_hits = 0usize;
+        let result = {
+            let mut progress = |frame: i64, total: i64, stage: &'static str| {
+                if stage == "muxing" {
+                    assert_eq!(frame, total);
+                    mux_hits += 1;
+                    cancel.store(true, Ordering::SeqCst);
+                }
+            };
+            render_audio(&request, &cancel, |frame, total, stage| {
+                progress(frame, total, stage)
+            })
+        };
+        let after_cancel = r2m_file_record(&output);
+        let leftovers = r2m_leftovers(&dir);
+
+        let next_output = dir.join("next.m4a");
+        let next_request = r2m_export_request(&next_output, &sound, None, None);
+        let next_cancel = AtomicBool::new(false);
+        let next_result = render_audio(&next_request, &next_cancel, |_, _, _| {});
+        let next_info = concat_media::probe(&next_output).ok();
+        let has_audio = next_info
+            .as_ref()
+            .and_then(|info| info.audio.as_ref())
+            .is_some();
+        let record = serde_json::json!({
+            "case": "cancel_audio_on_first_muxing",
+            "return": format!("{result:?}"),
+            "mux_hits": mux_hits,
+            "before": before,
+            "after_cancel": after_cancel,
+            "leftovers": leftovers,
+            "next_task": { "return": format!("{next_result:?}"), "has_audio": has_audio },
+        });
+        r2m_record("cancel-audio-muxing", &record);
+        assert_eq!(mux_hits, 1);
+        assert_eq!(result, Err(Halt::Cancelled));
+        assert_eq!(before, after_cancel, "old m4a untouched");
+        assert!(leftovers.is_empty(), "no scratch left: {leftovers:?}");
+        assert!(next_result.is_ok(), "next audio export: {next_result:?}");
+        assert!(has_audio, "next audio file has sound");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// M2: a cancel while frames are rendering removes partial parts and leaves
+    /// the old output alone; a failed export keeps its parts and resumes.
+    #[test]
+    fn r2m_cancelling_while_rendering_cleans_parts_and_keeps_existing() {
+        if WgpuCompositor::new().is_none() {
+            eprintln!("R2M_PROTECTION|cancel-render-parts|skipped: no renderer");
+            return;
+        }
+        let dir = r2m_scratch("cancel-render-parts");
+        let source = r2m_video_source(&dir, 15);
+        let mut footage = clip("video", 0, 0.0, 0.5, 0.0);
+        footage.path = source.to_string_lossy().into_owned();
+        footage.media_width = Some(64);
+        footage.media_height = Some(64);
+        footage.has_audio = Some(false);
+        let output = dir.join("split.mp4");
+        std::fs::write(&output, b"old-split-output").expect("old target");
+        let before = r2m_file_record(&output);
+        let resume = parts::Resume {
+            key: "r2m-cancel-parts".into(),
+            part_frames: Some(5),
+            stop_after: None,
+        };
+        let request = r2m_export_request(&output, &footage, None, Some(resume));
+
+        let cancel = AtomicBool::new(false);
+        let mut first_rendering = None;
+        let mut render_hits = 0usize;
+        let result = {
+            let mut progress = |frame: i64, total: i64, stage: &'static str| {
+                if stage == "rendering" && first_rendering.is_none() {
+                    first_rendering = Some((frame, total));
+                    render_hits += 1;
+                    cancel.store(true, Ordering::SeqCst);
+                }
+            };
+            render_on(
+                &request,
+                None,
+                Reporter {
+                    progress: &mut progress,
+                    cancel: &cancel,
+                },
+            )
+        };
+        let after_cancel = r2m_file_record(&output);
+        let leftovers = r2m_leftovers(&dir);
+        let record = serde_json::json!({
+            "case": "cancel_during_render_with_parts",
+            "return": format!("{result:?}"),
+            "render_hits": render_hits,
+            "first_rendering": first_rendering,
+            "before": before,
+            "after_cancel": after_cancel,
+            "leftovers": leftovers,
+        });
+        r2m_record("cancel-render-parts", &record);
+        assert_eq!(render_hits, 1);
+        assert_eq!(result, Err(Halt::Cancelled));
+        assert_eq!(before, after_cancel);
+        assert!(leftovers.is_empty(), "cancel removes parts: {leftovers:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn r2m_decode_frames(path: &Path) -> usize {
+        let mut decoder =
+            concat_media::Decoder::open(path, &concat_media::DecodeOptions::default())
+                .expect("opens exported file");
+        let mut count = 0usize;
+        while decoder.next_frame().expect("decodes").is_some() {
+            count += 1;
+        }
+        count
+    }
+
+    /// M2: stop after one part, keep the old target and the parts; the same
+    /// setting resumes from frame 5 and replaces the target once with the
+    /// complete file; a changed encoder setting starts afresh instead of
+    /// joining the old parts.
+    #[test]
+    fn r2m_failed_parts_resume_only_with_a_matching_fingerprint() {
+        if WgpuCompositor::new().is_none() {
+            eprintln!("R2M_PROTECTION|parts-resume|skipped: no renderer");
+            return;
+        }
+        let dir = r2m_scratch("parts-resume");
+        let source = r2m_video_source(&dir, 15);
+        let mut footage = clip("video", 0, 0.0, 0.5, 0.0);
+        footage.path = source.to_string_lossy().into_owned();
+        footage.media_width = Some(64);
+        footage.media_height = Some(64);
+        footage.has_audio = Some(false);
+        let resume = |stop_after| parts::Resume {
+            key: "r2m-parts-resume".into(),
+            part_frames: Some(5),
+            stop_after,
+        };
+
+        // A failed export leaves the old target untouched and its parts kept.
+        let output = dir.join("resume.mp4");
+        std::fs::write(&output, b"old-before-resume").expect("old target");
+        let old_before = r2m_file_record(&output);
+        let first_request = r2m_export_request(&output, &footage, None, Some(resume(Some(1))));
+        let first = {
+            let cancel = AtomicBool::new(false);
+            let mut progress = |_: i64, _: i64, _: &'static str| {};
+            render_on(
+                &first_request,
+                None,
+                Reporter {
+                    progress: &mut progress,
+                    cancel: &cancel,
+                },
+            )
+        };
+        let after_failed = r2m_file_record(&output);
+        let parts_dir = parts::folder_for(&output);
+        let kept_manifest = std::fs::read_to_string(parts_dir.join("manifest")).ok();
+        let kept_files: Vec<String> = std::fs::read_dir(&parts_dir)
+            .map(|entries| {
+                entries
+                    .filter_map(|entry| entry.ok())
+                    .map(|entry| entry.file_name().to_string_lossy().into_owned())
+                    .collect()
+            })
+            .unwrap_or_default();
+        let failed_leftovers = r2m_leftovers(&dir);
+
+        let resume_request = r2m_export_request(&output, &footage, None, Some(resume(None)));
+        let mut resume_progress = Vec::new();
+        let resumed = {
+            let cancel = AtomicBool::new(false);
+            let mut progress = |frame: i64, total: i64, stage: &'static str| {
+                if stage == "rendering" {
+                    resume_progress.push((frame, total));
+                }
+            };
+            render_on(
+                &resume_request,
+                None,
+                Reporter {
+                    progress: &mut progress,
+                    cancel: &cancel,
+                },
+            )
+        };
+        let after_resume = r2m_file_record(&output);
+        let resume_frames = if resumed.is_ok() {
+            r2m_decode_frames(&output)
+        } else {
+            0
+        };
+        let resume_leftovers = r2m_leftovers(&dir);
+
+        // A different encoder setting under the same edit key starts afresh.
+        let mismatch = dir.join("mismatch.mp4");
+        std::fs::write(&mismatch, b"old-before-mismatch").expect("old mismatch target");
+        let mismatch_first_request =
+            r2m_export_request(&mismatch, &footage, None, Some(resume(Some(1))));
+        let mismatch_first = {
+            let cancel = AtomicBool::new(false);
+            let mut progress = |_: i64, _: i64, _: &'static str| {};
+            render_on(
+                &mismatch_first_request,
+                None,
+                Reporter {
+                    progress: &mut progress,
+                    cancel: &cancel,
+                },
+            )
+        };
+        let mismatch_parts = parts::folder_for(&mismatch);
+        let old_manifest = std::fs::read_to_string(mismatch_parts.join("manifest")).ok();
+        let mut changed = r2m_export_request(&mismatch, &footage, None, Some(resume(None)));
+        changed.preset = "superfast".into();
+        let mismatch_progress = std::sync::Mutex::new(Vec::new());
+        let mismatch_result = {
+            let cancel = AtomicBool::new(false);
+            let mut progress = |frame: i64, total: i64, stage: &'static str| {
+                if stage == "rendering" {
+                    mismatch_progress.lock().expect("lock").push((frame, total));
+                }
+            };
+            render_on(
+                &changed,
+                None,
+                Reporter {
+                    progress: &mut progress,
+                    cancel: &cancel,
+                },
+            )
+        };
+        let new_manifest = std::fs::read_to_string(mismatch_parts.join("manifest")).ok();
+        let mismatch_frames = if mismatch_result.is_ok() {
+            r2m_decode_frames(&mismatch)
+        } else {
+            0
+        };
+        let mismatch_progress = mismatch_progress.into_inner().expect("lock");
+
+        let record = serde_json::json!({
+            "case": "parts_failed_then_restart",
+            "first_return": format!("{first:?}"),
+            "old_before": old_before,
+            "after_failed": after_failed,
+            "parts_kept_manifest": kept_manifest,
+            "parts_kept_files": kept_files,
+            "failed_leftovers": failed_leftovers,
+            "resume": {
+                "return": format!("{resumed:?}"),
+                "progress": resume_progress,
+                "after": after_resume,
+                "frames": resume_frames,
+                "leftovers": resume_leftovers,
+            },
+            "mismatch": {
+                "first_return": format!("{mismatch_first:?}"),
+                "old_manifest": old_manifest,
+                "changed_return": format!("{mismatch_result:?}"),
+                "progress": mismatch_progress,
+                "new_manifest": new_manifest,
+                "frames": mismatch_frames,
+            },
+        });
+        r2m_record("parts-failed", &record);
+
+        assert!(
+            first.as_ref().is_err_and(|halt| !halt.is_cancelled()),
+            "{first:?}"
+        );
+        assert_eq!(old_before, after_failed, "failed export keeps old target");
+        assert!(kept_manifest.is_some(), "failed export keeps its parts");
+        assert!(
+            failed_leftovers
+                .iter()
+                .any(|name| name.contains("concat-parts")),
+            "failed export leaves its parts folder: {failed_leftovers:?}"
+        );
+        assert!(resumed.is_ok(), "matching parts resume: {resumed:?}");
+        assert_eq!(
+            resume_progress.first(),
+            Some(&(5, 15)),
+            "resumed from part 1 end"
+        );
+        assert_eq!(resume_frames, 15, "resumed output has every frame");
+        assert_ne!(old_before, after_resume, "successful resume replaces once");
+        assert!(
+            resume_leftovers.is_empty(),
+            "success cleans parts: {resume_leftovers:?}"
+        );
+
+        assert!(
+            mismatch_first
+                .as_ref()
+                .is_err_and(|halt| !halt.is_cancelled()),
+            "{mismatch_first:?}"
+        );
+        assert!(
+            mismatch_result.is_ok(),
+            "changed settings restart: {mismatch_result:?}"
+        );
+        assert_eq!(
+            mismatch_progress.first(),
+            Some(&(0, 15)),
+            "changed settings render from frame 0, not from old parts"
+        );
+        assert_eq!(mismatch_frames, 15, "restarted output is complete");
+        assert_ne!(old_manifest, new_manifest, "fingerprint changed");
+        assert!(
+            r2m_leftovers(&dir).is_empty(),
+            "success cleans all leftovers"
+        );
+        assert!(std::fs::remove_dir_all(&dir).is_ok(), "resources released");
+    }
+
+    fn r2m_hook_backends() -> std::sync::Arc<std::sync::Mutex<Vec<(String, bool)>>> {
+        std::sync::Arc::new(std::sync::Mutex::new(Vec::new()))
+    }
+
+    /// M2, actual export entry: a simulated hardware first-frame refusal makes
+    /// one software restart that renders through the real encoder and replaces
+    /// the old target with a complete file. The backend log proves the second
+    /// pass ran on a software encoder.
+    #[test]
+    fn r2m_export_retries_a_first_frame_refusal_once_in_software() {
+        if WgpuCompositor::new().is_none() {
+            eprintln!("R2M_PROTECTION|retry-first-frame|skipped: no renderer");
+            return;
+        }
+        let dir = r2m_scratch("retry-first-frame");
+        let source = r2m_video_source(&dir, 12);
+        let mut footage = clip("video", 0, 0.0, 0.4, 0.0);
+        footage.path = source.to_string_lossy().into_owned();
+        footage.media_width = Some(64);
+        footage.media_height = Some(64);
+        footage.has_audio = Some(false);
+        let output = dir.join("out.mp4");
+        std::fs::write(&output, b"old-before-first-frame-retry").expect("old target");
+        let before = r2m_file_record(&output);
+        let request = r2m_export_request(&output, &footage, None, None);
+        let backends = r2m_hook_backends();
+        let hook = TestEncoderHook {
+            trigger: Some(TestTrigger::HardwareRefusesFirstFrame),
+            detail: "Generic error in an external library",
+            backends: Some(backends.clone()),
+        };
+        let cancel = AtomicBool::new(false);
+        let mut stages = Vec::new();
+        let result = {
+            let mut progress = |frame: i64, total: i64, stage: &'static str| {
+                stages.push((frame, total, stage.to_owned()));
+            };
+            render_on_with_hook(
+                &request,
+                None,
+                Reporter {
+                    progress: &mut progress,
+                    cancel: &cancel,
+                },
+                hook,
+            )
+        };
+        let backends = backends.lock().expect("backend log").clone();
+        let after = r2m_file_record(&output);
+        let frames = if result.is_ok() {
+            r2m_decode_frames(&output)
+        } else {
+            0
+        };
+        let record = serde_json::json!({
+            "case": "first_frame_refusal_retries_once",
+            "return": format!("{result:?}"),
+            "stages": stages,
+            "backends": backends,
+            "before": before,
+            "after": after,
+            "frames": frames,
+            "leftovers": r2m_leftovers(&dir),
+        });
+        r2m_record("retry-first-frame", &record);
+        assert!(result.is_ok(), "the software retry finishes: {result:?}");
+        assert_eq!(frames, 12, "the retried export has every frame");
+        assert_ne!(before, after, "the successful retry replaces the target");
+        assert!(
+            stages
+                .iter()
+                .any(|(_, _, stage)| stage == RENDERING_IN_SOFTWARE),
+            "progress announces the software pass: {stages:?}"
+        );
+        assert_eq!(
+            backends
+                .iter()
+                .filter(|(name, _)| name.starts_with("refused before software pass"))
+                .count(),
+            1,
+            "exactly one simulated refusal: {backends:?}"
+        );
+        let actual: Vec<&(String, bool)> = backends
+            .iter()
+            .filter(|(name, _)| !name.starts_with("refused before software pass"))
+            .collect();
+        assert!(!actual.is_empty(), "the real second pass opened an encoder");
+        assert!(
+            actual.iter().all(|(_, hardware)| !*hardware),
+            "the retry used software encoders only: {actual:?}"
+        );
+        assert!(r2m_leftovers(&dir).is_empty());
+        assert!(std::fs::remove_dir_all(&dir).is_ok());
+    }
+
+    /// M2, actual export entry: a simulated hardware stall at frame zero takes
+    /// the same single software restart and finishes on the CPU encoder.
+    #[test]
+    fn r2m_export_retries_a_hardware_stall_once_in_software() {
+        if WgpuCompositor::new().is_none() {
+            eprintln!("R2M_PROTECTION|retry-hardware-stall|skipped: no renderer");
+            return;
+        }
+        let dir = r2m_scratch("retry-hardware-stall");
+        let source = r2m_video_source(&dir, 12);
+        let mut footage = clip("video", 0, 0.0, 0.4, 0.0);
+        footage.path = source.to_string_lossy().into_owned();
+        footage.media_width = Some(64);
+        footage.media_height = Some(64);
+        footage.has_audio = Some(false);
+        let output = dir.join("stall.mp4");
+        std::fs::write(&output, b"old-before-stall-retry").expect("old target");
+        let before = r2m_file_record(&output);
+        let request = r2m_export_request(&output, &footage, None, None);
+        let backends = r2m_hook_backends();
+        let hook = TestEncoderHook {
+            trigger: Some(TestTrigger::HardwareStallsFirstPass),
+            detail: "the encoder took no frame for 10 seconds",
+            backends: Some(backends.clone()),
+        };
+        let cancel = AtomicBool::new(false);
+        let mut stages = Vec::new();
+        let result = {
+            let mut progress = |frame: i64, total: i64, stage: &'static str| {
+                stages.push((frame, total, stage.to_owned()));
+            };
+            render_on_with_hook(
+                &request,
+                None,
+                Reporter {
+                    progress: &mut progress,
+                    cancel: &cancel,
+                },
+                hook,
+            )
+        };
+        let backends = backends.lock().expect("backend log").clone();
+        let after = r2m_file_record(&output);
+        let frames = if result.is_ok() {
+            r2m_decode_frames(&output)
+        } else {
+            0
+        };
+        let record = serde_json::json!({
+            "case": "hardware_stall_retries_once",
+            "return": format!("{result:?}"),
+            "stages": stages,
+            "backends": backends,
+            "before": before,
+            "after": after,
+            "frames": frames,
+            "leftovers": r2m_leftovers(&dir),
+        });
+        r2m_record("retry-hardware-stall", &record);
+        assert!(result.is_ok(), "the software retry finishes: {result:?}");
+        assert_eq!(frames, 12);
+        assert_ne!(before, after);
+        assert!(
+            stages
+                .iter()
+                .any(|(_, _, stage)| stage == RENDERING_IN_SOFTWARE)
+        );
+        assert_eq!(
+            backends
+                .iter()
+                .filter(|(name, _)| name.starts_with("refused before software pass"))
+                .count(),
+            1,
+            "exactly one retry: {backends:?}"
+        );
+        let actual: Vec<&(String, bool)> = backends
+            .iter()
+            .filter(|(name, _)| !name.starts_with("refused before software pass"))
+            .collect();
+        assert!(!actual.is_empty());
+        assert!(actual.iter().all(|(_, hardware)| !*hardware), "{actual:?}");
+        assert!(r2m_leftovers(&dir).is_empty());
+        assert!(std::fs::remove_dir_all(&dir).is_ok());
+    }
+
+    /// M2, actual export entry: when every candidate refuses at open, the
+    /// original reason and an actionable hint are reported, the old target is
+    /// untouched, no parts are kept, and no retry is attempted.
+    #[test]
+    fn r2m_export_all_candidates_fail_keeps_the_target_and_explains() {
+        if WgpuCompositor::new().is_none() {
+            eprintln!("R2M_PROTECTION|all-candidates-fail|skipped: no renderer");
+            return;
+        }
+        let dir = r2m_scratch("all-candidates-fail");
+        let source = r2m_video_source(&dir, 12);
+        let mut footage = clip("video", 0, 0.0, 0.4, 0.0);
+        footage.path = source.to_string_lossy().into_owned();
+        footage.media_width = Some(64);
+        footage.media_height = Some(64);
+        footage.has_audio = Some(false);
+        let output = dir.join("failed.mp4");
+        std::fs::write(&output, b"keep-this-old-export").expect("old target");
+        let before = r2m_file_record(&output);
+        let request = r2m_export_request(&output, &footage, None, None);
+        let backends = r2m_hook_backends();
+        let hook = TestEncoderHook {
+            trigger: Some(TestTrigger::AllCandidatesRefuse),
+            detail: "hevc_mf opened but refused its first frame: Generic error in an external library",
+            backends: Some(backends.clone()),
+        };
+        let cancel = AtomicBool::new(false);
+        let mut stages = Vec::new();
+        let result = {
+            let mut progress = |frame: i64, total: i64, stage: &'static str| {
+                stages.push((frame, total, stage.to_owned()));
+            };
+            render_on_with_hook(
+                &request,
+                None,
+                Reporter {
+                    progress: &mut progress,
+                    cancel: &cancel,
+                },
+                hook,
+            )
+        };
+        let message = match &result {
+            Err(Halt::Failed(message)) => message.clone(),
+            other => panic!("expected a failure, got {other:?}"),
+        };
+        let backends = backends.lock().expect("backend log").clone();
+        let after = r2m_file_record(&output);
+        let leftovers = r2m_leftovers(&dir);
+        let record = serde_json::json!({
+            "case": "all_candidates_fail",
+            "return": format!("{result:?}"),
+            "message": message,
+            "stages": stages,
+            "backends": backends,
+            "before": before,
+            "after": after,
+            "leftovers": leftovers,
+        });
+        r2m_record("all-candidates-fail", &record);
+        assert!(
+            message.contains("hevc_mf opened but refused its first frame"),
+            "original reason kept: {message}"
+        );
+        assert!(
+            message.contains("Try exporting again") && message.contains("free up disk space"),
+            "actionable hint present: {message}"
+        );
+        assert_eq!(before, after, "old target is untouched");
+        assert!(
+            leftovers.is_empty(),
+            "failed open leaves no parts: {leftovers:?}"
+        );
+        assert!(
+            !stages
+                .iter()
+                .any(|(_, _, stage)| stage == RENDERING_IN_SOFTWARE),
+            "no software retry for an open failure: {stages:?}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// M2: a decode/input failure at the actual export entry never retries in
+    /// software and never replaces the old target.
+    #[test]
+    fn r2m_export_input_failure_does_not_retry_or_replace() {
+        if WgpuCompositor::new().is_none() {
+            eprintln!("R2M_PROTECTION|input-failure|skipped: no renderer");
+            return;
+        }
+        let dir = r2m_scratch("input-failure");
+        let mut footage = clip("video", 0, 0.0, 0.4, 0.0);
+        footage.path = dir
+            .join("missing-source.mp4")
+            .to_string_lossy()
+            .into_owned();
+        footage.media_width = Some(64);
+        footage.media_height = Some(64);
+        footage.has_audio = Some(false);
+        let output = dir.join("input-fail.mp4");
+        std::fs::write(&output, b"old-target-survives-input-failure").expect("old target");
+        let before = r2m_file_record(&output);
+        let request = r2m_export_request(&output, &footage, None, None);
+        let backends = r2m_hook_backends();
+        let hook = TestEncoderHook {
+            trigger: None,
+            detail: "",
+            backends: Some(backends.clone()),
+        };
+        let cancel = AtomicBool::new(false);
+        let mut stages = Vec::new();
+        let result = {
+            let mut progress = |frame: i64, total: i64, stage: &'static str| {
+                stages.push((frame, total, stage.to_owned()));
+            };
+            render_on_with_hook(
+                &request,
+                None,
+                Reporter {
+                    progress: &mut progress,
+                    cancel: &cancel,
+                },
+                hook,
+            )
+        };
+        let backends = backends.lock().expect("backend log").clone();
+        let after = r2m_file_record(&output);
+        let record = serde_json::json!({
+            "case": "input_failure_no_retry",
+            "return": format!("{result:?}"),
+            "stages": stages,
+            "backends": backends,
+            "before": before,
+            "after": after,
+            "leftovers": r2m_leftovers(&dir),
+        });
+        r2m_record("input-failure", &record);
+        assert!(matches!(result, Err(Halt::Failed(_))), "{result:?}");
+        assert_eq!(before, after, "old target survives a missing source");
+        assert!(
+            !stages
+                .iter()
+                .any(|(_, _, stage)| stage == RENDERING_IN_SOFTWARE),
+            "no software restart on an input failure: {stages:?}"
+        );
+        assert!(
+            backends.len() <= 1,
+            "the input failure did not reopen encoders for a retry: {backends:?}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
