@@ -25,7 +25,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use concat_core::Halt;
 use concat_doc::commands::Command;
-use concat_doc::model::MediaId;
+use concat_doc::model::{ItemId, LaneId, MediaId};
 use concat_host::sounds::{self, Catalogue, Library, Sound};
 use slint::SharedString;
 
@@ -1070,6 +1070,173 @@ impl Studio {
         if let Some(id) = created {
             self.selection = vec![id];
         }
+    }
+
+    /// One automatic pass of SFX Kit sounds: reads the showing timeline for
+    /// cuts, transitions, titles, shapes, overlays, logos and keyframed
+    /// zooms, picks a kit sound for each from the catalogue's own metadata,
+    /// and lays them on lanes of their own below everything with the kit's
+    /// `under_voiceover_db` under speech. A second pass replaces what the
+    /// first laid. Answers with the one-line summary and shows it.
+    pub fn auto_sfx(
+        &mut self,
+        style: Option<concat_host::autosfx::Style>,
+        max_count: Option<usize>,
+    ) -> Result<String, String> {
+        use concat_host::autosfx::{self, AUTO_SFX_NAME_PREFIX, Options};
+        let doc = self.committed().clone();
+        let Some(sequence) = crate::doc_view::showing(&doc) else {
+            let message = "请先打开一个项目，并切到要配音效的时间线。".to_owned();
+            self.notify(&message, true);
+            return Err(message);
+        };
+        let options = Options {
+            style: style.unwrap_or_default(),
+            max_count,
+            ..Options::default()
+        };
+        let plan = autosfx::plan(&doc, sequence, &self.sounds.catalogue, &options);
+        if plan.placements.is_empty() {
+            let message = plan.summary();
+            self.notify(&message, true);
+            return Err(message);
+        }
+        let summary = plan.summary();
+
+        // Take the last pass's clips away, and the lanes they alone held.
+        let old: Vec<ItemId> = crate::doc_view::items_of(&doc, sequence)
+            .into_iter()
+            .filter(|(_, item)| item.name.starts_with(AUTO_SFX_NAME_PREFIX))
+            .map(|(id, _)| id)
+            .collect();
+        if !old.is_empty() {
+            let old_lanes: HashSet<LaneId> = old
+                .iter()
+                .filter_map(|id| doc.items.get(*id).map(|item| item.lane))
+                .collect();
+            self.apply(Command::RemoveClips {
+                items: old,
+                ripple: false,
+            });
+            for lane in old_lanes {
+                let now = self.committed();
+                let empty = now.items.index().on_lane(lane).next().is_none();
+                let alone = now.lanes.index().of(sequence).count() > 1;
+                if empty && alone {
+                    self.apply(Command::RemoveTrack { lane });
+                }
+            }
+        }
+
+        // Resolve each sound to its file in the bank; skip any that is gone.
+        let mut missing = 0usize;
+        let mut work: Vec<(concat_host::autosfx::Placement, String, PathBuf)> = Vec::new();
+        for placement in plan.placements {
+            match self
+                .sounds
+                .file_of(&format!("concat-{}", placement.sound_id))
+            {
+                Some((name, path)) if path.is_file() => work.push((placement, name, path)),
+                _ => missing += 1,
+            }
+        }
+        if work.is_empty() {
+            let message = "SFX Kit 音效文件不在本机：请先在 audio-bank 导入 SFX Kit。".to_owned();
+            self.notify(&message, true);
+            return Err(message);
+        }
+
+        // Lanes of their own at the bottom of the stack: first fit over the
+        // sounds that overlap in time.
+        let mut lane_ends: Vec<f64> = Vec::new();
+        let mut assignment: Vec<usize> = Vec::with_capacity(work.len());
+        for (placement, _, _) in &work {
+            let end = placement.start + placement.duration.max(0.0);
+            let slot = lane_ends.iter().position(|last| *last <= placement.start + 0.001);
+            match slot {
+                Some(i) => {
+                    lane_ends[i] = end;
+                    assignment.push(i);
+                }
+                None => {
+                    lane_ends.push(end);
+                    assignment.push(lane_ends.len() - 1);
+                }
+            }
+        }
+        let mut lanes: Vec<LaneId> = Vec::new();
+        for _ in 0..lane_ends.len() {
+            let Some(lane) = self
+                .apply(Command::AddTrack { bottom: true })
+                .and_then(|id| id.typed::<LaneId>())
+            else {
+                break;
+            };
+            lanes.push(lane);
+        }
+        if lanes.len() < lane_ends.len() {
+            let message = "无法新建音效轨道。".to_owned();
+            self.notify(&message, true);
+            return Err(message);
+        }
+
+        let mut made: Vec<ItemId> = Vec::new();
+        let mut selected: Vec<String> = Vec::new();
+        let mut first_error: Option<String> = None;
+        for ((placement, name, path), slot) in work.iter().zip(assignment.iter()) {
+            let lane = lanes[*slot];
+            let media = match self.adopt_sound(name, path) {
+                Ok(id) => id,
+                Err(error) => {
+                    missing += 1;
+                    first_error.get_or_insert(error);
+                    continue;
+                }
+            };
+            let Some(created) = self.apply_making(Command::AddClip {
+                media,
+                lane,
+                start: crate::doc_view::tick(placement.start),
+                ripple: false,
+            }) else {
+                continue;
+            };
+            let Some(item) = crate::doc_view::parse::<ItemId>(&created) else {
+                continue;
+            };
+            let volume = if placement.gain_db < -0.01 {
+                Some(10f64.powf(placement.gain_db / 20.0))
+            } else {
+                None
+            };
+            self.apply(Command::UpdateClip {
+                item,
+                patch: concat_doc::commands::ItemPatch {
+                    name: Some(format!("{AUTO_SFX_NAME_PREFIX}{name}")),
+                    volume,
+                    ..Default::default()
+                },
+            });
+            made.push(item);
+            selected.push(created);
+        }
+        if made.is_empty() {
+            let message = first_error
+                .unwrap_or_else(|| "没有音效放下：时间线上没有可用的落点。".to_owned());
+            self.notify(&message, true);
+            return Err(message);
+        }
+        if made.len() > 1 {
+            self.apply(Command::GroupClips { items: made });
+        }
+        self.selection = selected;
+        self.close_source();
+        let mut message = summary;
+        if missing > 0 {
+            message.push_str(&format!("；{missing} 个音效缺失或无法导入，已跳过"));
+        }
+        self.notify(&message, missing > 0);
+        Ok(message)
     }
 
     /// The bin's id for a library sound in this project: its copy in the

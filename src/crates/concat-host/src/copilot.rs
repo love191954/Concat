@@ -97,6 +97,7 @@ auto_cut_silence 按响度一键剪除片段里的静音段（无需字幕）；
 scene_detect 用 ffmpeg 检测视频片段的镜头切换点（只读）；\
 split_by_scenes 按镜头把视频片段一次切成多段（整批一步撤销）；\
 duck_audio 压低选中背景音乐，在其他人声/声音出现时自动生成音量闪避关键帧；\
+auto_sfx 一键自动配音效：读取当前时间线的镜头切换、转场、标题/图形/画中画的入场与退场、Logo 登场和推近关键帧，从 Wyzowl SFX Kit 里按每个音效自己的元数据挑音，并按同步点精准落位；有人声或字幕时自动按 under_voiceover_db 压低；再次执行会先清掉上一次自动生成的音效再重来；style 可选 subtle（轻柔）/standard（标准，默认）/energetic（动感），maxCount 可限制数量；\
 polish_captions 用内置规则和个人词典 caption-dictionary.txt 智能纠错字幕；\
 auto_reframe 把画面自动重构为 9:16 竖屏或 1:1 方形（有主体遮罩时自动跟随）；\
 set_clip_matte 把另一个画面片段设为某片段的轨道遮罩（luma/lumaInverted/alpha/alphaInverted）；\
@@ -219,6 +220,29 @@ pub fn tools() -> Vec<Value> {
                     "type": "object",
                     "properties": {
                         "clipId": { "type": "string", "description": "要压低音量的背景音频或视频片段 id，可省略" }
+                    }
+                }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
+                "name": "auto_sfx",
+                "description": "一键自动配音效：按当前时间线的镜头切换、转场、标题/图形/画中画入场退场、Logo 登场和推近关键帧，用 SFX Kit 的元数据自动选音，按同步点落位；有人声/字幕时自动压低音量，并限制数量避免过度添加。再次执行会替换上一次自动生成的音效。",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "style": {
+                            "type": "string",
+                            "enum": ["subtle", "standard", "energetic"],
+                            "description": "风格：subtle 轻柔（少而轻）、standard 标准（默认）、energetic 动感（更多更响）"
+                        },
+                        "maxCount": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 80,
+                            "description": "最多放置多少个音效，可省略（默认按风格与时长自动限量）"
+                        }
                     }
                 }
             }
@@ -826,6 +850,7 @@ mod tests {
             "undo",
             "redo",
             "auto_cut_silence",
+            "auto_sfx",
             "scene_detect",
             "split_by_scenes",
         ] {

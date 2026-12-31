@@ -229,6 +229,7 @@ fn is_mutating(name: &str) -> bool {
             | "undo"
             | "redo"
             | "auto_cut_silence"
+            | "auto_sfx"
             | "split_by_scenes"
             | "duck_audio"
             | "polish_captions"
@@ -249,6 +250,7 @@ fn tool_label(name: &str) -> &'static str {
         "undo" => "撤销上一步",
         "redo" => "重做",
         "auto_cut_silence" => "按响度自动剪静音",
+        "auto_sfx" => "自动配音效（SFX Kit）",
         "split_by_scenes" => "按镜头切分片段",
         "duck_audio" => "音频闪避（压低背景音乐）",
         "polish_captions" => "字幕智能纠错",
@@ -350,6 +352,7 @@ fn execute_tool(
             Ok(serde_json::json!({ "ok": true }))
         }
         "auto_cut_silence" => auto_cut_silence(studio, arguments),
+        "auto_sfx" => auto_sfx_tool(studio, arguments),
         "scene_detect" => scene_detect(studio, arguments),
         "split_by_scenes" => split_by_scenes(studio, arguments),
         "duck_audio" => duck_audio(studio, arguments),
@@ -366,6 +369,30 @@ fn execute_tool(
         "cinetic_scenes" => cinetic_scenes(),
         other => Err(format!("未知工具：{other}")),
     }
+}
+
+fn auto_sfx_tool(
+    studio: &mut Studio,
+    arguments: &serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    use concat_host::autosfx::Style;
+    let style_word = arguments
+        .get("style")
+        .and_then(|value| value.as_str())
+        .unwrap_or("standard");
+    let style = Style::parse(style_word).ok_or_else(|| {
+        format!("不支持的 style：{style_word}（可选 subtle / standard / energetic）")
+    })?;
+    let max_count = arguments
+        .get("maxCount")
+        .and_then(|value| value.as_u64())
+        .map(|n| (n as usize).clamp(1, 80));
+    let summary = studio.auto_sfx(Some(style), max_count)?;
+    Ok(serde_json::json!({
+        "ok": true,
+        "summary": summary,
+        "style": style.word(),
+    }))
 }
 
 fn cinetic_scenes() -> Result<serde_json::Value, String> {

@@ -111,6 +111,18 @@ fn act(studio: &mut Studio, request: &Request) -> Response {
     match request {
         Request::ProjectGet { .. } => view(studio.session.as_ref(), None),
         Request::EditApply { command, .. } => {
+            if let concat_api::wire::Command::AutoSfx { style, max_count } = &**command {
+                let style_word = style.as_deref().unwrap_or("standard");
+                let Some(style) = concat_host::autosfx::Style::parse(style_word) else {
+                    return Response::Error(ApiError::invalid(format!(
+                        "Unknown SFX style: {style_word} (subtle, standard, energetic)"
+                    )));
+                };
+                return match studio.auto_sfx(Some(style), max_count.map(|n| n as usize)) {
+                    Ok(_) => view(studio.session.as_ref(), None),
+                    Err(why) => Response::Error(ApiError::new(ErrorCode::Refused, why)),
+                };
+            }
             let converted = {
                 let document = studio.committed();
                 concat_api::wire::to_doc(document, command)

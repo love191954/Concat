@@ -981,6 +981,11 @@ impl Api {
 
     /// [`Request::EditApply`].
     pub fn apply(&mut self, path: &str, command: Command) -> Result<EditorView, ApiError> {
+        // Automatic sound effects need the bank's catalogue and the project
+        // folder: carried out here, not as one document command.
+        if let Command::AutoSfx { style, max_count } = &command {
+            return self.auto_sfx(path, style.as_deref(), *max_count);
+        }
         // A cover of a picture is a still of the bin: added first, when it
         // is not there, then named.
         if let Command::SetCover {
@@ -1008,6 +1013,224 @@ impl Api {
         let session = self.session_mut(path)?;
         let change = session.apply(&command).map_err(refused)?;
         Ok(view_of(session, change.applied.created))
+    }
+
+    /// [`Command::AutoSfx`]: lays SFX Kit sounds for the showing timeline's
+    /// cuts, transitions, titles, shapes, overlays, logos and keyframed
+    /// push-ins, aimed so each sync point meets its moment and lowered under
+    /// speech by the kit's `under_voiceover_db`. A second run replaces the
+    /// clips the first laid.
+    pub fn auto_sfx(
+        &mut self,
+        path: &str,
+        style: Option<&str>,
+        max_count: Option<u32>,
+    ) -> Result<EditorView, ApiError> {
+        use concat_doc::commands::ItemPatch;
+        use concat_host::autosfx::{self, AUTO_SFX_NAME_PREFIX, Options, Style};
+        let style = match style.map(str::trim).filter(|word| !word.is_empty()) {
+            Some(word) => Style::parse(word).ok_or_else(|| {
+                ApiError::invalid(format!(
+                    "Unknown SFX style: {word} (subtle, standard, energetic)"
+                ))
+            })?,
+            None => Style::default(),
+        };
+        let catalogue = concat_host::sounds::bank::installed();
+        let project = PathBuf::from(self.session(path)?.path());
+        let (document, sequence) = {
+            let session = self.session(path)?;
+            let Some(sequence) = session.showing() else {
+                return Err(ApiError::new(ErrorCode::Refused, "There is no timeline open"));
+            };
+            (session.document(), sequence)
+        };
+        let options = Options {
+            style,
+            max_count: max_count.map(|n| n as usize),
+            ..Options::default()
+        };
+        let plan = autosfx::plan(&document, sequence, &catalogue, &options);
+        if plan.placements.is_empty() {
+            return Err(ApiError::new(ErrorCode::Refused, plan.summary()));
+        }
+
+        // Resolve each sound to its file in the bank; skip any that is gone.
+        let mut missing = 0usize;
+        let mut work: Vec<(autosfx::Placement, String, PathBuf)> = Vec::new();
+        for placement in plan.placements {
+            match catalogue.get(&placement.sound_id) {
+                Some(listed) => {
+                    let file = concat_host::sounds::cached_file(&self.dirs, listed);
+                    if file.is_file() {
+                        work.push((placement, listed.name.clone(), file));
+                    } else {
+                        missing += 1;
+                    }
+                }
+                None => missing += 1,
+            }
+        }
+        if work.is_empty() {
+            let message = format!(
+                "SFX Kit 音效文件不在本机：请先在 audio-bank 导入 SFX Kit（{missing} 个音效找不到文件）。"
+            );
+            return Err(ApiError::new(ErrorCode::Refused, message));
+        }
+
+        // Lanes of their own at the bottom of the stack: first fit over the
+        // sounds that overlap in time.
+        let mut lane_ends: Vec<f64> = Vec::new();
+        let mut assignment: Vec<usize> = Vec::with_capacity(work.len());
+        for (placement, _, _) in &work {
+            let end = placement.start + placement.duration.max(0.0);
+            let slot = lane_ends.iter().position(|last| *last <= placement.start + 0.001);
+            match slot {
+                Some(i) => {
+                    lane_ends[i] = end;
+                    assignment.push(i);
+                }
+                None => {
+                    lane_ends.push(end);
+                    assignment.push(lane_ends.len() - 1);
+                }
+            }
+        }
+
+        let folder = project.join("audio");
+        let session = self.session_mut(path)?;
+        let applied = (|| -> Result<EditorView, String> {
+            // Take the last pass's clips away, and the lanes they alone held.
+            let doc = session.document();
+            let mut old: Vec<dm::ItemId> = Vec::new();
+            for (lane, _) in doc.lanes.index().of(sequence) {
+                for (item, _, _) in doc.items.index().on_lane(lane) {
+                    let named = doc
+                        .items
+                        .get(item)
+                        .is_some_and(|item| item.name.starts_with(AUTO_SFX_NAME_PREFIX));
+                    if named {
+                        old.push(item);
+                    }
+                }
+            }
+            if !old.is_empty() {
+                let old_lanes: std::collections::BTreeSet<dm::LaneId> = old
+                    .iter()
+                    .filter_map(|id| doc.items.get(*id).map(|item| item.lane))
+                    .collect();
+                session.apply(&DocCommand::RemoveClips {
+                    items: old,
+                    ripple: false,
+                })?;
+                for lane in old_lanes {
+                    let now = session.document();
+                    let empty = now.items.index().on_lane(lane).next().is_none();
+                    let alone = now.lanes.index().of(sequence).count() > 1;
+                    if empty && alone {
+                        session.apply(&DocCommand::RemoveTrack { lane })?;
+                    }
+                }
+            }
+
+            let mut lanes: Vec<dm::LaneId> = Vec::new();
+            for _ in 0..lane_ends.len() {
+                let add_track = session.apply(&DocCommand::AddTrack { bottom: true })?;
+                let Some(lane) = add_track.applied.created.and_then(|id| id.typed::<dm::LaneId>())
+                else {
+                    break;
+                };
+                lanes.push(lane);
+            }
+            if lanes.len() < lane_ends.len() {
+                return Err("无法新建音效轨道".to_owned());
+            }
+
+            let mut made: Vec<dm::ItemId> = Vec::new();
+            for ((placement, name, path), slot) in work.iter().zip(assignment.iter()) {
+                let lane = lanes[*slot];
+                // Import the sound into the project's audio folder, once.
+                let size = std::fs::metadata(path)
+                    .map_err(|error| format!("{}: {error}", path.display()))?
+                    .len();
+                let stem = path
+                    .file_stem()
+                    .map(|stem| stem.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| name.clone());
+                let extension = path
+                    .extension()
+                    .map(|extension| format!(".{}", extension.to_string_lossy()))
+                    .unwrap_or_default();
+                let mut target = folder.join(format!("{stem}{extension}"));
+                let mut n = 2;
+                while target.exists()
+                    && std::fs::metadata(&target).map(|meta| meta.len()).ok() != Some(size)
+                {
+                    target = folder.join(format!("{stem} {n}{extension}"));
+                    n += 1;
+                }
+                let target_text = target.to_string_lossy().into_owned();
+                let held = session
+                    .document()
+                    .media
+                    .iter()
+                    .find(|(_, media)| media.path == target_text)
+                    .map(|(id, _)| id);
+                let media = match held {
+                    Some(id) => id,
+                    None => {
+                        if !target.exists() {
+                            std::fs::create_dir_all(&folder)
+                                .and_then(|()| std::fs::copy(path, &target).map(drop))
+                                .map_err(|error| format!("无法复制音效 {name}: {error}"))?;
+                        }
+                        let mut media_item =
+                            concat_host::media::probe(&target_text)?.to_new_media();
+                        media_item.name = format!("{name}{extension}");
+                        let added = session.apply(&DocCommand::AddMedia { media: media_item })?;
+                        added
+                            .applied
+                            .created
+                            .and_then(|id| id.typed::<dm::MediaId>())
+                            .ok_or_else(|| "AddMedia did not return a media id".to_owned())?
+                    }
+                };
+                let start = concat_doc::Tick::from_display_seconds(placement.start)
+                    .unwrap_or(concat_doc::Tick::ZERO);
+                let add_clip = session.apply(&DocCommand::AddClip {
+                    media,
+                    lane,
+                    start,
+                    ripple: false,
+                })?;
+                let Some(item) = add_clip.applied.created.and_then(|id| id.typed::<dm::ItemId>())
+                else {
+                    continue;
+                };
+                let volume = if placement.gain_db < -0.01 {
+                    Some(10f64.powf(placement.gain_db / 20.0))
+                } else {
+                    None
+                };
+                session.apply(&DocCommand::UpdateClip {
+                    item,
+                    patch: ItemPatch {
+                        name: Some(format!("{AUTO_SFX_NAME_PREFIX}{name}")),
+                        volume,
+                        ..ItemPatch::default()
+                    },
+                })?;
+                made.push(item);
+            }
+            if made.is_empty() {
+                return Err("没有音效放下：时间线上没有可用的落点。".to_owned());
+            }
+            if made.len() > 1 {
+                session.apply(&DocCommand::GroupClips { items: made })?;
+            }
+            Ok(view_of(session, None))
+        })();
+        applied.map_err(|why| ApiError::new(ErrorCode::Refused, why))
     }
 
     /// [`Request::CineticScenes`]: the local Cinetic runtime and scene library.

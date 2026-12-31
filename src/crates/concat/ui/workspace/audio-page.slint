@@ -105,6 +105,10 @@ export global Sounds {
     /// or the drop.
     in property <bool> sfx-sync-place;
     callback sfx-sync-place-changed(on: bool);
+    /// The SFX shelf's "自动配音效" button: reads the showing timeline for
+    /// cuts, transitions, title and shape motions, logos and keyframed
+    /// pushes, and lays the kit's sounds for them in one pass.
+    callback auto-sfx();
 
     /// The Import button: the system's picker, for sound files.
     callback import();

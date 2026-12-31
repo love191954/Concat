@@ -2455,6 +2455,9 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
         sounds.on_sfx_sync_place_changed(on_window!(|state, on: bool| {
             state.handle(Msg::Sounds(SoundsMsg::SyncPlace(on)));
         }));
+        sounds.on_auto_sfx(on_window!(|state| {
+            let _ = state.auto_sfx(None, None);
+        }));
         sounds.on_voice_open(on_window!(|state, id: SharedString| {
             state.open_voice(id.as_str());
         }));

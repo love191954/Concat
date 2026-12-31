@@ -2551,6 +2551,20 @@ pub enum Command {
         #[serde(default)]
         marks: Option<BeatMarks>,
     },
+    /// `autoSfx`: lays Wyzowl SFX Kit sounds for the showing timeline's cuts,
+    /// transitions, titles, shapes, overlays, logos and keyframed push-ins,
+    /// each aimed so its sync point meets the moment, and lowered under
+    /// speech by the kit's `under_voiceover_db`. A second run replaces the
+    /// clips the first laid. `style` is `subtle`, `standard` (the default)
+    /// or `energetic`; `maxCount` caps how many sounds are laid. Needs the
+    /// SFX Kit imported into the `audio-bank` beside the app. Answers with
+    /// the editor view after the change.
+    AutoSfx {
+        #[serde(default)]
+        style: Option<String>,
+        #[serde(default)]
+        max_count: Option<u32>,
+    },
 }
 
 // ----- the translation -----------------------------------------------------
@@ -3058,6 +3072,11 @@ pub fn to_doc(model: &Model, command: &Command) -> Result<doc::Command, String> 
             media: id(media_id)?,
             start: floored(start, "start")?,
         },
+        // Handled by the API itself before a document command is made: it
+        // reads the bank's SFX Kit catalogue and the project folder.
+        W::AutoSfx { .. } => {
+            return Err("autoSfx is carried out by the API itself, not as one document command".to_owned());
+        }
         W::AddClipAtFirstFree { media_id, start } => D::AddClipAtFirstFree {
             media: id(media_id)?,
             start: floored(start, "start")?,

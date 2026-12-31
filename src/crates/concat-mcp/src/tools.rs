@@ -294,6 +294,12 @@ pub fn catalogue() -> Vec<Tool> {
             action: Action::EditPreview,
         },
         command(
+            "auto_sfx",
+            "Auto-lay SFX Kit sound effects",
+            "One-call automatic sound design for the active timeline: reads cuts, transitions, titles, shapes, picture-in-picture overlays, logo moments and keyframed push-ins in/out, picks Wyzowl SFX Kit sounds by each sound's own metadata (what it fits, avoid rules, sync point, under-voiceover level), aims each so its sync point lands on the moment, sets gain under speech/captions, limits density and drops the rest. Sounds go on new lanes at the bottom, named `自动音效 · ` and grouped. Calling it again replaces the previous automatic pass and leaves hand-placed sounds alone. Optional `style`: `subtle` | `standard` (default) | `energetic`; `maxCount` caps how many are laid. Needs the SFX Kit imported into the `audio-bank` beside the app (tools/audio/sfx_kit.py). Returns the editor view after the change.",
+            "autoSfx",
+        ),
+        command(
             "clip_add",
             "Place a clip",
             "Places a source range of a media item (`mediaId`, from the bin) directly on a lane (`trackId`, from `timeline_read`) at `start` seconds, as one edit. Optional `sourceStart` and `sourceEnd` (seconds) choose the part of the source to use; omitted they mean the file's whole length (5 s for a still). A busy lane is REFUSED by default instead of silently creating a temp track; place only on a real non-overlapping span, or pass `onBusy: \"firstFree\"` to take the lowest free lane, or `onBusy: \"newLane\"` only when a new lane is genuinely wanted. `sourceEnd` plus `sourceStart` replaces add-then-trim-then-move workflows and leaves no empty tracks. `ripple: true` pushes later clips on the lane right. The new clip's id is `createdId`.",
@@ -1492,6 +1498,7 @@ mod tests {
                 json!({ "path": "/tmp/Cut", "clipId": "c1", "delta": 1.0 }),
             ),
             ("mcp_config", json!({})),
+            ("auto_sfx", json!({ "path": "/tmp/Cut", "style": "standard" })),
             (
                 "preview_frame",
                 json!({ "path": "/tmp/Cut", "time": 1.5, "width": 320, "height": 180, "proxy": true }),

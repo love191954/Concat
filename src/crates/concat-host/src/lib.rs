@@ -21,6 +21,7 @@
 
 pub mod account;
 pub mod autocut;
+pub mod autosfx;
 pub mod awake;
 pub mod brush;
 pub mod capcut;

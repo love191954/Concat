@@ -2881,6 +2881,15 @@ export component MediaPane inherits Rectangle {
                         placeholder: "搜索 SFX 音效 · 中文 / 英文关键词";
                         edited(q) => { Sounds.filter-sfx(q); }
                     }
+                    // One click, the whole pass: cuts, transitions, titles,
+                    // shapes, overlays, logos and push-ins get a kit sound
+                    // where its sync point meets the moment. A second click
+                    // replaces the pass it laid.
+                    ImportButton {
+                        label: "一键自动配音效";
+                        busy-label: "正在配音效…";
+                        clicked => { Sounds.auto-sfx(); }
+                    }
                     Rectangle {
                         height: 28px;
                         border-radius: Theme.r-sm;
@@ -2906,7 +2915,7 @@ export component MediaPane inherits Rectangle {
                         }
                     }
                     Text {
-                        text: "Wyzowl SFX Kit · CC0 可商用、无需署名 · 单击试听，双击或按 + 放到播放头，也可拖到时间线";
+                        text: "Wyzowl SFX Kit · CC0 可商用、无需署名 · 点上方按钮按镜头与文字自动落位（再点重新生成）；单击试听，双击或按 + 放到播放头，也可拖到时间线";
                         color: Theme.fg-muted;
                         font-size: Theme.fs-prose;
                         wrap: word-wrap;
