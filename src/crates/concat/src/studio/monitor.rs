@@ -1110,6 +1110,99 @@ fn follow_playhead(studio: &mut Studio) {
 }
 
 #[cfg(test)]
+mod reverse_transport_tests {
+    use super::ReverseClock;
+    use std::time::Duration;
+
+    const FPS: f64 = 30.0;
+    const END: f32 = 60.0;
+
+    fn step(clock: &mut ReverseClock, ms: f32, rate: f32) -> (f32, bool) {
+        clock.advance(Duration::from_secs_f32(ms / 1000.0), rate, FPS, END)
+    }
+
+    fn assert_within_one_frame(actual: f32, expected: f32, what: &str) {
+        assert!(
+            (actual - expected).abs() <= 1.0 / 30.0 + 1e-4,
+            "{what}: got {actual:.6}s, expected {expected:.3}s (±1 frame)"
+        );
+    }
+
+    #[test]
+    fn reverse_clock_matches_wall_time_at_2ms_and_8ms() {
+        for (step_ms, count) in [(2.0_f32, 500), (8.0, 125)] {
+            let mut clock = ReverseClock::new(20.0);
+            let mut changes = 0;
+            for _ in 0..count {
+                let (_, changed) = step(&mut clock, step_ms, 1.0);
+                if changed {
+                    changes += 1;
+                }
+            }
+            assert_within_one_frame(clock.position(), 19.0, "1x reverse over 1s");
+            assert!(changes >= 29, "every 30fps frame boundary must be published");
+        }
+    }
+
+    #[test]
+    fn reverse_clock_handles_jitter_and_2x() {
+        let mut jitter = ReverseClock::new(20.0);
+        for _ in 0..100 {
+            for ms in [1.0_f32, 2.0, 3.0, 4.0] {
+                step(&mut jitter, ms, 1.0);
+            }
+        }
+        assert_within_one_frame(jitter.position(), 19.0, "jittered 1x reverse");
+
+        let mut fast = ReverseClock::new(20.0);
+        for _ in 0..500 {
+            step(&mut fast, 2.0, 2.0);
+        }
+        assert_within_one_frame(fast.position(), 18.0, "2x reverse over 1s");
+    }
+
+    #[test]
+    fn reverse_clock_handles_midway_rate_change_and_rebase() {
+        let mut clock = ReverseClock::new(20.0);
+        for _ in 0..250 {
+            step(&mut clock, 2.0, 1.0);
+        }
+        for _ in 0..250 {
+            step(&mut clock, 2.0, 2.0);
+        }
+        assert_within_one_frame(clock.position(), 18.5, "1x then 2x reverse");
+
+        // Relocation while reversing (a seek under the held J) restarts from
+        // the new playhead; switching direction/pausing starts a fresh clock.
+        clock.rebase(15.0);
+        for _ in 0..125 {
+            step(&mut clock, 2.0, 1.0);
+        }
+        assert_within_one_frame(clock.position(), 14.75, "reverse after seek");
+        let mut forward_restart = ReverseClock::new(clock.position());
+        for _ in 0..50 {
+            step(&mut forward_restart, 5.0, 1.0);
+        }
+        assert_within_one_frame(forward_restart.position(), 14.5, "reverse restarted");
+
+        // A blocked window gap is capped at 100 ms rather than jumping.
+        step(&mut forward_restart, 1000.0, 1.0);
+        assert_within_one_frame(forward_restart.position(), 14.4, "capped long gap");
+    }
+
+    #[test]
+    fn reverse_clock_stops_at_zero_and_never_goes_negative() {
+        let mut clock = ReverseClock::new(0.05);
+        let (position, changed) = step(&mut clock, 100.0, 1.0);
+        assert_eq!(position, 0.0);
+        assert!(changed, "reaching zero always publishes the stopping frame");
+        let (again, changed_again) = step(&mut clock, 50.0, 1.0);
+        assert_eq!(again, 0.0);
+        assert!(changed_again, "zero stays an edge frame");
+    }
+}
+
+#[cfg(test)]
 mod trim_compare_tests {
     use super::*;
     use concat_doc::commands::Command;
@@ -1348,6 +1441,36 @@ mod trim_compare_tests {
         );
     }
 
+    /// TEST-06 regression: hovering 20 s and then dragging the ruler to 15 s
+    /// must not leave the monitor stuck on the hovered 20 s frame (F600).
+    #[test]
+    #[ignore = "requires CONCAT_TEST05_HD set to the task's practice/HD.mp4"]
+    fn scrub_and_seek_clear_a_stale_hover_preview() {
+        let mut fixture = open_hd_fixture(Rate::FPS_30, [0, 0, 0, 255]);
+        place_source_frames(&mut fixture, 0, TickDur::ZERO, 1800);
+        fixture.studio.flush_commit();
+        fixture.studio.prefs.preview_axis = true;
+        fixture.studio.prefs.preview_axis_audio = false;
+
+        fixture.studio.hover(20.0);
+        assert_eq!(fixture.studio.monitor_time(), 20.0);
+        fixture.studio.scrub_picking(15.0);
+        assert_eq!(fixture.studio.playhead, 15.0);
+        assert_eq!(
+            fixture.studio.monitor_time(),
+            15.0,
+            "scrubbing from 20 s to 15 s must show 15 s, not the stale hover"
+        );
+
+        fixture.studio.hover(20.0);
+        fixture.studio.seek(7.0);
+        assert_eq!(
+            fixture.studio.monitor_time(),
+            7.0,
+            "a seek must also leave hover preview behind"
+        );
+    }
+
     #[test]
     fn computed_pair_tracks_the_frame_grid_and_rejects_project_edges() {
         for (rate, cut_frames) in [
@@ -1396,61 +1519,71 @@ mod trim_compare_tests {
     }
 
     #[test]
+    #[ignore = "requires CONCAT_TEST05_HD set to the task's practice/HD.mp4"]
     fn hd_30fps_cut_shows_last_source_frame_before_and_first_after() {
-        if hd_path().is_none() {
-            eprintln!("skipped: set CONCAT_TEST05_HD to the task's practice/HD.mp4");
-            return;
-        }
         let mut fixture = cut_fixture(Rate::FPS_30, 300, [0, 0, 0, 255]);
+        let pair = trim_compare_frames(
+            Rate::FPS_30,
+            Rate::FPS_30.frame_start(300).unwrap(),
+            Rate::FPS_30.frame_start(1800).unwrap(),
+        )
+        .expect("interior cut");
+        assert_eq!((pair.left, pair.right), (299, 300), "project/timeline frames");
         let (left, right) = card_pair(&mut fixture);
         assert_eq!(
             (left.barcode(), right.barcode()),
             (Ok(299), Ok(600)),
-            "30 fps cut frame 300 should show A frame 299 and B source frame 600"
+            "HD source-frame barcodes: 30 fps project frame 299 maps to source 299, B starts at source 600"
         );
     }
 
     #[test]
+    #[ignore = "requires CONCAT_TEST05_HD set to the task's practice/HD.mp4"]
     fn hd_25fps_cut_shows_last_timeline_frame_before_and_first_after() {
-        if hd_path().is_none() {
-            eprintln!("skipped: set CONCAT_TEST05_HD to the task's practice/HD.mp4");
-            return;
-        }
         let mut fixture = cut_fixture(Rate::FPS_25, 250, [0, 0, 0, 255]);
+        let pair = trim_compare_frames(
+            Rate::FPS_25,
+            Rate::FPS_25.frame_start(250).unwrap(),
+            Rate::FPS_25.frame_start(1800).unwrap(),
+        )
+        .expect("interior cut");
+        assert_eq!((pair.left, pair.right), (249, 250), "project/timeline frames");
         let (left, right) = card_pair(&mut fixture);
         assert_eq!(
             (left.barcode(), right.barcode()),
             (Ok(298), Ok(600)),
-            "25 fps cut frame 250 should show the source frame at 9.96 s and B frame 600"
+            "HD source-frame barcodes: 25 fps project frame 249 (9.96 s) maps to 30 fps source frame 298; B source starts at 600"
         );
     }
 
     #[test]
+    #[ignore = "requires CONCAT_TEST05_HD set to the task's practice/HD.mp4"]
     fn hd_2997fps_cut_shows_last_frame_before_and_first_after() {
-        if hd_path().is_none() {
-            eprintln!("skipped: set CONCAT_TEST05_HD to the task's practice/HD.mp4");
-            return;
-        }
         let mut fixture = cut_fixture(Rate::FPS_29_97, 300, [0, 0, 0, 255]);
+        let pair = trim_compare_frames(
+            Rate::FPS_29_97,
+            Rate::FPS_29_97.frame_start(300).unwrap(),
+            Rate::FPS_29_97.frame_start(1800).unwrap(),
+        )
+        .expect("interior cut");
+        assert_eq!((pair.left, pair.right), (299, 300), "project/timeline frames");
         let (left, right) = card_pair(&mut fixture);
         // The engine quantises a clip's source in-point onto the project
         // frame grid (resolve.rs::build_timeline); at 30000/1001, source
         // 20.000 s is project frame 599 (19.9866 s), so the first frame of
-        // B really shows the source frame 599 the timeline plays.  The
-        // compare pair must match that grid, not the old half-frame guess.
+        // B really shows source frame 599. The compare pair matches that
+        // grid; barcode values are 30 fps HD source-frame labels, not the
+        // 29.97 project frame numbers.
         assert_eq!(
             (left.barcode(), right.barcode()),
             (Ok(299), Ok(599)),
-            "29.97 fps cut frame 300 shows A frame 299 and B's grid-aligned source frame 599"
+            "HD source-frame barcodes: 29.97 fps project frame 299 maps to source 299 and B's grid-aligned source is 599"
         );
     }
 
     #[test]
+    #[ignore = "requires CONCAT_TEST05_HD set to the task's practice/HD.mp4"]
     fn hd_gap_edges_use_canvas_and_neighbour_frames() {
-        if hd_path().is_none() {
-            eprintln!("skipped: set CONCAT_TEST05_HD to the task's practice/HD.mp4");
-            return;
-        }
         let canvas = [12, 34, 56, 255];
         let mut fixture = open_hd_fixture(Rate::FPS_30, canvas);
         place_source_frames(&mut fixture, 0, TickDur::ZERO, 10);
@@ -1468,11 +1601,8 @@ mod trim_compare_tests {
     }
 
     #[test]
+    #[ignore = "requires CONCAT_TEST05_HD set to the task's practice/HD.mp4"]
     fn hd_single_frame_clip_has_valid_sides_including_canvas() {
-        if hd_path().is_none() {
-            eprintln!("skipped: set CONCAT_TEST05_HD to the task's practice/HD.mp4");
-            return;
-        }
         let canvas = [12, 34, 56, 255];
         let mut fixture = open_hd_fixture(Rate::FPS_30, canvas);
         place_source_frames(&mut fixture, 5, TickDur::ZERO, 1);
@@ -1490,11 +1620,8 @@ mod trim_compare_tests {
     }
 
     #[test]
+    #[ignore = "requires CONCAT_TEST05_HD set to the task's practice/HD.mp4"]
     fn hd_project_head_and_tail_do_not_show_two_views() {
-        if hd_path().is_none() {
-            eprintln!("skipped: set CONCAT_TEST05_HD to the task's practice/HD.mp4");
-            return;
-        }
         let mut fixture = open_hd_fixture(Rate::FPS_30, [0, 0, 0, 255]);
         place_source_frames(&mut fixture, 0, TickDur::ZERO, 10);
         fixture.studio.flush_commit();

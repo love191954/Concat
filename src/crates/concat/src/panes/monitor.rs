@@ -724,6 +724,18 @@ mod tests {
     }
 
     #[test]
+    fn a_paused_frame_must_match_the_current_preview_instant() {
+        // A late paused frame from the hovered 20 s after a scrub to 15 s.
+        assert!(!frame_belongs(false, false, 20.0, 15.0));
+        // A late playback frame that lands after the transport was paused.
+        assert!(!frame_belongs(false, true, 19.8, 15.0));
+        // The exact paused frame and streaming frames while playing belong.
+        assert!(frame_belongs(false, false, 15.0, 15.0));
+        assert!(frame_belongs(true, true, 15.2, 15.0));
+        assert!(!frame_belongs(true, false, 20.0, 15.0));
+    }
+
+    #[test]
     fn quality_is_half_until_chosen_and_kept_per_timeline() {
         use concat_doc::commands::Command;
         let mut pane = MonitorPane::default();
