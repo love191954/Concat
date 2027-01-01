@@ -579,8 +579,17 @@ impl Studio {
     /// K: stop shuttling and stay where the playhead is.
     pub fn shuttle_pause(&mut self) {
         if self.playing || self.shuttle_reverse || !self.rate_tip.is_empty() {
+            let was_reverse = self.shuttle_reverse;
             self.pause();
             self.rate_tip.clear();
+            // The reverse timer publishes the next frame at the live
+            // playhead while it runs. K can land after that publish while a
+            // requested frame is still in flight; once paused, replace the
+            // last reverse picture with the exact frame under the stopped
+            // playhead instead of leaving a one-frame neighbour on screen.
+            if was_reverse {
+                self.request_preview();
+            }
         }
     }
 
