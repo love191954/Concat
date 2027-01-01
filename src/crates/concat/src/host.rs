@@ -537,6 +537,12 @@ pub fn spawn_frame<T: Send + 'static>(
             },
             move |studio, app, models| {
                 if studio.playing && !toasted.load(Ordering::Relaxed) {
+                    // TEST-05: carry the playhead / timeline model update on
+                    // the frame's own UI commit. The transport tick leaves
+                    // `publish_lanes` to this path while it is playing, so
+                    // the software window paints one frame per picture
+                    // instead of a lanes repaint and a picture repaint.
+                    studio.publish_lanes(app, models);
                     studio.publish_frame(app);
                 } else {
                     studio.publish(app, models);

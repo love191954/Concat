@@ -3957,6 +3957,20 @@ impl PreviewSources {
     /// `strict`, a frame drawn with something left out is an error; see
     /// [`headless`].
     pub fn pixels(&self, strict: bool) -> Result<Vec<u8>, String> {
+        // WARP and other software adapters draw a plain frame several times
+        // slower than CpuCompositor (see cpu_draws_instead).  When that is
+        // the only device the headless ladder has, a frame with no effect,
+        // treatment, transition or deep/HDR input is the same picture on the
+        // CPU, so draw it there and skip the device round trip.
+        if !self.needs_cpu() && !concat_render::CpuCompositor::leaves_out(&self.plan) {
+            let software = headless_ladder()
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .on_software_adapter();
+            if software {
+                return Ok(concat_render::CpuCompositor.render(&self.plan).into_pixels());
+            }
+        }
         headless(strict, |compositor| {
             self.composite(compositor).into_pixels()
         })

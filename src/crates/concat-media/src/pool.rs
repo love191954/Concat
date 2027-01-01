@@ -674,6 +674,32 @@ impl CacheStats {
     }
 }
 
+/// Optional aggregate path tally for QA, disabled unless `CONCAT_POOL_TRACE`
+/// is set. It records only whether the resolved path was the proxy or the
+/// original, never a file name.
+fn trace_path_choice(proxy: bool) {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if !*ON.get_or_init(|| std::env::var_os("CONCAT_POOL_TRACE").is_some()) {
+        return;
+    }
+    static TOTAL: AtomicU64 = AtomicU64::new(0);
+    static PROXY: AtomicU64 = AtomicU64::new(0);
+    static ORIGINAL: AtomicU64 = AtomicU64::new(0);
+    if proxy {
+        PROXY.fetch_add(1, Ordering::Relaxed);
+    } else {
+        ORIGINAL.fetch_add(1, Ordering::Relaxed);
+    }
+    let n = TOTAL.fetch_add(1, Ordering::Relaxed) + 1;
+    if n % 30 == 0 {
+        log::info!(
+            "pool-path: n={n} proxy_hit={} original={}",
+            PROXY.load(Ordering::Relaxed),
+            ORIGINAL.load(Ordering::Relaxed)
+        );
+    }
+}
+
 #[derive(Default)]
 struct Counters {
     /// Frames asked for, cached or not: what tells a sweep the pool has
@@ -1125,6 +1151,7 @@ impl ReaderPool {
             }
             Err(error) => return Err(error),
         };
+        trace_path_choice(path != request.path);
         let index = facts.index_at(request.time);
         // A still is cut to the size asked for: one decode, kept, and the
         // levels of a photograph are not worth a photograph's worth of

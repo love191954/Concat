@@ -539,44 +539,52 @@ impl Studio {
         let mut last = std::time::Instant::now();
         self.transport.start(
             slint::TimerMode::Repeated,
-            std::time::Duration::from_millis(8),
+            std::time::Duration::from_millis(2),
             move || {
                 crate::host::Shell::with(|shell, app| {
-                    {
-                        let mut studio = shell.studio.borrow_mut();
-                        let end = studio.duration();
-                        let now = std::time::Instant::now();
-                        let position = if studio.shuttle_reverse {
-                            // The engine decodes forwards only, so backing
-                            // up is the transport timer walking the playhead
-                            // back while the audio device stays paused.
-                            let dt = now.duration_since(last).as_secs_f32().clamp(0.0, 0.1);
-                            last = now;
-                            (studio.playhead - dt * studio.play_rate).max(0.0)
-                        } else {
-                            last = now;
-                            studio.host.playback.position_now() as f32
-                        };
-                        let fps = doc_view::rate(studio.doc());
-                        let frame = (f64::from(position) * fps + 1e-6).floor() as i64;
-                        if position > 0.0 && position < end && shown == Some(frame) {
-                            return;
-                        }
-                        shown = Some(frame);
-                        studio.playhead = position.min(end);
-                        if studio.shuttle_reverse && position <= 0.0 {
-                            studio.playhead = 0.0;
-                            studio.host.playback.seek(0.0);
-                            studio.pause();
-                        }
-                        follow_playhead(&mut studio);
-                        if !studio.shuttle_reverse && position >= end {
-                            studio.pause();
-                        } else {
-                            studio.request_preview();
-                        }
+                let defer_lanes = {
+                    let mut studio = shell.studio.borrow_mut();
+                    let end = studio.duration();
+                    let now = std::time::Instant::now();
+                    let position = if studio.shuttle_reverse {
+                        // The engine decodes forwards only, so backing
+                        // up is the transport timer walking the playhead
+                        // back while the audio device stays paused.
+                        let dt = now.duration_since(last).as_secs_f32().clamp(0.0, 0.1);
+                        last = now;
+                        (studio.playhead - dt * studio.play_rate).max(0.0)
+                    } else {
+                        last = now;
+                        studio.host.playback.position_now() as f32
+                    };
+                    let fps = doc_view::rate(studio.doc());
+                    let frame = (f64::from(position) * fps + 1e-6).floor() as i64;
+                    if position > 0.0 && position < end && shown == Some(frame) {
+                        return;
                     }
+                    shown = Some(frame);
+                    studio.playhead = position.min(end);
+                    if studio.shuttle_reverse && position <= 0.0 {
+                        studio.playhead = 0.0;
+                        studio.host.playback.seek(0.0);
+                        studio.pause();
+                    }
+                    follow_playhead(&mut studio);
+                    if !studio.shuttle_reverse && position >= end {
+                        studio.pause();
+                    } else {
+                        studio.request_preview();
+                    }
+                    // TEST-05: during normal playback the arriving frame
+                    // publishes the lanes together with the picture (see
+                    // `host::spawn_frame`), so the playhead still advances
+                    // with every shown frame but the window paints once.
+                    // Shuttle reverse and the pause-at-end tick publish here.
+                    studio.playing && !studio.shuttle_reverse
+                };
+                if !defer_lanes {
                     shell.studio.borrow().publish_lanes(&app, &shell.models);
+                }
                 });
             },
         );
