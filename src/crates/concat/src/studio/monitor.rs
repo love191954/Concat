@@ -14,6 +14,54 @@ const LIVE_AT_ONCE: usize = 4;
 /// the timeline. The index into this is what the window holds.
 pub(crate) const PLAY_RATES: [f32; 5] = [1.0, 2.0, 4.0, 6.0, 8.0];
 
+/// The reverse transport's arithmetic, kept apart from the window timer so
+/// its behaviour over real callback gaps can be tested with a controlled
+/// clock. `shown` names the last timeline frame sent for a picture; moving
+/// the playhead while that frame stays the same is not skipped.
+#[derive(Debug)]
+struct ReverseClock {
+    position: f32,
+    shown: Option<i64>,
+}
+
+impl ReverseClock {
+    fn new(position: f32) -> Self {
+        Self {
+            position: position.max(0.0),
+            shown: None,
+        }
+    }
+
+    fn position(&self) -> f32 {
+        self.position
+    }
+
+    fn rebase(&mut self, position: f32) {
+        self.position = position.max(0.0);
+        self.shown = None;
+    }
+
+    /// Advances by one callback gap. The gap is capped at 100 ms like the
+    /// original timer, so a stalled window does not jump several seconds of
+    /// reverse playback at once. Returns the live position and whether the
+    /// displayed frame changed (and therefore needs a preview publish).
+    fn advance(&mut self, elapsed: std::time::Duration, rate: f32, fps: f64, end: f32) -> (f32, bool) {
+        let elapsed = elapsed.as_secs_f32().clamp(0.0, 0.1);
+        let next = (self.position - elapsed * rate.max(0.0)).max(0.0);
+        let frame = (f64::from(next) * fps + 1e-6).floor() as i64;
+        let interior = next > 0.0 && next < end;
+        let changed = !interior || self.shown != Some(frame);
+        // The live position advances on every callback; `shown` only gates
+        // publishing a new picture. Committing the position solely when the
+        // frame changes loses the elapsed time in between and freezes J.
+        self.position = next;
+        if changed {
+            self.shown = Some(frame);
+        }
+        (self.position, changed)
+    }
+}
+
 impl Studio {
     // ── the monitor ──
 
@@ -477,6 +525,11 @@ impl Studio {
             let next = (self.play_rate_index() + 1).min(PLAY_RATES.len() - 1);
             self.play_rate = PLAY_RATES[next];
             self.rate_tip = shuttle_tip(false, self.play_rate);
+            log::debug!(
+                "shuttle: reverse {:.1}x at {:.3}s",
+                self.play_rate,
+                self.playhead
+            );
             return;
         }
         if self.playhead <= 0.0 && !self.playing {
@@ -488,6 +541,7 @@ impl Studio {
         self.shuttle_reverse = true;
         self.playing = true;
         self.rate_tip = shuttle_tip(false, self.play_rate);
+        log::debug!("shuttle: reverse 1.0x from {:.3}s", self.playhead);
         self.wake_meters();
         self.start_transport();
     }
@@ -517,6 +571,7 @@ impl Studio {
         self.host.playback.set_rate(self.play_rate);
         self.host.playback.play(f64::from(self.playhead));
         self.rate_tip = shuttle_tip(true, self.play_rate);
+        log::debug!("shuttle: forward {:.1}x from {:.3}s", self.play_rate, self.playhead);
         self.wake_meters();
         self.start_transport();
     }
@@ -536,54 +591,81 @@ impl Studio {
         // its time instead of whenever a fixed 30 Hz beat next comes round -
         // which at 24, 25 or 60 fps is unevenly late, and reads as judder.
         let mut shown: Option<i64> = None;
+        let mut reverse_clock: Option<ReverseClock> = None;
         let mut last = std::time::Instant::now();
         self.transport.start(
             slint::TimerMode::Repeated,
             std::time::Duration::from_millis(2),
             move || {
                 crate::host::Shell::with(|shell, app| {
-                let defer_lanes = {
+                let lanes = {
                     let mut studio = shell.studio.borrow_mut();
                     let end = studio.duration();
                     let now = std::time::Instant::now();
-                    let position = if studio.shuttle_reverse {
-                        // The engine decodes forwards only, so backing
-                        // up is the transport timer walking the playhead
-                        // back while the audio device stays paused.
-                        let dt = now.duration_since(last).as_secs_f32().clamp(0.0, 0.1);
-                        last = now;
-                        (studio.playhead - dt * studio.play_rate).max(0.0)
+                    let elapsed = now.duration_since(last);
+                    last = now;
+                    if studio.shuttle_reverse {
+                        // The engine decodes forwards only, so backing up is
+                        // the transport timer walking the playhead back while
+                        // the audio device stays paused.
+                        let clock = reverse_clock.get_or_insert_with(|| {
+                            ReverseClock::new(studio.playhead)
+                        });
+                        // A seek while J is held moves the playhead from under
+                        // the timer: restart the reverse walk from there.
+                        if (clock.position() - studio.playhead).abs() > 1e-4 {
+                            clock.rebase(studio.playhead);
+                        }
+                        let fps = doc_view::rate(studio.doc());
+                        let (position, changed) =
+                            clock.advance(elapsed, studio.play_rate, fps, end);
+                        let at_zero = position <= 0.0;
+                        studio.playhead = position.min(end);
+                        if !changed {
+                            // Same picture: do not publish a frame, but the
+                            // live playhead above still advanced for K/pause.
+                            None
+                        } else {
+                            if at_zero {
+                                studio.playhead = 0.0;
+                                studio.host.playback.seek(0.0);
+                                studio.pause();
+                            }
+                            follow_playhead(&mut studio);
+                            if !at_zero {
+                                studio.request_preview();
+                            }
+                            // TEST-05: during normal playback the arriving frame
+                            // publishes the lanes together with the picture (see
+                            // `host::spawn_frame`), so the playhead still advances
+                            // with every shown frame but the window paints once.
+                            // Shuttle reverse and the pause-at-end tick publish here.
+                            Some(studio.playing && !studio.shuttle_reverse)
+                        }
                     } else {
-                        last = now;
-                        studio.host.playback.position_now() as f32
-                    };
-                    let fps = doc_view::rate(studio.doc());
-                    let frame = (f64::from(position) * fps + 1e-6).floor() as i64;
-                    if position > 0.0 && position < end && shown == Some(frame) {
-                        return;
+                        reverse_clock = None;
+                        let position = studio.host.playback.position_now() as f32;
+                        let fps = doc_view::rate(studio.doc());
+                        let frame = (f64::from(position) * fps + 1e-6).floor() as i64;
+                        if position > 0.0 && position < end && shown == Some(frame) {
+                            None
+                        } else {
+                            shown = Some(frame);
+                            studio.playhead = position.min(end);
+                            follow_playhead(&mut studio);
+                            if position >= end {
+                                studio.pause();
+                            } else {
+                                studio.request_preview();
+                            }
+                            Some(studio.playing && !studio.shuttle_reverse)
+                        }
                     }
-                    shown = Some(frame);
-                    studio.playhead = position.min(end);
-                    if studio.shuttle_reverse && position <= 0.0 {
-                        studio.playhead = 0.0;
-                        studio.host.playback.seek(0.0);
-                        studio.pause();
-                    }
-                    follow_playhead(&mut studio);
-                    if !studio.shuttle_reverse && position >= end {
-                        studio.pause();
-                    } else {
-                        studio.request_preview();
-                    }
-                    // TEST-05: during normal playback the arriving frame
-                    // publishes the lanes together with the picture (see
-                    // `host::spawn_frame`), so the playhead still advances
-                    // with every shown frame but the window paints once.
-                    // Shuttle reverse and the pause-at-end tick publish here.
-                    studio.playing && !studio.shuttle_reverse
                 };
-                if !defer_lanes {
-                    shell.studio.borrow().publish_lanes(&app, &shell.models);
+                if let Some(defer_lanes) = lanes {
+                    if !defer_lanes {
+                        shell.studio.borrow().publish_lanes(&app, &shell.models);
+                    }
                 }
                 });
             },
