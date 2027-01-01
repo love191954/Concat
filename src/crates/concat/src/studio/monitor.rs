@@ -47,17 +47,20 @@ impl Studio {
             self.trim_compare_on = false;
             return;
         };
+        let Some(times) = trim_compare_frames(
+            doc_view::frame_rate(self.doc()),
+            cut,
+            doc_view::duration(self.doc()),
+        ) else {
+            self.trim_compare_on = false;
+            return;
+        };
         let Some((clips, settings)) = self.preview_clips() else {
             self.trim_compare_on = false;
             return;
         };
-        let fps = doc_view::rate(self.doc()).max(1.0);
-        let step = 0.5 / fps;
-        let end = doc_view::secs(doc_view::duration(self.doc()));
-        let left_time = (cut - step).max(0.0);
-        let right_time = (cut + step).min(end.max(cut));
-        let left = self.trim_compare_frame(left_time, &clips, &settings);
-        let right = self.trim_compare_frame(right_time, &clips, &settings);
+        let left = self.trim_compare_frame(times.left_time, &clips, &settings);
+        let right = self.trim_compare_frame(times.right_time, &clips, &settings);
         match (left, right) {
             (Some(left), Some(right)) => {
                 self.trim_compare_left = left;
@@ -71,19 +74,19 @@ impl Studio {
     /// The cut on the main track closest to the playhead, when one is within
     /// a frame and a half: a boundary between two clips or between a clip
     /// and a gap.
-    fn nearest_main_cut(&self) -> Option<f64> {
+    fn nearest_main_cut(&self) -> Option<concat_doc::Tick> {
         let doc = self.doc();
         let main = tracks::main_lane(doc)?;
         let fps = doc_view::rate(doc).max(1.0);
         let at = f64::from(self.playhead);
-        let mut edges: Vec<f64> = doc_view::on_lane(doc, main)
-            .flat_map(|(_, clip)| [doc_view::start_s(clip), doc_view::end_s(clip)])
+        let mut edges: Vec<concat_doc::Tick> = doc_view::on_lane(doc, main)
+            .flat_map(|(_, clip)| [clip.start, doc_view::end(clip)])
             .collect();
-        edges.sort_by(f64::total_cmp);
-        edges.dedup_by(|a, b| (*a - *b).abs() < 1e-4);
+        edges.sort_unstable();
+        edges.dedup();
         edges
             .into_iter()
-            .map(|edge| (edge, (edge - at).abs()))
+            .map(|edge| (edge, (doc_view::secs(edge) - at).abs()))
             .filter(|(_, distance)| *distance <= 1.5 / fps)
             .min_by(|a, b| a.1.total_cmp(&b.1))
             .map(|(edge, _)| edge)
@@ -947,6 +950,41 @@ fn shuttle_tip(forward: bool, rate: f32) -> String {
     format!("{} {shown}x", if forward { "▶" } else { "◀" })
 }
 
+/// The two timeline frames a trim compare shows for one cut: the last
+/// frame of the left side (`k - 1`) and the first frame of the right (`k`),
+/// on the sequence's frame grid, with the instants the previewer quantises
+/// to those same frames. A cut at the project's start or end has no pair.
+struct TrimCompareFrames {
+    left: i64,
+    right: i64,
+    left_time: f64,
+    right_time: f64,
+}
+
+fn trim_compare_frames(
+    rate: concat_doc::Rate,
+    cut: concat_doc::Tick,
+    duration: concat_doc::Tick,
+) -> Option<TrimCompareFrames> {
+    let cut = rate.snap(cut, concat_doc::Snap::Nearest)?;
+    let right = rate.frame_at(cut)?;
+    if right <= 0 {
+        return None;
+    }
+    let left = right - 1;
+    let left_at = rate.frame_start(left)?;
+    let right_at = rate.frame_start(right)?;
+    if right_at >= duration {
+        return None;
+    }
+    Some(TrimCompareFrames {
+        left,
+        right,
+        left_time: doc_view::secs(left_at),
+        right_time: doc_view::secs(right_at),
+    })
+}
+
 /// The view follows: a playhead that runs off the right edge, or sits off
 /// the left, pages the lanes to it, the way every editor keeps the cut in
 /// view. Used by both directions of the transport.
@@ -957,5 +995,407 @@ fn follow_playhead(studio: &mut Studio) {
         if screen > 0.0 && (studio.playhead > left + screen * 0.95 || studio.playhead < left) {
             studio.lanes.scroll_left = (studio.playhead - screen * 0.05).max(0.0);
         }
+    }
+}
+
+#[cfg(test)]
+mod trim_compare_tests {
+    use super::*;
+    use concat_doc::commands::Command;
+    use concat_doc::model::{LaneId, Media, MediaId, MediaKind, Size};
+    use concat_doc::{Rate, Tick, TickDur};
+    use concat_host::projects;
+    use concat_host::AppDirs;
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static NEXT_FIXTURE: AtomicU64 = AtomicU64::new(0);
+
+    struct Card {
+        width: u32,
+        height: u32,
+        rgba: Vec<u8>,
+    }
+
+    impl Card {
+        fn from_image(image: &slint::Image) -> Self {
+            let buffer = image.to_rgba8().expect("trim card converts to RGBA");
+            Self {
+                width: buffer.width(),
+                height: buffer.height(),
+                rgba: buffer.as_bytes().to_vec(),
+            }
+        }
+
+        fn pixel(&self, x: u32, y: u32) -> [u8; 4] {
+            let at = ((y * self.width + x) * 4) as usize;
+            [
+                self.rgba[at],
+                self.rgba[at + 1],
+                self.rgba[at + 2],
+                self.rgba[at + 3],
+            ]
+        }
+
+        fn luma(&self, x: i32, y: i32) -> f64 {
+            let p = self.pixel(x as u32, y as u32);
+            (f64::from(p[0]) + f64::from(p[1]) + f64::from(p[2])) / 3.0
+        }
+
+        /// Reads the 16-bit frame barcode along the bottom of HD.mp4.
+        fn barcode(&self) -> Result<u32, String> {
+            if self.width != 320 {
+                return Err(format!("unexpected card width {}", self.width));
+            }
+            let y = (f64::from(self.height) * (842.0 / 1080.0)).round() as i32;
+            let mut bits = Vec::with_capacity(16);
+            for i in 0..16 {
+                let cx = (f64::from(self.width) * (i as f64 + 0.5) / 16.0).round() as i32;
+                let mut levels = Vec::with_capacity(9);
+                for dy in -1..=1 {
+                    for dx in -1..=1 {
+                        levels.push(self.luma(cx + dx, y + dy));
+                    }
+                }
+                let high = levels.iter().copied().fold(f64::MIN, f64::max);
+                let low = levels.iter().copied().fold(f64::MAX, f64::min);
+                if low > 175.0 {
+                    bits.push(1u8);
+                } else if high < 80.0 {
+                    bits.push(0u8);
+                } else {
+                    return Err(format!(
+                        "low contrast at bit {i} (x={cx}, y={y}, low={low:.1}, high={high:.1})"
+                    ));
+                }
+            }
+            if bits[..2] != [1, 0] || bits[13..] != [1, 1, 0] {
+                return Err(format!("no unambiguous barcode at these coordinates: {bits:?}"));
+            }
+            let mut value = 0u32;
+            for (bit, set) in bits[2..13].iter().enumerate() {
+                if *set != 0 {
+                    value |= 1 << bit;
+                }
+            }
+            Ok(value)
+        }
+    }
+
+    struct Fixture {
+        studio: Studio,
+        root: PathBuf,
+        rate: Rate,
+        lane: LaneId,
+        media: MediaId,
+    }
+
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.root);
+        }
+    }
+
+    fn hd_path() -> Option<PathBuf> {
+        std::env::var_os("CONCAT_TEST05_HD").map(PathBuf::from)
+    }
+
+    fn fixture_root() -> PathBuf {
+        let root = std::env::temp_dir().join(format!(
+            "concat-test05-{}-{}",
+            std::process::id(),
+            NEXT_FIXTURE.fetch_add(1, Ordering::Relaxed)
+        ));
+        std::fs::create_dir_all(&root).expect("fixture root");
+        root
+    }
+
+    fn add_range(
+        studio: &mut Studio,
+        media: MediaId,
+        lane: LaneId,
+        start: Tick,
+        from: TickDur,
+        to: TickDur,
+    ) {
+        studio
+            .apply(Command::AddClipRange {
+                media,
+                lane: Some(lane),
+                start,
+                source_from: from,
+                source_to: Some(to),
+                sound_only: false,
+                ripple: false,
+            })
+            .expect("clip range is placed");
+    }
+
+    fn open_hd_fixture(rate: Rate, canvas: [u8; 4]) -> Fixture {
+        let hd = hd_path().expect("CONCAT_TEST05_HD is set for this test");
+        assert!(hd.is_file(), "HD source exists at {}", hd.display());
+        let root = fixture_root();
+        let dirs = AppDirs::under(&root.join("app"));
+        let host = Host::start_for_test(dirs).expect("isolated host");
+        let mut studio = Studio::new(host);
+        let info = projects::create(
+            root.to_str().expect("fixture path"),
+            "project",
+            1920,
+            1080,
+            i64::from(rate.num()),
+            i64::from(rate.den()),
+            canvas,
+        )
+        .expect("project");
+        studio.open_project(info).expect("project opens");
+        let media = Media {
+            path: hd.to_string_lossy().into_owned(),
+            name: "HD.mp4".to_owned(),
+            size: Size::new(1920, 1080),
+            kind: MediaKind::Video,
+            length: Some(doc_view::len(60.0)),
+            has_sound: true,
+            ..Media::default()
+        };
+        let media = studio
+            .apply(Command::AddMedia { media })
+            .expect("media is added")
+            .typed::<MediaId>()
+            .expect("media id");
+        let lane = doc_view::lanes(studio.committed())[0];
+        Fixture {
+            studio,
+            root,
+            rate,
+            lane,
+            media,
+        }
+    }
+
+    fn place_source_frames(
+        fixture: &mut Fixture,
+        start_frame: i64,
+        source_from: TickDur,
+        frames: i64,
+    ) {
+        let start = fixture.rate.frame_start(start_frame).expect("start tick");
+        let len = TickDur::new(
+            fixture
+                .rate
+                .frame_start(frames)
+                .expect("frame span")
+                .get(),
+        );
+        let to = TickDur::new(source_from.get() + len.get());
+        add_range(
+            &mut fixture.studio,
+            fixture.media,
+            fixture.lane,
+            start,
+            source_from,
+            to,
+        );
+    }
+
+    fn park_playhead(fixture: &mut Fixture, frame: i64) {
+        let at = fixture.rate.frame_start(frame).expect("playhead tick");
+        fixture.studio.playhead = doc_view::secs(at) as f32;
+        fixture.studio.refresh_trim_compare();
+    }
+
+    /// A 1920x1080 project at `rate` with A using source [0, cut) and B
+    /// starting on the same source at 20 s, both on the main lane, and the
+    /// playhead parked on the cut.
+    fn cut_fixture(rate: Rate, cut_frames: i64, canvas: [u8; 4]) -> Fixture {
+        let mut fixture = open_hd_fixture(rate, canvas);
+        place_source_frames(&mut fixture, 0, TickDur::ZERO, cut_frames);
+        let source_20s = TickDur::from_whole_seconds(20).expect("20 s");
+        place_source_frames(&mut fixture, cut_frames, source_20s, cut_frames);
+        fixture.studio.flush_commit();
+        park_playhead(&mut fixture, cut_frames);
+        fixture
+    }
+
+    fn card_pair(fixture: &mut Fixture) -> (Card, Card) {
+        assert!(
+            fixture.studio.trim_compare_on,
+            "trim compare is on at the cut"
+        );
+        (
+            Card::from_image(&fixture.studio.trim_compare_left),
+            Card::from_image(&fixture.studio.trim_compare_right),
+        )
+    }
+
+    fn assert_canvas(card: &Card, canvas: [u8; 4]) {
+        let pixel = card.pixel(card.width / 2, card.height / 2);
+        assert_eq!(
+            &pixel[..3],
+            &canvas[..3],
+            "a gap frame is painted with the project canvas"
+        );
+    }
+
+    #[test]
+    fn computed_pair_tracks_the_frame_grid_and_rejects_project_edges() {
+        for (rate, cut_frames) in [
+            (Rate::FPS_30, 300_i64),
+            (Rate::FPS_25, 250_i64),
+            (Rate::FPS_29_97, 300_i64),
+        ] {
+            let duration = rate.frame_start(1800).expect("duration");
+            let cut = rate.frame_start(cut_frames).expect("cut");
+            let pair = trim_compare_frames(rate, cut, duration).expect("interior pair");
+            assert_eq!((pair.left, pair.right), (cut_frames - 1, cut_frames));
+            assert_eq!(
+                pair.left_time,
+                doc_view::secs(rate.frame_start(cut_frames - 1).unwrap())
+            );
+            assert_eq!(
+                pair.right_time,
+                doc_view::secs(rate.frame_start(cut_frames).unwrap())
+            );
+            assert!(
+                trim_compare_frames(rate, Tick::ZERO, duration).is_none(),
+                "the project head has no left frame"
+            );
+            assert!(
+                trim_compare_frames(rate, duration, duration).is_none(),
+                "the project tail has no right frame"
+            );
+            let one = rate.frame_start(1).unwrap();
+            assert!(trim_compare_frames(rate, Tick::ZERO, one).is_none());
+            assert!(trim_compare_frames(rate, one, one).is_none());
+            let two = rate.frame_start(2).unwrap();
+            let only_cut = trim_compare_frames(rate, one, two).expect("only interior cut");
+            assert_eq!((only_cut.left, only_cut.right), (0, 1));
+            assert!(trim_compare_frames(rate, two, two).is_none());
+        }
+        let rate = Rate::FPS_30;
+        let duration = rate.frame_start(400).unwrap();
+        let frame_300 = rate.frame_start(300).unwrap();
+        let frame_ticks = rate.frame_start(301).unwrap().get() - frame_300.get();
+        let just_before = Tick::new(frame_300.get() + frame_ticks / 2 - 1);
+        let snapped = trim_compare_frames(rate, just_before, duration).unwrap();
+        assert_eq!((snapped.left, snapped.right), (299, 300));
+        let just_after = Tick::new(frame_300.get() + frame_ticks / 2 + 1);
+        let snapped = trim_compare_frames(rate, just_after, duration).unwrap();
+        assert_eq!((snapped.left, snapped.right), (300, 301));
+    }
+
+    #[test]
+    fn hd_30fps_cut_shows_last_source_frame_before_and_first_after() {
+        if hd_path().is_none() {
+            eprintln!("skipped: set CONCAT_TEST05_HD to the task's practice/HD.mp4");
+            return;
+        }
+        let mut fixture = cut_fixture(Rate::FPS_30, 300, [0, 0, 0, 255]);
+        let (left, right) = card_pair(&mut fixture);
+        assert_eq!(
+            (left.barcode(), right.barcode()),
+            (Ok(299), Ok(600)),
+            "30 fps cut frame 300 should show A frame 299 and B source frame 600"
+        );
+    }
+
+    #[test]
+    fn hd_25fps_cut_shows_last_timeline_frame_before_and_first_after() {
+        if hd_path().is_none() {
+            eprintln!("skipped: set CONCAT_TEST05_HD to the task's practice/HD.mp4");
+            return;
+        }
+        let mut fixture = cut_fixture(Rate::FPS_25, 250, [0, 0, 0, 255]);
+        let (left, right) = card_pair(&mut fixture);
+        assert_eq!(
+            (left.barcode(), right.barcode()),
+            (Ok(298), Ok(600)),
+            "25 fps cut frame 250 should show the source frame at 9.96 s and B frame 600"
+        );
+    }
+
+    #[test]
+    fn hd_2997fps_cut_shows_last_frame_before_and_first_after() {
+        if hd_path().is_none() {
+            eprintln!("skipped: set CONCAT_TEST05_HD to the task's practice/HD.mp4");
+            return;
+        }
+        let mut fixture = cut_fixture(Rate::FPS_29_97, 300, [0, 0, 0, 255]);
+        let (left, right) = card_pair(&mut fixture);
+        // The engine quantises a clip's source in-point onto the project
+        // frame grid (resolve.rs::build_timeline); at 30000/1001, source
+        // 20.000 s is project frame 599 (19.9866 s), so the first frame of
+        // B really shows the source frame 599 the timeline plays.  The
+        // compare pair must match that grid, not the old half-frame guess.
+        assert_eq!(
+            (left.barcode(), right.barcode()),
+            (Ok(299), Ok(599)),
+            "29.97 fps cut frame 300 shows A frame 299 and B's grid-aligned source frame 599"
+        );
+    }
+
+    #[test]
+    fn hd_gap_edges_use_canvas_and_neighbour_frames() {
+        if hd_path().is_none() {
+            eprintln!("skipped: set CONCAT_TEST05_HD to the task's practice/HD.mp4");
+            return;
+        }
+        let canvas = [12, 34, 56, 255];
+        let mut fixture = open_hd_fixture(Rate::FPS_30, canvas);
+        place_source_frames(&mut fixture, 0, TickDur::ZERO, 10);
+        let source_20s = TickDur::from_whole_seconds(20).expect("20 s");
+        place_source_frames(&mut fixture, 15, source_20s, 10);
+        fixture.studio.flush_commit();
+        park_playhead(&mut fixture, 10);
+        let (left, right) = card_pair(&mut fixture);
+        assert_eq!(left.barcode(), Ok(9), "last frame before the gap");
+        assert_canvas(&right, canvas);
+        park_playhead(&mut fixture, 15);
+        let (left, right) = card_pair(&mut fixture);
+        assert_canvas(&left, canvas);
+        assert_eq!(right.barcode(), Ok(600), "first frame after the gap");
+    }
+
+    #[test]
+    fn hd_single_frame_clip_has_valid_sides_including_canvas() {
+        if hd_path().is_none() {
+            eprintln!("skipped: set CONCAT_TEST05_HD to the task's practice/HD.mp4");
+            return;
+        }
+        let canvas = [12, 34, 56, 255];
+        let mut fixture = open_hd_fixture(Rate::FPS_30, canvas);
+        place_source_frames(&mut fixture, 5, TickDur::ZERO, 1);
+        let source_20s = TickDur::from_whole_seconds(20).expect("20 s");
+        place_source_frames(&mut fixture, 6, source_20s, 10);
+        fixture.studio.flush_commit();
+        park_playhead(&mut fixture, 5);
+        let (left, right) = card_pair(&mut fixture);
+        assert_canvas(&left, canvas);
+        assert_eq!(right.barcode(), Ok(0), "the single frame is source frame 0");
+        park_playhead(&mut fixture, 6);
+        let (left, right) = card_pair(&mut fixture);
+        assert_eq!(left.barcode(), Ok(0), "the single frame before the cut");
+        assert_eq!(right.barcode(), Ok(600), "the next clip's first frame");
+    }
+
+    #[test]
+    fn hd_project_head_and_tail_do_not_show_two_views() {
+        if hd_path().is_none() {
+            eprintln!("skipped: set CONCAT_TEST05_HD to the task's practice/HD.mp4");
+            return;
+        }
+        let mut fixture = open_hd_fixture(Rate::FPS_30, [0, 0, 0, 255]);
+        place_source_frames(&mut fixture, 0, TickDur::ZERO, 10);
+        fixture.studio.flush_commit();
+        park_playhead(&mut fixture, 0);
+        assert!(
+            !fixture.studio.trim_compare_on,
+            "a cut at the project head has no left frame"
+        );
+        park_playhead(&mut fixture, 10);
+        assert!(
+            !fixture.studio.trim_compare_on,
+            "a cut at the project tail has no right frame"
+        );
     }
 }
