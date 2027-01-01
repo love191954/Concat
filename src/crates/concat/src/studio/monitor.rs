@@ -632,9 +632,11 @@ impl Studio {
                                 studio.pause();
                             }
                             follow_playhead(&mut studio);
-                            if !at_zero {
-                                studio.request_preview();
-                            }
+                            // Always ask for the frame at the live playhead.
+                            // At zero the last reverse tick may still have
+                            // shown frame 1; stopping must put frame 0 on
+                            // screen, not leave that stale neighbour behind.
+                            studio.request_preview();
                             // TEST-05: during normal playback the arriving frame
                             // publishes the lanes together with the picture (see
                             // `host::spawn_frame`), so the playhead still advances
