@@ -661,11 +661,16 @@ impl Studio {
         }
         // The timeline was clicked: it has the monitor back.
         self.close_source();
+        // A ruler drag/click is a relocation, not a hover: an old hovered
+        // second must never win over the new playhead, and any scratch audio
+        // burst started by that hover is stopped at this new position.
+        self.clear_hover();
         self.playhead = seconds.max(0.0);
         if self.prefs.playhead_stops_at_end {
             self.playhead = self.playhead.min(self.duration().max(0.0));
         }
         self.host.playback.seek(f64::from(self.playhead));
+        log::debug!("seek: playhead {:.3}s", self.playhead);
         self.request_preview();
     }
 
@@ -917,21 +922,23 @@ impl Studio {
             return;
         }
         self.hover = Some(seconds);
+        log::debug!("hover: preview at {:.3}s", seconds);
         if self.prefs.preview_axis_audio {
             // A burst of the sound under the pointer: the engine plays from
             // there and is stopped a beat later, then put back where the
-            // playhead is, so the next Play starts where the cut says.
+            // playhead is, so the next Play starts where the cut says. Read
+            // the playhead when the hush fires, never a captured old value:
+            // a scrub or seek must not be dragged back by a late hover timer.
             self.host.playback.play(f64::from(seconds));
-            let playhead = f64::from(self.playhead);
             self.hover_hush.start(
                 slint::TimerMode::SingleShot,
                 std::time::Duration::from_millis(120),
                 move || {
                     crate::host::Shell::with(|shell, _| {
                         let studio = shell.studio.borrow();
-                        if !studio.playing {
+                        if studio.hover.is_some() && !studio.playing {
                             studio.host.playback.pause();
-                            studio.host.playback.seek(playhead);
+                            studio.host.playback.seek(f64::from(studio.playhead));
                         }
                     });
                 },
@@ -940,10 +947,24 @@ impl Studio {
         self.request_preview();
     }
 
+    /// Drops a hover preview and silences/restores any scratch audio burst
+    /// without touching the playhead. Returns whether there was a hover.
+    fn clear_hover(&mut self) -> bool {
+        let had = self.hover.take().is_some();
+        self.hover_hush.stop();
+        if had {
+            log::debug!("hover: cleared");
+        }
+        if had && !self.playing && !self.shuttle_reverse {
+            self.host.playback.pause();
+        }
+        had
+    }
+
     /// The pointer left the lanes, or the axis went off: the monitor is the
     /// playhead's again.
     pub fn end_hover(&mut self) {
-        if self.hover.take().is_some() {
+        if self.clear_hover() {
             self.request_preview();
         }
     }

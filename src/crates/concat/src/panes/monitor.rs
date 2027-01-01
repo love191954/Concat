@@ -47,6 +47,15 @@ impl FrameView {
     }
 }
 
+/// Whether a returned frame still describes what the monitor is showing.
+/// A streaming frame belongs only while the transport is actually rolling;
+/// a paused frame must be for the exact current preview instant. Without
+/// this, a late frame from a hovered 20 s can land after a ruler drag to
+/// 15 s and overwrite the correct picture.
+fn frame_belongs(playing: bool, spec_moving: bool, spec_time: f64, monitor_time: f32) -> bool {
+    (playing && spec_moving) || (spec_time - f64::from(monitor_time)).abs() < 1e-6
+}
+
 /// Everything that can happen to the monitor.
 pub enum MonitorMsg {
     /// The frame at the playhead is wanted.
@@ -249,7 +258,9 @@ impl MonitorPane {
             }
             MonitorMsg::Frame(result, spec, Lane::Main, view) => {
                 self.busy = false;
-                let fresh = view == FrameView::of(studio);
+                let current = studio.monitor_time();
+                let fresh = view == FrameView::of(studio)
+                    && frame_belongs(studio.playing, spec.moving, spec.time, current);
                 if fresh {
                     let fps = f64::from(studio.frame_rate());
                     let wait = self.asked.take().map(|at| at.elapsed()).unwrap_or_default();
@@ -260,6 +271,14 @@ impl MonitorPane {
                         self.cadence.report(fps);
                     }
                     self.show(result, spec, studio);
+                } else {
+                    log::debug!(
+                        "monitor: dropped stale frame at {:.3}s (now {:.3}s, moving={}, playing={})",
+                        spec.time,
+                        current,
+                        spec.moving,
+                        studio.playing
+                    );
                 }
                 if self.wanted {
                     self.request(studio, Lane::Main);
@@ -355,6 +374,13 @@ impl MonitorPane {
         };
         match picture {
             Ok(image) => {
+                if !spec.moving {
+                    log::debug!(
+                        "preview: shown paused {:.3}s exact={}",
+                        spec.time,
+                        exact
+                    );
+                }
                 self.image = image;
                 // A scrub's picture from a proxy is the right frame at the
                 // proxy's size: near enough while the hand moves, and

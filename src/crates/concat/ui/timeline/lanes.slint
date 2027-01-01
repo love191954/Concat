@@ -1980,15 +1980,25 @@ export component Lanes inherits Rectangle {
                 }
                 pointer-event(event) => {
                     if (event.kind == PointerEventKind.down) {
+                        // Once the ruler is held this is a scrub, not a
+                        // hover preview: drop the hover hairline and timer so
+                        // the picture follows the dragged playhead alone.
+                        hover-off-timer.running = false;
+                        root.hover-on = false;
                         root.scrubbing = true;
                         root.pointer-x = self.mouse-x;
                         root.scrubbed(Math.max(0, root.seconds-at(self.mouse-x)), true);
                     } else if (event.kind == PointerEventKind.up || event.kind == PointerEventKind.cancel) {
                         root.scrubbing = false;
+                        root.hover-on = false;
+                        hover-off-timer.running = false;
+                        root.hover-ended();
                     }
                 }
                 moved => {
                     if (self.pressed) {
+                        hover-off-timer.running = false;
+                        root.hover-on = false;
                         root.pointer-x = self.mouse-x;
                         root.scrubbed(Math.max(0, root.seconds-at(self.mouse-x)), true);
                     }
