@@ -7,6 +7,55 @@ use concat_doc::model::TimeMap;
 
 use super::*;
 
+/// The base nearest `want` where every clip in `plan` fits on its lane
+/// without overlapping anything already there, keeping the group's shape.
+/// `None` when no candidate base is free (or the plan has a missing lane).
+fn free_base_for_group(
+    doc: &Doc,
+    held: &[Held],
+    plan: &[Option<(usize, Tick)>],
+    lanes: &[LaneId],
+    want: Tick,
+) -> Option<Tick> {
+    let mut pieces = Vec::with_capacity(held.len());
+    for (held, place) in held.iter().zip(plan) {
+        let (row, start) = (*place)?;
+        let lane = *lanes.get(row)?;
+        let offset = start.checked_since(want)?;
+        let len = (doc_view::end(&held.clip) - held.clip.start).to_len()?;
+        pieces.push((lane, offset, len));
+    }
+    let want = want.max(Tick::ZERO);
+    let mut candidates = vec![want, Tick::ZERO];
+    for &(lane, offset, len) in &pieces {
+        for (_, item) in doc_view::on_lane(doc, lane) {
+            if let Some(base) = doc_view::end(item).checked_sub(offset) {
+                candidates.push(base);
+            }
+            if let Some(by_before) = offset.checked_add(len.into())
+                && let Some(base) = item.start.checked_sub(by_before)
+            {
+                candidates.push(base);
+            }
+        }
+    }
+    candidates
+        .into_iter()
+        .filter(|base| *base >= Tick::ZERO)
+        .filter(|base| {
+            pieces.iter().all(|(lane, offset, len)| {
+                base.checked_add(*offset)
+                    .is_some_and(|start| doc_view::is_free(doc, *lane, start, *len, &[]))
+            })
+        })
+        .min_by_key(|base| {
+            (
+                (*base - want).get().unsigned_abs(),
+                std::cmp::Reverse(*base),
+            )
+        })
+}
+
 /// Which side of the playhead Delete Left and Delete Right take away.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum PlayheadSide {
@@ -876,23 +925,53 @@ impl Studio {
         self.remove_selected(true);
     }
 
-    pub(super) fn remove_selected(&mut self, ripple: bool) {
-        let doomed: Vec<ItemId> = self
+    pub(super) fn remove_selected(&mut self, ripple: bool) -> super::edit::EditOutcome {
+        let selected: Vec<ItemId> = self
             .selection
             .iter()
-            .filter(|id| {
-                self.clip(id)
-                    .is_some_and(|clip| !self.lane_locked(clip.lane))
-            })
             .filter_map(|id| doc_view::parse(id))
             .collect();
-        if !doomed.is_empty() {
-            self.apply(Command::RemoveClips {
-                items: doomed,
-                ripple,
-            });
+        self.remove_ids(&selected, ripple)
+    }
+
+    /// Deletes exactly `ids` subject to one lock/relation guard, used by
+    /// keyboard shortcuts, context menus and the selection commands alike.
+    /// Locked targets are skipped; any linked or grouped partner that
+    /// would be split off or lives on a locked track refuses the whole
+    /// operation before a command reaches the session. An empty target
+    /// list from an empty selection stays silent; a non-empty request
+    /// whose clips are all locked explains why nothing happened.
+    pub(super) fn remove_ids(&mut self, ids: &[ItemId], ripple: bool) -> super::edit::EditOutcome {
+        if ids.is_empty() {
+            return super::edit::EditOutcome::Refused(t("studio.cutNothing"));
         }
-        self.selection.clear();
+        let doomed: Vec<ItemId> = ids
+            .iter()
+            .copied()
+            .filter(|id| {
+                self.clip(&id.to_string())
+                    .is_some_and(|clip| !self.lane_locked(clip.lane))
+            })
+            .collect();
+        if doomed.is_empty() {
+            let message = t("studio.cutNothing");
+            self.notify(&message, true);
+            return super::edit::EditOutcome::Refused(message);
+        }
+        if self.relation_conflict(&doomed) {
+            let message = t("studio.rangeGroupLocked");
+            self.notify(&message, true);
+            return super::edit::EditOutcome::Refused(message);
+        }
+        let outcome = self.apply_result(Command::RemoveClips {
+            items: doomed,
+            ripple,
+        });
+        if let super::edit::EditOutcome::Refused(error) = &outcome {
+            let error = error.clone();
+            self.notify(&error, true);
+        }
+        outcome
     }
 
     /// A freeze frame at the playhead on a picture clip.
@@ -992,23 +1071,49 @@ impl Studio {
         }
         self.flush_commit();
         let before = self.selection.clone();
-        if self
-            .apply_within("duplicate", Command::DuplicateClips { items })
-            .is_none()
-        {
+        let base = match self.session.as_ref() {
+            Some(session) => session.document().clone(),
+            None => {
+                self.notify("没有打开的工程", true);
+                return;
+            }
+        };
+        // Duplicating and giving the copies their names is one edit, made
+        // on a scratch snapshot and committed once. Two applies under the
+        // same gesture name would make the second one rebase onto the step
+        // before the copies exist, taking them back out of the document
+        // while the window still showed them.
+        let (mut scratch, applied) =
+            match concat_doc::commands::made(&base, &Command::DuplicateClips { items }) {
+                Ok(made) => made,
+                Err(error) => {
+                    self.notify(&error.to_string(), true);
+                    self.selection = before;
+                    if let Some(session) = self.session.as_mut() {
+                        session.end_gesture();
+                    }
+                    return;
+                }
+            };
+        // The copies, earliest first, as the document edit selected them.
+        let copies: Vec<String> = applied
+            .selection
+            .unwrap_or_default()
+            .into_iter()
+            .map(|id| id.to_string())
+            .collect();
+        if copies.is_empty() {
             self.selection = before;
             if let Some(session) = self.session.as_mut() {
                 session.end_gesture();
             }
             return;
         }
-        // The copies, earliest first, as the edit selects them.
-        let copies = self.selection.clone();
         let renames: Vec<Command> = copies
             .iter()
             .filter_map(|id| {
-                let copy = self.clip(id)?;
-                if doc_view::title(copy).is_some() {
+                let copy = doc_view::item(&scratch, doc_view::parse(id)?)?.clone();
+                if doc_view::title(&copy).is_some() {
                     return None;
                 }
                 Some(Command::UpdateClip {
@@ -1021,13 +1126,27 @@ impl Studio {
             })
             .collect();
         if !renames.is_empty() {
-            self.apply_within("duplicate", Command::Batch { commands: renames });
+            match Self::compose_document(scratch.clone(), Command::Batch { commands: renames }) {
+                Ok((next, _)) => scratch = next,
+                Err(error) => {
+                    self.notify(&error, true);
+                    self.selection = before;
+                    if let Some(session) = self.session.as_mut() {
+                        session.end_gesture();
+                    }
+                    return;
+                }
+            }
+        }
+        let selected: Vec<String> = copies.into_iter().take(1).collect();
+        if let Err(error) = self.commit_composed(base, scratch, "Duplicate", selected) {
+            self.notify(&error, true);
+            self.selection = before;
         }
         // One step for the lot, and the next Duplicate a step of its own.
         if let Some(session) = self.session.as_mut() {
             session.end_gesture();
         }
-        self.selection = copies.into_iter().take(1).collect();
     }
 
     /// The clips the 联动设置 carries along with `ids`: when a main-track
@@ -1148,12 +1267,25 @@ impl Studio {
     /// the rows they were copied from. In another timeline the rows are
     /// matched by number (#290). The new clips are selected.
     pub fn paste_clips(&mut self, after: Option<&str>) {
+        self.paste_clips_inner(after, None);
+    }
+
+    /// The same paste, with a test-only refusal injected once `index`
+    /// clips have been composed on the scratch document. Nothing on the
+    /// real document is touched before the whole group commits.
+    #[cfg(test)]
+    pub(super) fn paste_clips_failing_at(&mut self, after: Option<&str>, index: usize) {
+        self.paste_clips_inner(after, Some(index));
+    }
+
+    fn paste_clips_inner(&mut self, after: Option<&str>, inject_failure: Option<usize>) {
         if self.clipboard.is_empty() {
             return;
         }
+        self.flush_commit();
         let held = self.clipboard.clone();
         let first_row = held[0].row;
-        let lanes = doc_view::lanes(self.doc());
+        let lanes = doc_view::lanes(self.committed());
         let (base, shift) = match after.and_then(|id| self.clip(id).cloned()) {
             Some(anchor) => {
                 let row = lanes
@@ -1169,13 +1301,12 @@ impl Studio {
         let plan = paste_plan(&held, base, shift, lanes.len(), &|row| {
             lanes.get(row).is_some_and(|lane| self.lane_locked(*lane))
         });
-        self.flush_commit();
         // At the tail the original lane spacing already guarantees a free destination.
         // Avoid two document commits and preview invalidations per clip.
         if held.len() > 1
             && shift == 0
             && lanes.iter().all(|&lane| {
-                self.doc()
+                self.committed()
                     .items
                     .index()
                     .on_lane(lane)
@@ -1191,60 +1322,144 @@ impl Studio {
                     {
                         return None;
                     }
-                    doc_view::id_of(self.doc(), &h.clip)
+                    doc_view::id_of(self.committed(), &h.clip)
                 })
                 .collect();
             if let Some(items) = items {
-                self.apply(Command::AppendCopies { items, at: base });
+                let count = items.len();
+                match self.apply_result(Command::AppendCopies { items, at: base }) {
+                    super::edit::EditOutcome::Committed(_) => {
+                        #[cfg(test)]
+                        {
+                            self.append_copies_runs += 1;
+                        }
+                        self.notify_pasted(count);
+                    }
+                    super::edit::EditOutcome::Unchanged(_) => {
+                        let reason = "the paste changed nothing".to_owned();
+                        let message = tf("studio.pasteFailed", &[&reason]);
+                        self.notify_paste_failed(&message);
+                    }
+                    super::edit::EditOutcome::Refused(error) => {
+                        let message = tf("studio.pasteFailed", &[&error]);
+                        self.notify_paste_failed(&message);
+                    }
+                }
                 return;
             }
         }
-        let mut created = Vec::new();
-        for (held, place) in held.iter().zip(plan) {
-            let Some((row, start)) = place else {
-                continue;
+        // Compose the whole group on a scratch document first. A paste of
+        // several clips creates each one and then shapes it, using the id
+        // the document minted; every step is validated, and only the
+        // finished document is committed, as one undo step. A failure on
+        // any clip leaves the real document, history and clipboard alone.
+        // A group must stay whole: find one base where every clip fits
+        // without overlapping what is already there, rather than snapping
+        // each clip separately onto a different free spot.
+        let has_missing_track = plan.iter().any(Option::is_none);
+        let whole_group = held.len() > 1;
+        let plan = if whole_group && !has_missing_track {
+            let Some(group_base) =
+                free_base_for_group(self.committed(), &held, &plan, &lanes, base)
+            else {
+                let reason = "there is no free space for the whole pasted group".to_owned();
+                let message = tf("studio.pasteFailed", &[&reason]);
+                self.notify_paste_failed(&message);
+                return;
             };
-            let Some(source) = self.held_here(held) else {
-                continue;
-            };
-            if let Some(id) = self.place_copy(&source, lanes[row], start, Some("paste")) {
-                created.push(id);
+            let shift = group_base - base;
+            plan.into_iter()
+                .map(|place| place.map(|(row, start)| (row, start + shift)))
+                .collect()
+        } else {
+            plan
+        };
+        let base = self
+            .session
+            .as_ref()
+            .map(concat_host::Session::document)
+            .unwrap_or_default();
+        let mut scratch = base.clone();
+        let mut created = Vec::with_capacity(held.len());
+        let composed: Result<(), String> = (|| {
+            for (index, (held, place)) in held.iter().zip(&plan).enumerate() {
+                if inject_failure == Some(index) {
+                    return Err(format!(
+                        "refused while placing clip {} ({})",
+                        index + 1,
+                        held.clip.name
+                    ));
+                }
+                let Some((row, start)) = *place else {
+                    return Err(format!(
+                        "clip \"{}\" has no track it can land on",
+                        held.clip.name
+                    ));
+                };
+                let Some(&lane) = lanes.get(row) else {
+                    return Err("the paste target track is missing".to_owned());
+                };
+                let source = Self::held_here_in(&mut scratch, held)?;
+                let copy = Self::place_copy_in(&mut scratch, &source, lane, start)?;
+                if whole_group {
+                    let landed = doc_view::parse::<ItemId>(&copy)
+                        .and_then(|id| doc_view::item(&scratch, id))
+                        .map(|item| item.start);
+                    if landed != Some(start) {
+                        return Err(format!(
+                            "clip \"{}\" does not fit with the pasted group at its planned place",
+                            held.clip.name
+                        ));
+                    }
+                }
+                created.push(copy);
             }
+            Ok(())
+        })();
+        if let Err(error) = composed {
+            let message = tf("studio.pasteFailed", &[&error]);
+            self.notify_paste_failed(&message);
+            return;
         }
-        // One step for the lot, and the next paste a step of its own.
-        if let Some(session) = self.session.as_mut() {
-            session.end_gesture();
+        let count = created.len();
+        if let Err(error) = self.commit_composed(base, scratch, "Paste", created) {
+            let message = tf("studio.pasteFailed", &[&error]);
+            self.notify_paste_failed(&message);
+            return;
         }
-        if !created.is_empty() {
-            self.selection = created;
-        }
+        self.notify_pasted(count);
     }
 
-    /// The held clip as this project knows it: cut from this project's
-    /// file for its path - the same one when it was copied here, the one
-    /// with the same path when it was copied elsewhere, or the file added
-    /// to the bin when this project has not got it. What it names that the
-    /// project has not got - an enhanced copy, a background still - is let
-    /// go.
-    fn held_here(&mut self, held: &Held) -> Option<Item> {
+    /// The held clip as `doc` knows it: cut from the file in this project's
+    /// bin with the same path - adding the file to the bin when the project
+    /// has not got it. What it names that the project has not got - an
+    /// enhanced copy, a background still - is let go. Works on a scratch
+    /// document so a failed paste leaves the real bin untouched.
+    fn held_here_in(doc: &mut Document<Doc>, held: &Held) -> Result<Item, String> {
         let mut clip = held.clip.clone();
         if let Some(file) = &held.media {
-            let here = match self.media_at_path(&file.path) {
+            let existing = doc_view::bin(doc)
+                .find(|(_, media)| media.path == file.path)
+                .map(|(id, _)| id);
+            let here = match existing {
                 Some(id) => id,
-                None => self
-                    .apply_in(
-                        Some("paste"),
+                None => {
+                    let (next, created) = Self::compose_document(
+                        doc.clone(),
                         Command::AddMedia {
                             media: file.clone(),
                         },
-                    )?
-                    .typed::<MediaId>()?,
+                    )?;
+                    *doc = next;
+                    created
+                        .and_then(|id| id.typed::<MediaId>())
+                        .ok_or_else(|| "the pasted media was not created".to_owned())?
+                }
             };
             if let Content::Media(cut) = &mut clip.content {
                 cut.media = here;
             }
         }
-        let doc = self.doc();
         if let Content::Media(cut) = &mut clip.content
             && cut
                 .enhanced
@@ -1262,63 +1477,72 @@ impl Studio {
         {
             clip.picture.background = None;
         }
-        Some(clip)
+        Ok(clip)
     }
 
-    /// Lays a copy of `source` on `lane` starting at `start` - its trims,
-    /// mix, placement, speed, keys and effects with it - and says the new
-    /// clip's id. A copy shows the same stretch of its file at the same
-    /// pace; a start that would cover a clip becomes the nearest one on the
-    /// lane where the whole copy fits, and no other clip moves.
-    ///
-    /// A source that is on this timeline as it was held is copied whole by
-    /// the document, keys, curve and all, then moved into place; anything
-    /// else is laid and shaped (see [`lay_copy`] and [`shape_copy`]).
-    /// `gesture` folds the edits into one undo step with whatever else
-    /// names it; `None` leaves them steps of their own. A refused edit
-    /// shows the reason, leaves no clip behind and says `None`.
-    fn place_copy(
-        &mut self,
+    fn compose_document(
+        doc: Document<Doc>,
+        command: Command,
+    ) -> Result<(Document<Doc>, Option<concat_doc::AnyId>), String> {
+        concat_doc::commands::made(&doc, &command)
+            .map(|(next, applied)| (next, applied.created))
+            .map_err(|error| error.to_string())
+    }
+
+    /// Lays a copy of `source` on `lane` at `start` in `doc` - its trims,
+    /// mix, placement, speed, keys and effects with it - and answers the
+    /// copy's id. A source still on this timeline as it was held is copied
+    /// whole and moved; anything else is laid and shaped. Either way every
+    /// step is made on the scratch document, so a refusal leaves nothing
+    /// behind.
+    fn place_copy_in(
+        doc: &mut Document<Doc>,
         source: &Item,
         lane: LaneId,
         start: Tick,
-        gesture: Option<&str>,
-    ) -> Option<String> {
-        let same_sequence = doc_view::sequence_of(self.doc(), source)
-            == doc_view::lane(self.doc(), lane).map(|lane| lane.sequence);
-        let whole = doc_view::id_of(self.doc(), source).filter(|_| same_sequence);
+    ) -> Result<String, String> {
+        let same_sequence = doc_view::sequence_of(doc, source)
+            == doc_view::lane(doc, lane).map(|lane| lane.sequence);
+        let whole = doc_view::id_of(doc, source).filter(|_| same_sequence);
         if let Some(original) = whole {
-            let copy = made_item(self.apply_in(
-                gesture,
+            let (next, created) = Self::compose_document(
+                doc.clone(),
                 Command::DuplicateClips {
                     items: vec![original],
                 },
-            ))?;
-            let copy_id = doc_view::parse::<ItemId>(&copy)?;
-            let edits = move_copy(self.doc(), source, copy_id, lane, start);
-            self.apply_in(gesture, Command::Batch { commands: edits });
-            return Some(copy);
+            )?;
+            *doc = next;
+            let copy = created
+                .and_then(|id| id.typed::<ItemId>())
+                .ok_or_else(|| "the duplicated clip was not created".to_owned())?;
+            let edits = move_copy(doc, source, copy, lane, start);
+            if !edits.is_empty() {
+                let (next, _) =
+                    Self::compose_document(doc.clone(), Command::Batch { commands: edits })?;
+                *doc = next;
+            }
+            return Ok(copy.to_string());
         }
-        let lay = lay_copy(self.doc(), source, lane)?;
-        let created = made_item(self.apply_in(gesture, lay))?;
-        let laid = doc_view::parse::<ItemId>(&created)?;
-        let shaping = shape_copy(self.doc(), source, laid, lane, start);
-        let before = self.revision;
-        self.apply_in(gesture, Command::Batch { commands: shaping });
-        if self.revision == before {
-            // The shaping was refused (and the reason shown): the whole
-            // file is not left lying at the lane's end as if it were the
-            // copy.
-            self.apply_in(
-                gesture,
-                Command::RemoveClips {
-                    items: vec![laid],
-                    ripple: false,
-                },
-            );
-            return None;
+        let lay = lay_copy(doc, source, lane)
+            .ok_or_else(|| format!("clip \"{}\" cannot be copied", source.name))?;
+        let (next, created) = Self::compose_document(doc.clone(), lay)?;
+        *doc = next;
+        let laid = created
+            .and_then(|id| id.typed::<ItemId>())
+            .ok_or_else(|| "the pasted clip was not created".to_owned())?;
+        let shaping = shape_copy(doc, source, laid, lane, start);
+        if !shaping.is_empty() {
+            let (next, _) =
+                Self::compose_document(doc.clone(), Command::Batch { commands: shaping })?;
+            *doc = next;
         }
-        Some(created)
+        if doc_view::item(doc, laid).is_none() {
+            return Err(format!(
+                "clip \"{}\" was not left on the timeline",
+                source.name
+            ));
+        }
+        Ok(laid.to_string())
     }
 
     /// What the tray's sound and word tools may do to the selection: one

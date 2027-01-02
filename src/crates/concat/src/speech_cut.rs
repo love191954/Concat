@@ -668,7 +668,7 @@ fn build_slice_timelines(
         if source_to <= source_from {
             continue;
         }
-        let _ = studio.apply(Command::AddTimeline);
+        let _ = studio.apply_timeline_change(Command::AddTimeline);
         let Some(new_doc) = studio.session.as_ref().map(|session| session.document()) else {
             return Err("请先打开工程".into());
         };

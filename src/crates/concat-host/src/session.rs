@@ -53,7 +53,7 @@ use concat_doc::file::Note;
 use std::num::NonZeroU32;
 
 use concat_doc::model::{Color, ColorSpace, Frame, ItemId, Model, ModelChanges, SequenceId};
-use concat_doc::{Budget, Document, Entry, History, Origin};
+use concat_doc::{Budget, ChangeSet, Document, Entry, History, NotCurrent, Origin};
 
 use crate::projects;
 
@@ -120,6 +120,8 @@ pub struct PendingSave {
     /// Where this save stands in this process's write order: an older
     /// snapshot that reaches the disk after a newer one is skipped.
     pub ticket: projects::Ticket,
+    /// A recovery file that could not be opened with this project, if any.
+    pub unopened_waiting: Option<concat_doc::save::UnopenedWaiting>,
 }
 
 /// One open project: its folder, its settings, its document and its undo
@@ -133,6 +135,9 @@ pub struct Session {
     history: History<Model, Command, Selection, GestureKey>,
     /// What the open set aside or put right, for the window to say.
     notes: Vec<Note>,
+    /// The waiting save that was present but could not be opened, if any:
+    /// saves refuse to retire or replace it until the person moves it aside.
+    unopened_waiting: Option<concat_doc::save::UnopenedWaiting>,
     /// What making the document of an earlier Concat's project carried
     /// over approximately or could not; `None` when the project opened
     /// from a document of its own.
@@ -163,7 +168,9 @@ impl Session {
         let root = Path::new(path);
         let file = document_path(root);
         let mut imported = None;
-        let (document, notes) = if file.is_file() || concat_doc::save::pending(&file).is_some() {
+        let (document, notes, unopened_waiting) = if file.is_file()
+            || concat_doc::save::pending(&file).is_some()
+        {
             // The file as this open found it, kept before any save of this
             // run can replace it.
             if file.is_file()
@@ -174,16 +181,16 @@ impl Session {
                 );
             }
             let opened = concat_doc::save::open(&file).map_err(|error| error.to_string())?;
-            (opened.document, opened.notes)
+            (opened.document, opened.notes, opened.unopened_waiting)
         } else {
             match projects::read_document_as_stored(path)? {
                 Some((manifest, bytes)) if !projects::is_settings_only(&manifest) => {
                     let (document, notes) = import_earlier(path, &settings, &bytes)?;
                     imported = Some(notes);
-                    (document, Vec::new())
+                    (document, Vec::new(), None)
                 }
                 // A manifest and no document: a project made moments ago.
-                Some(_) | None => (fresh(&settings.frame)?, Vec::new()),
+                Some(_) | None => (fresh(&settings.frame)?, Vec::new(), None),
             }
         };
         if !notes.is_empty() {
@@ -201,6 +208,7 @@ impl Session {
             settings,
             history: History::new(document, Budget::default()),
             notes,
+            unopened_waiting,
             imported,
             upgraded,
             selection: Vec::new(),
@@ -367,6 +375,61 @@ impl Session {
         Ok(self.change(outcome.applied, Some(changes)))
     }
 
+    /// Records a document composed from several validated commands on
+    /// scratch copies as one undo step, only if it changes something.
+    ///
+    /// `base` is the document the composition started from and `after` the
+    /// finished one. The commit is refused unless `base` is still this
+    /// session's current document (by identity, not just revision) and
+    /// `after` was derived from that exact `base`, not a sibling branch
+    /// sharing only its lineage root. A refusal changes nothing, including
+    /// the selection and any redo steps; an empty change is a no-op and
+    /// leaves the current document object and selection as they were.
+    pub fn commit_document(
+        &mut self,
+        base: Document<Model>,
+        after: Document<Model>,
+        label: &str,
+        selection_before: Selection,
+        selection_after: Selection,
+    ) -> Result<Change, NotCurrent> {
+        if !Document::ptr_eq(&base, self.history.current()) {
+            return Err(NotCurrent {
+                current: self.history.current().revision(),
+                commit_from: base.revision(),
+            });
+        }
+        if !Document::derives_from(&base, &after) {
+            return Err(NotCurrent {
+                current: self.history.current().revision(),
+                commit_from: after.revision(),
+            });
+        }
+        let changes = after.changes_since(self.history.current());
+        if changes.is_empty() {
+            return Ok(self.change(Applied::default(), None));
+        }
+        let recorded = self.history.record_snapshot(
+            &base,
+            after,
+            label,
+            ORIGIN,
+            selection_before,
+            selection_after.clone(),
+        )?;
+        self.selection = selection_after.clone();
+        let applied = Applied {
+            selection: Some(selection_after),
+            ..Applied::default()
+        };
+        let changes = (!matches!(
+            recorded,
+            concat_doc::history::Recorded::Nothing | concat_doc::history::Recorded::View
+        ))
+        .then_some(changes);
+        Ok(self.change(applied, changes))
+    }
+
     fn change(&self, applied: Applied, changes: Option<ModelChanges>) -> Change {
         Change {
             applied,
@@ -430,6 +493,7 @@ impl Session {
             frame: self.frame(),
             document: self.document(),
             ticket: projects::ticket(),
+            unopened_waiting: self.unopened_waiting.clone(),
         }
     }
 
@@ -464,6 +528,7 @@ pub fn write_save(pending: &PendingSave) -> Result<(), String> {
         &pending.frame,
         &pending.document,
         pending.ticket,
+        pending.unopened_waiting.as_ref(),
     )
     .map(|_| ())
 }
@@ -554,6 +619,7 @@ fn import_earlier(
         &settings.frame,
         &document,
         projects::ticket(),
+        None,
     )
     .map_err(|error| {
         format!(
@@ -850,5 +916,190 @@ mod tests {
             std::fs::read(&file).expect("reads"),
             br#"{"concat-project":1,"items":{"#
         );
+    }
+
+    fn snapshot_edit(base: &Document<Model>, bottom: bool) -> Document<Model> {
+        concat_doc::commands::made(base, &Command::AddTrack { bottom })
+            .expect("a valid composed document")
+            .0
+    }
+
+    #[test]
+    fn r2d_commit_document_refuses_a_stale_base_and_keeps_the_later_edit() {
+        let scratch = tempfile::tempdir().expect("scratch");
+        let mut session =
+            Session::open_info(&made(scratch.path())).expect("opens the fresh project");
+        let stale_base = session.document();
+        let stale_revision = stale_base.revision();
+        let stale_after = snapshot_edit(&stale_base, false);
+        session
+            .apply(&Command::AddTrack { bottom: true })
+            .expect("edit B lands");
+        let b_document = session.document();
+        let b_selection: Selection = vec!["c7".parse().expect("an item id")];
+        session.set_selection(b_selection.clone());
+        let undo_len = session.history.undo_len();
+        let redo_len = session.history.redo_len();
+        let undo_label = session.undo_label().map(str::to_owned);
+
+        let refused = session
+            .commit_document(
+                stale_base.clone(),
+                stale_after,
+                "Paste",
+                vec![],
+                vec!["c8".parse().expect("an item id")],
+            )
+            .expect_err("the old composed result must be refused");
+        assert_eq!(
+            refused,
+            NotCurrent {
+                current: b_document.revision(),
+                commit_from: stale_revision,
+            }
+        );
+        assert!(Document::ptr_eq(&session.document(), &b_document));
+        assert_eq!(session.selection, b_selection);
+        assert_eq!(session.history.undo_len(), undo_len);
+        assert_eq!(session.history.redo_len(), redo_len);
+        assert_eq!(session.undo_label(), undo_label.as_deref());
+    }
+
+    #[test]
+    fn r2e_commit_document_refuses_a_sibling_branch_with_the_current_base() {
+        let scratch = tempfile::tempdir().expect("scratch");
+        let mut session =
+            Session::open_info(&made(scratch.path())).expect("opens the fresh project");
+        let ancestor = session.document();
+        let sibling = snapshot_edit(&ancestor, false);
+        session
+            .apply(&Command::AddTrack { bottom: true })
+            .expect("the other branch becomes current");
+        let current = session.document();
+        assert_eq!(
+            sibling.revision(),
+            current.revision(),
+            "two branches from one ancestor can share a revision"
+        );
+        assert!(Document::same_lineage(&current, &sibling));
+        assert!(!Document::derives_from(&current, &sibling));
+        let selection_before: Selection = vec!["c7".parse().expect("an item id")];
+        session.set_selection(selection_before.clone());
+        let undo_len = session.history.undo_len();
+        let redo_len = session.history.redo_len();
+        let undo_label = session.undo_label().map(str::to_owned);
+
+        let refused = session
+            .commit_document(
+                current.clone(),
+                sibling,
+                "Paste",
+                vec!["c7".parse().expect("an item id")],
+                vec!["c8".parse().expect("an item id")],
+            )
+            .expect_err("a sibling branch is not derived from the current base");
+        assert_eq!(refused.current, current.revision());
+        assert!(Document::ptr_eq(&session.document(), &current));
+        assert_eq!(session.selection, selection_before);
+        assert_eq!(session.history.undo_len(), undo_len);
+        assert_eq!(session.history.redo_len(), redo_len);
+        assert_eq!(session.undo_label(), undo_label.as_deref());
+    }
+
+    #[test]
+    fn r2d_commit_document_keeps_sessions_with_the_same_revision_apart() {
+        let first_dir = tempfile::tempdir().expect("first scratch");
+        let second_dir = tempfile::tempdir().expect("second scratch");
+        let mut first = Session::open_info(&made(first_dir.path())).expect("first session opens");
+        let mut second =
+            Session::open_info(&made(second_dir.path())).expect("second session opens");
+        assert!(first.document().same_content(&second.document()));
+        assert_eq!(first.document().revision(), second.document().revision());
+        let first_base = first.document();
+        let first_after = snapshot_edit(&first_base, false);
+        let second_base = second.document();
+        let second_before = second.document();
+        let selection_after: Selection = vec!["c7".parse().expect("an item id")];
+
+        assert!(
+            second
+                .commit_document(
+                    first_base.clone(),
+                    first_after.clone(),
+                    "Paste",
+                    vec![],
+                    selection_after.clone(),
+                )
+                .is_err(),
+            "the other session's base is not this session's current document"
+        );
+        assert!(Document::ptr_eq(&second.document(), &second_before));
+        assert!(second.selection.is_empty());
+        assert!(!second.can_undo() && !second.can_redo());
+
+        let refused = second
+            .commit_document(
+                second_base.clone(),
+                first_after.clone(),
+                "Paste",
+                vec![],
+                selection_after.clone(),
+            )
+            .expect_err("a document from another lineage cannot be committed");
+        assert_eq!(refused.current, second_base.revision());
+        assert!(Document::ptr_eq(&second.document(), &second_before));
+        assert!(second.selection.is_empty());
+        assert!(!second.can_undo() && !second.can_redo());
+
+        let change = first
+            .commit_document(
+                first_base,
+                first_after,
+                "Paste",
+                vec![],
+                selection_after.clone(),
+            )
+            .expect("a document on this session's base commits");
+        assert!(change.changes.is_some());
+        assert_eq!(first.selection, selection_after);
+        assert!(first.can_undo());
+    }
+
+    #[test]
+    fn r2d_commit_document_keeps_the_current_object_and_selection_for_an_empty_change() {
+        let scratch = tempfile::tempdir().expect("scratch");
+        let mut session =
+            Session::open_info(&made(scratch.path())).expect("opens the fresh project");
+        let base = session.document();
+        let base_revision = base.revision();
+        let selection_before: Selection = vec!["c7".parse().expect("an item id")];
+        session.set_selection(selection_before.clone());
+        let mut draft = base.begin("Paste", ORIGIN);
+        let _: ItemId = draft.mint().expect("a minted id only");
+        let after = draft
+            .commit()
+            .expect("valid no-op snapshot")
+            .document()
+            .clone();
+        assert!(!Document::ptr_eq(&after, &base));
+        assert!(Document::same_lineage(&base, &after));
+
+        let change = session
+            .commit_document(
+                base.clone(),
+                after,
+                "Paste",
+                vec![],
+                vec!["c8".parse().expect("an item id")],
+            )
+            .expect("an empty snapshot changes nothing");
+        assert!(change.changes.is_none());
+        assert!(!change.can_undo && !change.can_redo);
+        assert!(
+            Document::ptr_eq(&session.document(), &base),
+            "the current document object must not be swapped for the no-op copy"
+        );
+        assert_eq!(session.selection, selection_before);
+        assert_eq!(session.document().revision(), base_revision);
     }
 }

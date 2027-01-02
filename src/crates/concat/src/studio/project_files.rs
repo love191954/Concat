@@ -171,6 +171,7 @@ impl Studio {
                 }
                 self.session = Some(session);
                 self.refresh_document();
+                self.export.reset_for_project();
                 // The relink dialog belongs to the project that opened it;
                 // this project's own check follows below.
                 self.relink = Default::default();
@@ -196,6 +197,8 @@ impl Studio {
                 self.transition_selected = None;
                 self.range_in = None;
                 self.range_out = None;
+                self.clear_timeline_states();
+                self.sync_export_timeline();
                 self.media.selected.clear();
                 self.playhead = 0.0;
                 self.handle(crate::panes::Msg::Timeline(
@@ -435,6 +438,11 @@ impl Studio {
     /// Lets the open project go, unsaved: what `close_project` does once
     /// the save has landed, and what quitting without saving does instead.
     pub(super) fn release_project(&mut self) {
+        // Any confirmation about the project being released (a replace target
+        // or a close warning) is stale once the session is gone; drop it so
+        // it cannot be answered against the next project.
+        self.confirm = None;
+        self.replace_consent = None;
         self.placement = Default::default();
         self.host.cutouts.cancel();
         self.host.stabilizers.cancel();
@@ -495,6 +503,9 @@ impl Studio {
         self.transition_selected = None;
         self.range_in = None;
         self.range_out = None;
+        self.clear_timeline_states();
+        self.export.reset_for_project();
+        self.sync_export_timeline();
         self.gesture = Gesture::None;
         self.handle(crate::panes::Msg::Monitor(
             crate::panes::monitor::MonitorMsg::Closed,

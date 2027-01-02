@@ -326,12 +326,13 @@ mod platform {
     use super::{CRASHING, Line, Ordering, file_name};
     use std::fmt::Write as _;
     use std::os::windows::io::IntoRawHandle;
-    use std::sync::atomic::AtomicPtr;
+    use std::sync::atomic::{AtomicBool, AtomicPtr};
     use windows_sys::Win32::Foundation::{HANDLE, HMODULE};
     use windows_sys::Win32::Storage::FileSystem::WriteFile;
     use windows_sys::Win32::System::Console::{GetStdHandle, STD_ERROR_HANDLE};
     use windows_sys::Win32::System::Diagnostics::Debug::{
-        EXCEPTION_POINTERS, LPTOP_LEVEL_EXCEPTION_FILTER, SetUnhandledExceptionFilter,
+        AddVectoredExceptionHandler, EXCEPTION_POINTERS, LPTOP_LEVEL_EXCEPTION_FILTER,
+        SetUnhandledExceptionFilter,
     };
     use windows_sys::Win32::System::LibraryLoader::{
         GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
@@ -343,6 +344,11 @@ mod platform {
 
     /// The filter that was there before, which is called after this one.
     static mut PREVIOUS: LPTOP_LEVEL_EXCEPTION_FILTER = None;
+
+    /// Guards the first-chance observer against faulting while it writes.
+    /// It is separate from [`CRASHING`]: observing a fault does not mean the
+    /// process is ending, and a later unhandled exception must still report.
+    static OBSERVING: AtomicBool = AtomicBool::new(false);
 
     /// What the codes a crash arrives as mean.
     const CODES: [(u32, &str); 9] = [
@@ -373,12 +379,59 @@ mod platform {
         // SAFETY: PREVIOUS is written here, once, before the filter that
         // reads it can run.
         unsafe { PREVIOUS = SetUnhandledExceptionFilter(Some(on_exception)) };
+        // Some Windows setups terminate a faulting process without ever
+        // calling the unhandled-exception filter. A first-chance handler is
+        // called there too, but a fault seen first chance may still be
+        // handled by a library or the system: it is only an observation,
+        // never a confirmed FATAL. The unhandled filter above remains the
+        // one place a crash is confirmed and reported.
+        // SAFETY: the handler lives for the whole program; first = 1 puts it
+        // at the front, ahead of any handler a library installs.
+        unsafe { AddVectoredExceptionHandler(1, Some(on_fatal_first_chance)) };
     }
 
+    /// The hardware fault codes worth observing first chance. A C++ or Rust
+    /// panic (0xE06D7363) is raised and caught inside the process, so seeing
+    /// it first chance is normal and stays quiet.
+    fn is_fatal_first_chance(code: u32) -> bool {
+        matches!(
+            code,
+            0xC000_0005
+                | 0xC000_0006
+                | 0xC000_001D
+                | 0xC000_0094
+                | 0xC000_0096
+                | 0xC000_00FD
+                | 0xC000_0374
+                | 0xC000_0409
+        )
+    }
+
+    /// Records a first-chance observation under a heading that is not
+    /// `FATAL`: the exception may yet be recovered. It does not claim the
+    /// crash latch and keeps no candidate that could be mistaken for a later
+    /// termination.
+    unsafe extern "system" fn on_fatal_first_chance(pointers: *mut EXCEPTION_POINTERS) -> i32 {
+        // SAFETY: Windows hands the filter a valid record.
+        let code = unsafe { (*pointers).ExceptionRecord.as_ref() }
+            .map(|record| record.ExceptionCode as u32)
+            .unwrap_or(0);
+        if is_fatal_first_chance(code) && !OBSERVING.swap(true, Ordering::SeqCst) {
+            // SAFETY: Windows hands the filter a valid record.
+            let line = unsafe { describe_as(pointers, false) };
+            write(&line);
+            OBSERVING.store(false, Ordering::SeqCst);
+        }
+        // EXCEPTION_CONTINUE_SEARCH: the fault carries on to its end.
+        0
+    }
+
+    /// The unhandled-exception filter: here an exception has made it out of
+    /// every handler, so it is confirmed as the crash that ends the process.
     unsafe extern "system" fn on_exception(pointers: *const EXCEPTION_POINTERS) -> i32 {
         if !CRASHING.swap(true, Ordering::SeqCst) {
             // SAFETY: Windows hands the filter a valid record.
-            let line = unsafe { describe(pointers) };
+            let line = unsafe { describe_as(pointers, true) };
             write(&line);
         }
         // SAFETY: as `install` says.
@@ -390,13 +443,13 @@ mod platform {
         }
     }
 
-    unsafe fn describe(pointers: *const EXCEPTION_POINTERS) -> Line {
+    unsafe fn describe_as(pointers: *const EXCEPTION_POINTERS, fatal: bool) -> Line {
         let mut line = Line::new();
-        let _ = write!(line, "FATAL [");
+        let _ = write!(line, "{}", if fatal { "FATAL [" } else { "OBSERVED [" });
         // A thread Rust started has its name already, so this is a read;
         // on one a library started it is "?".
         let _ = write!(line, "{}", std::thread::current().name().unwrap_or("?"));
-        let _ = write!(line, "] crash");
+        let _ = write!(line, "] {}", if fatal { "crash" } else { "fault" });
         // SAFETY: as `on_exception` says.
         let record = unsafe { (*pointers).ExceptionRecord.as_ref() };
         let Some(record) = record else {
@@ -480,6 +533,176 @@ mod platform {
         put(unsafe { GetStdHandle(STD_ERROR_HANDLE) });
         put(FILE.load(Ordering::SeqCst));
     }
+
+    #[cfg(test)]
+    mod r2d_tests {
+        use super::*;
+        use windows_sys::Win32::System::Diagnostics::Debug::EXCEPTION_RECORD;
+
+        fn event(
+            code: u32,
+            address: usize,
+            writing: bool,
+        ) -> (EXCEPTION_RECORD, EXCEPTION_POINTERS) {
+            // SAFETY: all fields are plain integers and pointers; zero is valid.
+            let mut record: EXCEPTION_RECORD = unsafe { std::mem::zeroed() };
+            record.ExceptionCode = code as i32;
+            record.ExceptionAddress = address as *mut std::ffi::c_void;
+            if matches!(code, 0xC000_0005 | 0xC000_0006) {
+                record.NumberParameters = 2;
+                record.ExceptionInformation[0] = if writing { 1 } else { 0 };
+                record.ExceptionInformation[1] = 0x20;
+            }
+            let pointers = EXCEPTION_POINTERS {
+                ExceptionRecord: &mut record as *mut EXCEPTION_RECORD,
+                ContextRecord: std::ptr::null_mut(),
+            };
+            (record, pointers)
+        }
+
+        fn run_isolated(
+            test: &str,
+            marker: &str,
+            extra_env: &[(&str, &str)],
+        ) -> std::process::Output {
+            let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+            command
+                .args(["--exact", test, "--nocapture", "--test-threads=1"])
+                .env(marker, "1");
+            for (key, value) in extra_env {
+                command.env(key, value);
+            }
+            command.output().expect("isolated crash observer test runs")
+        }
+
+        /// A fault observed first chance is written under its own heading,
+        /// not as FATAL, and it neither claims the crash latch nor leaks
+        /// into stderr or the log file when the process carries on normally.
+        #[test]
+        fn a_recoverable_observation_is_not_a_fatal_crash() {
+            const CHILD: &str = "CONCAT_R2D_OBSERVER_CHILD";
+            const LOG: &str = "CONCAT_R2D_OBSERVER_LOG";
+            if std::env::var_os(CHILD).is_some() {
+                let path = std::env::var_os(LOG).expect("observer child log path");
+                let file = std::fs::OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(path)
+                    .expect("observer child log file");
+                keep(file);
+                let (_record, mut pointers) = event(
+                    0xC000_0005,
+                    on_fatal_first_chance as *const () as usize,
+                    true,
+                );
+                assert!(!CRASHING.load(Ordering::SeqCst));
+                assert!(!OBSERVING.load(Ordering::SeqCst));
+                // SAFETY: synthetic record is live for the call; no system
+                // exception is raised and the observer reads only this record.
+                let disposition = unsafe { on_fatal_first_chance(&mut pointers) };
+                assert_eq!(disposition, 0);
+                assert!(!CRASHING.load(Ordering::SeqCst));
+                assert!(!OBSERVING.load(Ordering::SeqCst));
+                println!("R2D recoverable observation returned");
+                return;
+            }
+            let log = std::env::temp_dir()
+                .join(format!("concat-r2d-observer-{}.log", std::process::id()));
+            let _ = std::fs::remove_file(&log);
+            let out = run_isolated(
+                "crash::platform::r2d_tests::a_recoverable_observation_is_not_a_fatal_crash",
+                CHILD,
+                &[(LOG, log.to_str().expect("utf-8 temp path"))],
+            );
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            let logged = std::fs::read_to_string(&log).unwrap_or_default();
+            let _ = std::fs::remove_file(&log);
+            assert!(out.status.success(), "child failed: {stdout}\n{stderr}");
+            assert!(stdout.contains("R2D recoverable observation returned"));
+            assert!(stderr.contains("OBSERVED ["), "{stderr}");
+            assert!(!stderr.contains("FATAL ["), "{stderr}");
+            assert!(logged.contains("OBSERVED ["), "{logged}");
+            assert!(!logged.contains("FATAL ["), "{logged}");
+        }
+
+        /// A recoverable event followed by a different unhandled fault leaves
+        /// the crash latch free: the later fault is reported once, with its
+        /// own code and address, not the earlier one's.
+        #[test]
+        fn a_later_unhandled_fault_is_reported_once_after_an_observation() {
+            const CHILD: &str = "CONCAT_R2D_LATER_CHILD";
+            if std::env::var_os(CHILD).is_some() {
+                let (_first, mut first) = event(
+                    0xC000_0005,
+                    on_fatal_first_chance as *const () as usize,
+                    true,
+                );
+                // SAFETY: live synthetic record; only reads it.
+                assert_eq!(unsafe { on_fatal_first_chance(&mut first) }, 0);
+                assert!(!CRASHING.load(Ordering::SeqCst));
+                let (_second, second) =
+                    event(0xC000_0006, on_exception as *const () as usize, true);
+                // SAFETY: live synthetic record; unhandled filter reads it.
+                let first_answer = unsafe { on_exception(&second) };
+                // A repeated call must not produce a second FATAL line.
+                // SAFETY: same live record; previous filter is null here.
+                let second_answer = unsafe { on_exception(&second) };
+                assert_eq!(first_answer, 0);
+                assert_eq!(second_answer, 0);
+                assert!(CRASHING.load(Ordering::SeqCst));
+                println!("R2D later fatal reported once");
+                return;
+            }
+            let out = run_isolated(
+                "crash::platform::r2d_tests::a_later_unhandled_fault_is_reported_once_after_an_observation",
+                CHILD,
+                &[],
+            );
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            assert!(out.status.success(), "child failed: {stdout}\n{stderr}");
+            assert!(stdout.contains("R2D later fatal reported once"));
+            assert!(stderr.contains("OBSERVED ["), "{stderr}");
+            let fatal: Vec<&str> = stderr
+                .lines()
+                .filter(|line| line.starts_with("FATAL ["))
+                .collect();
+            assert_eq!(fatal.len(), 1, "{stderr}");
+            assert!(fatal[0].contains("EXCEPTION_IN_PAGE_ERROR"), "{stderr}");
+            assert!(fatal[0].contains("writing 0x20"), "{stderr}");
+            assert!(fatal[0].contains(" in "), "{stderr}");
+            assert!(!fatal[0].contains("0xC0000005"), "{stderr}");
+        }
+
+        /// A Rust panic caught inside the process is a normal first-chance
+        /// exception, not a hardware crash: installed observers stay quiet
+        /// and the process ends normally.
+        #[test]
+        fn a_caught_panic_is_not_reported_as_a_fatal_crash() {
+            const CHILD: &str = "CONCAT_R2D_PANIC_CHILD";
+            if std::env::var_os(CHILD).is_some() {
+                // SAFETY: isolated child; handlers live for its whole run.
+                unsafe { install() };
+                let caught = std::panic::catch_unwind(|| panic!("controlled R2D panic"));
+                assert!(caught.is_err());
+                println!("R2D caught panic returned");
+                return;
+            }
+            let out = run_isolated(
+                "crash::platform::r2d_tests::a_caught_panic_is_not_reported_as_a_fatal_crash",
+                CHILD,
+                &[],
+            );
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            assert!(out.status.success(), "child failed: {stdout}\n{stderr}");
+            assert!(stdout.contains("R2D caught panic returned"));
+            assert!(!stderr.contains("FATAL ["), "{stderr}");
+            assert!(!stderr.contains("OBSERVED ["), "{stderr}");
+            assert!(!CRASHING.load(Ordering::SeqCst));
+        }
+    }
 }
 
 #[cfg(not(any(unix, windows)))]
@@ -523,11 +746,19 @@ mod tests {
             .output()
             .unwrap();
         let stderr = String::from_utf8_lossy(&out.stderr);
-        assert!(!out.status.success(), "the child did not crash: {stderr}");
+        let code = out
+            .status
+            .code()
+            .map(|code| format!("{:#010X}", code as u32))
+            .unwrap_or_else(|| "no exit code".to_owned());
+        assert!(
+            !out.status.success(),
+            "the child did not crash ({code}): {stderr}"
+        );
         let line = stderr
             .lines()
             .find(|line| line.starts_with("FATAL ["))
-            .unwrap_or_else(|| panic!("no crash line in: {stderr}"));
+            .unwrap_or_else(|| panic!("no crash line (exit {code}) in: {stderr}"));
         #[cfg(unix)]
         assert!(
             line.contains("SIGSEGV") || line.contains("SIGBUS"),

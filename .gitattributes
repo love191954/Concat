@@ -7,3 +7,7 @@ src/patches/** linguist-vendored
 
 scripts/ci/*workspace-version.sh text eol=lf
 src/Cargo.toml text eol=lf
+
+# Keep this Windows source file's CRLF bytes; treat CR as line ending in diff checks.
+src/crates/concat/src/panes/export.rs -text
+* whitespace=cr-at-eol

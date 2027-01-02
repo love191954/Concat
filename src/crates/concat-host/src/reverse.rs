@@ -368,6 +368,7 @@ fn segment_options() -> EncodeOptions {
         intra: false,
         keyint: 0,
         software_only: false,
+        skip_encoder: None,
     }
 }
 
@@ -389,6 +390,7 @@ fn copy_options() -> EncodeOptions {
         intra: false,
         keyint: 0,
         software_only: false,
+        skip_encoder: None,
     }
 }
 

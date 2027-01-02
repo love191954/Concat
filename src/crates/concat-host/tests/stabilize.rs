@@ -79,6 +79,7 @@ fn shoot(path: &Path) {
         intra: false,
         keyint: 0,
         software_only: false,
+        skip_encoder: None,
     };
     let mut encoder = Encoder::create(path, WIDTH, HEIGHT, FrameRate::THIRTY, &options)
         .expect("the linked FFmpeg encodes");

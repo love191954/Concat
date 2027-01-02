@@ -594,6 +594,7 @@ fn write_once(
             0
         },
         software_only,
+        skip_encoder: None,
     };
     let mut encoder = if hdr {
         Encoder::create_hdr(&partial, width, height, rate, &encoding, signal)

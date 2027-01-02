@@ -64,6 +64,7 @@ fn source(path: &Path, codec: VideoCodec) {
         intra: false,
         keyint: 0,
         software_only: false,
+        skip_encoder: None,
     };
     let rate = FrameRate::THIRTY;
     let mut encoder =

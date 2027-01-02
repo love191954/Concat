@@ -8,6 +8,7 @@ import { Glyph, Icon } from "../icons.slint";
 import { ClipData, ClipKind, DropData, TimelineTool, TrackData } from "model.slint";
 import { ContextMenu, MenuItemData } from "../primitives/context-menu.slint";
 import { I18n } from "../i18n.slint";
+import { Editor } from "../editor.slint";
 
 // The lanes: the ruler, the banded track stack, the clips on it, the playhead
 // and the two band gestures.
@@ -1980,15 +1981,41 @@ export component Lanes inherits Rectangle {
                 }
                 pointer-event(event) => {
                     if (event.kind == PointerEventKind.down) {
+                        // Once the ruler is held this is a scrub, not a
+                        // hover preview: drop the hover hairline and timer so
+                        // the picture follows the dragged playhead alone.
+                        hover-off-timer.running = false;
+                        root.hover-on = false;
                         root.scrubbing = true;
                         root.pointer-x = self.mouse-x;
                         root.scrubbed(Math.max(0, root.seconds-at(self.mouse-x)), true);
                     } else if (event.kind == PointerEventKind.up || event.kind == PointerEventKind.cancel) {
+                        // A fast release can coalesce the last pointer move
+                        // into the up event; the pressed-move handler then
+                        // never sees the final x. Settle on the release
+                        // position so the playhead cannot stop short.
+                        if (event.kind == PointerEventKind.up) {
+                            // Windows coalesces moves: the event's own mouse-x
+                            // can be an earlier move than the release. Use
+                            // where the OS says the button came up, in this
+                            // area's coordinates.
+                            let release-x = Editor.pointer-release-x();
+                            let local-x = release-x > -100000px
+                                ? release-x - self.absolute-position.x
+                                : self.mouse-x;
+                            root.pointer-x = local-x;
+                            root.scrubbed(Math.max(0, root.seconds-at(local-x)), true);
+                        }
                         root.scrubbing = false;
+                        root.hover-on = false;
+                        hover-off-timer.running = false;
+                        root.hover-ended();
                     }
                 }
                 moved => {
                     if (self.pressed) {
+                        hover-off-timer.running = false;
+                        root.hover-on = false;
                         root.pointer-x = self.mouse-x;
                         root.scrubbed(Math.max(0, root.seconds-at(self.mouse-x)), true);
                     }

@@ -21,12 +21,20 @@
 //!    project, the name takes 0.4 to 1 ms and the copy with its flush 2.4
 //!    to 13.7 ms; on a spinning disk a flush is worse still.
 //! 5. **Swapped in** with one rename, which a reader sees as all old or
-//!    all new. A rename refused because another program holds the file -
-//!    an antivirus, a sync client - is tried again for about two seconds;
-//!    then the checked file is left as `<name>.new`, the save says so, and
+//!    all new. When an earlier save is waiting at `<name>.new`, the checked
+//!    save first replaces that waiting file in one rename (this newer
+//!    checked save supersedes it), then replaces the project's file with
+//!    it. A rename refused because another program holds the file - an
+//!    antivirus, a sync client - is tried again for about two seconds; then
+//!    the checked file is left as `<name>.new`, the save says so, and
 //!    [`pending`] finds it at the next open.
 //! 6. **The folder flushed**, where the system allows it, so the rename
 //!    itself survives a power cut.
+//!
+//! A save whose bytes already are the project's file does not rewrite it;
+//! [`retire_pending`] then removes any earlier waiting save those bytes
+//! supersede, failing rather than reporting success while an older waiting
+//! save would still open in its place.
 //!
 //! [`Disk`] is the seam the crash tests cut at: each step can be made to
 //! fail, and every failure leaves the project's file as the whole old save
@@ -45,10 +53,12 @@ use std::fmt;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use crate::document::Document;
-use crate::file::{self, Note, Opened, Refused};
+use crate::file::{self, Note, Refused};
 use crate::model::Model;
 
 /// How long a replace refused by another program is tried again.
@@ -124,6 +134,13 @@ pub enum SaveError {
     },
     /// The save is in place, but the folder could not be flushed.
     FolderNotFlushed(io::Error),
+    /// A recovery file was waiting beside the project when it opened and could
+    /// not be opened. It is still there, untouched, and must be moved aside
+    /// before another save may supersede it.
+    UnopenedWaiting {
+        /// Where the unopened recovery file waits.
+        waiting: PathBuf,
+    },
 }
 
 impl fmt::Display for SaveError {
@@ -146,6 +163,11 @@ impl fmt::Display for SaveError {
                     "the save is in place, but the folder could not be flushed: {error}"
                 )
             }
+            SaveError::UnopenedWaiting { waiting } => write!(
+                f,
+                "a recovery file at {} could not be opened when the project loaded and is still there, untouched; move or rename it before saving again",
+                waiting.display()
+            ),
         }
     }
 }
@@ -159,6 +181,45 @@ pub struct Saved {
     pub kept_previous: bool,
     /// How many times the replace was refused before it went through.
     pub refusals: u32,
+}
+
+/// A waiting save that was present when a project opened but could not be
+/// opened, kept byte for byte until the person moves it aside.
+///
+/// The guard travels with the opened project, not with the file format: the
+/// byte store never parses a project, and a later save cannot mistake a file
+/// that was unreadable at open for an obsolete earlier save even if it has
+/// become readable since.
+#[derive(Clone, Debug)]
+pub struct UnopenedWaiting {
+    waiting: PathBuf,
+    blocking: Arc<AtomicBool>,
+}
+
+impl UnopenedWaiting {
+    fn new(waiting: PathBuf) -> Self {
+        Self {
+            waiting,
+            blocking: Arc::new(AtomicBool::new(true)),
+        }
+    }
+
+    /// Whether this conflict still stops saves.
+    pub fn is_blocking(&self) -> bool {
+        self.blocking.load(Ordering::Acquire)
+    }
+}
+
+/// A file that was opened, with the state of any waiting save found beside
+/// it.
+#[derive(Debug)]
+pub struct Opened {
+    /// The document: it keeps every rule.
+    pub document: Document<Model>,
+    /// What was set aside or put right, and why, for the person to read.
+    pub notes: Vec<Note>,
+    /// The waiting save that was found but could not be opened, if any.
+    pub unopened_waiting: Option<UnopenedWaiting>,
 }
 
 /// The project's file's companions: `<name>.prev`, `<name>.new`, and the
@@ -182,6 +243,65 @@ pub fn adopt(path: &Path) -> Result<Saved, SaveError> {
     adopt_on(&mut RealDisk, path)
 }
 
+/// Retires a waiting save once `path` has been checked to hold the document
+/// that supersedes it.
+///
+/// An explicit save of bytes already in the project's file does not rewrite
+/// it, but it still supersedes an earlier waiting save: leaving that `.new`
+/// would make the next open choose the older waiting version. A missing
+/// waiting file is fine. One held by another program is retried for about
+/// [`PATIENCE`]; if it still cannot be removed the save fails rather than
+/// reporting success while the next open would choose the stale version.
+pub fn retire_pending(path: &Path) -> Result<(), SaveError> {
+    retire_pending_on(&mut RealDisk, path)
+}
+
+/// [`retire_pending`] on `disk`, refusing while an unopened recovery file
+/// from the open still blocks this project.
+pub fn retire_pending_guarded(
+    path: &Path,
+    unopened_waiting: Option<&UnopenedWaiting>,
+) -> Result<(), SaveError> {
+    retire_pending_guarded_on(&mut RealDisk, path, unopened_waiting)
+}
+
+/// [`retire_pending_guarded`] on `disk`.
+pub fn retire_pending_guarded_on(
+    disk: &mut dyn Disk,
+    path: &Path,
+    unopened_waiting: Option<&UnopenedWaiting>,
+) -> Result<(), SaveError> {
+    check_unopened_waiting(disk, path, unopened_waiting)?;
+    retire_pending_on(disk, path)
+}
+
+/// [`retire_pending`] on `disk`.
+pub fn retire_pending_on(disk: &mut dyn Disk, path: &Path) -> Result<(), SaveError> {
+    let waiting = companion(path, ".new");
+    let began = Instant::now();
+    loop {
+        match disk.remove(&waiting) {
+            Ok(()) => return Ok(()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(error) if held_by_another(&error) && began.elapsed() < PATIENCE => {
+                disk.wait(RETRY_EVERY);
+            }
+            Err(error) => {
+                return Err(SaveError::Failed {
+                    step: SaveStep::Replace,
+                    error: io::Error::new(
+                        error.kind(),
+                        format!(
+                            "could not retire the superseded waiting save at {}: {error}",
+                            waiting.display()
+                        ),
+                    ),
+                });
+            }
+        }
+    }
+}
+
 /// Saves `bytes` as the file at `path`, in the steps the module describes.
 pub fn save(path: &Path, bytes: &[u8]) -> Result<Saved, SaveError> {
     save_on(&mut RealDisk, path, bytes)
@@ -199,7 +319,72 @@ pub fn save_document_on(
     path: &Path,
     document: &Document<Model>,
 ) -> Result<Saved, SaveError> {
+    save_document_guarded_on(disk, path, document, None)
+}
+
+/// Saves a document as the file at `path`, refusing while an unopened
+/// recovery file from the open still blocks this project.
+pub fn save_document_guarded(
+    path: &Path,
+    document: &Document<Model>,
+    unopened_waiting: Option<&UnopenedWaiting>,
+) -> Result<Saved, SaveError> {
+    save_document_guarded_on(&mut RealDisk, path, document, unopened_waiting)
+}
+
+/// [`save_document_guarded`] on `disk`.
+pub fn save_document_guarded_on(
+    disk: &mut dyn Disk,
+    path: &Path,
+    document: &Document<Model>,
+    unopened_waiting: Option<&UnopenedWaiting>,
+) -> Result<Saved, SaveError> {
+    check_unopened_waiting(disk, path, unopened_waiting)?;
     save_on(disk, path, file::write(document).as_bytes())
+}
+
+/// Refuses to save over, retire or otherwise touch a waiting file that could
+/// not be opened when the project loaded. Once the person has moved that
+/// file aside, the guard is cleared and later saves proceed normally.
+fn check_unopened_waiting(
+    disk: &mut dyn Disk,
+    path: &Path,
+    unopened_waiting: Option<&UnopenedWaiting>,
+) -> Result<(), SaveError> {
+    let Some(guard) = unopened_waiting else {
+        return Ok(());
+    };
+    if !guard.is_blocking() {
+        return Ok(());
+    }
+    let waiting = companion(path, ".new");
+    if guard.waiting != waiting {
+        return Err(SaveError::Failed {
+            step: SaveStep::Write,
+            error: io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!(
+                    "the unopened recovery file {} does not belong to {}",
+                    guard.waiting.display(),
+                    path.display()
+                ),
+            ),
+        });
+    }
+    match disk.probe(&waiting) {
+        PathPresence::Absent => {
+            guard.blocking.store(false, Ordering::Release);
+            Ok(())
+        }
+        // A path that is still there -- including a directory or a link
+        // occupying the name -- and a path whose state could not be read
+        // both keep the recovery conflict blocking. Releasing it on an
+        // unknown answer would let a later save overwrite the unopened file
+        // once it became readable again.
+        PathPresence::Present | PathPresence::Unknown => {
+            Err(SaveError::UnopenedWaiting { waiting })
+        }
+    }
 }
 
 /// Why a project could not be opened.
@@ -237,6 +422,7 @@ pub fn open(path: &Path) -> Result<Opened, OpenError> {
 pub fn open_on(disk: &mut dyn Disk, path: &Path) -> Result<Opened, OpenError> {
     let waiting = companion(path, ".new");
     let mut said = Vec::new();
+    let mut unopened_waiting = None;
     if disk.exists(&waiting) {
         match disk.read(&waiting).map(|bytes| file::read(&bytes)) {
             Ok(Ok(mut opened)) => {
@@ -256,31 +442,56 @@ pub fn open_on(disk: &mut dyn Disk, path: &Path) -> Result<Opened, OpenError> {
                         what,
                     },
                 );
-                return Ok(opened);
+                return Ok(Opened {
+                    document: opened.document,
+                    notes: opened.notes,
+                    unopened_waiting: None,
+                });
             }
-            Ok(Err(refused)) => said.push(Note {
-                place: String::new(),
-                what: format!(
-                    "a save waiting beside the project at {} does not open ({refused}); it is \
-                     left as it is",
-                    waiting.display()
-                ),
-            }),
-            Err(error) => said.push(Note {
-                place: String::new(),
-                what: format!(
-                    "a save waiting beside the project at {} could not be read ({error}); it \
-                     is left as it is",
-                    waiting.display()
-                ),
-            }),
+            Ok(Err(refused)) => {
+                unopened_waiting = Some(UnopenedWaiting::new(waiting.clone()));
+                said.push(Note {
+                    place: String::new(),
+                    what: format!(
+                        "a save waiting beside the project at {} does not open ({refused}); it is \
+                         left as it is",
+                        waiting.display()
+                    ),
+                });
+            }
+            Err(error) => {
+                unopened_waiting = Some(UnopenedWaiting::new(waiting.clone()));
+                said.push(Note {
+                    place: String::new(),
+                    what: format!(
+                        "a save waiting beside the project at {} could not be read ({error}); it \
+                         is left as it is",
+                        waiting.display()
+                    ),
+                });
+            }
         }
     }
     let bytes = disk.read(path).map_err(OpenError::Unread)?;
     let mut opened = file::read(&bytes).map_err(OpenError::Refused)?;
     said.append(&mut opened.notes);
-    opened.notes = said;
-    Ok(opened)
+    Ok(Opened {
+        document: opened.document,
+        notes: said,
+        unopened_waiting,
+    })
+}
+
+/// What checking `path` on a [`Disk`] established.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PathPresence {
+    /// Something occupies the name: a file, directory, link, or other entry.
+    Present,
+    /// The disk definitely reports that nothing is at the name.
+    Absent,
+    /// The state of the name could not be established (for example a
+    /// metadata error or missing permission).
+    Unknown,
 }
 
 /// The file operations a save is made of: the real disk, or a test's that
@@ -304,10 +515,21 @@ pub trait Disk {
     fn rename(&mut self, from: &Path, to: &Path) -> io::Result<()>;
     /// Flushes the folder at `path`, so renames in it last.
     fn flush_folder(&mut self, path: &Path) -> io::Result<()>;
-    /// Removes the file at `path`, if it is there.
-    fn remove(&mut self, path: &Path);
+    /// Removes the file at `path`; a file already gone is not an error.
+    fn remove(&mut self, path: &Path) -> io::Result<()>;
     /// Whether a file is at `path`.
     fn exists(&mut self, path: &Path) -> bool;
+    /// Whether something is at `path`, or that could not be established.
+    /// Callers that must not release a conflict on an error use this rather
+    /// than [`Disk::exists`], which cannot tell a missing path from one it
+    /// could not inspect.
+    fn probe(&mut self, path: &Path) -> PathPresence {
+        if self.exists(path) {
+            PathPresence::Present
+        } else {
+            PathPresence::Absent
+        }
+    }
     /// Waits before a refused replace is tried again.
     fn wait(&mut self, how_long: Duration);
 }
@@ -317,9 +539,9 @@ pub fn save_on(disk: &mut dyn Disk, path: &Path, bytes: &[u8]) -> Result<Saved, 
     let saving = companion(path, &format!(".saving-{}", std::process::id()));
     let failed = |step| move |error| SaveError::Failed { step, error };
     // A file a crashed save of this process left is no save of anyone's.
-    disk.remove(&saving);
+    let _ = disk.remove(&saving);
     if let Err(error) = disk.write_new(&saving, bytes) {
-        disk.remove(&saving);
+        let _ = disk.remove(&saving);
         return Err(failed(SaveStep::Write)(error));
     }
     let checked = disk
@@ -337,7 +559,7 @@ pub fn save_on(disk: &mut dyn Disk, path: &Path, bytes: &[u8]) -> Result<Saved, 
             }
         });
     if let Err(error) = checked {
-        disk.remove(&saving);
+        let _ = disk.remove(&saving);
         return Err(error);
     }
     swap_in(disk, &saving, path)
@@ -348,26 +570,44 @@ pub fn adopt_on(disk: &mut dyn Disk, path: &Path) -> Result<Saved, SaveError> {
     swap_in(disk, &companion(path, ".new"), path)
 }
 
-/// Steps 4 to 6: the save before kept, `ready` renamed over `path`, the
-/// folder flushed. `ready` is whole and checked.
+/// Steps 4 to 6: if an earlier waiting save is there, the checked save takes
+/// its name (atomically superseding it); the save before is kept as `.prev`,
+/// `ready` renamed over `path`, the folder flushed.
 fn swap_in(disk: &mut dyn Disk, ready: &Path, path: &Path) -> Result<Saved, SaveError> {
+    let waiting = companion(path, ".new");
+    let mut refusals = 0;
+    let ready = if ready == waiting {
+        waiting.clone()
+    } else if disk.exists(&waiting) {
+        // Taking the waiting name first makes this checked save supersede
+        // the earlier waiting save in one rename. If the process stops from
+        // here on, the next open sees this newer checked save, never an old
+        // `.new` that a later save has already replaced.
+        if let Err(error) = rename_with_patience(disk, ready, &waiting, &mut refusals) {
+            let _ = disk.remove(ready);
+            return Err(SaveError::Failed {
+                step: SaveStep::Replace,
+                error: io::Error::new(
+                    error.kind(),
+                    format!(
+                        "could not replace the earlier waiting save at {}: {error}",
+                        waiting.display()
+                    ),
+                ),
+            });
+        }
+        waiting
+    } else {
+        ready.to_path_buf()
+    };
     let kept_previous = disk.exists(path);
     if kept_previous && let Err(error) = disk.copy(path, &companion(path, ".prev")) {
         // The project's file is untouched; a save it could not back up
         // waits as `.new` rather than replace it unbacked.
-        return Err(hold(disk, ready, path, SaveStep::KeepPrevious, error));
+        return Err(hold(disk, &ready, path, SaveStep::KeepPrevious, error));
     }
-    let began = Instant::now();
-    let mut refusals = 0;
-    loop {
-        match disk.rename(ready, path) {
-            Ok(()) => break,
-            Err(error) if held_by_another(&error) && began.elapsed() < PATIENCE => {
-                refusals += 1;
-                disk.wait(RETRY_EVERY);
-            }
-            Err(error) => return Err(hold(disk, ready, path, SaveStep::Replace, error)),
-        }
+    if let Err(error) = rename_with_patience(disk, &ready, path, &mut refusals) {
+        return Err(hold(disk, &ready, path, SaveStep::Replace, error));
     }
     if let Some(folder) = path.parent() {
         disk.flush_folder(folder)
@@ -377,6 +617,27 @@ fn swap_in(disk: &mut dyn Disk, ready: &Path, path: &Path) -> Result<Saved, Save
         kept_previous,
         refusals,
     })
+}
+
+/// Renames `from` over `to`, trying again while another program holds `to`
+/// for about [`PATIENCE`]. Each refusal is added to `refusals`.
+fn rename_with_patience(
+    disk: &mut dyn Disk,
+    from: &Path,
+    to: &Path,
+    refusals: &mut u32,
+) -> io::Result<()> {
+    let began = Instant::now();
+    loop {
+        match disk.rename(from, to) {
+            Ok(()) => return Ok(()),
+            Err(error) if held_by_another(&error) && began.elapsed() < PATIENCE => {
+                *refusals += 1;
+                disk.wait(RETRY_EVERY);
+            }
+            Err(error) => return Err(error),
+        }
+    }
 }
 
 /// A save that could not be put in place: kept as `.new`, checked and
@@ -395,7 +656,7 @@ fn hold(
     match disk.rename(ready, &waiting) {
         Ok(()) => SaveError::Held { waiting, error },
         Err(_) => {
-            disk.remove(ready);
+            let _ = disk.remove(ready);
             SaveError::Failed { step, error }
         }
     }
@@ -480,12 +741,24 @@ impl Disk for RealDisk {
         File::open(path)?.sync_all()
     }
 
-    fn remove(&mut self, path: &Path) {
-        let _ = fs::remove_file(path);
+    fn remove(&mut self, path: &Path) -> io::Result<()> {
+        match fs::remove_file(path) {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(error),
+        }
     }
 
     fn exists(&mut self, path: &Path) -> bool {
         path.is_file()
+    }
+
+    fn probe(&mut self, path: &Path) -> PathPresence {
+        match fs::symlink_metadata(path) {
+            Ok(_) => PathPresence::Present,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => PathPresence::Absent,
+            Err(_) => PathPresence::Unknown,
+        }
     }
 
     fn wait(&mut self, how_long: Duration) {

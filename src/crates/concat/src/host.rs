@@ -72,6 +72,17 @@ impl Host {
     /// draws.
     pub fn start(gpu: Option<Gpu>) -> Result<Host, String> {
         let dirs = AppDirs::locate()?;
+        Self::start_in(dirs, gpu)
+    }
+
+    /// The same host over a named set of folders. Tests use this to keep
+    /// their projects and caches out of the person's own folders.
+    #[cfg(test)]
+    pub(crate) fn start_for_test(dirs: AppDirs) -> Result<Host, String> {
+        Self::start_in(dirs, None)
+    }
+
+    fn start_in(dirs: AppDirs, gpu: Option<Gpu>) -> Result<Host, String> {
         let _ = std::fs::create_dir_all(&dirs.config);
         let host = Host {
             titles: Arc::new(concat_host::Titles::new(&dirs)),
@@ -526,6 +537,12 @@ pub fn spawn_frame<T: Send + 'static>(
             },
             move |studio, app, models| {
                 if studio.playing && !toasted.load(Ordering::Relaxed) {
+                    // TEST-05: carry the playhead / timeline model update on
+                    // the frame's own UI commit. The transport tick leaves
+                    // `publish_lanes` to this path while it is playing, so
+                    // the software window paints one frame per picture
+                    // instead of a lanes repaint and a picture repaint.
+                    studio.publish_lanes(app, models);
                     studio.publish_frame(app);
                 } else {
                     studio.publish(app, models);

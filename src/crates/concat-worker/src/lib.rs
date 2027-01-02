@@ -397,7 +397,10 @@ fn names_graphics_module(crash: &str) -> bool {
 }
 
 /// Whether `line`, one the worker wrote to standard error, is its crash
-/// handler's (see `concat_host::crash`).
+/// handler's confirmed crash line (see `concat_host::crash`). A first-chance
+/// observation (`OBSERVED [`) is not a termination and is deliberately not
+/// accepted here; a newer confirmed line replaces an older one so a stale
+/// hint cannot decide how a later, unrelated death is retried.
 fn is_crash_line(line: &str) -> bool {
     line.starts_with("FATAL [") && line.contains("] crash")
 }
@@ -637,7 +640,7 @@ fn once_with<J: Job>(
                 if is_crash_line(&line)
                     && let Ok(mut seen) = crash_seen.lock()
                 {
-                    seen.get_or_insert_with(|| line.clone());
+                    *seen = Some(line.clone());
                 }
                 log::log!(level_of(&line), "[{name}] {line}");
             }
@@ -952,6 +955,26 @@ mod tests {
                             );
                             std::process::abort();
                         }
+                        "observed_driver" => {
+                            // A first-chance observation names a graphics
+                            // module, but this process then dies silently
+                            // elsewhere: the observation is no crash report.
+                            eprintln!(
+                                "OBSERVED [main] fault: 0xC0000005 EXCEPTION_ACCESS_VIOLATION, reading 0x10, in nvwgf2umx.dll+0x1a2b3c"
+                            );
+                            std::process::abort();
+                        }
+                        "stale_driver_then_other" => {
+                            // An older confirmed graphics hint followed by the
+                            // confirmed crash that actually ended this run.
+                            eprintln!(
+                                "FATAL [main] crash: 0xC0000005 EXCEPTION_ACCESS_VIOLATION, reading 0x10, in nvwgf2umx.dll+0x1a2b3c"
+                            );
+                            eprintln!(
+                                "FATAL [main] crash: 0xC0000374 STATUS_HEAP_CORRUPTION in concat.exe+0x10"
+                            );
+                            std::process::abort();
+                        }
                         "hang" => std::thread::sleep(Duration::from_secs(600)),
                         "deaf" => {
                             // Told to stop, and never looks.
@@ -1111,6 +1134,63 @@ mod tests {
         ));
         assert!(!is_crash_line("03:55:47.299 ERROR export  crash: not ours"));
         assert!(!is_crash_line("a library said FATAL [x] crash"));
+        assert!(
+            !is_crash_line(
+                "OBSERVED [main] fault: 0xC0000005 EXCEPTION_ACCESS_VIOLATION, reading 0x10, in nvwgf2umx.dll+0x1a2b3c"
+            ),
+            "a first-chance observation is not a confirmed crash"
+        );
+    }
+
+    #[test]
+    fn an_observed_driver_fault_does_not_trigger_a_cpu_retry() {
+        let (heard, ended) = played("observed_driver", None);
+        assert!(
+            !heard.iter().any(|line| line.starts_with("retry")),
+            "{heard:?}"
+        );
+        assert!(matches!(ended, Some(Err(Halt::Failed(_)))));
+    }
+
+    #[test]
+    fn a_stale_gpu_hint_yields_to_the_later_unrelated_crash() {
+        let (heard, ended) = played("stale_driver_then_other", None);
+        assert!(
+            !heard.iter().any(|line| line.starts_with("retry")),
+            "{heard:?}"
+        );
+        assert!(matches!(ended, Some(Err(Halt::Failed(_)))));
+    }
+
+    #[test]
+    fn a_finished_worker_is_started_only_once() {
+        let starts = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counted = Arc::clone(&starts);
+        let program = std::env::current_exe().expect("the test binary");
+        let make = move || {
+            counted.fetch_add(1, Ordering::SeqCst);
+            let mut command = Command::new(&program);
+            command
+                .args(["--exact", "tests::stand_in_worker", "--nocapture"])
+                .env(PLAY, "well");
+            command
+        };
+        let mut heard = Vec::new();
+        let ended = run_with::<Play>(
+            &make,
+            &5,
+            &Policy::default(),
+            &AtomicBool::new(false),
+            |event| {
+                heard.push(match event {
+                    Event::Progress(step) => step.to_string(),
+                    Event::Retrying { next, .. } => format!("retry {next}"),
+                });
+            },
+        );
+        assert_eq!(ended, Some(Ok("counted to 5".to_owned())));
+        assert_eq!(starts.load(Ordering::SeqCst), 1);
+        assert_eq!(heard, ["0", "1", "2", "3", "4"]);
     }
 
     #[test]

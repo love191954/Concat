@@ -572,6 +572,7 @@ fn build_chunk(
         intra: true,
         keyint: 0,
         software_only: false,
+        skip_encoder: None,
     };
     let mut encoder = concat_media::Encoder::create(
         &partial,

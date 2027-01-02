@@ -3,6 +3,22 @@
 //! Reading the edit back out of the session, and changing it.
 
 use super::*;
+use concat_host::session::Change;
+
+/// What an edit request really did. `created` on its own is not a success
+/// signal: deleting or keeping a range commits without minting an id, and
+/// a refused or no-op command never committed.
+pub(crate) enum EditOutcome {
+    Committed(Change),
+    Unchanged(Change),
+    Refused(String),
+}
+
+impl EditOutcome {
+    pub(crate) fn is_committed(&self) -> bool {
+        matches!(self, EditOutcome::Committed(_))
+    }
+}
 
 impl Studio {
     // ── reading the edit ──
@@ -100,16 +116,36 @@ impl Studio {
         self.confirm = Some(Confirm::RemoveTrack { lane });
     }
 
+    /// A fresh identity for a replace-export question; never reused.
+    pub(crate) fn next_replace_question(&mut self) -> u64 {
+        self.next_replace_question = self.next_replace_question.wrapping_add(1).max(1);
+        self.next_replace_question
+    }
+
+    /// Consume the one-shot consent for exactly this replace-export ticket.
+    /// A missing or different ticket is rejected without touching any newer
+    /// question that may be waiting on the sheet.
+    pub(crate) fn take_replace_consent(&mut self, ticket: &ReplaceExportTicket) -> bool {
+        if self.replace_consent.as_ref() == Some(ticket) {
+            self.replace_consent = None;
+            true
+        } else {
+            false
+        }
+    }
+
     /// The confirmation sheet's answer: go ahead with what it asked about.
     pub fn confirm_accepted(&mut self) {
         match self.confirm.take() {
             Some(Confirm::RemoveTrack { lane }) => {
                 self.apply(Command::RemoveTrack { lane });
             }
-            Some(Confirm::ReplaceExport { .. }) => {
+            Some(Confirm::ReplaceExport { ticket, .. }) => {
+                self.replace_consent = Some(ticket.clone());
                 self.handle(crate::panes::Msg::Export(
-                    crate::panes::export::ExportMsg::Overwrite,
+                    crate::panes::export::ExportMsg::OverwriteConfirmed(ticket),
                 ));
+                self.replace_consent = None;
             }
             Some(Confirm::Restart) => {
                 let project = self
@@ -157,7 +193,7 @@ impl Studio {
                     ..Default::default()
                 }
             }
-            Confirm::ReplaceExport { path } => crate::ui::ConfirmData {
+            Confirm::ReplaceExport { path, .. } => crate::ui::ConfirmData {
                 open: true,
                 title: t("export.replaceFileTitle").into(),
                 message: tf("export.replaceFileMessage", &[path]).into(),
@@ -447,6 +483,24 @@ impl Studio {
     }
 
     pub fn apply(&mut self, command: Command) -> Option<AnyId> {
+        match self.apply_result(command) {
+            EditOutcome::Committed(change) | EditOutcome::Unchanged(change) => {
+                change.applied.created
+            }
+            EditOutcome::Refused(error) => {
+                self.notify(&error, true);
+                None
+            }
+        }
+    }
+
+    /// Applies a command and says what actually happened: committed (with
+    /// the session change), unchanged (no document edit, no undo step, no
+    /// dirty mark), or refused (with its reason). A refusal or a no-op does
+    /// not clear selection, move the playhead or touch the history; any
+    /// pending inspector commit flushed on the way belongs to its own
+    /// earlier edit and is not reported as this command's commit.
+    pub(crate) fn apply_result(&mut self, command: Command) -> EditOutcome {
         // An edit ends whatever burst the view was in.
         self.end_burst();
         let words = command_words(&command);
@@ -457,12 +511,9 @@ impl Studio {
         self.last_commit = None;
         let command = match self.routed(command) {
             Ok(c) => c,
-            Err(msg) => {
-                self.notify(msg, true);
-                return None;
-            }
+            Err(msg) => return EditOutcome::Refused(msg.to_string()),
         };
-        self.apply_as(None, command, words)
+        self.commit_result(None, command, words)
     }
 
     /// [`Studio::apply`] for live mode: a request from outside the window
@@ -479,26 +530,11 @@ impl Studio {
         if self.ripple_locked(&command) {
             return Err("联动会改变锁定轨道，请先关闭联动或解锁".to_owned());
         }
-        self.echo = None;
-        let selection = self.selected_ids();
-        let session = self
-            .session
-            .as_mut()
-            .ok_or_else(|| "没有打开的工程".to_owned())?;
-        session.set_selection(selection);
-        let before = colour_of_showing(&self.document);
-        match session.apply_within(None, &command) {
-            Ok(change) => {
-                self.refresh_document();
-                let after = colour_of_showing(&self.document);
-                if let Some(selection) = &change.applied.selection {
-                    self.selection = selection.iter().map(ItemId::to_string).collect();
-                }
-                self.after_change();
-                self.tell_of_hdr(&before, &after);
+        match self.commit_result(None, command, words.clone()) {
+            EditOutcome::Committed(change) | EditOutcome::Unchanged(change) => {
                 Ok(change.applied.created)
             }
-            Err(error) => {
+            EditOutcome::Refused(error) => {
                 log::warn!("edit (live): {words} was refused: {error}; nothing changed");
                 Err(error)
             }
@@ -545,31 +581,45 @@ impl Studio {
         // dial turned is many of these.
         let words = command_words(&command);
         log::debug!("edit: {words} (part of one gesture)");
-        self.apply_as(Some(gesture), command, words)
+        match self.commit_result(Some(gesture), command, words) {
+            EditOutcome::Committed(change) | EditOutcome::Unchanged(change) => {
+                change.applied.created
+            }
+            EditOutcome::Refused(error) => {
+                self.notify(&error, true);
+                None
+            }
+        }
     }
 
     /// The command made on the session, as a step of its own or as a move
     /// of `gesture`. The echo, if any, is dropped either way, because the
     /// session's document is the truth again; a refusal becomes a notice.
     /// The selection the edit reports becomes the window's.
-    fn apply_as(
+    fn commit_result(
         &mut self,
         gesture: Option<&str>,
         command: Command,
         words: String,
-    ) -> Option<AnyId> {
+    ) -> EditOutcome {
         self.echo = None;
         if self.ripple_locked(&command) {
-            self.notify("联动会改变锁定轨道，请先关闭联动或解锁", true);
-            return None;
+            return EditOutcome::Refused("联动会改变锁定轨道，请先关闭联动或解锁".to_owned());
         }
         let selection = self.selected_ids();
-        let session = self.session.as_mut()?;
+        let Some(session) = self.session.as_mut() else {
+            return EditOutcome::Refused("没有打开的工程".to_owned());
+        };
         session.set_selection(selection);
         let chosen = matches!(command, Command::SetTimelineVideo { .. });
         let before = colour_of_showing(&self.document);
         match session.apply_within(gesture, &command) {
             Ok(change) => {
+                if change.changes.is_none() {
+                    // A command that changed nothing is not an edit: no
+                    // dirty flag, no revision, no history step.
+                    return EditOutcome::Unchanged(change);
+                }
                 self.refresh_document();
                 let after = colour_of_showing(&self.document);
                 if let Some(selection) = &change.applied.selection {
@@ -579,23 +629,12 @@ impl Studio {
                 if !chosen {
                     self.tell_of_hdr(&before, &after);
                 }
-                change.applied.created
+                EditOutcome::Committed(change)
             }
             Err(error) => {
                 log::warn!("edit: {words} was asked for and refused: {error}; nothing changed");
-                self.notify(&error, true);
-                None
+                EditOutcome::Refused(error)
             }
-        }
-    }
-
-    /// [`Studio::apply`], or [`Studio::apply_within`] when `gesture` names
-    /// one: for the edits that are a step of their own from one caller and
-    /// part of a larger step from another, as laying a copy is.
-    pub(super) fn apply_in(&mut self, gesture: Option<&str>, command: Command) -> Option<AnyId> {
-        match gesture {
-            Some(gesture) => self.apply_within(gesture, command),
-            None => self.apply(command),
         }
     }
 
@@ -603,6 +642,41 @@ impl Studio {
     /// id as the panels hold it.
     pub(crate) fn apply_making(&mut self, command: Command) -> Option<String> {
         made_item(self.apply(command))
+    }
+
+    /// Commits a document composed on scratch copies as one undo step
+    /// called `label`, selecting `created`. `base` is the snapshot the
+    /// composition started from; the session refuses the commit if the
+    /// document has moved on since, leaving the later edit untouched.
+    pub(super) fn commit_composed(
+        &mut self,
+        base: Document<Doc>,
+        after: Document<Doc>,
+        label: &str,
+        created: Vec<String>,
+    ) -> Result<(), String> {
+        let before = colour_of_showing(&self.document);
+        let selection_before = self.selected_ids();
+        let selection_after: Vec<ItemId> = created
+            .iter()
+            .filter_map(|id| doc_view::parse(id))
+            .collect();
+        let Some(session) = self.session.as_mut() else {
+            return Err("there is no project open".to_owned());
+        };
+        let change = session
+            .commit_document(base, after, label, selection_before, selection_after)
+            .map_err(|error| error.to_string())?;
+        if change.changes.is_none() {
+            return Err("the change changed nothing".to_owned());
+        }
+        self.echo = None;
+        self.refresh_document();
+        self.selection = created;
+        let after_colour = colour_of_showing(&self.document);
+        self.after_change();
+        self.tell_of_hdr(&before, &after_colour);
+        Ok(())
     }
 
     /// The selection as the document's ids, for the history to keep.
@@ -637,7 +711,9 @@ impl Studio {
         self.schedule_autosave();
         self.sync_audio();
         self.request_media_art();
-        self.request_preview();
+        if !self.defer_preview {
+            self.request_preview();
+        }
         self.ensure_cutouts();
         self.ensure_stabilizers();
         self.ensure_voices();
@@ -657,6 +733,12 @@ impl Studio {
     fn step_history(&mut self, back: bool) {
         let word = if back { "Undo" } else { "Redo" };
         self.flush_commit();
+        let before_seq = doc_view::showing(self.committed());
+        if let Some(seq) = before_seq {
+            // Remember where the person was before history runs, so an
+            // undo/redo that crosses a timeline switch can restore it.
+            self.remember_timeline_state(seq);
+        }
         self.echo = None;
         self.words = None;
         let selection = self.selected_ids();
@@ -668,12 +750,26 @@ impl Studio {
             log::debug!("edit: {word} was asked for with nothing to take");
             return;
         };
-        self.refresh_document();
-        if let Some(selection) = &change.applied.selection {
-            self.selection = selection.iter().map(ItemId::to_string).collect();
-        }
         Asked::log(format_args!("edit: {word}"));
+        let resume_preview = std::mem::replace(&mut self.defer_preview, true);
+        self.refresh_document();
         self.after_change();
+        let after_seq = doc_view::showing(self.committed());
+        self.sync_timeline_after_history(before_seq);
+        if after_seq == before_seq {
+            // Same timeline: an explicit selection restored by history wins,
+            // filtered to legal ids; crossing a timeline keeps that
+            // timeline's own saved selection.
+            self.adopt_history_selection(change.applied.selection.as_deref());
+        }
+        self.defer_preview = resume_preview;
+        if before_seq != after_seq {
+            if self.playing {
+                self.pause();
+            }
+            self.host.playback.seek(f64::from(self.playhead));
+        }
+        self.request_preview();
     }
 
     /// Starts a gesture's preview: the echo is a copy of the document the

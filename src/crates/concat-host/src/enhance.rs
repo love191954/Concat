@@ -436,6 +436,7 @@ fn footage(
             intra: false,
             keyint: 0,
             software_only: false,
+            skip_encoder: None,
         },
     )
     .map_err(|error| error.to_string())?;

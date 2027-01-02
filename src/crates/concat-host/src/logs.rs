@@ -195,8 +195,31 @@ mod tests {
 
     /// The one test that installs the process logger, because there is only
     /// one to install: everything from the facade down to a line in a file.
+    /// The logger and its `run ended cleanly` line belong to the whole
+    /// process, so a sibling test logging while this one ends can land after
+    /// that line. Run the body in a child process of its own; the run's end
+    /// assertions still have to hold in order there.
     #[test]
     fn a_run_opens_with_what_a_report_is_asked_first_and_ends_in_order() {
+        const CHILD: &str = "CONCAT_LOG_TEST_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            let out = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "logs::tests::a_run_opens_with_what_a_report_is_asked_first_and_ends_in_order",
+                ])
+                .args(["--nocapture", "--test-threads=1"])
+                .env(CHILD, "1")
+                .output()
+                .expect("the child test runs");
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            assert!(
+                out.status.success() && stdout.contains("1 passed"),
+                "the isolated log run failed:\n{stdout}\n{stderr}"
+            );
+            return;
+        }
         let root = std::env::temp_dir().join(format!("concat-open-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).expect("a temp dir");

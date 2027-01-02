@@ -33,7 +33,8 @@ use concat_doc::commands::{
     ClipMove, Command, Edge as TrimEdge, Framing, ItemPatch, KeyProperty, LaneFlag,
 };
 use concat_doc::model::{
-    self, Content, Effect, Item, ItemId, LaneId, MediaId, Model as Doc, TextAlign, Title,
+    self, Content, Effect, Item, ItemId, LaneId, MediaId, Model as Doc, SequenceId, TextAlign,
+    Title,
 };
 use concat_doc::{AnyId, Document, Tick, TickDur, TickLen};
 use concat_effects::Catalogue;
@@ -106,9 +107,10 @@ mod speech;
 mod speed_curve_tests;
 mod stage;
 mod text;
+mod timeline_state;
 mod toast;
 pub(crate) mod tracks;
-pub use toast::ToastState;
+pub use toast::{ToastState, ToastTopic};
 mod vision;
 mod voice;
 use slint::{Model, ModelRc, SharedString, VecModel};
@@ -1245,6 +1247,13 @@ pub struct Studio {
     pub unread_pending: Option<String>,
     /// What the confirmation sheet is asking about, while it is up.
     pub confirm: Option<Confirm>,
+    /// The one-shot consent produced when the window accepted the replace-export
+    /// prompt currently on the sheet. It is consumed synchronously by
+    /// `OverwriteConfirmed`; a delayed replay, a dismissed prompt or a newer
+    /// prompt at the same path has no matching consent.
+    pub(crate) replace_consent: Option<ReplaceExportTicket>,
+    /// Counter for replace-export question identities; never reused.
+    next_replace_question: u64,
     /// The clip whose incoming transition is selected, while no clip is:
     /// a transition is picked on its own, not as part of the clip it rides
     /// into. Read through [`Studio::selected_transition`], which holds it
@@ -1274,6 +1283,10 @@ pub struct Studio {
     /// line of the activity trail; see `note_activity`.
     activity_burst: Option<crate::panes::Burst>,
     pub toast: ToastState,
+    /// Test-only count of pastes that actually went through the tail
+    /// `AppendCopies` fast path, so a test can prove that branch ran.
+    #[cfg(test)]
+    pub(super) append_copies_runs: usize,
 
     // ── the launch screen ──
     pub on_start: bool,
@@ -1311,6 +1324,14 @@ pub struct Studio {
     /// are a range selection for the sitting, not part of the project.
     pub range_in: Option<f32>,
     pub range_out: Option<f32>,
+    /// Per-timeline view state (selection, playhead, in/out marks), keyed
+    /// by the stable timeline id within the open project. Cleared when the
+    /// project opens or closes; never keyed by display name or tab index.
+    timeline_states: HashMap<SequenceId, timeline_state::TimelineViewState>,
+    /// While true, `after_change` leaves the preview request to the caller:
+    /// a timeline switch or a history step restores the view state first,
+    /// then asks for the frame at the restored playhead.
+    pub(super) defer_preview: bool,
     /// The smart search box and its rows; see [`crate::smart_search`].
     pub search_query: String,
     pub search_hits: Vec<SearchHitData>,
@@ -1349,7 +1370,7 @@ pub struct Studio {
     audition: Option<String>,
     /// Counts every change to the document. What the flattened clip list
     /// below is keyed on, so a frame of an unchanged document reuses it.
-    revision: u64,
+    pub(crate) revision: u64,
     /// The last flattening of the document for the monitor - titles
     /// included - and the revision and output size it was made at. Shared
     /// with the monitor by pointer, so it can keep its plan for as long as
@@ -3061,13 +3082,37 @@ fn retired_effects(doc: &Doc) -> Vec<String> {
     names
 }
 
+/// The exact export intention a replace-export confirmation was asked for.
+/// A consent is only valid while every part still matches: the target file
+/// path, the open project and timeline, the sheet generation it was asked
+/// from, the export kind/mode, and the effective in/out range. This stops a
+/// delayed answer for one target from authorising a later, different write.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ReplaceExportTicket {
+    /// Which replace-export question this ticket answers; a new question
+    /// for the same path gets a new identity so an old answer cannot match.
+    pub question: u64,
+    pub path: String,
+    pub project: Option<String>,
+    pub sequence: Option<SequenceId>,
+    pub open: u32,
+    pub form: u64,
+    pub kind: crate::panes::export::ExportKind,
+    pub range: Option<(f32, f32)>,
+    pub batch: bool,
+}
+
 /// What the confirmation sheet can ask about.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Confirm {
     /// Deleting a whole lane, and every clip on it.
     RemoveTrack { lane: LaneId },
-    /// Exporting over a file that is already at `path`.
-    ReplaceExport { path: String },
+    /// Exporting over a file that is already at `path`, for this exact
+    /// export intention.
+    ReplaceExport {
+        path: String,
+        ticket: ReplaceExportTicket,
+    },
     /// Quitting though the project could not be saved, for `error`. A
     /// close that cannot write the project keeps the window, and without
     /// this a disk unplugged, full or read-only made a window that would
@@ -3198,6 +3243,8 @@ impl Studio {
         }
         // The words first, so everything published from here on is in
         // the remembered language.
+        #[cfg(test)]
+        let _language = i18n::language_lock();
         i18n::select(prefs.locale.as_deref().unwrap_or(i18n::ENGLISH), &host.dirs);
         let languages = i18n::languages(&host.dirs);
         let recents = projects::recents(&host.dirs.config);
@@ -3258,6 +3305,8 @@ impl Studio {
             relink: crate::panes::relink::RelinkPane::default(),
             unread_pending: None,
             confirm: None,
+            replace_consent: None,
+            next_replace_question: 0,
             transition_selected: None,
             placement: Default::default(),
             preview_full: false,
@@ -3270,6 +3319,8 @@ impl Studio {
             menu_token: 0,
             activity_burst: None,
             toast: ToastState::default(),
+            #[cfg(test)]
+            append_copies_runs: 0,
             on_start: true,
             start,
             recents,
@@ -3289,6 +3340,8 @@ impl Studio {
             rate_tip: String::new(),
             range_in: None,
             range_out: None,
+            timeline_states: HashMap::new(),
+            defer_preview: false,
             search_query: String::new(),
             search_hits: Vec::new(),
             draft_choices: Vec::new(),
@@ -3507,12 +3560,11 @@ impl Studio {
             }
         };
         if self
-            .apply(Command::ImportTimeline {
+            .apply_timeline_change(Command::ImportTimeline {
                 timeline: Box::new(imported),
             })
-            .is_some()
+            .is_committed()
         {
-            self.selection.clear();
             self.check_missing_media();
         }
     }

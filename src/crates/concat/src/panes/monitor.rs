@@ -19,7 +19,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use concat_doc::model::{Frame, Media, Model};
+use concat_doc::model::{Frame, Media, Model, SequenceId};
 use concat_host::preview::FrameSpec;
 
 use crate::doc_view;
@@ -29,13 +29,40 @@ use crate::i18n::{t, tf};
 use crate::panes::Msg;
 use crate::studio::Studio;
 
+/// Which document view a frame was asked for: the showing timeline and the
+/// revision under it. A frame that comes back after either moved on is
+/// late and must not be put on the monitor.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct FrameView {
+    pub(crate) sequence: Option<SequenceId>,
+    pub(crate) revision: u64,
+}
+
+impl FrameView {
+    fn of(studio: &Studio) -> Self {
+        Self {
+            sequence: doc_view::showing(studio.doc()),
+            revision: studio.revision,
+        }
+    }
+}
+
+/// Whether a returned frame still describes what the monitor is showing.
+/// A streaming frame belongs only while the transport is actually rolling;
+/// a paused frame must be for the exact current preview instant. Without
+/// this, a late frame from a hovered 20 s can land after a ruler drag to
+/// 15 s and overwrite the correct picture.
+fn frame_belongs(playing: bool, spec_moving: bool, spec_time: f64, monitor_time: f32) -> bool {
+    (playing && spec_moving) || (spec_time - f64::from(monitor_time)).abs() < 1e-6
+}
+
 /// Everything that can happen to the monitor.
 pub enum MonitorMsg {
     /// The frame at the playhead is wanted.
     Request,
     /// The worker is done: a frame, or why not, and whether it was the
     /// exact frame asked for once a scrub rested.
-    Frame(Result<Picture, String>, FrameSpec, Lane),
+    Frame(Result<Picture, String>, FrameSpec, Lane, FrameView),
     /// A scrub has rested on a picture that was only the nearest one at
     /// hand: the exact frame is wanted now.
     Refine,
@@ -55,9 +82,9 @@ impl std::fmt::Debug for MonitorMsg {
         match self {
             Self::Request => write!(f, "Request"),
             Self::Refine => write!(f, "Refine"),
-            Self::Frame(result, spec, lane) => write!(
+            Self::Frame(result, spec, lane, view) => write!(
                 f,
-                "Frame({}, {spec:?}, {lane:?})",
+                "Frame({}, {spec:?}, {lane:?}, {view:?})",
                 match result {
                     Ok(Picture::Sources(_)) => "sources".to_owned(),
                     Ok(Picture::Pixels(_, w, h, _)) => format!("{w}x{h} pixels"),
@@ -148,6 +175,11 @@ pub struct MonitorPane {
     refining: bool,
     /// Asks for the exact frame once a scrub has rested; see [`SCRUB_REST`].
     rest: slint::Timer,
+    /// Every frame request's timeline and instant, for tests that check a
+    /// switch asks for the restored playhead and drops a late frame from
+    /// the timeline before it.
+    #[cfg(test)]
+    pub(crate) requested: Vec<(Option<concat_doc::model::SequenceId>, f32)>,
 }
 
 /// How smoothly a playback's frames reached the monitor: one line in the
@@ -199,38 +231,58 @@ impl MonitorPane {
     /// this runs the studio's copy of the pane is a blank it must not read.
     pub fn update(&mut self, msg: MonitorMsg, studio: &mut Studio) {
         match msg {
-            MonitorMsg::Request => self.request(studio, Lane::Main),
+            MonitorMsg::Request => {
+                #[cfg(test)]
+                self.requested
+                    .push((doc_view::showing(studio.doc()), studio.monitor_time()));
+                self.request(studio, Lane::Main)
+            }
             MonitorMsg::Refine => {
                 if self.inexact && !self.busy && !self.refining {
                     self.request(studio, Lane::Refine);
                 }
             }
-            MonitorMsg::Frame(result, spec, Lane::Refine) => {
+            MonitorMsg::Frame(result, spec, Lane::Refine, view) => {
                 self.refining = false;
-                // Shown only where the playhead still is: a scrub that went
-                // on meanwhile has a nearer picture up already, of where it
-                // is now.
-                if (spec.time - f64::from(studio.monitor_time())).abs() < 1e-6 {
+                // Shown only where the same timeline revision and playhead
+                // still stand: a scrub that went on meanwhile has a nearer
+                // picture up already, of where it is now.
+                if view == FrameView::of(studio)
+                    && (spec.time - f64::from(studio.monitor_time())).abs() < 1e-6
+                {
                     self.show(result, spec, studio);
                 }
                 if self.wanted && !self.busy {
                     self.request(studio, Lane::Main);
                 }
             }
-            MonitorMsg::Frame(result, spec, Lane::Main) => {
+            MonitorMsg::Frame(result, spec, Lane::Main, view) => {
                 self.busy = false;
-                let fps = f64::from(studio.frame_rate());
-                let wait = self.asked.take().map(|at| at.elapsed()).unwrap_or_default();
-                if spec.moving && result.is_ok() {
-                    self.cadence
-                        .count((spec.time * fps + 1e-6).floor() as i64, wait);
-                } else if !spec.moving {
-                    self.cadence.report(fps);
+                let current = studio.monitor_time();
+                let fresh = view == FrameView::of(studio)
+                    && frame_belongs(studio.playing, spec.moving, spec.time, current);
+                if fresh {
+                    let fps = f64::from(studio.frame_rate());
+                    let wait = self.asked.take().map(|at| at.elapsed()).unwrap_or_default();
+                    if spec.moving && result.is_ok() {
+                        self.cadence
+                            .count((spec.time * fps + 1e-6).floor() as i64, wait);
+                    } else if !spec.moving {
+                        self.cadence.report(fps);
+                    }
+                    self.show(result, spec, studio);
+                } else {
+                    log::debug!(
+                        "monitor: dropped stale frame at {:.3}s (now {:.3}s, moving={}, playing={})",
+                        spec.time,
+                        current,
+                        spec.moving,
+                        studio.playing
+                    );
                 }
-                self.show(result, spec, studio);
                 if self.wanted {
                     self.request(studio, Lane::Main);
-                } else if self.inexact {
+                } else if fresh && self.inexact {
                     // The scrub may have rested on a picture that is only
                     // near: the exact one follows unless it moves again.
                     self.rest
@@ -322,6 +374,13 @@ impl MonitorPane {
         };
         match picture {
             Ok(image) => {
+                if !spec.moving {
+                    log::debug!(
+                        "preview: shown paused {:.3}s exact={}",
+                        spec.time,
+                        exact
+                    );
+                }
                 self.image = image;
                 // A scrub's picture from a proxy is the right frame at the
                 // proxy's size: near enough while the hand moves, and
@@ -484,6 +543,7 @@ impl MonitorPane {
         if !studio.playing {
             self.cadence.report(frame.rate.display_per_second());
         }
+        let view = FrameView::of(studio);
         let monitor = studio.host.monitor.clone();
         if refine {
             self.refining = true;
@@ -545,7 +605,7 @@ impl MonitorPane {
                 frame
             },
             move |studio, _, _, result| {
-                studio.handle(Msg::Monitor(MonitorMsg::Frame(result, spec, lane)));
+                studio.handle(Msg::Monitor(MonitorMsg::Frame(result, spec, lane, view)));
             },
         );
     }
@@ -661,6 +721,18 @@ mod tests {
         assert_eq!(pane.cadence, Cadence::default());
         // What the window owns is kept: the tier chosen per timeline.
         assert_eq!(pane.quality.get("timeline-1"), Some(&2));
+    }
+
+    #[test]
+    fn a_paused_frame_must_match_the_current_preview_instant() {
+        // A late paused frame from the hovered 20 s after a scrub to 15 s.
+        assert!(!frame_belongs(false, false, 20.0, 15.0));
+        // A late playback frame that lands after the transport was paused.
+        assert!(!frame_belongs(false, true, 19.8, 15.0));
+        // The exact paused frame and streaming frames while playing belong.
+        assert!(frame_belongs(false, false, 15.0, 15.0));
+        assert!(frame_belongs(true, true, 15.2, 15.0));
+        assert!(!frame_belongs(true, false, 20.0, 15.0));
     }
 
     #[test]

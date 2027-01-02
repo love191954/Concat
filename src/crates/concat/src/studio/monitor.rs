@@ -14,6 +14,132 @@ const LIVE_AT_ONCE: usize = 4;
 /// the timeline. The index into this is what the window holds.
 pub(crate) const PLAY_RATES: [f32; 5] = [1.0, 2.0, 4.0, 6.0, 8.0];
 
+/// The reverse transport's arithmetic, kept apart from the window timer so
+/// its behaviour over real callback gaps can be tested with a controlled
+/// clock. `shown` names the last timeline frame sent for a picture; moving
+/// the playhead while that frame stays the same is not skipped.
+#[derive(Debug)]
+struct ReverseClock {
+    /// Accumulated in f64: subtracting small f32 callback gaps at hour-long
+    /// timestamps loses up to ~0.5 ms per tick, which drifts by seconds over
+    /// a ten-second reverse walk (TEST-07).
+    position: f64,
+    /// Exact f32 value last written to the studio playhead. A seek is detected
+    /// against this value, never an epsilon around `position()`: at 7200 s one
+    /// f32 ULP is ~0.49 ms, larger than the old 0.1 ms tolerance, so the
+    /// display writeback would otherwise look like a seek on every tick.
+    display: f32,
+    shown: Option<i64>,
+}
+
+/// One reverse transport step: the display position to write to the studio,
+/// the floor frame the monitor will request at that position, whether that
+/// frame needs publishing, and whether the walk reached zero.
+#[derive(Debug, Clone, Copy)]
+struct ReverseTick {
+    position: f32,
+    #[cfg(test)]
+    frame: i64,
+    changed: bool,
+    at_zero: bool,
+}
+
+impl ReverseClock {
+    fn new(position: f32) -> Self {
+        let p = position.max(0.0);
+        Self {
+            position: f64::from(p),
+            display: p,
+            shown: None,
+        }
+    }
+
+    #[cfg(test)]
+    fn position(&self) -> f32 {
+        self.position as f32
+    }
+
+    #[cfg(test)]
+    fn position_secs(&self) -> f64 {
+        self.position
+    }
+
+    fn rebase(&mut self, position: f32) {
+        let p = position.max(0.0);
+        self.position = f64::from(p);
+        self.display = p;
+        self.shown = None;
+    }
+
+    /// Restarts the walk only when the studio playhead is no longer the
+    /// exact value this clock wrote. The f32 display rounding of a long
+    /// timeline therefore never triggers a per-tick rebase.
+    fn follow_seek(&mut self, playhead: f32) -> bool {
+        if playhead != self.display {
+            self.rebase(playhead);
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Advances by one callback gap. The gap is capped at 100 ms like the
+    /// original timer, so a stalled window does not jump several seconds of
+    /// reverse playback at once. Returns the live position and whether the
+    /// displayed frame changed (and therefore needs a preview publish).
+    #[cfg(test)]
+    fn advance(&mut self, elapsed: std::time::Duration, rate: f32, fps: f64, end: f32) -> (f32, bool) {
+        let tick = self.advance_tick(elapsed, rate, fps, end);
+        (tick.position, tick.changed)
+    }
+
+    fn advance_tick(&mut self, elapsed: std::time::Duration, rate: f32, fps: f64, end: f32) -> ReverseTick {
+        let elapsed = elapsed.as_secs_f64().clamp(0.0, 0.1);
+        let raw = (self.position - elapsed * f64::from(rate.max(0.0))).max(0.0);
+        // Snap sub-nanosecond residue (for example 20 s minus 1250 * 16 ms)
+        // to zero so reaching zero pauses on that callback, not a tick later.
+        let next = if raw <= 1e-9 { 0.0 } else { raw };
+        let display = next.min(f64::from(end.max(0.0))) as f32;
+        // The preview is addressed with the f32 playhead, so compute the
+        // published frame from that same display value.
+        let frame = (f64::from(display) * fps + 1e-6).floor() as i64;
+        let interior = next > 0.0 && next < f64::from(end);
+        let changed = !interior || self.shown != Some(frame);
+        // The live position advances on every callback; `shown` only gates
+        // publishing a new picture. Committing the position solely when the
+        // frame changes loses the elapsed time in between and freezes J.
+        self.position = next;
+        self.display = display;
+        if changed {
+            self.shown = Some(frame);
+        }
+        ReverseTick {
+            position: display,
+            #[cfg(test)]
+            frame,
+            changed,
+            at_zero: next <= 0.0,
+        }
+    }
+}
+
+/// The production reverse step: reconcile an external seek, advance the
+/// clock, and write the display position into the studio playhead. The timer
+/// and the TEST-07 controlled-time tests both call this function.
+fn reverse_tick(
+    clock: &mut ReverseClock,
+    playhead: &mut f32,
+    elapsed: std::time::Duration,
+    rate: f32,
+    fps: f64,
+    end: f32,
+) -> ReverseTick {
+    clock.follow_seek(*playhead);
+    let tick = clock.advance_tick(elapsed, rate, fps, end);
+    *playhead = tick.position;
+    tick
+}
+
 impl Studio {
     // ── the monitor ──
 
@@ -47,17 +173,20 @@ impl Studio {
             self.trim_compare_on = false;
             return;
         };
+        let Some(times) = trim_compare_frames(
+            doc_view::frame_rate(self.doc()),
+            cut,
+            doc_view::duration(self.doc()),
+        ) else {
+            self.trim_compare_on = false;
+            return;
+        };
         let Some((clips, settings)) = self.preview_clips() else {
             self.trim_compare_on = false;
             return;
         };
-        let fps = doc_view::rate(self.doc()).max(1.0);
-        let step = 0.5 / fps;
-        let end = doc_view::secs(doc_view::duration(self.doc()));
-        let left_time = (cut - step).max(0.0);
-        let right_time = (cut + step).min(end.max(cut));
-        let left = self.trim_compare_frame(left_time, &clips, &settings);
-        let right = self.trim_compare_frame(right_time, &clips, &settings);
+        let left = self.trim_compare_frame(times.left_time, &clips, &settings);
+        let right = self.trim_compare_frame(times.right_time, &clips, &settings);
         match (left, right) {
             (Some(left), Some(right)) => {
                 self.trim_compare_left = left;
@@ -71,19 +200,19 @@ impl Studio {
     /// The cut on the main track closest to the playhead, when one is within
     /// a frame and a half: a boundary between two clips or between a clip
     /// and a gap.
-    fn nearest_main_cut(&self) -> Option<f64> {
+    fn nearest_main_cut(&self) -> Option<concat_doc::Tick> {
         let doc = self.doc();
         let main = tracks::main_lane(doc)?;
         let fps = doc_view::rate(doc).max(1.0);
         let at = f64::from(self.playhead);
-        let mut edges: Vec<f64> = doc_view::on_lane(doc, main)
-            .flat_map(|(_, clip)| [doc_view::start_s(clip), doc_view::end_s(clip)])
+        let mut edges: Vec<concat_doc::Tick> = doc_view::on_lane(doc, main)
+            .flat_map(|(_, clip)| [clip.start, doc_view::end(clip)])
             .collect();
-        edges.sort_by(f64::total_cmp);
-        edges.dedup_by(|a, b| (*a - *b).abs() < 1e-4);
+        edges.sort_unstable();
+        edges.dedup();
         edges
             .into_iter()
-            .map(|edge| (edge, (edge - at).abs()))
+            .map(|edge| (edge, (doc_view::secs(edge) - at).abs()))
             .filter(|(_, distance)| *distance <= 1.5 / fps)
             .min_by(|a, b| a.1.total_cmp(&b.1))
             .map(|(edge, _)| edge)
@@ -474,6 +603,11 @@ impl Studio {
             let next = (self.play_rate_index() + 1).min(PLAY_RATES.len() - 1);
             self.play_rate = PLAY_RATES[next];
             self.rate_tip = shuttle_tip(false, self.play_rate);
+            log::debug!(
+                "shuttle: reverse {:.1}x at {:.3}s",
+                self.play_rate,
+                self.playhead
+            );
             return;
         }
         if self.playhead <= 0.0 && !self.playing {
@@ -485,6 +619,7 @@ impl Studio {
         self.shuttle_reverse = true;
         self.playing = true;
         self.rate_tip = shuttle_tip(false, self.play_rate);
+        log::debug!("shuttle: reverse 1.0x from {:.3}s", self.playhead);
         self.wake_meters();
         self.start_transport();
     }
@@ -514,6 +649,7 @@ impl Studio {
         self.host.playback.set_rate(self.play_rate);
         self.host.playback.play(f64::from(self.playhead));
         self.rate_tip = shuttle_tip(true, self.play_rate);
+        log::debug!("shuttle: forward {:.1}x from {:.3}s", self.play_rate, self.playhead);
         self.wake_meters();
         self.start_transport();
     }
@@ -521,8 +657,17 @@ impl Studio {
     /// K: stop shuttling and stay where the playhead is.
     pub fn shuttle_pause(&mut self) {
         if self.playing || self.shuttle_reverse || !self.rate_tip.is_empty() {
+            let was_reverse = self.shuttle_reverse;
             self.pause();
             self.rate_tip.clear();
+            // The reverse timer publishes the next frame at the live
+            // playhead while it runs. K can land after that publish while a
+            // requested frame is still in flight; once paused, replace the
+            // last reverse picture with the exact frame under the stopped
+            // playhead instead of leaving a one-frame neighbour on screen.
+            if was_reverse {
+                self.request_preview();
+            }
         }
     }
 
@@ -533,47 +678,87 @@ impl Studio {
         // its time instead of whenever a fixed 30 Hz beat next comes round -
         // which at 24, 25 or 60 fps is unevenly late, and reads as judder.
         let mut shown: Option<i64> = None;
+        let mut reverse_clock: Option<ReverseClock> = None;
         let mut last = std::time::Instant::now();
         self.transport.start(
             slint::TimerMode::Repeated,
-            std::time::Duration::from_millis(8),
+            std::time::Duration::from_millis(2),
             move || {
                 crate::host::Shell::with(|shell, app| {
-                    {
-                        let mut studio = shell.studio.borrow_mut();
-                        let end = studio.duration();
-                        let now = std::time::Instant::now();
-                        let position = if studio.shuttle_reverse {
-                            // The engine decodes forwards only, so backing
-                            // up is the transport timer walking the playhead
-                            // back while the audio device stays paused.
-                            let dt = now.duration_since(last).as_secs_f32().clamp(0.0, 0.1);
-                            last = now;
-                            (studio.playhead - dt * studio.play_rate).max(0.0)
+                let lanes = {
+                    let mut studio = shell.studio.borrow_mut();
+                    let end = studio.duration();
+                    let now = std::time::Instant::now();
+                    let elapsed = now.duration_since(last);
+                    last = now;
+                    if studio.shuttle_reverse {
+                        // The engine decodes forwards only, so backing up is
+                        // the transport timer walking the playhead back while
+                        // the audio device stays paused.
+                        let clock = reverse_clock.get_or_insert_with(|| {
+                            ReverseClock::new(studio.playhead)
+                        });
+                        let fps = doc_view::rate(studio.doc());
+                        let rate = studio.play_rate;
+                        // TEST-07: f64 accumulation and exact display seek
+                        // detection; see ReverseClock and reverse_tick.
+                        let tick = reverse_tick(
+                            clock,
+                            &mut studio.playhead,
+                            elapsed,
+                            rate,
+                            fps,
+                            end,
+                        );
+                        if !tick.changed {
+                            // Same picture: do not publish a frame, but the
+                            // live playhead (written by reverse_tick) still
+                            // advanced for K/pause.
+                            None
                         } else {
-                            last = now;
-                            studio.host.playback.position_now() as f32
-                        };
+                            if tick.at_zero {
+                                studio.playhead = 0.0;
+                                studio.host.playback.seek(0.0);
+                                studio.pause();
+                            }
+                            follow_playhead(&mut studio);
+                            // Always ask for the frame at the live playhead.
+                            // At zero the last reverse tick may still have
+                            // shown frame 1; stopping must put frame 0 on
+                            // screen, not leave that stale neighbour behind.
+                            studio.request_preview();
+                            // TEST-05: during normal playback the arriving frame
+                            // publishes the lanes together with the picture (see
+                            // `host::spawn_frame`), so the playhead still advances
+                            // with every shown frame but the window paints once.
+                            // Shuttle reverse and the pause-at-end tick publish here.
+                            Some(studio.playing && !studio.shuttle_reverse)
+                        }
+                    } else {
+                        reverse_clock = None;
+                        let position = studio.host.playback.position_now() as f32;
                         let fps = doc_view::rate(studio.doc());
                         let frame = (f64::from(position) * fps + 1e-6).floor() as i64;
                         if position > 0.0 && position < end && shown == Some(frame) {
-                            return;
-                        }
-                        shown = Some(frame);
-                        studio.playhead = position.min(end);
-                        if studio.shuttle_reverse && position <= 0.0 {
-                            studio.playhead = 0.0;
-                            studio.host.playback.seek(0.0);
-                            studio.pause();
-                        }
-                        follow_playhead(&mut studio);
-                        if !studio.shuttle_reverse && position >= end {
-                            studio.pause();
+                            None
                         } else {
-                            studio.request_preview();
+                            shown = Some(frame);
+                            studio.playhead = position.min(end);
+                            follow_playhead(&mut studio);
+                            if position >= end {
+                                studio.pause();
+                            } else {
+                                studio.request_preview();
+                            }
+                            Some(studio.playing && !studio.shuttle_reverse)
                         }
                     }
-                    shell.studio.borrow().publish_lanes(&app, &shell.models);
+                };
+                if let Some(defer_lanes) = lanes {
+                    if !defer_lanes {
+                        shell.studio.borrow().publish_lanes(&app, &shell.models);
+                    }
+                }
                 });
             },
         );
@@ -650,11 +835,16 @@ impl Studio {
         }
         // The timeline was clicked: it has the monitor back.
         self.close_source();
+        // A ruler drag/click is a relocation, not a hover: an old hovered
+        // second must never win over the new playhead, and any scratch audio
+        // burst started by that hover is stopped at this new position.
+        self.clear_hover();
         self.playhead = seconds.max(0.0);
         if self.prefs.playhead_stops_at_end {
             self.playhead = self.playhead.min(self.duration().max(0.0));
         }
         self.host.playback.seek(f64::from(self.playhead));
+        log::debug!("seek: playhead {:.3}s", self.playhead);
         self.request_preview();
     }
 
@@ -906,21 +1096,23 @@ impl Studio {
             return;
         }
         self.hover = Some(seconds);
+        log::debug!("hover: preview at {:.3}s", seconds);
         if self.prefs.preview_axis_audio {
             // A burst of the sound under the pointer: the engine plays from
             // there and is stopped a beat later, then put back where the
-            // playhead is, so the next Play starts where the cut says.
+            // playhead is, so the next Play starts where the cut says. Read
+            // the playhead when the hush fires, never a captured old value:
+            // a scrub or seek must not be dragged back by a late hover timer.
             self.host.playback.play(f64::from(seconds));
-            let playhead = f64::from(self.playhead);
             self.hover_hush.start(
                 slint::TimerMode::SingleShot,
                 std::time::Duration::from_millis(120),
                 move || {
                     crate::host::Shell::with(|shell, _| {
                         let studio = shell.studio.borrow();
-                        if !studio.playing {
+                        if studio.hover.is_some() && !studio.playing {
                             studio.host.playback.pause();
-                            studio.host.playback.seek(playhead);
+                            studio.host.playback.seek(f64::from(studio.playhead));
                         }
                     });
                 },
@@ -929,10 +1121,24 @@ impl Studio {
         self.request_preview();
     }
 
+    /// Drops a hover preview and silences/restores any scratch audio burst
+    /// without touching the playhead. Returns whether there was a hover.
+    fn clear_hover(&mut self) -> bool {
+        let had = self.hover.take().is_some();
+        self.hover_hush.stop();
+        if had {
+            log::debug!("hover: cleared");
+        }
+        if had && !self.playing && !self.shuttle_reverse {
+            self.host.playback.pause();
+        }
+        had
+    }
+
     /// The pointer left the lanes, or the axis went off: the monitor is the
     /// playhead's again.
     pub fn end_hover(&mut self) {
-        if self.hover.take().is_some() {
+        if self.clear_hover() {
             self.request_preview();
         }
     }
@@ -947,6 +1153,41 @@ fn shuttle_tip(forward: bool, rate: f32) -> String {
     format!("{} {shown}x", if forward { "▶" } else { "◀" })
 }
 
+/// The two timeline frames a trim compare shows for one cut: the last
+/// frame of the left side (`k - 1`) and the first frame of the right (`k`),
+/// on the sequence's frame grid, with the instants the previewer quantises
+/// to those same frames. A cut at the project's start or end has no pair.
+struct TrimCompareFrames {
+    left: i64,
+    right: i64,
+    left_time: f64,
+    right_time: f64,
+}
+
+fn trim_compare_frames(
+    rate: concat_doc::Rate,
+    cut: concat_doc::Tick,
+    duration: concat_doc::Tick,
+) -> Option<TrimCompareFrames> {
+    let cut = rate.snap(cut, concat_doc::Snap::Nearest)?;
+    let right = rate.frame_at(cut)?;
+    if right <= 0 {
+        return None;
+    }
+    let left = right - 1;
+    let left_at = rate.frame_start(left)?;
+    let right_at = rate.frame_start(right)?;
+    if right_at >= duration {
+        return None;
+    }
+    Some(TrimCompareFrames {
+        left,
+        right,
+        left_time: doc_view::secs(left_at),
+        right_time: doc_view::secs(right_at),
+    })
+}
+
 /// The view follows: a playhead that runs off the right edge, or sits off
 /// the left, pages the lanes to it, the way every editor keeps the cut in
 /// view. Used by both directions of the transport.
@@ -957,5 +1198,764 @@ fn follow_playhead(studio: &mut Studio) {
         if screen > 0.0 && (studio.playhead > left + screen * 0.95 || studio.playhead < left) {
             studio.lanes.scroll_left = (studio.playhead - screen * 0.05).max(0.0);
         }
+    }
+}
+
+#[cfg(test)]
+mod reverse_transport_tests {
+    use super::{reverse_tick, ReverseClock};
+    use std::time::Duration;
+
+    const FPS: f64 = 30.0;
+    const END: f32 = 60.0;
+
+    fn step(clock: &mut ReverseClock, ms: f32, rate: f32) -> (f32, bool) {
+        clock.advance(Duration::from_secs_f32(ms / 1000.0), rate, FPS, END)
+    }
+
+    fn assert_within_one_frame(actual: f32, expected: f32, what: &str) {
+        assert!(
+            (actual - expected).abs() <= 1.0 / 30.0 + 1e-4,
+            "{what}: got {actual:.6}s, expected {expected:.3}s (±1 frame)"
+        );
+    }
+
+    #[test]
+    fn reverse_clock_matches_wall_time_at_2ms_and_8ms() {
+        for (step_ms, count) in [(2.0_f32, 500), (8.0, 125)] {
+            let mut clock = ReverseClock::new(20.0);
+            let mut changes = 0;
+            for _ in 0..count {
+                let (_, changed) = step(&mut clock, step_ms, 1.0);
+                if changed {
+                    changes += 1;
+                }
+            }
+            assert_within_one_frame(clock.position(), 19.0, "1x reverse over 1s");
+            assert!(changes >= 29, "every 30fps frame boundary must be published");
+        }
+    }
+
+    #[test]
+    fn reverse_clock_handles_jitter_and_2x() {
+        let mut jitter = ReverseClock::new(20.0);
+        for _ in 0..100 {
+            for ms in [1.0_f32, 2.0, 3.0, 4.0] {
+                step(&mut jitter, ms, 1.0);
+            }
+        }
+        assert_within_one_frame(jitter.position(), 19.0, "jittered 1x reverse");
+
+        let mut fast = ReverseClock::new(20.0);
+        for _ in 0..500 {
+            step(&mut fast, 2.0, 2.0);
+        }
+        assert_within_one_frame(fast.position(), 18.0, "2x reverse over 1s");
+    }
+
+    #[test]
+    fn reverse_clock_handles_midway_rate_change_and_rebase() {
+        let mut clock = ReverseClock::new(20.0);
+        for _ in 0..250 {
+            step(&mut clock, 2.0, 1.0);
+        }
+        for _ in 0..250 {
+            step(&mut clock, 2.0, 2.0);
+        }
+        assert_within_one_frame(clock.position(), 18.5, "1x then 2x reverse");
+
+        // Relocation while reversing (a seek under the held J) restarts from
+        // the new playhead; switching direction/pausing starts a fresh clock.
+        clock.rebase(15.0);
+        for _ in 0..125 {
+            step(&mut clock, 2.0, 1.0);
+        }
+        assert_within_one_frame(clock.position(), 14.75, "reverse after seek");
+        let mut forward_restart = ReverseClock::new(clock.position());
+        for _ in 0..50 {
+            step(&mut forward_restart, 5.0, 1.0);
+        }
+        assert_within_one_frame(forward_restart.position(), 14.5, "reverse restarted");
+
+        // A blocked window gap is capped at 100 ms rather than jumping.
+        step(&mut forward_restart, 1000.0, 1.0);
+        assert_within_one_frame(forward_restart.position(), 14.4, "capped long gap");
+    }
+
+    #[test]
+    fn reverse_clock_stops_at_zero_and_never_goes_negative() {
+        let mut clock = ReverseClock::new(0.05);
+        let (position, changed) = step(&mut clock, 100.0, 1.0);
+        assert_eq!(position, 0.0);
+        assert!(changed, "reaching zero always publishes the stopping frame");
+        let (again, changed_again) = step(&mut clock, 50.0, 1.0);
+        assert_eq!(again, 0.0);
+        assert!(changed_again, "zero stays an edge frame");
+    }
+
+    /// TEST-07: every start/rate/gap combination over ten seconds of reverse
+    /// must stay within one 30 fps frame of wall time. Printed rows let the
+    /// same matrix document a pre-fix failure and its post-fix pass.
+    #[test]
+    fn long_timeline_reverse_10s_matrix_stays_within_one_frame() {
+        let scenarios: [(&str, Vec<f32>); 3] = [
+            ("2ms", vec![2.0; 5000]),
+            ("8ms", vec![8.0; 1250]),
+            ("mixed", [1.0_f32, 2.0, 3.0, 4.0].repeat(1000)),
+        ];
+        let mut failures = Vec::new();
+        for start in [20.0_f32, 600.0, 1800.0, 3600.0, 7200.0] {
+            for rate in [1.0_f32, 2.0] {
+                for (gap_name, gaps) in &scenarios {
+                    let mut clock = ReverseClock::new(start);
+                    let end = 9000.0_f32;
+                    let mut published = 0usize;
+                    for ms in gaps {
+                        let (_, changed) =
+                            clock.advance(Duration::from_secs_f32(ms / 1000.0), rate, FPS, end);
+                        if changed {
+                            published += 1;
+                        }
+                    }
+                    let expected =
+                        (start - rate * gaps.iter().sum::<f32>() / 1000.0).max(0.0);
+                    let actual = clock.position();
+                    let drift_frames = (actual - expected) * FPS as f32;
+                    println!(
+                        "TEST07_MATRIX start={start:.0} rate={rate:.0} gap={gap_name} actual={actual:.6} expected={expected:.3} drift_frames={drift_frames:.3} published={published}"
+                    );
+                    if (actual - expected).abs() > 1.0 / FPS as f32 + 1e-4 {
+                        failures.push(format!(
+                            "start={start:.0} rate={rate:.0} gap={gap_name}: actual={actual:.6} expected={expected:.3} drift={drift_frames:.3} frames"
+                        ));
+                    }
+                }
+            }
+        }
+        assert!(
+            failures.is_empty(),
+            "TEST-07 long reverse drift exceeded one frame:\n{}",
+            failures.join("\n")
+        );
+    }
+
+    /// TEST-07: drive the same `reverse_tick` entry the production timer
+    /// calls, with a controlled playhead standing in for `Studio.playhead`.
+    /// For every start/rate/gap over ten seconds, check the internal clock,
+    /// the f32 display position, the frame the monitor would be asked for,
+    /// frame-change dedup, and that display rounding never causes a rebase.
+    #[test]
+    fn reverse_production_path_10s_matrix_tracks_internal_and_published_frames() {
+        let scenarios: [(&str, Vec<f32>); 3] = [
+            ("2ms", vec![2.0; 5000]),
+            ("8ms", vec![8.0; 1250]),
+            ("mixed", [1.0_f32, 2.0, 3.0, 4.0].repeat(1000)),
+        ];
+        let mut failures = Vec::new();
+        for start in [20.0_f32, 600.0, 1800.0, 3600.0, 7200.0] {
+            for rate in [1.0_f32, 2.0] {
+                for (gap_name, gaps) in &scenarios {
+                    let end = 9000.0_f32;
+                    let mut clock = ReverseClock::new(start);
+                    let mut playhead = start;
+                    let mut published: Vec<i64> = Vec::new();
+                    let mut tick_count = 0usize;
+                    let mut zeroed = false;
+                    let mut dropped_secs = 0.0_f64;
+                    let mut case_failures: Vec<String> = Vec::new();
+                    for ms in gaps {
+                        let dt = Duration::from_secs_f32(ms / 1000.0);
+                        let tick = reverse_tick(&mut clock, &mut playhead, dt, rate, FPS, end);
+                        tick_count += 1;
+                        dropped_secs = (dropped_secs + dt.as_secs_f64() * f64::from(rate)).min(f64::from(start));
+                        if tick.position != playhead {
+                            case_failures.push(format!("tick {} position {:.6} != playhead {:.6}", tick_count, tick.position, playhead));
+                        }
+                        if clock.display != playhead {
+                            case_failures.push(format!("tick {} display {:.6} is not the playhead {:.6}", tick_count, clock.display, playhead));
+                        }
+                        let shown = (f64::from(playhead) * FPS + 1e-6).floor() as i64;
+                        if tick.changed {
+                            if tick.frame != shown {
+                                case_failures.push(format!("tick {} published frame {} but playhead frame is {}", tick_count, tick.frame, shown));
+                            }
+                            let interior = playhead > 0.0 && playhead < end;
+                            if interior {
+                                if let Some(previous) = published.last() {
+                                    if *previous <= tick.frame {
+                                        case_failures.push(format!("tick {} repeated/non-decreasing frame {} after {}", tick_count, tick.frame, previous));
+                                    }
+                                }
+                            }
+                            published.push(tick.frame);
+                        } else if published.last().copied() != Some(shown) {
+                            case_failures.push(format!("tick {} skipped publishing frame {} when its predecessor was {:?}", tick_count, shown, published.last()));
+                        }
+                        if tick.at_zero {
+                            zeroed = true;
+                            break; // production pauses on this callback
+                        }
+                    }
+                    let raw_expected = f64::from(start) - dropped_secs;
+                    let expected = if raw_expected <= 1e-9 { 0.0 } else { raw_expected };
+                    let actual = clock.position_secs();
+                    let drift_frames = (actual - expected) * FPS;
+                    let display_drift_frames = (f64::from(playhead) - expected) * FPS;
+                    if (actual - expected).abs() > 1e-6 {
+                        case_failures.push(format!("internal {actual:.6} vs expected {expected:.6} ({drift_frames:+.3} frames)"));
+                    }
+                    if display_drift_frames.abs() > 1.0 {
+                        case_failures.push(format!("display {:.6} drifted {display_drift_frames:+.3} frames", playhead));
+                    }
+                    let expected_publications = f64::from(rate) * 10.0 * FPS;
+                    if (published.len() as f64 - expected_publications).abs() > 5.0 {
+                        case_failures.push(format!("published {} frames, expected about {:.0}", published.len(), expected_publications));
+                    }
+                    if start == 20.0 && rate == 2.0 {
+                        if !zeroed || !published.last().is_some_and(|f| *f == 0) {
+                            case_failures.push("expected to reach zero and publish frame 0".to_string());
+                        }
+                    }
+                    println!(
+                        "TEST07_PROD start={start:.0} rate={rate:.0} gap={gap_name} internal={actual:.6} expected={expected:.6} drift_frames={drift_frames:+.4} playhead={playhead:.6} display_drift_frames={display_drift_frames:+.4} published={} first_frame={:?} last_frame={:?} zeroed={zeroed}",
+                        published.len(), published.first(), published.last()
+                    );
+                    if !case_failures.is_empty() {
+                        failures.push(format!("start={start:.0} rate={rate:.0} gap={gap_name}: {}", case_failures.join("; ")));
+                    }
+                }
+            }
+        }
+        assert!(
+            failures.is_empty(),
+            "TEST-07 production reverse path failures:\n{}",
+            failures.join("\n")
+        );
+    }
+
+    #[test]
+    fn reverse_production_path_rate_change_relocation_pause_direction_zero_and_cap() {
+        let end = 9000.0_f32;
+
+        // Mid-walk rate change at an hour-plus position.
+        let mut clock = ReverseClock::new(7200.0);
+        let mut playhead = 7200.0_f32;
+        for _ in 0..500 {
+            let tick = reverse_tick(&mut clock, &mut playhead, Duration::from_secs_f32(0.002), 1.0, FPS, end);
+            assert_eq!(tick.position, playhead);
+        }
+        assert!((clock.position_secs() - 7199.0).abs() < 1e-6, "1x 7200s 1s: {}", clock.position_secs());
+        for _ in 0..500 {
+            let tick = reverse_tick(&mut clock, &mut playhead, Duration::from_secs_f32(0.002), 2.0, FPS, end);
+            assert_eq!(tick.position, playhead);
+        }
+        assert!((clock.position_secs() - 7197.0).abs() < 1e-6, "2x after 1x: {}", clock.position_secs());
+        assert!((f64::from(playhead) - 7197.0).abs() <= f64::from(1.0 / 30.0));
+
+        // Relocation under held J: write a new studio playhead without rebasing.
+        playhead = 1800.0;
+        let relocated = reverse_tick(&mut clock, &mut playhead, Duration::from_secs_f32(0.002), 1.0, FPS, end);
+        assert!(relocated.changed, "first tick after a seek publishes its frame");
+        assert!((clock.position_secs() - 1799.998).abs() < 1e-6, "seek restart: {}", clock.position_secs());
+        assert_eq!(clock.display, playhead);
+        assert_eq!(relocated.frame, (f64::from(playhead) * FPS + 1e-6).floor() as i64);
+        for _ in 0..99 {
+            reverse_tick(&mut clock, &mut playhead, Duration::from_secs_f32(0.002), 1.0, FPS, end);
+        }
+        assert!((clock.position_secs() - 1799.8).abs() < 1e-6, "after seek + 100 ticks: {}", clock.position_secs());
+
+        // K pauses; the next J builds a fresh clock from the paused playhead.
+        let paused = playhead;
+        let mut resumed_clock = ReverseClock::new(paused);
+        let mut resumed_playhead = paused;
+        for _ in 0..100 {
+            reverse_tick(&mut resumed_clock, &mut resumed_playhead, Duration::from_secs_f32(0.002), 1.0, FPS, end);
+        }
+        assert!((resumed_clock.position_secs() - (f64::from(paused) - 0.2)).abs() < 1e-6);
+
+        // Direction change: forward playback moves the playhead; a later J
+        // starts a fresh clock at the new position (forward's audio clock is
+        // untouched in the non-reverse branch).
+        let moved_forward = 3601.5_f32;
+        let mut switched_clock = ReverseClock::new(moved_forward);
+        let mut switched_playhead = moved_forward;
+        for _ in 0..250 {
+            reverse_tick(&mut switched_clock, &mut switched_playhead, Duration::from_secs_f32(0.002), 2.0, FPS, end);
+        }
+        assert!((switched_clock.position_secs() - 3600.5).abs() < 1e-6, "reverse after forward: {}", switched_clock.position_secs());
+
+        // Reaching zero at 2x from 20 s with 8 ms gaps: 1250 ticks = 10 s.
+        let mut zero_clock = ReverseClock::new(20.0);
+        let mut zero_playhead = 20.0_f32;
+        let mut zero_tick = None;
+        let mut zero_frames = Vec::new();
+        for i in 0..1250 {
+            let tick = reverse_tick(&mut zero_clock, &mut zero_playhead, Duration::from_secs_f32(0.008), 2.0, FPS, end);
+            if tick.changed {
+                zero_frames.push(tick.frame);
+            }
+            zero_tick = Some(tick);
+            if tick.at_zero {
+                assert_eq!(i, 1249, "2x 20 s must hit zero on the last tick, not earlier");
+                break;
+            }
+        }
+        let stopped = zero_tick.expect("a tick ran");
+        assert!(stopped.at_zero && stopped.changed, "zero is an edge frame that publishes");
+        assert_eq!(stopped.position, 0.0);
+        assert_eq!(zero_playhead, 0.0);
+        assert_eq!(stopped.frame, 0);
+        assert_eq!(zero_clock.position_secs(), 0.0);
+        assert_eq!(zero_frames.last().copied(), Some(0));
+        let again = reverse_tick(&mut zero_clock, &mut zero_playhead, Duration::from_secs_f32(0.05), 2.0, FPS, end);
+        assert_eq!(again.position, 0.0);
+        assert!(again.at_zero && again.changed);
+        assert_eq!(again.frame, 0);
+
+        // Existing 100 ms gap cap still holds at 7200 s.
+        let mut capped_clock = ReverseClock::new(7200.0);
+        let mut capped_playhead = 7200.0_f32;
+        let capped = reverse_tick(&mut capped_clock, &mut capped_playhead, Duration::from_millis(250), 1.0, FPS, end);
+        assert!((capped_clock.position_secs() - 7199.9).abs() < 1e-6, "250 ms gap capped to 100 ms: {}", capped_clock.position_secs());
+        assert_eq!(capped.position, capped_playhead);
+        let capped_again = reverse_tick(&mut capped_clock, &mut capped_playhead, Duration::from_millis(1000), 1.0, FPS, end);
+        assert!((capped_clock.position_secs() - 7199.8).abs() < 1e-6, "1000 ms gap capped to 100 ms: {}", capped_clock.position_secs());
+        assert_eq!(capped_again.position, capped_playhead);
+    }
+}
+
+#[cfg(test)]
+mod trim_compare_tests {
+    use super::*;
+    use concat_doc::commands::Command;
+    use concat_doc::model::{LaneId, Media, MediaId, MediaKind, Size};
+    use concat_doc::{Rate, Tick, TickDur};
+    use concat_host::projects;
+    use concat_host::AppDirs;
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static NEXT_FIXTURE: AtomicU64 = AtomicU64::new(0);
+
+    struct Card {
+        width: u32,
+        height: u32,
+        rgba: Vec<u8>,
+    }
+
+    impl Card {
+        fn from_image(image: &slint::Image) -> Self {
+            let buffer = image.to_rgba8().expect("trim card converts to RGBA");
+            Self {
+                width: buffer.width(),
+                height: buffer.height(),
+                rgba: buffer.as_bytes().to_vec(),
+            }
+        }
+
+        fn pixel(&self, x: u32, y: u32) -> [u8; 4] {
+            let at = ((y * self.width + x) * 4) as usize;
+            [
+                self.rgba[at],
+                self.rgba[at + 1],
+                self.rgba[at + 2],
+                self.rgba[at + 3],
+            ]
+        }
+
+        fn luma(&self, x: i32, y: i32) -> f64 {
+            let p = self.pixel(x as u32, y as u32);
+            (f64::from(p[0]) + f64::from(p[1]) + f64::from(p[2])) / 3.0
+        }
+
+        /// Reads the 16-bit frame barcode along the bottom of HD.mp4.
+        fn barcode(&self) -> Result<u32, String> {
+            if self.width != 320 {
+                return Err(format!("unexpected card width {}", self.width));
+            }
+            let y = (f64::from(self.height) * (842.0 / 1080.0)).round() as i32;
+            let mut bits = Vec::with_capacity(16);
+            for i in 0..16 {
+                let cx = (f64::from(self.width) * (i as f64 + 0.5) / 16.0).round() as i32;
+                let mut levels = Vec::with_capacity(9);
+                for dy in -1..=1 {
+                    for dx in -1..=1 {
+                        levels.push(self.luma(cx + dx, y + dy));
+                    }
+                }
+                let high = levels.iter().copied().fold(f64::MIN, f64::max);
+                let low = levels.iter().copied().fold(f64::MAX, f64::min);
+                if low > 175.0 {
+                    bits.push(1u8);
+                } else if high < 80.0 {
+                    bits.push(0u8);
+                } else {
+                    return Err(format!(
+                        "low contrast at bit {i} (x={cx}, y={y}, low={low:.1}, high={high:.1})"
+                    ));
+                }
+            }
+            if bits[..2] != [1, 0] || bits[13..] != [1, 1, 0] {
+                return Err(format!("no unambiguous barcode at these coordinates: {bits:?}"));
+            }
+            let mut value = 0u32;
+            for (bit, set) in bits[2..13].iter().enumerate() {
+                if *set != 0 {
+                    value |= 1 << bit;
+                }
+            }
+            Ok(value)
+        }
+    }
+
+    struct Fixture {
+        studio: Studio,
+        root: PathBuf,
+        rate: Rate,
+        lane: LaneId,
+        media: MediaId,
+    }
+
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.root);
+        }
+    }
+
+    fn hd_path() -> Option<PathBuf> {
+        std::env::var_os("CONCAT_TEST05_HD").map(PathBuf::from)
+    }
+
+    fn fixture_root() -> PathBuf {
+        let root = std::env::temp_dir().join(format!(
+            "concat-test05-{}-{}",
+            std::process::id(),
+            NEXT_FIXTURE.fetch_add(1, Ordering::Relaxed)
+        ));
+        std::fs::create_dir_all(&root).expect("fixture root");
+        root
+    }
+
+    fn add_range(
+        studio: &mut Studio,
+        media: MediaId,
+        lane: LaneId,
+        start: Tick,
+        from: TickDur,
+        to: TickDur,
+    ) {
+        studio
+            .apply(Command::AddClipRange {
+                media,
+                lane: Some(lane),
+                start,
+                source_from: from,
+                source_to: Some(to),
+                sound_only: false,
+                ripple: false,
+            })
+            .expect("clip range is placed");
+    }
+
+    fn open_hd_fixture(rate: Rate, canvas: [u8; 4]) -> Fixture {
+        let hd = hd_path().expect("CONCAT_TEST05_HD is set for this test");
+        assert!(hd.is_file(), "HD source exists at {}", hd.display());
+        let root = fixture_root();
+        let dirs = AppDirs::under(&root.join("app"));
+        let host = Host::start_for_test(dirs).expect("isolated host");
+        let mut studio = Studio::new(host);
+        let info = projects::create(
+            root.to_str().expect("fixture path"),
+            "project",
+            1920,
+            1080,
+            i64::from(rate.num()),
+            i64::from(rate.den()),
+            canvas,
+        )
+        .expect("project");
+        studio.open_project(info).expect("project opens");
+        let media = Media {
+            path: hd.to_string_lossy().into_owned(),
+            name: "HD.mp4".to_owned(),
+            size: Size::new(1920, 1080),
+            kind: MediaKind::Video,
+            length: Some(doc_view::len(60.0)),
+            has_sound: true,
+            ..Media::default()
+        };
+        let media = studio
+            .apply(Command::AddMedia { media })
+            .expect("media is added")
+            .typed::<MediaId>()
+            .expect("media id");
+        let lane = doc_view::lanes(studio.committed())[0];
+        Fixture {
+            studio,
+            root,
+            rate,
+            lane,
+            media,
+        }
+    }
+
+    fn place_source_frames(
+        fixture: &mut Fixture,
+        start_frame: i64,
+        source_from: TickDur,
+        frames: i64,
+    ) {
+        let start = fixture.rate.frame_start(start_frame).expect("start tick");
+        let len = TickDur::new(
+            fixture
+                .rate
+                .frame_start(frames)
+                .expect("frame span")
+                .get(),
+        );
+        let to = TickDur::new(source_from.get() + len.get());
+        add_range(
+            &mut fixture.studio,
+            fixture.media,
+            fixture.lane,
+            start,
+            source_from,
+            to,
+        );
+    }
+
+    fn park_playhead(fixture: &mut Fixture, frame: i64) {
+        let at = fixture.rate.frame_start(frame).expect("playhead tick");
+        fixture.studio.playhead = doc_view::secs(at) as f32;
+        fixture.studio.refresh_trim_compare();
+    }
+
+    /// A 1920x1080 project at `rate` with A using source [0, cut) and B
+    /// starting on the same source at 20 s, both on the main lane, and the
+    /// playhead parked on the cut.
+    fn cut_fixture(rate: Rate, cut_frames: i64, canvas: [u8; 4]) -> Fixture {
+        let mut fixture = open_hd_fixture(rate, canvas);
+        place_source_frames(&mut fixture, 0, TickDur::ZERO, cut_frames);
+        let source_20s = TickDur::from_whole_seconds(20).expect("20 s");
+        place_source_frames(&mut fixture, cut_frames, source_20s, cut_frames);
+        fixture.studio.flush_commit();
+        park_playhead(&mut fixture, cut_frames);
+        fixture
+    }
+
+    fn card_pair(fixture: &mut Fixture) -> (Card, Card) {
+        assert!(
+            fixture.studio.trim_compare_on,
+            "trim compare is on at the cut"
+        );
+        (
+            Card::from_image(&fixture.studio.trim_compare_left),
+            Card::from_image(&fixture.studio.trim_compare_right),
+        )
+    }
+
+    fn assert_canvas(card: &Card, canvas: [u8; 4]) {
+        let pixel = card.pixel(card.width / 2, card.height / 2);
+        assert_eq!(
+            &pixel[..3],
+            &canvas[..3],
+            "a gap frame is painted with the project canvas"
+        );
+    }
+
+    /// TEST-06 regression: hovering 20 s and then dragging the ruler to 15 s
+    /// must not leave the monitor stuck on the hovered 20 s frame (F600).
+    #[test]
+    #[ignore = "requires CONCAT_TEST05_HD set to the task's practice/HD.mp4"]
+    fn scrub_and_seek_clear_a_stale_hover_preview() {
+        let mut fixture = open_hd_fixture(Rate::FPS_30, [0, 0, 0, 255]);
+        place_source_frames(&mut fixture, 0, TickDur::ZERO, 1800);
+        fixture.studio.flush_commit();
+        fixture.studio.prefs.preview_axis = true;
+        fixture.studio.prefs.preview_axis_audio = false;
+
+        fixture.studio.hover(20.0);
+        assert_eq!(fixture.studio.monitor_time(), 20.0);
+        fixture.studio.scrub_picking(15.0);
+        assert_eq!(fixture.studio.playhead, 15.0);
+        assert_eq!(
+            fixture.studio.monitor_time(),
+            15.0,
+            "scrubbing from 20 s to 15 s must show 15 s, not the stale hover"
+        );
+
+        fixture.studio.hover(20.0);
+        fixture.studio.seek(7.0);
+        assert_eq!(
+            fixture.studio.monitor_time(),
+            7.0,
+            "a seek must also leave hover preview behind"
+        );
+    }
+
+    #[test]
+    fn computed_pair_tracks_the_frame_grid_and_rejects_project_edges() {
+        for (rate, cut_frames) in [
+            (Rate::FPS_30, 300_i64),
+            (Rate::FPS_25, 250_i64),
+            (Rate::FPS_29_97, 300_i64),
+        ] {
+            let duration = rate.frame_start(1800).expect("duration");
+            let cut = rate.frame_start(cut_frames).expect("cut");
+            let pair = trim_compare_frames(rate, cut, duration).expect("interior pair");
+            assert_eq!((pair.left, pair.right), (cut_frames - 1, cut_frames));
+            assert_eq!(
+                pair.left_time,
+                doc_view::secs(rate.frame_start(cut_frames - 1).unwrap())
+            );
+            assert_eq!(
+                pair.right_time,
+                doc_view::secs(rate.frame_start(cut_frames).unwrap())
+            );
+            assert!(
+                trim_compare_frames(rate, Tick::ZERO, duration).is_none(),
+                "the project head has no left frame"
+            );
+            assert!(
+                trim_compare_frames(rate, duration, duration).is_none(),
+                "the project tail has no right frame"
+            );
+            let one = rate.frame_start(1).unwrap();
+            assert!(trim_compare_frames(rate, Tick::ZERO, one).is_none());
+            assert!(trim_compare_frames(rate, one, one).is_none());
+            let two = rate.frame_start(2).unwrap();
+            let only_cut = trim_compare_frames(rate, one, two).expect("only interior cut");
+            assert_eq!((only_cut.left, only_cut.right), (0, 1));
+            assert!(trim_compare_frames(rate, two, two).is_none());
+        }
+        let rate = Rate::FPS_30;
+        let duration = rate.frame_start(400).unwrap();
+        let frame_300 = rate.frame_start(300).unwrap();
+        let frame_ticks = rate.frame_start(301).unwrap().get() - frame_300.get();
+        let just_before = Tick::new(frame_300.get() + frame_ticks / 2 - 1);
+        let snapped = trim_compare_frames(rate, just_before, duration).unwrap();
+        assert_eq!((snapped.left, snapped.right), (299, 300));
+        let just_after = Tick::new(frame_300.get() + frame_ticks / 2 + 1);
+        let snapped = trim_compare_frames(rate, just_after, duration).unwrap();
+        assert_eq!((snapped.left, snapped.right), (300, 301));
+    }
+
+    #[test]
+    #[ignore = "requires CONCAT_TEST05_HD set to the task's practice/HD.mp4"]
+    fn hd_30fps_cut_shows_last_source_frame_before_and_first_after() {
+        let mut fixture = cut_fixture(Rate::FPS_30, 300, [0, 0, 0, 255]);
+        let pair = trim_compare_frames(
+            Rate::FPS_30,
+            Rate::FPS_30.frame_start(300).unwrap(),
+            Rate::FPS_30.frame_start(1800).unwrap(),
+        )
+        .expect("interior cut");
+        assert_eq!((pair.left, pair.right), (299, 300), "project/timeline frames");
+        let (left, right) = card_pair(&mut fixture);
+        assert_eq!(
+            (left.barcode(), right.barcode()),
+            (Ok(299), Ok(600)),
+            "HD source-frame barcodes: 30 fps project frame 299 maps to source 299, B starts at source 600"
+        );
+    }
+
+    #[test]
+    #[ignore = "requires CONCAT_TEST05_HD set to the task's practice/HD.mp4"]
+    fn hd_25fps_cut_shows_last_timeline_frame_before_and_first_after() {
+        let mut fixture = cut_fixture(Rate::FPS_25, 250, [0, 0, 0, 255]);
+        let pair = trim_compare_frames(
+            Rate::FPS_25,
+            Rate::FPS_25.frame_start(250).unwrap(),
+            Rate::FPS_25.frame_start(1800).unwrap(),
+        )
+        .expect("interior cut");
+        assert_eq!((pair.left, pair.right), (249, 250), "project/timeline frames");
+        let (left, right) = card_pair(&mut fixture);
+        assert_eq!(
+            (left.barcode(), right.barcode()),
+            (Ok(298), Ok(600)),
+            "HD source-frame barcodes: 25 fps project frame 249 (9.96 s) maps to 30 fps source frame 298; B source starts at 600"
+        );
+    }
+
+    #[test]
+    #[ignore = "requires CONCAT_TEST05_HD set to the task's practice/HD.mp4"]
+    fn hd_2997fps_cut_shows_last_frame_before_and_first_after() {
+        let mut fixture = cut_fixture(Rate::FPS_29_97, 300, [0, 0, 0, 255]);
+        let pair = trim_compare_frames(
+            Rate::FPS_29_97,
+            Rate::FPS_29_97.frame_start(300).unwrap(),
+            Rate::FPS_29_97.frame_start(1800).unwrap(),
+        )
+        .expect("interior cut");
+        assert_eq!((pair.left, pair.right), (299, 300), "project/timeline frames");
+        let (left, right) = card_pair(&mut fixture);
+        // The engine quantises a clip's source in-point onto the project
+        // frame grid (resolve.rs::build_timeline); at 30000/1001, source
+        // 20.000 s is project frame 599 (19.9866 s), so the first frame of
+        // B really shows source frame 599. The compare pair matches that
+        // grid; barcode values are 30 fps HD source-frame labels, not the
+        // 29.97 project frame numbers.
+        assert_eq!(
+            (left.barcode(), right.barcode()),
+            (Ok(299), Ok(599)),
+            "HD source-frame barcodes: 29.97 fps project frame 299 maps to source 299 and B's grid-aligned source is 599"
+        );
+    }
+
+    #[test]
+    #[ignore = "requires CONCAT_TEST05_HD set to the task's practice/HD.mp4"]
+    fn hd_gap_edges_use_canvas_and_neighbour_frames() {
+        let canvas = [12, 34, 56, 255];
+        let mut fixture = open_hd_fixture(Rate::FPS_30, canvas);
+        place_source_frames(&mut fixture, 0, TickDur::ZERO, 10);
+        let source_20s = TickDur::from_whole_seconds(20).expect("20 s");
+        place_source_frames(&mut fixture, 15, source_20s, 10);
+        fixture.studio.flush_commit();
+        park_playhead(&mut fixture, 10);
+        let (left, right) = card_pair(&mut fixture);
+        assert_eq!(left.barcode(), Ok(9), "last frame before the gap");
+        assert_canvas(&right, canvas);
+        park_playhead(&mut fixture, 15);
+        let (left, right) = card_pair(&mut fixture);
+        assert_canvas(&left, canvas);
+        assert_eq!(right.barcode(), Ok(600), "first frame after the gap");
+    }
+
+    #[test]
+    #[ignore = "requires CONCAT_TEST05_HD set to the task's practice/HD.mp4"]
+    fn hd_single_frame_clip_has_valid_sides_including_canvas() {
+        let canvas = [12, 34, 56, 255];
+        let mut fixture = open_hd_fixture(Rate::FPS_30, canvas);
+        place_source_frames(&mut fixture, 5, TickDur::ZERO, 1);
+        let source_20s = TickDur::from_whole_seconds(20).expect("20 s");
+        place_source_frames(&mut fixture, 6, source_20s, 10);
+        fixture.studio.flush_commit();
+        park_playhead(&mut fixture, 5);
+        let (left, right) = card_pair(&mut fixture);
+        assert_canvas(&left, canvas);
+        assert_eq!(right.barcode(), Ok(0), "the single frame is source frame 0");
+        park_playhead(&mut fixture, 6);
+        let (left, right) = card_pair(&mut fixture);
+        assert_eq!(left.barcode(), Ok(0), "the single frame before the cut");
+        assert_eq!(right.barcode(), Ok(600), "the next clip's first frame");
+    }
+
+    #[test]
+    #[ignore = "requires CONCAT_TEST05_HD set to the task's practice/HD.mp4"]
+    fn hd_project_head_and_tail_do_not_show_two_views() {
+        let mut fixture = open_hd_fixture(Rate::FPS_30, [0, 0, 0, 255]);
+        place_source_frames(&mut fixture, 0, TickDur::ZERO, 10);
+        fixture.studio.flush_commit();
+        park_playhead(&mut fixture, 0);
+        assert!(
+            !fixture.studio.trim_compare_on,
+            "a cut at the project head has no left frame"
+        );
+        park_playhead(&mut fixture, 10);
+        assert!(
+            !fixture.studio.trim_compare_on,
+            "a cut at the project tail has no right frame"
+        );
     }
 }

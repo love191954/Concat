@@ -294,6 +294,18 @@ struct Inner<S> {
     tables: S,
     mint: Mint,
     revision: Revision,
+    /// The proof token for this document in its line of edits. A fresh or
+    /// loaded document starts a new root; every document made from a draft or
+    /// restored step is a new node whose parent is the exact document it came
+    /// from. The chain holds only these small tokens, never the documents or
+    /// their tables, so keeping one document alive does not keep a history of
+    /// snapshots alive.
+    lineage: Arc<Lineage>,
+}
+
+struct Lineage {
+    root: Arc<()>,
+    parent: Option<Arc<Lineage>>,
 }
 
 impl<S> Clone for Document<S> {
@@ -332,6 +344,33 @@ impl<S> Document<S> {
                 tables,
                 mint,
                 revision,
+                lineage: Arc::new(Lineage {
+                    root: Arc::new(()),
+                    parent: None,
+                }),
+            }),
+        }
+    }
+
+    /// A document on the same line of edits as `ancestor`: a commit or a
+    /// restored step carries a child token whose parent is the exact document
+    /// it came from. The root is shared by every branch, so [`same_lineage`]
+    /// still tells whether two documents belong to the same project history;
+    /// [`derives_from`] tells the stronger fact of which branch it came from.
+    ///
+    /// [`same_lineage`]: Self::same_lineage
+    /// [`derives_from`]: Self::derives_from
+    pub(crate) fn assemble_kin(tables: S, mint: Mint, revision: Revision, ancestor: &Self) -> Self {
+        let lineage = &ancestor.inner.lineage;
+        Document {
+            inner: Arc::new(Inner {
+                tables,
+                mint,
+                revision,
+                lineage: Arc::new(Lineage {
+                    root: Arc::clone(&lineage.root),
+                    parent: Some(Arc::clone(lineage)),
+                }),
             }),
         }
     }
@@ -354,6 +393,35 @@ impl<S> Document<S> {
     /// Whether the two are one and the same document, as a copy is.
     pub fn ptr_eq(a: &Self, b: &Self) -> bool {
         Arc::ptr_eq(&a.inner, &b.inner)
+    }
+
+    /// Whether the two belong to the same line of edits. A document made by
+    /// committing a draft from another shares its lineage root; a document
+    /// loaded or made separately, even with identical contents and revision,
+    /// does not. Two siblings from one ancestor share this root too, so this
+    /// alone is not enough to accept a composed result; use [`derives_from`]
+    /// for that.
+    ///
+    /// [`derives_from`]: Self::derives_from
+    pub fn same_lineage(a: &Self, b: &Self) -> bool {
+        Arc::ptr_eq(&a.inner.lineage.root, &b.inner.lineage.root)
+    }
+
+    /// Whether `descendant` was made from `ancestor` by commits or restored
+    /// steps, possibly through several intermediate composed documents.
+    /// Siblings built from a common ancestor do not count as one another's
+    /// ancestor even though they share a lineage root.
+    pub fn derives_from(ancestor: &Self, descendant: &Self) -> bool {
+        let mut node = &descendant.inner.lineage;
+        loop {
+            if Arc::ptr_eq(node, &ancestor.inner.lineage) {
+                return true;
+            }
+            match &node.parent {
+                Some(parent) => node = parent,
+                None => return false,
+            }
+        }
     }
 }
 
@@ -653,9 +721,9 @@ impl<S: Schema> Draft<S> {
         let changes = S::diff(base.tables(), &tables);
         let after = if !changes.is_empty() {
             admit(base.tables(), &tables, &mint, &changes)?;
-            Document::assemble(tables, mint, base.revision().next())
+            Document::assemble_kin(tables, mint, base.revision().next(), &base)
         } else if mint != *base.mint() {
-            Document::assemble(base.tables().clone(), mint, base.revision().next())
+            Document::assemble_kin(base.tables().clone(), mint, base.revision().next(), &base)
         } else {
             base.clone()
         };

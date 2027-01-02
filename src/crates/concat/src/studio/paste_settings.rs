@@ -6,6 +6,8 @@
 //! separately checkable) and pasted onto one or more targets as one undo
 //! step. Keyframes can keep their times or be scaled to the target's length.
 
+use std::collections::HashSet;
+
 use concat_doc::commands::ItemPatch;
 use concat_doc::model::{Animated, Effect, Key, Mask, MaskSource, Title};
 
@@ -564,6 +566,73 @@ fn replace_keys(
     }
 }
 
+struct PasteStats {
+    pasted: usize,
+    locked: usize,
+    incompatible: usize,
+    unchanged: usize,
+}
+
+/// Work out what one Paste Attributes transaction would change, target by
+/// target, against a growing copy of the document. A target counts only if
+/// its whole command batch commits; locked, incompatible and no-change
+/// targets are counted separately for the feedback message.
+fn plan_paste(
+    doc: &Document<concat_doc::model::Model>,
+    session: &PasteSession,
+    ripple: bool,
+    locked_lane: impl Fn(concat_doc::model::LaneId) -> bool,
+) -> (Vec<Command>, PasteStats) {
+    let mut current = doc.clone();
+    let mut commands = Vec::new();
+    let mut stats = PasteStats {
+        pasted: 0,
+        locked: 0,
+        incompatible: 0,
+        unchanged: 0,
+    };
+    for id in &session.targets {
+        let Some(item) = doc_view::parse::<ItemId>(id) else {
+            stats.incompatible += 1;
+            continue;
+        };
+        let Some(target) = doc_view::item(&current, item).cloned() else {
+            stats.incompatible += 1;
+            continue;
+        };
+        if locked_lane(target.lane) {
+            stats.locked += 1;
+            continue;
+        }
+        let edits = selected_commands(&current, &session.source, item, &target, ripple, session);
+        if edits.is_empty() {
+            stats.incompatible += 1;
+            continue;
+        }
+        match concat_doc::commands::run(
+            &current,
+            &Command::Batch {
+                commands: edits.clone(),
+            },
+            concat_doc::Origin(0),
+        ) {
+            Ok(outcome) => {
+                if let Some(commit) = outcome.commit {
+                    current = commit.into_document();
+                    commands.extend(edits);
+                    stats.pasted += 1;
+                } else {
+                    stats.unchanged += 1;
+                }
+            }
+            Err(_) => {
+                stats.incompatible += 1;
+            }
+        }
+    }
+    (commands, stats)
+}
+
 /// What a paste of `source`'s settings does to `target`, as edits of
 /// `item` — the original whole-settings helper kept for callers and tests.
 pub(super) fn settings_commands(
@@ -636,24 +705,37 @@ impl Studio {
             self.notify(&t("pasteAttr.nothingCopied"), true);
             return;
         };
-        let targets: Vec<String> = match on {
+        let raw_targets: Vec<String> = match on {
             Some(id) if !self.selection.iter().any(|held| held == id) => vec![id.to_owned()],
             _ => self.selection.clone(),
         };
-        let doc = self.doc().clone();
-        let valid: Vec<String> = targets
+        // Keep the original targets for the confirmation statistics: locked
+        // clips must be counted as skipped, not silently dropped before
+        // `plan_paste` sees them. Duplicate ids count once.
+        let mut seen = HashSet::new();
+        let targets: Vec<String> = raw_targets
             .into_iter()
+            .filter(|id| seen.insert(id.clone()))
+            .collect();
+        let doc = self.doc().clone();
+        // Options and compatibility come only from editable clips (present
+        // and on an unlocked lane). A locked clip is still kept in the
+        // session above so confirmation reports it as locked; if nothing is
+        // editable there is no sheet to open.
+        let editable: Vec<String> = targets
+            .iter()
             .filter(|id| {
                 doc_view::parse::<ItemId>(id)
                     .and_then(|item| doc_view::item(&doc, item))
                     .is_some_and(|clip| !self.lane_locked(clip.lane))
             })
+            .cloned()
             .collect();
-        if valid.is_empty() {
+        if editable.is_empty() {
             self.notify(&t("studio.settingsNothingToPaste"), false);
             return;
         }
-        let (rows, has_keys) = paste_rows(&doc, &source, &valid);
+        let (rows, has_keys) = paste_rows(&doc, &source, &editable);
         let option_count = rows.iter().filter(|row| !row.header).count();
         if option_count == 0 {
             self.notify(&t("studio.settingsNothingToPaste"), false);
@@ -661,7 +743,7 @@ impl Studio {
         }
         self.paste_session = Some(PasteSession {
             source,
-            targets: valid,
+            targets,
             rows,
             fit_keys: false,
             has_keys,
@@ -701,34 +783,69 @@ impl Studio {
         let Some(session) = self.paste_session.take() else {
             return;
         };
-        let doc = self.doc().clone();
         let ripple = self.prefs.magnetic;
-        let mut commands = Vec::new();
-        let mut pasted = 0;
-        for id in &session.targets {
-            let (Some(item), Some(target)) = (doc_view::parse::<ItemId>(id), self.clip(id)) else {
-                continue;
-            };
-            if self.lane_locked(target.lane) {
-                continue;
-            }
-            let edits = selected_commands(&doc, &session.source, item, target, ripple, &session);
-            if !edits.is_empty() {
-                pasted += 1;
-                commands.extend(edits);
-            }
-        }
+        let doc = self.document.clone();
+        let (commands, stats) = plan_paste(&doc, &session, ripple, |lane| self.lane_locked(lane));
+        let PasteStats {
+            pasted,
+            locked,
+            incompatible,
+            unchanged,
+        } = stats;
+        let skipped = locked + incompatible + unchanged;
         if commands.is_empty() {
-            self.notify(&t("studio.settingsNothingToPaste"), false);
+            let said = tf(
+                "studio.settingsPasteSkipped",
+                &[
+                    &"0",
+                    &locked.to_string(),
+                    &incompatible.to_string(),
+                    &unchanged.to_string(),
+                ],
+            );
+            self.notify(&said, true);
+            self.paste_session = Some(session);
             return;
         }
-        self.apply(Command::Batch { commands });
-        let said = if pasted == 1 {
-            t("studio.settingsPastedOne")
-        } else {
-            tf("studio.settingsPasted", &[&pasted])
-        };
-        self.notify(&said, false);
+        match self.apply_result(Command::Batch { commands }) {
+            super::edit::EditOutcome::Committed(_) => {
+                let said = if skipped == 0 {
+                    if pasted == 1 {
+                        t("studio.settingsPastedOne")
+                    } else {
+                        tf("studio.settingsPasted", &[&pasted.to_string()])
+                    }
+                } else {
+                    tf(
+                        "studio.settingsPasteSkipped",
+                        &[
+                            &pasted.to_string(),
+                            &locked.to_string(),
+                            &incompatible.to_string(),
+                            &unchanged.to_string(),
+                        ],
+                    )
+                };
+                self.notify(&said, false);
+            }
+            super::edit::EditOutcome::Unchanged(_) => {
+                let said = tf(
+                    "studio.settingsPasteSkipped",
+                    &[
+                        &"0",
+                        &locked.to_string(),
+                        &incompatible.to_string(),
+                        &unchanged.to_string(),
+                    ],
+                );
+                self.notify(&said, true);
+                self.paste_session = Some(session);
+            }
+            super::edit::EditOutcome::Refused(error) => {
+                self.notify(&tf("studio.settingsPasteFailed", &[&error]), true);
+                self.paste_session = Some(session);
+            }
+        }
     }
 }
 
@@ -737,7 +854,9 @@ mod tests {
     use concat_doc::commands::{Command, ItemPatch, speed_from_decimal};
     use concat_doc::model::{Item, ItemId, MediaKind};
 
-    use super::{PasteSession, paste_rows, selected_commands, settings_commands};
+    use super::{
+        PasteSession, PasteStats, paste_rows, plan_paste, selected_commands, settings_commands,
+    };
     use crate::doc_view::{self, bench::Bench};
 
     fn clip(bench: &Bench, id: ItemId) -> Item {
@@ -907,5 +1026,84 @@ mod tests {
         paste(&mut bench, source, picture);
         let still_after = clip(&bench, picture);
         assert_eq!(still_after.picture.scale.value, 2.0);
+    }
+
+    #[test]
+    fn paste_counts_changed_target_clips_and_reports_skipped_ones() {
+        let mut bench = Bench::new();
+        let lane = bench.main_lane();
+        let video = bench.add_media("a.mov", MediaKind::Video, 10.0);
+        let source = bench.add_clip(video, lane, 0.0);
+        let same = bench.add_clip(video, lane, 10.0);
+        let changed = bench.add_clip(video, lane, 20.0);
+        let lock_lane = bench.lane(2);
+        let locked = bench.add_clip(video, lock_lane, 0.0);
+        let audio_lane = bench.lane(1);
+        let voice = bench.add_media("v.wav", MediaKind::Audio, 10.0);
+        let audio = bench.add_clip(voice, audio_lane, 0.0);
+        bench.apply(&Command::SetClipTransform {
+            item: source,
+            offset_x: None,
+            offset_y: None,
+            rotation: Some(12.0),
+            scale: Some(1.5),
+            stretch_x: None,
+            stretch_y: None,
+        });
+        for id in [same, changed, locked] {
+            bench.apply(&Command::SetClipTransform {
+                item: id,
+                offset_x: None,
+                offset_y: None,
+                rotation: Some(12.0),
+                scale: Some(1.5),
+                stretch_x: None,
+                stretch_y: None,
+            });
+        }
+        // 只改 rotation，并让目标里出现可改的、值相同的、锁定的和不兼容的片段。
+        bench.apply(&Command::SetClipTransform {
+            item: changed,
+            offset_x: None,
+            offset_y: None,
+            rotation: Some(0.0),
+            scale: Some(1.5),
+            stretch_x: None,
+            stretch_y: None,
+        });
+        let source_clip = clip(&bench, source);
+        let targets: Vec<String> = [same, changed, locked, audio]
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+        let (rows, _) = paste_rows(bench.doc(), &source_clip, &targets);
+        let mut session = PasteSession {
+            source: source_clip.clone(),
+            targets: targets.clone(),
+            rows,
+            fit_keys: false,
+            has_keys: false,
+        };
+        for row in &mut session.rows {
+            if !row.header {
+                row.checked = row.key == "rotation";
+            }
+        }
+        let locked_lane = bench.doc().items.get(locked).expect("locked target").lane;
+        let (commands, stats) =
+            plan_paste(&bench.document, &session, false, |lane| lane == locked_lane);
+        assert!(!commands.is_empty(), "changed target produces commands");
+        let PasteStats {
+            pasted,
+            locked: locked_count,
+            incompatible,
+            unchanged,
+        } = stats;
+        assert_eq!(pasted, 1, "only the changed compatible target counts");
+        assert_eq!(locked_count, 1);
+        assert_eq!(incompatible, 1, "audio target cannot take picture rotation");
+        assert_eq!(unchanged, 1, "target already at 12° needs no edit");
+        session.fit_keys = false;
+        let _ = session;
     }
 }

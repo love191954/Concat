@@ -47,6 +47,60 @@ pub fn is_project(root: &Path) -> bool {
     manifest_path(root).is_file()
 }
 
+/// Reads the manifest bytes from whichever name the project uses, trying the
+/// current name and then the legacy names with the read itself instead of a
+/// separate `is_file` probe. A probe run beside a save can disagree with the
+/// next open; picking and reading one candidate under the project write lock
+/// keeps a save from making an existing project look absent to a reader.
+fn read_manifest(root: &Path) -> Result<Option<(PathBuf, Vec<u8>)>, String> {
+    let current = root.join(MANIFEST);
+    match std::fs::read(&current) {
+        Ok(bytes) => return Ok(Some((current, bytes))),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(format!("could not read {}: {error}", current.display())),
+    }
+    for legacy in LEGACY_MANIFESTS {
+        let candidate = root.join(legacy);
+        match std::fs::read(&candidate) {
+            Ok(bytes) => return Ok(Some((candidate, bytes))),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => {
+                return Err(format!("could not read {}: {error}", candidate.display()));
+            }
+        }
+    }
+    Ok(None)
+}
+
+/// The manifest a save should replace: the current name when it exists, a
+/// legacy name when only that exists, and the current name for a fresh folder.
+/// Unlike [`manifest_path`], an inspection error other than NotFound is
+/// returned instead of being treated as absence, so a transient permission
+/// problem cannot silently create a second manifest beside a legacy one.
+fn write_target(root: &Path) -> Result<PathBuf, String> {
+    let current = root.join(MANIFEST);
+    match std::fs::metadata(&current) {
+        Ok(_) => return Ok(current),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(format!("could not inspect {}: {error}", current.display())),
+    }
+    for legacy in LEGACY_MANIFESTS {
+        let candidate = root.join(legacy);
+        match std::fs::metadata(&candidate) {
+            Ok(metadata) if metadata.is_file() => return Ok(candidate),
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => {
+                return Err(format!(
+                    "could not inspect {}: {error}",
+                    candidate.display()
+                ));
+            }
+        }
+    }
+    Ok(current)
+}
+
 const RECENTS: &str = "recents.json";
 /// Locked by whichever process is changing the recents list.
 const RECENTS_LOCK: &str = "recents.lock";
@@ -441,10 +495,158 @@ static NEXT_TEMPORARY: AtomicU64 = AtomicU64::new(0);
 /// interrupted halfway is worse than no save at all - a truncated manifest
 /// loses the project, while a failed rename leaves the previous one intact.
 fn write_manifest(root: &Path, encoded: &[u8]) -> Result<(), String> {
-    let manifest = manifest_path(root);
-    let mut temporary = Temporary::open(root, MANIFEST)?;
+    let manifest = write_target(root)?;
+    write_manifest_at(&manifest, encoded)
+}
+
+/// Writes `encoded` over the exact manifest file `manifest`, through a
+/// temporary beside it.
+fn write_manifest_at(manifest: &Path, encoded: &[u8]) -> Result<(), String> {
+    let dir = manifest.parent().unwrap_or_else(|| Path::new("."));
+    let mut temporary = Temporary::open(dir, MANIFEST)?;
     temporary.write(encoded)?;
-    temporary.commit(&manifest)
+    temporary.commit(manifest)
+}
+
+/// A manifest prepared for a save, before any project file is touched: the
+/// exact file it will replace and the bytes it will hold. Nothing here
+/// changes the disk.
+struct PreparedManifest {
+    target: PathBuf,
+    encoded: Vec<u8>,
+    differs: bool,
+}
+
+/// Reads and checks the manifest a document save will rewrite, and prepares
+/// its new bytes, under the caller's project write lock. Missing manifests
+/// are a fresh folder; a manifest that exists must be readable, valid
+/// Concat JSON with a usable frame rate. Unknown metadata is preserved,
+/// while the edit keys of an earlier Concat are dropped once the document
+/// holds the edit.
+fn prepare_manifest(
+    root: &Path,
+    name: &str,
+    frame: &concat_doc::model::Frame,
+) -> Result<PreparedManifest, String> {
+    let existing = read_manifest(root)?;
+    let fresh = Manifest {
+        concat: env!("CARGO_PKG_VERSION").to_owned(),
+        name: name.to_owned(),
+        video: Video {
+            width: frame.width.get(),
+            height: frame.height.get(),
+            rate_num: i64::from(frame.rate.num()),
+            rate_den: i64::from(frame.rate.den()),
+            canvas: [
+                frame.canvas.r,
+                frame.canvas.g,
+                frame.canvas.b,
+                frame.canvas.a,
+            ],
+        },
+        rest: serde_json::Map::new(),
+    };
+    let Some((path, bytes)) = existing else {
+        let target = write_target(root)?;
+        let encoded = serde_json::to_vec_pretty(&fresh)
+            .map_err(|error| format!("could not encode the manifest: {error}"))?;
+        return Ok(PreparedManifest {
+            target,
+            encoded,
+            differs: true,
+        });
+    };
+    let raw: serde_json::Value = serde_json::from_slice(&bytes)
+        .map_err(|error| format!("{} is not a Concat project: {error}", path.display()))?;
+    let parsed: Manifest = serde_json::from_value(raw.clone())
+        .map_err(|error| format!("{} is not a Concat project: {error}", path.display()))?;
+    if parsed.video.rate_den == 0 {
+        return Err(format!("{} has an invalid frame rate", path.display()));
+    }
+    let serde_json::Value::Object(mut object) = raw else {
+        return Err(format!("{} is not a Concat project", path.display()));
+    };
+    let old_video = object
+        .remove("video")
+        .and_then(|value| match value {
+            serde_json::Value::Object(map) => Some(map),
+            _ => None,
+        })
+        .unwrap_or_default();
+    let mut video = serde_json::to_value(&fresh.video)
+        .map_err(|error| format!("could not encode the manifest: {error}"))?;
+    if let Some(map) = video.as_object_mut() {
+        for (key, value) in old_video {
+            if !matches!(
+                key.as_str(),
+                "width" | "height" | "rateNum" | "rateDen" | "canvas"
+            ) {
+                map.entry(key).or_insert(value);
+            }
+        }
+    }
+    for key in [
+        "concat",
+        "wolfcut",
+        "name",
+        "video",
+        "timelines",
+        "tracks",
+        "clips",
+        "media",
+    ] {
+        object.remove(key);
+    }
+    object.insert(
+        "concat".to_owned(),
+        serde_json::Value::String(env!("CARGO_PKG_VERSION").to_owned()),
+    );
+    object.insert(
+        "name".to_owned(),
+        serde_json::Value::String(name.to_owned()),
+    );
+    object.insert("video".to_owned(), video);
+    let encoded = serde_json::to_vec_pretty(&serde_json::Value::Object(object))
+        .map_err(|error| format!("could not encode the manifest: {error}"))?;
+    let differs = bytes != encoded;
+    Ok(PreparedManifest {
+        target: path,
+        encoded,
+        differs,
+    })
+}
+
+#[cfg(test)]
+mod test_faults {
+    use std::cell::RefCell;
+    use std::path::{Path, PathBuf};
+
+    thread_local! {
+        static FAIL_MANIFEST_WRITE: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
+    }
+
+    pub(super) fn arm(root: &Path) {
+        FAIL_MANIFEST_WRITE.with(|slot| *slot.borrow_mut() = Some(root.to_path_buf()));
+    }
+
+    pub(super) fn take(root: &Path) -> bool {
+        FAIL_MANIFEST_WRITE.with(|slot| {
+            let mut slot = slot.borrow_mut();
+            let matches = slot.as_deref().is_some_and(|armed| armed == root);
+            if matches {
+                *slot = None;
+            }
+            matches
+        })
+    }
+}
+
+/// Test-only: makes the next manifest write for `root` fail after the
+/// project document has already been put in place, so a partial save can be
+/// exercised without relying on timing.
+#[cfg(test)]
+pub(crate) fn fail_next_manifest_write(root: &Path) {
+    test_faults::arm(root);
 }
 
 /// True when a document carries no edit state at all - the settings-only
@@ -470,11 +672,17 @@ pub fn read_document(path: &str) -> Result<Option<serde_json::Value>, String> {
 /// [`read_document`], with the bytes the document was read from: what
 /// [`keep_opened_copy`] keeps.
 pub fn read_document_as_stored(path: &str) -> Result<Option<(serde_json::Value, Vec<u8>)>, String> {
-    let manifest = manifest_path(Path::new(path));
-    let bytes = match std::fs::read(&manifest) {
-        Ok(bytes) => bytes,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(format!("could not read {}: {error}", manifest.display())),
+    let root = Path::new(path);
+    let state = write_state(&project_key(root));
+    // The same lock save_ordered holds across the rename: a reader sees the
+    // complete document from before or after that save, never the instant in
+    // between where a probe could decide the manifest is missing.
+    let _reading = state
+        .writing
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let Some((manifest, bytes)) = read_manifest(root)? else {
+        return Ok(None);
     };
     serde_json::from_slice(&bytes)
         .map(|document| Some((document, bytes)))
@@ -551,10 +759,21 @@ pub fn keep_earlier_copy(path: &str, bytes: &[u8]) -> Result<PathBuf, String> {
 /// Reads an existing project's settings.
 pub fn open(path: &str) -> Result<ProjectInfo, String> {
     let root = PathBuf::from(path);
-    let manifest = manifest_path(&root);
-
-    let bytes = std::fs::read(&manifest)
-        .map_err(|error| format!("could not read {}: {error}", manifest.display()))?;
+    let state = write_state(&project_key(&root));
+    let _reading = state
+        .writing
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let Some((manifest, bytes)) = read_manifest(&root)? else {
+        let missing = std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            "the project manifest is missing",
+        );
+        return Err(format!(
+            "could not read {}: {missing}",
+            root.join(MANIFEST).display()
+        ));
+    };
     let document: Manifest = serde_json::from_slice(&bytes)
         .map_err(|error| format!("{} is not a Concat project: {error}", manifest.display()))?;
 
@@ -587,6 +806,7 @@ pub fn save_document_ordered(
     frame: &concat_doc::model::Frame,
     document: &concat_doc::Document<concat_doc::model::Model>,
     ticket: Ticket,
+    unopened_waiting: Option<&concat_doc::save::UnopenedWaiting>,
 ) -> Result<Saved, String> {
     std::fs::create_dir_all(root)
         .map_err(|error| format!("could not create {}: {error}", root.display()))?;
@@ -598,30 +818,58 @@ pub fn save_document_ordered(
     if ticket.0 < state.written.load(Ordering::Acquire) {
         return Ok(Saved::Superseded);
     }
-    concat_doc::save::save_document(document_file, document)
-        .map_err(|error| format!("could not save {}: {error}", document_file.display()))?;
-    let canvas = frame.canvas;
-    let manifest = Manifest {
-        concat: env!("CARGO_PKG_VERSION").to_owned(),
-        name: name.to_owned(),
-        video: Video {
-            width: frame.width.get(),
-            height: frame.height.get(),
-            rate_num: i64::from(frame.rate.num()),
-            rate_den: i64::from(frame.rate.den()),
-            canvas: [canvas.r, canvas.g, canvas.b, canvas.a],
-        },
-        rest: serde_json::Map::new(),
+    // Read, validate and encode the manifest before the project document
+    // is touched. An unreadable, malformed or otherwise invalid manifest
+    // fails the save here, with project.concat and .prev byte for byte as
+    // they were.
+    let prepared = prepare_manifest(root, name, frame)?;
+    // The document on disk is already what this save has. Rewriting it
+    // would copy the same good version into .prev and lose the real
+    // previous one (for example when a save whose manifest write failed is
+    // retried without an edit in between). It still supersedes any earlier
+    // waiting save: leaving that `.new` would make the next open choose the
+    // older version. Failing to retire it is a failed save, not success.
+    let encoded_document = concat_doc::file::write(document);
+    let document_unchanged =
+        std::fs::read(document_file).is_ok_and(|on_disk| on_disk == encoded_document.as_bytes());
+    let document_result = if document_unchanged {
+        concat_doc::save::retire_pending_guarded(document_file, unopened_waiting)
+    } else {
+        concat_doc::save::save_document_guarded(document_file, document, unopened_waiting)
+            .map(|_| ())
     };
-    let encoded = serde_json::to_vec_pretty(&manifest)
-        .map_err(|error| format!("could not encode the manifest: {error}"))?;
-    // Rewritten only when it says something new: most saves change the
-    // edit and not the name.
-    let current = std::fs::read(manifest_path(root)).ok();
-    if current.as_deref() != Some(encoded.as_slice()) {
-        write_manifest(root, &encoded)?;
+    if let Err(error) = document_result {
+        // A save left waiting as .new or put in place with a failed
+        // folder flush already has the newer document on disk; an
+        // older snapshot must not overwrite it. A failure before that
+        // point did not reach the disk and does not count as written.
+        if matches!(
+            error,
+            concat_doc::save::SaveError::Held { .. }
+                | concat_doc::save::SaveError::FolderNotFlushed(_)
+        ) {
+            state.written.store(ticket.0, Ordering::Release);
+        }
+        return Err(format!(
+            "could not save {}: {error}",
+            document_file.display()
+        ));
     }
+    // The document (the project's latest edit) is in place from here on:
+    // even if the manifest write below fails, an older capture must be
+    // skipped rather than put back over it, and a retry of this ticket or
+    // a newer one must still be allowed.
     state.written.store(ticket.0, Ordering::Release);
+    #[cfg(test)]
+    if test_faults::take(root) {
+        return Err(format!(
+            "could not replace {}: simulated manifest write failure",
+            prepared.target.display()
+        ));
+    }
+    if prepared.differs {
+        write_manifest_at(&prepared.target, &prepared.encoded)?;
+    }
     Ok(Saved::Written)
 }
 

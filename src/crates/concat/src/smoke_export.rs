@@ -108,13 +108,14 @@ pub(crate) fn drive(clip: PathBuf) -> slint::Timer {
                         }
                         studio.handle(Msg::Export(ExportMsg::Open));
                         studio.handle(Msg::Export(ExportMsg::Start));
-                        // Left from a run before on the same device.
+                        // Left from a run before on the same device: accept the
+                        // real replace confirmation, which carries the exact
+                        // target ticket rather than an unbound overwrite.
                         if matches!(
                             studio.confirm,
                             Some(crate::studio::Confirm::ReplaceExport { .. })
                         ) {
-                            studio.confirm = None;
-                            studio.handle(Msg::Export(ExportMsg::Overwrite));
+                            studio.confirm_accepted();
                         }
                         log::info!("smoke: export started");
                         *began.borrow_mut() = Some(Instant::now());

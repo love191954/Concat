@@ -452,6 +452,11 @@ pub struct EncodeOptions {
     /// For an export going again after the hardware encoder stopped taking
     /// frames part way through (see [`Error::Stalled`]); off otherwise.
     pub software_only: bool,
+    /// An encoder that already refused the first frame in this export: never
+    /// offered again on the retry pass. Set by the export retry, not by a
+    /// person, so a broken software encoder is passed over for the next one
+    /// of the same codec and depth.
+    pub skip_encoder: Option<&'static str>,
 }
 
 impl Default for EncodeOptions {
@@ -469,6 +474,7 @@ impl Default for EncodeOptions {
             intra: false,
             keyint: 0,
             software_only: false,
+            skip_encoder: None,
         }
     }
 }
@@ -1037,6 +1043,277 @@ fn plain_kbps(width: u32, height: u32) -> u32 {
     }
 }
 
+/// The rate-control mode asked of a Media Foundation encoder. R2K's
+/// measurement that CBR holds H.264's average target was made on `h264_mf`;
+/// HEVC through Media Foundation keeps its original peak-constrained VBR,
+/// because no such measurement covered that encoder.
+fn media_foundation_rate_control(encoder_name: &str, cbr: bool, average: bool) -> &'static str {
+    if cbr || (average && encoder_name == "h264_mf") {
+        "cbr"
+    } else if average {
+        "pc_vbr"
+    } else {
+        "u_vbr"
+    }
+}
+
+/// The CBR VBV size asked of an NVENC encoder. The half-second buffer is
+/// kept for HEVC NVENC (R2K) and H.264 NVENC: in the R2L same-condition
+/// matrix H.264 NVENC with the restored one-second buffer wrote 1334.6
+/// kb/s for a 1000 target, outside 700-1300, while the half-second buffer
+/// wrote 1158.2. AV1 NVENC has no such measurement and restores one second.
+fn nvenc_cbr_buffer_kbps(encoder_name: &str, bitrate_kbps: u32) -> u32 {
+    if encoder_name == "hevc_nvenc" || encoder_name == "h264_nvenc" {
+        (bitrate_kbps / 2).max(1)
+    } else {
+        bitrate_kbps
+    }
+}
+
+/// Builds a deterministic, fully allocated probe picture in the encoder's
+/// real pixel format: every plane, stride row and padding byte is written,
+/// with limited- or full-range luma and neutral chroma at the format's own
+/// depth. A frame that was merely allocated but never written (or whose
+/// allocation failed) is never sent to an encoder as a probe.
+fn prepare_probe_frame(
+    pixel_format: Pixel,
+    width: u32,
+    height: u32,
+    color_range: ffmpeg::color::Range,
+    path: &Path,
+) -> Result<Video> {
+    let full = color_range == ffmpeg::color::Range::JPEG;
+    let (y8, y10) = if full { (0u8, 0u16) } else { (16u8, 64u16) };
+    let (c8, c10) = (128u8, 512u16);
+    let (a8, a10) = (255u8, 65535u16);
+
+    let mut probe = Video::empty();
+    probe.set_format(pixel_format);
+    probe.set_width(width);
+    probe.set_height(height);
+    // SAFETY: `probe` is a live, freshly cleared frame whose format and
+    // dimensions were just set; FFmpeg allocates its picture buffers and
+    // reports failure through the return code.
+    let rc = unsafe { ffmpeg::sys::av_frame_get_buffer(probe.as_mut_ptr(), 32) };
+    if rc < 0 {
+        return Err(Error::Ffi {
+            operation: "allocate probe frame",
+            path: path.to_path_buf(),
+            detail: format!(
+                "FFmpeg could not allocate a {width}x{height} {pixel_format:?} probe frame (error {rc})"
+            ),
+        });
+    }
+    let expected_planes = match pixel_format {
+        Pixel::YUV420P | Pixel::YUVJ420P | Pixel::YUV420P10LE => 3,
+        Pixel::NV12 | Pixel::P010LE => 2,
+        Pixel::YUVA420P | Pixel::YUVA444P10LE => 4,
+        _ => {
+            return Err(Error::Ffi {
+                operation: "prepare probe frame",
+                path: path.to_path_buf(),
+                detail: format!("no deterministic probe pattern for {pixel_format:?}"),
+            });
+        }
+    };
+    if probe.planes() != expected_planes {
+        return Err(Error::Ffi {
+            operation: "prepare probe frame",
+            path: path.to_path_buf(),
+            detail: format!(
+                "probe frame for {pixel_format:?} has {} planes, expected {expected_planes}",
+                probe.planes()
+            ),
+        });
+    }
+    for plane in 0..expected_planes {
+        let stride = probe.stride(plane);
+        if stride == 0 || probe.data_mut(plane).is_empty() {
+            return Err(Error::Ffi {
+                operation: "prepare probe frame",
+                path: path.to_path_buf(),
+                detail: format!("probe frame for {pixel_format:?} is missing plane {plane}"),
+            });
+        }
+    }
+
+    let fill_8 = |probe: &mut Video, plane: usize, value: u8| {
+        probe.data_mut(plane).fill(value);
+    };
+    let fill_10 = |probe: &mut Video, plane: usize, value: u16| {
+        let bytes = value.to_le_bytes();
+        for pair in probe.data_mut(plane).chunks_exact_mut(2) {
+            pair.copy_from_slice(&bytes);
+        }
+    };
+    match pixel_format {
+        Pixel::YUV420P | Pixel::YUVJ420P => {
+            fill_8(&mut probe, 0, y8);
+            fill_8(&mut probe, 1, c8);
+            fill_8(&mut probe, 2, c8);
+        }
+        Pixel::YUV420P10LE => {
+            fill_10(&mut probe, 0, y10);
+            fill_10(&mut probe, 1, c10);
+            fill_10(&mut probe, 2, c10);
+        }
+        Pixel::NV12 => {
+            fill_8(&mut probe, 0, y8);
+            fill_8(&mut probe, 1, c8);
+        }
+        Pixel::P010LE => {
+            fill_10(&mut probe, 0, y10 << 6);
+            fill_10(&mut probe, 1, c10 << 6);
+        }
+        Pixel::YUVA420P => {
+            fill_8(&mut probe, 0, y8);
+            fill_8(&mut probe, 1, c8);
+            fill_8(&mut probe, 2, c8);
+            fill_8(&mut probe, 3, a8);
+        }
+        Pixel::YUVA444P10LE => {
+            fill_10(&mut probe, 0, y10);
+            fill_10(&mut probe, 1, c10);
+            fill_10(&mut probe, 2, c10);
+            fill_10(&mut probe, 3, a10);
+        }
+        _ => unreachable!("pixel format was checked above"),
+    }
+    probe.set_pts(Some(0));
+    probe.set_color_range(color_range);
+    Ok(probe)
+}
+
+/// Reads out and discards whatever a probe encoder has finished, so a busy
+/// answer ("try again") can be followed by another send. Nothing is muxed.
+fn drain_probe(encoder: &mut encoder::video::Encoder, path: &Path) -> Result<()> {
+    loop {
+        let mut packet = ffmpeg::Packet::empty();
+        match encoder.receive_packet(&mut packet) {
+            Ok(()) => {}
+            Err(ffmpeg::Error::Eof) => return Ok(()),
+            Err(error) if ffi::is_again(&error) => return Ok(()),
+            Err(error) => return Err(ffi::fail("encode", path, error)),
+        }
+    }
+}
+
+/// Whether an FFmpeg error is clearly the encoder refusing the picture
+/// itself. Resource exhaustion, I/O and permission errors, cancellation
+/// and internal/unknown FFmpeg errors are not safe to retry as a software
+/// first-frame refusal.
+fn is_encoder_refusal(error: &ffmpeg::Error) -> bool {
+    match error {
+        ffmpeg::Error::External | ffmpeg::Error::InvalidData => true,
+        ffmpeg::Error::Other { errno } => !matches!(
+            *errno,
+            libc::EAGAIN
+                | libc::EINTR
+                | libc::ENOMEM
+                | libc::EIO
+                | libc::EACCES
+                | libc::EPERM
+                | libc::ENOSPC
+                | libc::EROFS
+                | libc::EBADF
+                | libc::EMFILE
+                | libc::ENFILE
+                | libc::ENODEV
+                | libc::ETIMEDOUT
+                | libc::ECANCELED
+        ),
+        _ => false,
+    }
+}
+
+/// Turns an encoder's direct send refusal into the export's error: only a
+/// clearly encoder-attributed refusal of the first picture is marked as
+/// [`Error::FirstFrameRefused`]; system/I/O errors and later frames stay
+/// ordinary encode failures, keeping FFmpeg's own message.
+fn classify_send_refusal(
+    error: ffmpeg::Error,
+    is_frame: bool,
+    written: u64,
+    path: &Path,
+    encoder_name: &'static str,
+    hardware: bool,
+) -> Error {
+    if is_frame && written == 0 && is_encoder_refusal(&error) {
+        Error::FirstFrameRefused {
+            operation: "encode",
+            path: path.to_path_buf(),
+            detail: error.to_string(),
+            encoder: encoder_name,
+            hardware,
+        }
+    } else {
+        ffi::fail("encode", path, error)
+    }
+}
+
+/// Probes `probed`, then drops it before asking `reopen` for a fresh
+/// encoder. The probed encoder can never be handed to the export, and a
+/// failed reopen leaves no probe encoder behind.
+fn open_fresh_after_probe<E>(
+    probed: E,
+    probe: impl FnOnce(&mut E) -> Result<()>,
+    reopen: impl FnOnce() -> Result<E>,
+) -> Result<E> {
+    let mut probed = probed;
+    probe(&mut probed)?;
+    drop(probed);
+    reopen()
+}
+
+/// Sends one deterministic picture to a just-opened encoder to see whether
+/// it accepts input at all. Media Foundation's HEVC encoder on this machine
+/// opens successfully but rejects every first frame with E_FAIL; probing
+/// it here, before the export is handed the encoder, lets the next software
+/// encoder of the same codec and depth be chosen with an honest name.
+fn accepts_first_frame(
+    encoder_name: &'static str,
+    hardware: bool,
+    encoder: &mut encoder::video::Encoder,
+    pixel_format: Pixel,
+    width: u32,
+    height: u32,
+    color_range: ffmpeg::color::Range,
+    path: &Path,
+) -> Result<()> {
+    let probe = prepare_probe_frame(pixel_format, width, height, color_range, path)?;
+    struct Probe<'a> {
+        encoder: &'a mut encoder::video::Encoder,
+    }
+    let mut state = Probe { encoder };
+    let sent = patiently(
+        &mut state,
+        |state| state.encoder.send_frame(&probe),
+        ffi::is_again,
+        |state| drain_probe(state.encoder, path),
+        ENCODER_PATIENCE,
+    )?;
+    match sent {
+        Ok(()) => Ok(()),
+        Err(Refused::Stalled) => Err(Error::Stalled {
+            operation: "encode",
+            path: path.to_path_buf(),
+            detail: format!(
+                "the encoder took no probe frame for {} seconds",
+                ENCODER_PATIENCE.as_secs()
+            ),
+            hardware,
+        }),
+        Err(Refused::Error(error)) if is_encoder_refusal(&error) => Err(Error::FirstFrameRefused {
+            operation: "encode",
+            path: path.to_path_buf(),
+            detail: error.to_string(),
+            encoder: encoder_name,
+            hardware,
+        }),
+        Err(Refused::Error(error)) => Err(ffi::fail("encode", path, error)),
+    }
+}
+
 fn open_video(
     encoder_name: &'static str,
     codec: ffmpeg::Codec,
@@ -1252,12 +1529,33 @@ fn open_video(
     // makes a CBR a CBR; `bufsize == bitrate` is where it starts
     // holding the target.
     let bufsize = format!("{}k", options.bitrate_kbps);
+    // NVENC's CBR fills a whole VBV before it settles: with a one-second
+    // buffer a two-second clip spends 1609 kb/s in its first second and
+    // 1095 in its second (1359 overall for 1000 asked), and a ten-second
+    // one starts at the same 1609 before averaging 1074. Half a second
+    // keeps the first second at 1274 and still holds ten seconds to 1032
+    // (measured on NVENC's HEVC encoder, 320x176, 30 fps). Only CBR's
+    // buffer changes; Average keeps the two-second window meant for it.
+    // The R2L matrix extended this to H.264 NVENC CBR, where one second
+    // gave 1334.6 kb/s and half a second 1158.2 against 700-1300; AV1
+    // NVENC keeps its one-second buffer until measured.
+    let nvenc_cbr_bufsize = format!(
+        "{}k",
+        nvenc_cbr_buffer_kbps(encoder_name, options.bitrate_kbps)
+    );
     let settings = match encoder_name {
         // Kvazaar, steered by the bitrate on the context (above). Its own
         // preset names match x264's, and "medium" is its default; the
         // export's preset is passed on as it is for the other CPU encoders.
+        // The overlap window is turned off and the instant OBA rate control
+        // selected: default look-ahead burst 5314 kb/s for a 2500 target on
+        // the R2L 640x360 busy clip and 14458 for 4000 at 1280x720, while
+        // this pair wrote 2536 and 4522, and 19.7 on black (target 1000).
         "libkvazaar" => ffmpeg::dict! {
-            "kvazaar-params" => &format!("preset={}", kvazaar_preset(&options.preset)),
+            "kvazaar-params" => &format!(
+                "preset={},owf=0,rc-algorithm=oba",
+                kvazaar_preset(&options.preset)
+            ),
         },
         // Cisco's OpenH264, steered by the bitrate on the context.
         "libopenh264" => ffmpeg::dict! {
@@ -1358,19 +1656,22 @@ fn open_video(
                 "codec_name" => component,
             },
         },
-        // Microsoft's software encoder, through Media Foundation. An
-        // average is held as a peak-constrained VBR: the target, the
-        // ceiling and the buffer on the context (above) are what it keeps
-        // to. Unconstrained VBR, the mode it had, ignores the ceiling and
-        // the buffer by definition, and holds to the target only loosely.
+        // Microsoft's software encoder, through Media Foundation. H.264's
+        // average is held as its CBR: the peak-constrained VBR mode it
+        // used to be given ignores the ceiling and buffer on the context
+        // here (maxrate 1000k/1500k/2000k, buffer 500k/1000k/2000k and
+        // quality 50 all wrote the same 98,288 bytes for two seconds of
+        // busy pictures), came out at 393 kb/s against 1000 asked, then
+        // spent 1583-1819 kb/s in seconds three to five; it matched the
+        // unconstrained mode byte for byte. CBR, with the same context
+        // target, wrote 992 kb/s on busy pictures and 10.6 kb/s on black
+        // ones in two seconds, and 1061 kb/s over ten, so it holds the
+        // target without padding calm pictures. That measurement was on
+        // H.264 only; HEVC Media Foundation keeps its peak-constrained VBR
+        // until measured. Unconstrained VBR stays for quality exports,
+        // which have no target to hold.
         _ if family == Family::MediaFoundation => ffmpeg::dict! {
-            "rate_control" => if cbr {
-                "cbr"
-            } else if average {
-                "pc_vbr"
-            } else {
-                "u_vbr"
-            },
+            "rate_control" => media_foundation_rate_control(encoder_name, cbr, average),
         },
         // The GPUs' own. Each is told the CRF as its own constant quality
         // in VBR - NVENC's CQ, Quick Sync's ICQ and AMF's QP all run on
@@ -1380,7 +1681,7 @@ fn open_video(
             "rc" => "cbr",
             "b" => bitrate.as_str(),
             "maxrate" => bitrate.as_str(),
-            "bufsize" => bufsize.as_str(),
+            "bufsize" => nvenc_cbr_bufsize.as_str(),
         },
         _ if family == Family::Nvenc && average => ffmpeg::dict! {
             "preset" => "p5",
@@ -1822,6 +2123,7 @@ impl Encoder {
         let candidates: Vec<(&'static str, ffmpeg::Codec)> = options
             .codec
             .linked(options.hardware, options.ten_bit)
+            .filter(|name| options.skip_encoder != Some(*name))
             .filter_map(|name| encoder::find_by_name(name).map(|codec| (name, codec)))
             .collect();
         if candidates.is_empty() {
@@ -1851,6 +2153,62 @@ impl Encoder {
                     attempt,
                 ) {
                     Ok((encoder, pixel_format)) => {
+                        // A system encoder can open yet refuse its first
+                        // frame (Media Foundation's HEVC encoder did on this
+                        // machine). Probe only that observed backend, drop the
+                        // probed encoder, and open a fresh one for the export
+                        // itself: the probe picture must never become the
+                        // file's first frame.
+                        let (encoder, pixel_format) = if Family::of(name) == Family::MediaFoundation
+                            && options.codec == VideoCodec::Hevc
+                        {
+                            let probed = (encoder, pixel_format);
+                            match open_fresh_after_probe(
+                                probed,
+                                |(probe, format)| {
+                                    accepts_first_frame(
+                                        name,
+                                        !attempt.in_software(name),
+                                        probe,
+                                        *format,
+                                        width,
+                                        height,
+                                        options.color_range.as_ffmpeg(),
+                                        path,
+                                    )
+                                },
+                                || {
+                                    open_video(
+                                        name,
+                                        codec,
+                                        path,
+                                        (width, height),
+                                        rate,
+                                        options,
+                                        tags,
+                                        hdr,
+                                        global_header,
+                                        attempt,
+                                    )
+                                },
+                            ) {
+                                Ok(fresh) => fresh,
+                                Err(error) => {
+                                    match &error {
+                                        Error::FirstFrameRefused { .. } => log::warn!(
+                                            "{name} opened but refused its first frame: {error}; trying the next encoder"
+                                        ),
+                                        _ => log::warn!(
+                                            "{name} failed its first-frame probe or reopen: {error}; trying the next encoder"
+                                        ),
+                                    }
+                                    failure = Some(error);
+                                    continue;
+                                }
+                            }
+                        } else {
+                            (encoder, pixel_format)
+                        };
                         // Opening proves the chip, for the export sheet's
                         // label. A refusal is not remembered: it may be
                         // this export's size or depth, not the machine.
@@ -2134,7 +2492,18 @@ impl Encoder {
             ENCODER_PATIENCE,
         )?;
         sent.map_err(|refused| match refused {
-            Refused::Error(error) => ffi::fail("encode", &self.path, error),
+            // Only the encoder's own refusal of the very first frame is
+            // marked: a packet-write or drain error arrived through `?`
+            // above, system/resource errors are not retried as a refusal,
+            // and a later frame is not a first-frame refusal.
+            Refused::Error(error) => classify_send_refusal(
+                error,
+                frame.is_some(),
+                self.written,
+                &self.path,
+                self.encoder_name,
+                self.hardware,
+            ),
             Refused::Stalled => self.stalled(format!(
                 "the encoder took no {} for {} seconds",
                 if frame.is_some() {
@@ -2237,10 +2606,21 @@ enum Refused<E> {
 /// failure to drain is the outer error; the send's own outcome the inner.
 fn patiently<S, E>(
     state: &mut S,
+    send: impl FnMut(&mut S) -> std::result::Result<(), E>,
+    again: impl Fn(&E) -> bool,
+    drain: impl FnMut(&mut S) -> Result<()>,
+    patience: std::time::Duration,
+) -> Result<std::result::Result<(), Refused<E>>> {
+    patiently_waiting(state, send, again, drain, patience, ENCODER_WAIT)
+}
+
+fn patiently_waiting<S, E>(
+    state: &mut S,
     mut send: impl FnMut(&mut S) -> std::result::Result<(), E>,
     again: impl Fn(&E) -> bool,
     mut drain: impl FnMut(&mut S) -> Result<()>,
     patience: std::time::Duration,
+    wait: std::time::Duration,
 ) -> Result<std::result::Result<(), Refused<E>>> {
     let started = std::time::Instant::now();
     loop {
@@ -2250,7 +2630,7 @@ fn patiently<S, E>(
             Err(_) if started.elapsed() >= patience => return Ok(Err(Refused::Stalled)),
             Err(_) => {
                 drain(state)?;
-                std::thread::sleep(ENCODER_WAIT);
+                std::thread::sleep(wait);
             }
         }
     }
@@ -2799,6 +3179,7 @@ mod tests {
             intra: false,
             keyint: 0,
             software_only: false,
+            skip_encoder: None,
         };
         let rate = FrameRate::new(concat_core::time::Rational::new(25, 1));
         const FRAMES: u32 = 150;
@@ -3031,6 +3412,544 @@ mod tests {
             stall(true).to_string(),
             "encode failed for out.mp4: the encoder took no frame for 10 seconds"
         );
+    }
+
+    /// Rate-control changes are kept to the encoder and mode R2K actually
+    /// measured: H.264 Media Foundation Average and HEVC NVENC CBR. HEVC
+    /// Media Foundation Average and H.264/AV1 NVENC CBR stay as before.
+    #[test]
+    fn rate_control_changes_stay_inside_measured_encoders() {
+        assert_eq!(media_foundation_rate_control("h264_mf", false, true), "cbr");
+        assert_eq!(
+            media_foundation_rate_control("hevc_mf", false, true),
+            "pc_vbr"
+        );
+        assert_eq!(media_foundation_rate_control("h264_mf", true, false), "cbr");
+        assert_eq!(
+            media_foundation_rate_control("h264_mf", false, false),
+            "u_vbr"
+        );
+        assert_eq!(nvenc_cbr_buffer_kbps("hevc_nvenc", 1000), 500);
+        assert_eq!(nvenc_cbr_buffer_kbps("h264_nvenc", 1000), 500);
+        assert_eq!(nvenc_cbr_buffer_kbps("av1_nvenc", 1000), 1000);
+    }
+
+    /// A first-frame refusal is its own kind of error, and neither a later
+    /// frame's refusal nor a packet-write failure gains that mark.
+    #[test]
+    fn first_frame_refusal_is_told_apart_from_other_errors() {
+        let refused = Error::FirstFrameRefused {
+            operation: "encode",
+            path: PathBuf::from("out.mp4"),
+            detail: "Generic error in an external library".to_owned(),
+            encoder: "hevc_mf",
+            hardware: false,
+        };
+        assert_eq!(refused.first_frame_refused(), Some(("hevc_mf", false)));
+        assert!(!refused.stalled_on_hardware());
+        assert_eq!(
+            refused.to_string(),
+            "encode failed for out.mp4: Generic error in an external library"
+        );
+        let other = Error::Ffi {
+            operation: "write packet",
+            path: PathBuf::from("out.mp4"),
+            detail: "No space left on device".to_owned(),
+        };
+        assert_eq!(other.first_frame_refused(), None);
+        assert_eq!(Error::Cancelled.first_frame_refused(), None);
+    }
+
+    /// The probe picture is written deterministically in every format the
+    /// encoder families use: all planes, full stride rows and padding,
+    /// limited/full luma range, neutral chroma and matching bit depth.
+    #[test]
+    fn r2m_probe_frame_is_filled_per_plane_stride_and_range() {
+        use ffmpeg::color::Range;
+        let path = Path::new("probe.mp4");
+        let assert_all = |data: &[u8], expected: u8, label: &str| {
+            assert!(!data.is_empty(), "{label} plane is empty");
+            assert!(
+                data.iter().all(|byte| *byte == expected),
+                "{label} plane has a byte other than {expected}"
+            );
+        };
+        let assert_pairs = |data: &[u8], expected: u16, label: &str| {
+            assert!(!data.is_empty(), "{label} plane is empty");
+            assert_eq!(data.len() % 2, 0, "{label} plane has an odd byte count");
+            for pair in data.chunks_exact(2) {
+                assert_eq!(
+                    u16::from_le_bytes([pair[0], pair[1]]),
+                    expected,
+                    "{label} plane has a sample other than {expected}"
+                );
+            }
+        };
+        for (format, planes) in [
+            (Pixel::YUV420P, 3usize),
+            (Pixel::YUV420P10LE, 3),
+            (Pixel::NV12, 2),
+            (Pixel::P010LE, 2),
+            (Pixel::YUVA420P, 4),
+            (Pixel::YUVA444P10LE, 4),
+        ] {
+            for range in [Range::MPEG, Range::JPEG] {
+                let full = range == Range::JPEG;
+                let probe = prepare_probe_frame(format, 64, 32, range, path)
+                    .unwrap_or_else(|error| panic!("{format:?} {range:?}: {error}"));
+                assert_eq!(probe.planes(), planes, "{format:?}");
+                assert_eq!(probe.color_range(), range, "{format:?}");
+                for plane in 0..planes {
+                    assert!(probe.stride(plane) > 0, "{format:?} plane {plane}");
+                }
+                let (y8, c8, a8) = (if full { 0 } else { 16 }, 128, 255);
+                let (y10, c10, a10) = (if full { 0 } else { 64 }, 512, 65535);
+                match format {
+                    Pixel::YUV420P => {
+                        assert_all(probe.data(0), y8, "YUV420P Y");
+                        assert_all(probe.data(1), c8, "YUV420P U");
+                        assert_all(probe.data(2), c8, "YUV420P V");
+                    }
+                    Pixel::YUV420P10LE => {
+                        assert_pairs(probe.data(0), y10, "YUV420P10LE Y");
+                        assert_pairs(probe.data(1), c10, "YUV420P10LE U");
+                        assert_pairs(probe.data(2), c10, "YUV420P10LE V");
+                    }
+                    Pixel::NV12 => {
+                        assert_all(probe.data(0), y8, "NV12 Y");
+                        assert_all(probe.data(1), c8, "NV12 UV");
+                    }
+                    Pixel::P010LE => {
+                        assert_pairs(probe.data(0), y10 << 6, "P010LE Y");
+                        assert_pairs(probe.data(1), c10 << 6, "P010LE UV");
+                    }
+                    Pixel::YUVA420P => {
+                        assert_all(probe.data(0), y8, "YUVA420P Y");
+                        assert_all(probe.data(1), c8, "YUVA420P U");
+                        assert_all(probe.data(2), c8, "YUVA420P V");
+                        assert_all(probe.data(3), a8, "YUVA420P A");
+                    }
+                    Pixel::YUVA444P10LE => {
+                        assert_pairs(probe.data(0), y10, "YUVA444P10LE Y");
+                        assert_pairs(probe.data(1), c10, "YUVA444P10LE U");
+                        assert_pairs(probe.data(2), c10, "YUVA444P10LE V");
+                        assert_pairs(probe.data(3), a10, "YUVA444P10LE A");
+                    }
+                    _ => unreachable!(),
+                }
+                let again = prepare_probe_frame(format, 64, 32, range, path).expect("again");
+                for plane in 0..planes {
+                    assert_eq!(
+                        probe.data(plane),
+                        again.data(plane),
+                        "{format:?} plane {plane} is not repeatable"
+                    );
+                }
+            }
+        }
+        assert!(matches!(
+            prepare_probe_frame(Pixel::RGB24, 64, 32, Range::MPEG, path),
+            Err(Error::Ffi { .. })
+        ));
+    }
+
+    /// One busy answer is waited out (draining in between) before the frame
+    /// is accepted; EAGAIN itself is never counted as acceptance.
+    #[test]
+    fn r2m_probe_waits_out_one_busy_answer_and_accepts() {
+        #[derive(Default)]
+        struct Fake {
+            sends: usize,
+            drains: usize,
+            busy_left: usize,
+        }
+        let mut state = Fake {
+            busy_left: 1,
+            ..Fake::default()
+        };
+        let sent = patiently_waiting(
+            &mut state,
+            |state| {
+                state.sends += 1;
+                if state.busy_left > 0 {
+                    state.busy_left -= 1;
+                    Err(ffmpeg::Error::Other {
+                        errno: libc::EAGAIN,
+                    })
+                } else {
+                    Ok(())
+                }
+            },
+            ffi::is_again,
+            |state| {
+                state.drains += 1;
+                Ok(())
+            },
+            std::time::Duration::from_secs(1),
+            std::time::Duration::from_millis(2),
+        )
+        .expect("outer error");
+        assert_eq!(sent, Ok(()));
+        assert_eq!(state.sends, 2);
+        assert_eq!(state.drains, 1);
+    }
+
+    /// An encoder that keeps answering "try again" is abandoned after a
+    /// bounded, spaced wait rather than spun on or treated as accepting.
+    #[test]
+    fn r2m_probe_gives_up_after_bounded_busy_retries() {
+        #[derive(Default)]
+        struct Fake {
+            sends: usize,
+            drains: usize,
+        }
+        let mut state = Fake::default();
+        let started = std::time::Instant::now();
+        let sent = patiently_waiting(
+            &mut state,
+            |state| {
+                state.sends += 1;
+                Err(ffmpeg::Error::Other {
+                    errno: libc::EAGAIN,
+                })
+            },
+            ffi::is_again,
+            |state| {
+                state.drains += 1;
+                Ok(())
+            },
+            std::time::Duration::from_millis(25),
+            std::time::Duration::from_millis(5),
+        )
+        .expect("outer error");
+        assert_eq!(sent, Err(Refused::Stalled));
+        assert!(
+            (2..=12).contains(&state.sends),
+            "unexpected sends: {}",
+            state.sends
+        );
+        assert_eq!(state.drains, state.sends - 1);
+        assert!(
+            started.elapsed() >= std::time::Duration::from_millis(20),
+            "gave up without waiting"
+        );
+    }
+
+    /// A direct non-EAGAIN send refusal ends the wait at once and keeps
+    /// the original FFmpeg error; a drain failure is an outer error.
+    #[test]
+    fn r2m_probe_refusal_and_drain_errors_are_distinct() {
+        #[derive(Default)]
+        struct Fake {
+            sends: usize,
+            drains: usize,
+        }
+        let mut state = Fake::default();
+        let sent = patiently_waiting(
+            &mut state,
+            |state| {
+                state.sends += 1;
+                Err(ffmpeg::Error::Other { errno: libc::EIO })
+            },
+            ffi::is_again,
+            |state| {
+                state.drains += 1;
+                Ok(())
+            },
+            std::time::Duration::from_secs(1),
+            std::time::Duration::from_millis(5),
+        )
+        .expect("outer error");
+        assert_eq!(
+            sent,
+            Err(Refused::Error(ffmpeg::Error::Other { errno: libc::EIO }))
+        );
+        assert_eq!(state.sends, 1);
+        assert_eq!(state.drains, 0);
+
+        let mut state = Fake::default();
+        let drained = patiently_waiting(
+            &mut state,
+            |state| {
+                state.sends += 1;
+                Err(ffmpeg::Error::Other {
+                    errno: libc::EAGAIN,
+                })
+            },
+            ffi::is_again,
+            |state| {
+                state.drains += 1;
+                Err(Error::Cancelled)
+            },
+            std::time::Duration::from_secs(1),
+            std::time::Duration::from_millis(5),
+        );
+        assert!(matches!(drained, Err(Error::Cancelled)));
+        assert_eq!(state.sends, 1);
+        assert_eq!(state.drains, 1);
+    }
+
+    /// Only clear encoder refusals can be retried in software; system,
+    /// resource, I/O, cancellation, exit and internal errors cannot.
+    #[test]
+    fn r2m_first_frame_send_classifies_only_encoder_refusals_as_degradable() {
+        assert!(is_encoder_refusal(&ffmpeg::Error::External));
+        assert!(is_encoder_refusal(&ffmpeg::Error::InvalidData));
+        assert!(is_encoder_refusal(&ffmpeg::Error::Other {
+            errno: libc::EINVAL
+        }));
+        for errno in [
+            libc::EAGAIN,
+            libc::EINTR,
+            libc::ENOMEM,
+            libc::EIO,
+            libc::EACCES,
+            libc::EPERM,
+            libc::ENOSPC,
+            libc::EROFS,
+            libc::EBADF,
+            libc::EMFILE,
+            libc::ENFILE,
+            libc::ENODEV,
+            libc::ETIMEDOUT,
+            libc::ECANCELED,
+        ] {
+            assert!(
+                !is_encoder_refusal(&ffmpeg::Error::Other { errno }),
+                "errno {errno} must not be treated as an encoder refusal"
+            );
+        }
+        assert!(!is_encoder_refusal(&ffmpeg::Error::Exit));
+        assert!(!is_encoder_refusal(&ffmpeg::Error::Unknown));
+
+        let path = Path::new("out.mp4");
+        let refusal =
+            classify_send_refusal(ffmpeg::Error::External, true, 0, path, "hevc_mf", false);
+        assert_eq!(refusal.first_frame_refused(), Some(("hevc_mf", false)));
+        for (error, is_frame, written) in [
+            (ffmpeg::Error::Other { errno: libc::EIO }, true, 0),
+            (
+                ffmpeg::Error::Other {
+                    errno: libc::ENOMEM,
+                },
+                true,
+                0,
+            ),
+            (
+                ffmpeg::Error::Other {
+                    errno: libc::ECANCELED,
+                },
+                true,
+                0,
+            ),
+            (ffmpeg::Error::Exit, true, 0),
+            (ffmpeg::Error::External, false, 0),
+            (ffmpeg::Error::External, true, 1),
+        ] {
+            let classified =
+                classify_send_refusal(error, is_frame, written, path, "hevc_mf", false);
+            assert_eq!(classified.first_frame_refused(), None, "{error}");
+            assert_eq!(
+                classified.to_string(),
+                format!("encode failed for out.mp4: {error}")
+            );
+        }
+    }
+
+    /// Probe and export encoders are isolated: the probed encoder is always
+    /// dropped, a failed probe does not reopen, and a failed reopen surfaces
+    /// its own error after the probe encoder is gone.
+    #[test]
+    fn r2m_probe_encoder_is_dropped_before_reopen_even_when_reopen_fails() {
+        use std::cell::Cell;
+        use std::rc::Rc;
+        struct Fake {
+            dropped: Rc<Cell<bool>>,
+        }
+        impl Drop for Fake {
+            fn drop(&mut self) {
+                self.dropped.set(true);
+            }
+        }
+        let dropped = Rc::new(Cell::new(false));
+        let mut reopens = 0;
+        let reopened: Result<Fake> = open_fresh_after_probe(
+            Fake {
+                dropped: dropped.clone(),
+            },
+            |fresh| {
+                assert!(!fresh.dropped.get());
+                Ok(())
+            },
+            || {
+                reopens += 1;
+                Err(Error::Missing {
+                    what: "encoder",
+                    name: "reopen failed".to_owned(),
+                })
+            },
+        );
+        assert!(matches!(reopened, Err(Error::Missing { .. })));
+        assert!(dropped.get());
+        assert_eq!(reopens, 1);
+
+        let dropped = Rc::new(Cell::new(false));
+        let mut reopens = 0;
+        let fresh_dropped = Rc::new(Cell::new(false));
+        let failed_probe: Result<Fake> = open_fresh_after_probe(
+            Fake {
+                dropped: dropped.clone(),
+            },
+            |_| Err(Error::Cancelled),
+            || {
+                reopens += 1;
+                Ok(Fake {
+                    dropped: fresh_dropped.clone(),
+                })
+            },
+        );
+        assert!(matches!(failed_probe, Err(Error::Cancelled)));
+        assert!(dropped.get());
+        assert_eq!(reopens, 0);
+
+        let dropped = Rc::new(Cell::new(false));
+        let fresh_dropped = Rc::new(Cell::new(false));
+        let fresh = open_fresh_after_probe(
+            Fake {
+                dropped: dropped.clone(),
+            },
+            |_| Ok(()),
+            || {
+                Ok(Fake {
+                    dropped: fresh_dropped.clone(),
+                })
+            },
+        )
+        .expect("fresh encoder");
+        assert!(dropped.get());
+        assert!(!fresh.dropped.get());
+        drop(fresh);
+        assert!(fresh_dropped.get());
+    }
+
+    /// On this Windows machine Media Foundation's HEVC encoder opens and
+    /// then refuses its first frame. Asking for HEVC on the CPU alone must
+    /// pass it over for Kvazaar: no 44-byte file, no silent H.264 fallback.
+    /// With Kvazaar also unavailable the refusal is returned; a fresh job
+    /// afterwards still works.
+    #[test]
+    fn a_media_foundation_hevc_that_refuses_its_first_frame_is_skipped_for_kvazaar() {
+        if !cfg!(target_os = "windows") {
+            eprintln!("R2M_MF_BRANCH=not-windows (not covered)");
+            return;
+        }
+        if encoder::find_by_name("hevc_mf").is_none() {
+            eprintln!("R2M_MF_BRANCH=not-linked (not covered)");
+            return;
+        }
+        let dir =
+            std::env::temp_dir().join(format!("concat-media-mf-hevc-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("scratch dir");
+        let options = EncodeOptions {
+            codec: VideoCodec::Hevc,
+            preset: "ultrafast".to_owned(),
+            rate_mode: RateMode::Average,
+            bitrate_kbps: 1_000,
+            hardware: false,
+            software_only: true,
+            ..EncodeOptions::default()
+        };
+        let only_mf = dir.join("only-mf.mp4");
+        let mut without_fallback = options.clone();
+        without_fallback.skip_encoder = Some("libkvazaar");
+        let probe_started = std::time::Instant::now();
+        match Encoder::create(&only_mf, 320, 176, FrameRate::THIRTY, &without_fallback) {
+            Ok(_) => {
+                eprintln!(
+                    "R2M_MF_BRANCH=accepted-first-frame (refusal fallback not exercised on this machine)"
+                );
+                eprintln!(
+                    "R2M_MF_PROBE_MS={:.2}",
+                    probe_started.elapsed().as_secs_f64() * 1000.0
+                );
+                let _ = std::fs::remove_dir_all(&dir);
+                return;
+            }
+            Err(error) => {
+                eprintln!("R2M_MF_BRANCH=refused-first-frame error={error}");
+                eprintln!(
+                    "R2M_MF_PROBE_MS={:.2}",
+                    probe_started.elapsed().as_secs_f64() * 1000.0
+                );
+                assert_eq!(
+                    error.first_frame_refused(),
+                    Some(("hevc_mf", false)),
+                    "{error}"
+                );
+                assert!(!only_mf.exists() || std::fs::metadata(&only_mf).expect("meta").len() == 0);
+            }
+        }
+        let path = dir.join("fallback.mp4");
+        let fallback_started = std::time::Instant::now();
+        let mut encoder = Encoder::create(&path, 320, 176, FrameRate::THIRTY, &options)
+            .expect("the next same-codec software encoder opens");
+        eprintln!(
+            "R2M_MF_FALLBACK_OPEN_MS={:.2}",
+            fallback_started.elapsed().as_secs_f64() * 1000.0
+        );
+        assert_eq!(encoder.encoder_name(), "libkvazaar");
+        assert!(!encoder.on_hardware());
+        eprintln!("R2M_MF_FALLBACK=libkvazaar software=true");
+        for _ in 0..10 {
+            encoder
+                .write_frame(&Frame::black(320, 176))
+                .expect("writes");
+        }
+        encoder.finish().expect("finishes");
+        drop(encoder);
+        assert!(std::fs::metadata(&path).expect("written").len() > 1_000);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Ten-bit HEVC has no software encoder linked here. Asking for the CPU
+    /// alone must fail rather than quietly writing eight-bit Kvazaar.
+    #[test]
+    fn unsupported_ten_bit_software_hevc_never_drops_to_eight_bit() {
+        if !cfg!(target_os = "windows") {
+            return;
+        }
+        let dir =
+            std::env::temp_dir().join(format!("concat-media-tenbit-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("scratch dir");
+        let path = dir.join("ten.mp4");
+        let options = EncodeOptions {
+            codec: VideoCodec::Hevc,
+            ten_bit: true,
+            hardware: false,
+            software_only: true,
+            ..EncodeOptions::default()
+        };
+        let error = match Encoder::create(&path, 64, 64, FrameRate::THIRTY, &options) {
+            Ok(encoder) => panic!(
+                "unexpected 10-bit software encoder {}",
+                encoder.encoder_name()
+            ),
+            Err(error) => error,
+        };
+        assert!(
+            matches!(
+                error,
+                Error::Missing {
+                    what: "software encoder",
+                    ..
+                }
+            ),
+            "{error}"
+        );
+        assert!(encoder::find_by_name("libkvazaar").is_some_and(|_| !takes_ten_bits("libkvazaar")));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Asked for the CPU alone, an export opens on the platform's software
@@ -3521,6 +4440,7 @@ mod tests {
                     intra: false,
                     keyint: 0,
                     software_only: false,
+                    skip_encoder: None,
                 };
                 let mut encoder = match Encoder::create(&path, 64, 64, FrameRate::THIRTY, &options)
                 {
@@ -3575,6 +4495,7 @@ mod tests {
             intra: false,
             keyint: 0,
             software_only: false,
+            skip_encoder: None,
         };
         let refused = std::env::temp_dir().join("concat-encode-hdr-h264.mp4");
         assert!(

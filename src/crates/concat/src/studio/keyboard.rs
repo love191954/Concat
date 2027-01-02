@@ -641,10 +641,7 @@ impl Studio {
             }
             "open-compound" => {
                 if let Content::Nest(nest) = &clip.content {
-                    self.flush_commit();
-                    self.apply(Command::SelectTimeline {
-                        sequence: nest.sequence,
-                    });
+                    self.switch_timeline(nest.sequence);
                 }
             }
             // A clip that is part of the selection takes the selection with
@@ -673,10 +670,7 @@ impl Studio {
                 if whole {
                     self.remove_selected(ripple);
                 } else {
-                    self.apply(Command::RemoveClips {
-                        items: vec![item_id],
-                        ripple,
-                    });
+                    self.remove_ids(&[item_id], ripple);
                 }
                 self.menu_target = None;
             }
