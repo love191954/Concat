@@ -3968,7 +3968,9 @@ impl PreviewSources {
                 .unwrap_or_else(|poisoned| poisoned.into_inner())
                 .on_software_adapter();
             if software {
-                return Ok(concat_render::CpuCompositor.render(&self.plan).into_pixels());
+                return Ok(concat_render::CpuCompositor
+                    .render(&self.plan)
+                    .into_pixels());
             }
         }
         headless(strict, |compositor| {

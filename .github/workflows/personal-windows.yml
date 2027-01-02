@@ -397,4 +397,4 @@ jobs:
           '{schema:2, $version, $tag, binaries:{windows:{x86_64:{setup:{$file,$url,$bytes,$sha256}}}}}' > manifest.json
         gh release create "$tag" "$file" manifest.json --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
           --title "Concat Personal $tag · Windows x64" \
-          --notes "Composer 动画浏览器支持字幕和素材动画分类、星标收藏、搜索与缩略图缩放。窄面板自动切换为分类菜单。升级前请备份工程。"
+          --notes "集成 Composer 动画浏览器、字幕与物体收藏、缩略图缩放和窄面板。改进倒放与拖动定位、锁定轨道保护、批量导出范围隔离和预览稳定性。升级前请备份工程。"

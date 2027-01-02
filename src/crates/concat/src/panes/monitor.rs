@@ -375,11 +375,7 @@ impl MonitorPane {
         match picture {
             Ok(image) => {
                 if !spec.moving {
-                    log::debug!(
-                        "preview: shown paused {:.3}s exact={}",
-                        spec.time,
-                        exact
-                    );
+                    log::debug!("preview: shown paused {:.3}s exact={}", spec.time, exact);
                 }
                 self.image = image;
                 // A scrub's picture from a proxy is the right frame at the

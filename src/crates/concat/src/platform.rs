@@ -55,7 +55,9 @@ fn pointer_client_position(window: &WinitWindow) -> Option<(f32, f32)> {
         fn ScreenToClient(window: *mut core::ffi::c_void, point: *mut Point) -> i32;
     }
     let handle = window.window_handle().ok()?.as_raw();
-    let RawWindowHandle::Win32(handle) = handle else { return None };
+    let RawWindowHandle::Win32(handle) = handle else {
+        return None;
+    };
     let hwnd = handle.hwnd.get() as *mut core::ffi::c_void;
     let mut point = Point { x: 0, y: 0 };
     // SAFETY: both calls only read the cursor and map a point for this live

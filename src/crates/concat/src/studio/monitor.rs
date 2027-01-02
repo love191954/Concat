@@ -88,12 +88,24 @@ impl ReverseClock {
     /// reverse playback at once. Returns the live position and whether the
     /// displayed frame changed (and therefore needs a preview publish).
     #[cfg(test)]
-    fn advance(&mut self, elapsed: std::time::Duration, rate: f32, fps: f64, end: f32) -> (f32, bool) {
+    fn advance(
+        &mut self,
+        elapsed: std::time::Duration,
+        rate: f32,
+        fps: f64,
+        end: f32,
+    ) -> (f32, bool) {
         let tick = self.advance_tick(elapsed, rate, fps, end);
         (tick.position, tick.changed)
     }
 
-    fn advance_tick(&mut self, elapsed: std::time::Duration, rate: f32, fps: f64, end: f32) -> ReverseTick {
+    fn advance_tick(
+        &mut self,
+        elapsed: std::time::Duration,
+        rate: f32,
+        fps: f64,
+        end: f32,
+    ) -> ReverseTick {
         let elapsed = elapsed.as_secs_f64().clamp(0.0, 0.1);
         let raw = (self.position - elapsed * f64::from(rate.max(0.0))).max(0.0);
         // Snap sub-nanosecond residue (for example 20 s minus 1250 * 16 ms)
@@ -649,7 +661,11 @@ impl Studio {
         self.host.playback.set_rate(self.play_rate);
         self.host.playback.play(f64::from(self.playhead));
         self.rate_tip = shuttle_tip(true, self.play_rate);
-        log::debug!("shuttle: forward {:.1}x from {:.3}s", self.play_rate, self.playhead);
+        log::debug!(
+            "shuttle: forward {:.1}x from {:.3}s",
+            self.play_rate,
+            self.playhead
+        );
         self.wake_meters();
         self.start_transport();
     }
@@ -685,80 +701,73 @@ impl Studio {
             std::time::Duration::from_millis(2),
             move || {
                 crate::host::Shell::with(|shell, app| {
-                let lanes = {
-                    let mut studio = shell.studio.borrow_mut();
-                    let end = studio.duration();
-                    let now = std::time::Instant::now();
-                    let elapsed = now.duration_since(last);
-                    last = now;
-                    if studio.shuttle_reverse {
-                        // The engine decodes forwards only, so backing up is
-                        // the transport timer walking the playhead back while
-                        // the audio device stays paused.
-                        let clock = reverse_clock.get_or_insert_with(|| {
-                            ReverseClock::new(studio.playhead)
-                        });
-                        let fps = doc_view::rate(studio.doc());
-                        let rate = studio.play_rate;
-                        // TEST-07: f64 accumulation and exact display seek
-                        // detection; see ReverseClock and reverse_tick.
-                        let tick = reverse_tick(
-                            clock,
-                            &mut studio.playhead,
-                            elapsed,
-                            rate,
-                            fps,
-                            end,
-                        );
-                        if !tick.changed {
-                            // Same picture: do not publish a frame, but the
-                            // live playhead (written by reverse_tick) still
-                            // advanced for K/pause.
-                            None
-                        } else {
-                            if tick.at_zero {
-                                studio.playhead = 0.0;
-                                studio.host.playback.seek(0.0);
-                                studio.pause();
-                            }
-                            follow_playhead(&mut studio);
-                            // Always ask for the frame at the live playhead.
-                            // At zero the last reverse tick may still have
-                            // shown frame 1; stopping must put frame 0 on
-                            // screen, not leave that stale neighbour behind.
-                            studio.request_preview();
-                            // TEST-05: during normal playback the arriving frame
-                            // publishes the lanes together with the picture (see
-                            // `host::spawn_frame`), so the playhead still advances
-                            // with every shown frame but the window paints once.
-                            // Shuttle reverse and the pause-at-end tick publish here.
-                            Some(studio.playing && !studio.shuttle_reverse)
-                        }
-                    } else {
-                        reverse_clock = None;
-                        let position = studio.host.playback.position_now() as f32;
-                        let fps = doc_view::rate(studio.doc());
-                        let frame = (f64::from(position) * fps + 1e-6).floor() as i64;
-                        if position > 0.0 && position < end && shown == Some(frame) {
-                            None
-                        } else {
-                            shown = Some(frame);
-                            studio.playhead = position.min(end);
-                            follow_playhead(&mut studio);
-                            if position >= end {
-                                studio.pause();
+                    let lanes = {
+                        let mut studio = shell.studio.borrow_mut();
+                        let end = studio.duration();
+                        let now = std::time::Instant::now();
+                        let elapsed = now.duration_since(last);
+                        last = now;
+                        if studio.shuttle_reverse {
+                            // The engine decodes forwards only, so backing up is
+                            // the transport timer walking the playhead back while
+                            // the audio device stays paused.
+                            let clock = reverse_clock
+                                .get_or_insert_with(|| ReverseClock::new(studio.playhead));
+                            let fps = doc_view::rate(studio.doc());
+                            let rate = studio.play_rate;
+                            // TEST-07: f64 accumulation and exact display seek
+                            // detection; see ReverseClock and reverse_tick.
+                            let tick =
+                                reverse_tick(clock, &mut studio.playhead, elapsed, rate, fps, end);
+                            if !tick.changed {
+                                // Same picture: do not publish a frame, but the
+                                // live playhead (written by reverse_tick) still
+                                // advanced for K/pause.
+                                None
                             } else {
+                                if tick.at_zero {
+                                    studio.playhead = 0.0;
+                                    studio.host.playback.seek(0.0);
+                                    studio.pause();
+                                }
+                                follow_playhead(&mut studio);
+                                // Always ask for the frame at the live playhead.
+                                // At zero the last reverse tick may still have
+                                // shown frame 1; stopping must put frame 0 on
+                                // screen, not leave that stale neighbour behind.
                                 studio.request_preview();
+                                // TEST-05: during normal playback the arriving frame
+                                // publishes the lanes together with the picture (see
+                                // `host::spawn_frame`), so the playhead still advances
+                                // with every shown frame but the window paints once.
+                                // Shuttle reverse and the pause-at-end tick publish here.
+                                Some(studio.playing && !studio.shuttle_reverse)
                             }
-                            Some(studio.playing && !studio.shuttle_reverse)
+                        } else {
+                            reverse_clock = None;
+                            let position = studio.host.playback.position_now() as f32;
+                            let fps = doc_view::rate(studio.doc());
+                            let frame = (f64::from(position) * fps + 1e-6).floor() as i64;
+                            if position > 0.0 && position < end && shown == Some(frame) {
+                                None
+                            } else {
+                                shown = Some(frame);
+                                studio.playhead = position.min(end);
+                                follow_playhead(&mut studio);
+                                if position >= end {
+                                    studio.pause();
+                                } else {
+                                    studio.request_preview();
+                                }
+                                Some(studio.playing && !studio.shuttle_reverse)
+                            }
+                        }
+                    };
+                    if let Some(defer_lanes) = lanes {
+                        if !defer_lanes {
+                            shell.studio.borrow().publish_lanes(&app, &shell.models);
                         }
                     }
-                };
-                if let Some(defer_lanes) = lanes {
-                    if !defer_lanes {
-                        shell.studio.borrow().publish_lanes(&app, &shell.models);
-                    }
-                }
                 });
             },
         );
@@ -1203,7 +1212,7 @@ fn follow_playhead(studio: &mut Studio) {
 
 #[cfg(test)]
 mod reverse_transport_tests {
-    use super::{reverse_tick, ReverseClock};
+    use super::{ReverseClock, reverse_tick};
     use std::time::Duration;
 
     const FPS: f64 = 30.0;
@@ -1232,7 +1241,10 @@ mod reverse_transport_tests {
                 }
             }
             assert_within_one_frame(clock.position(), 19.0, "1x reverse over 1s");
-            assert!(changes >= 29, "every 30fps frame boundary must be published");
+            assert!(
+                changes >= 29,
+                "every 30fps frame boundary must be published"
+            );
         }
     }
 
@@ -1317,8 +1329,7 @@ mod reverse_transport_tests {
                             published += 1;
                         }
                     }
-                    let expected =
-                        (start - rate * gaps.iter().sum::<f32>() / 1000.0).max(0.0);
+                    let expected = (start - rate * gaps.iter().sum::<f32>() / 1000.0).max(0.0);
                     let actual = clock.position();
                     let drift_frames = (actual - expected) * FPS as f32;
                     println!(
@@ -1367,29 +1378,47 @@ mod reverse_transport_tests {
                         let dt = Duration::from_secs_f32(ms / 1000.0);
                         let tick = reverse_tick(&mut clock, &mut playhead, dt, rate, FPS, end);
                         tick_count += 1;
-                        dropped_secs = (dropped_secs + dt.as_secs_f64() * f64::from(rate)).min(f64::from(start));
+                        dropped_secs = (dropped_secs + dt.as_secs_f64() * f64::from(rate))
+                            .min(f64::from(start));
                         if tick.position != playhead {
-                            case_failures.push(format!("tick {} position {:.6} != playhead {:.6}", tick_count, tick.position, playhead));
+                            case_failures.push(format!(
+                                "tick {} position {:.6} != playhead {:.6}",
+                                tick_count, tick.position, playhead
+                            ));
                         }
                         if clock.display != playhead {
-                            case_failures.push(format!("tick {} display {:.6} is not the playhead {:.6}", tick_count, clock.display, playhead));
+                            case_failures.push(format!(
+                                "tick {} display {:.6} is not the playhead {:.6}",
+                                tick_count, clock.display, playhead
+                            ));
                         }
                         let shown = (f64::from(playhead) * FPS + 1e-6).floor() as i64;
                         if tick.changed {
                             if tick.frame != shown {
-                                case_failures.push(format!("tick {} published frame {} but playhead frame is {}", tick_count, tick.frame, shown));
+                                case_failures.push(format!(
+                                    "tick {} published frame {} but playhead frame is {}",
+                                    tick_count, tick.frame, shown
+                                ));
                             }
                             let interior = playhead > 0.0 && playhead < end;
                             if interior {
                                 if let Some(previous) = published.last() {
                                     if *previous <= tick.frame {
-                                        case_failures.push(format!("tick {} repeated/non-decreasing frame {} after {}", tick_count, tick.frame, previous));
+                                        case_failures.push(format!(
+                                            "tick {} repeated/non-decreasing frame {} after {}",
+                                            tick_count, tick.frame, previous
+                                        ));
                                     }
                                 }
                             }
                             published.push(tick.frame);
                         } else if published.last().copied() != Some(shown) {
-                            case_failures.push(format!("tick {} skipped publishing frame {} when its predecessor was {:?}", tick_count, shown, published.last()));
+                            case_failures.push(format!(
+                                "tick {} skipped publishing frame {} when its predecessor was {:?}",
+                                tick_count,
+                                shown,
+                                published.last()
+                            ));
                         }
                         if tick.at_zero {
                             zeroed = true;
@@ -1397,7 +1426,11 @@ mod reverse_transport_tests {
                         }
                     }
                     let raw_expected = f64::from(start) - dropped_secs;
-                    let expected = if raw_expected <= 1e-9 { 0.0 } else { raw_expected };
+                    let expected = if raw_expected <= 1e-9 {
+                        0.0
+                    } else {
+                        raw_expected
+                    };
                     let actual = clock.position_secs();
                     let drift_frames = (actual - expected) * FPS;
                     let display_drift_frames = (f64::from(playhead) - expected) * FPS;
@@ -1405,23 +1438,36 @@ mod reverse_transport_tests {
                         case_failures.push(format!("internal {actual:.6} vs expected {expected:.6} ({drift_frames:+.3} frames)"));
                     }
                     if display_drift_frames.abs() > 1.0 {
-                        case_failures.push(format!("display {:.6} drifted {display_drift_frames:+.3} frames", playhead));
+                        case_failures.push(format!(
+                            "display {:.6} drifted {display_drift_frames:+.3} frames",
+                            playhead
+                        ));
                     }
                     let expected_publications = f64::from(rate) * 10.0 * FPS;
                     if (published.len() as f64 - expected_publications).abs() > 5.0 {
-                        case_failures.push(format!("published {} frames, expected about {:.0}", published.len(), expected_publications));
+                        case_failures.push(format!(
+                            "published {} frames, expected about {:.0}",
+                            published.len(),
+                            expected_publications
+                        ));
                     }
                     if start == 20.0 && rate == 2.0 {
                         if !zeroed || !published.last().is_some_and(|f| *f == 0) {
-                            case_failures.push("expected to reach zero and publish frame 0".to_string());
+                            case_failures
+                                .push("expected to reach zero and publish frame 0".to_string());
                         }
                     }
                     println!(
                         "TEST07_PROD start={start:.0} rate={rate:.0} gap={gap_name} internal={actual:.6} expected={expected:.6} drift_frames={drift_frames:+.4} playhead={playhead:.6} display_drift_frames={display_drift_frames:+.4} published={} first_frame={:?} last_frame={:?} zeroed={zeroed}",
-                        published.len(), published.first(), published.last()
+                        published.len(),
+                        published.first(),
+                        published.last()
                     );
                     if !case_failures.is_empty() {
-                        failures.push(format!("start={start:.0} rate={rate:.0} gap={gap_name}: {}", case_failures.join("; ")));
+                        failures.push(format!(
+                            "start={start:.0} rate={rate:.0} gap={gap_name}: {}",
+                            case_failures.join("; ")
+                        ));
                     }
                 }
             }
@@ -1441,35 +1487,92 @@ mod reverse_transport_tests {
         let mut clock = ReverseClock::new(7200.0);
         let mut playhead = 7200.0_f32;
         for _ in 0..500 {
-            let tick = reverse_tick(&mut clock, &mut playhead, Duration::from_secs_f32(0.002), 1.0, FPS, end);
+            let tick = reverse_tick(
+                &mut clock,
+                &mut playhead,
+                Duration::from_secs_f32(0.002),
+                1.0,
+                FPS,
+                end,
+            );
             assert_eq!(tick.position, playhead);
         }
-        assert!((clock.position_secs() - 7199.0).abs() < 1e-6, "1x 7200s 1s: {}", clock.position_secs());
+        assert!(
+            (clock.position_secs() - 7199.0).abs() < 1e-6,
+            "1x 7200s 1s: {}",
+            clock.position_secs()
+        );
         for _ in 0..500 {
-            let tick = reverse_tick(&mut clock, &mut playhead, Duration::from_secs_f32(0.002), 2.0, FPS, end);
+            let tick = reverse_tick(
+                &mut clock,
+                &mut playhead,
+                Duration::from_secs_f32(0.002),
+                2.0,
+                FPS,
+                end,
+            );
             assert_eq!(tick.position, playhead);
         }
-        assert!((clock.position_secs() - 7197.0).abs() < 1e-6, "2x after 1x: {}", clock.position_secs());
+        assert!(
+            (clock.position_secs() - 7197.0).abs() < 1e-6,
+            "2x after 1x: {}",
+            clock.position_secs()
+        );
         assert!((f64::from(playhead) - 7197.0).abs() <= f64::from(1.0 / 30.0));
 
         // Relocation under held J: write a new studio playhead without rebasing.
         playhead = 1800.0;
-        let relocated = reverse_tick(&mut clock, &mut playhead, Duration::from_secs_f32(0.002), 1.0, FPS, end);
-        assert!(relocated.changed, "first tick after a seek publishes its frame");
-        assert!((clock.position_secs() - 1799.998).abs() < 1e-6, "seek restart: {}", clock.position_secs());
+        let relocated = reverse_tick(
+            &mut clock,
+            &mut playhead,
+            Duration::from_secs_f32(0.002),
+            1.0,
+            FPS,
+            end,
+        );
+        assert!(
+            relocated.changed,
+            "first tick after a seek publishes its frame"
+        );
+        assert!(
+            (clock.position_secs() - 1799.998).abs() < 1e-6,
+            "seek restart: {}",
+            clock.position_secs()
+        );
         assert_eq!(clock.display, playhead);
-        assert_eq!(relocated.frame, (f64::from(playhead) * FPS + 1e-6).floor() as i64);
+        assert_eq!(
+            relocated.frame,
+            (f64::from(playhead) * FPS + 1e-6).floor() as i64
+        );
         for _ in 0..99 {
-            reverse_tick(&mut clock, &mut playhead, Duration::from_secs_f32(0.002), 1.0, FPS, end);
+            reverse_tick(
+                &mut clock,
+                &mut playhead,
+                Duration::from_secs_f32(0.002),
+                1.0,
+                FPS,
+                end,
+            );
         }
-        assert!((clock.position_secs() - 1799.8).abs() < 1e-6, "after seek + 100 ticks: {}", clock.position_secs());
+        assert!(
+            (clock.position_secs() - 1799.8).abs() < 1e-6,
+            "after seek + 100 ticks: {}",
+            clock.position_secs()
+        );
 
         // K pauses; the next J builds a fresh clock from the paused playhead.
         let paused = playhead;
         let mut resumed_clock = ReverseClock::new(paused);
         let mut resumed_playhead = paused;
         for _ in 0..100 {
-            reverse_tick(&mut resumed_clock, &mut resumed_playhead, Duration::from_secs_f32(0.002), 1.0, FPS, end);
+            reverse_tick(
+                &mut resumed_clock,
+                &mut resumed_playhead,
+                Duration::from_secs_f32(0.002),
+                1.0,
+                FPS,
+                end,
+            );
         }
         assert!((resumed_clock.position_secs() - (f64::from(paused) - 0.2)).abs() < 1e-6);
 
@@ -1480,9 +1583,20 @@ mod reverse_transport_tests {
         let mut switched_clock = ReverseClock::new(moved_forward);
         let mut switched_playhead = moved_forward;
         for _ in 0..250 {
-            reverse_tick(&mut switched_clock, &mut switched_playhead, Duration::from_secs_f32(0.002), 2.0, FPS, end);
+            reverse_tick(
+                &mut switched_clock,
+                &mut switched_playhead,
+                Duration::from_secs_f32(0.002),
+                2.0,
+                FPS,
+                end,
+            );
         }
-        assert!((switched_clock.position_secs() - 3600.5).abs() < 1e-6, "reverse after forward: {}", switched_clock.position_secs());
+        assert!(
+            (switched_clock.position_secs() - 3600.5).abs() < 1e-6,
+            "reverse after forward: {}",
+            switched_clock.position_secs()
+        );
 
         // Reaching zero at 2x from 20 s with 8 ms gaps: 1250 ticks = 10 s.
         let mut zero_clock = ReverseClock::new(20.0);
@@ -1490,24 +1604,44 @@ mod reverse_transport_tests {
         let mut zero_tick = None;
         let mut zero_frames = Vec::new();
         for i in 0..1250 {
-            let tick = reverse_tick(&mut zero_clock, &mut zero_playhead, Duration::from_secs_f32(0.008), 2.0, FPS, end);
+            let tick = reverse_tick(
+                &mut zero_clock,
+                &mut zero_playhead,
+                Duration::from_secs_f32(0.008),
+                2.0,
+                FPS,
+                end,
+            );
             if tick.changed {
                 zero_frames.push(tick.frame);
             }
             zero_tick = Some(tick);
             if tick.at_zero {
-                assert_eq!(i, 1249, "2x 20 s must hit zero on the last tick, not earlier");
+                assert_eq!(
+                    i, 1249,
+                    "2x 20 s must hit zero on the last tick, not earlier"
+                );
                 break;
             }
         }
         let stopped = zero_tick.expect("a tick ran");
-        assert!(stopped.at_zero && stopped.changed, "zero is an edge frame that publishes");
+        assert!(
+            stopped.at_zero && stopped.changed,
+            "zero is an edge frame that publishes"
+        );
         assert_eq!(stopped.position, 0.0);
         assert_eq!(zero_playhead, 0.0);
         assert_eq!(stopped.frame, 0);
         assert_eq!(zero_clock.position_secs(), 0.0);
         assert_eq!(zero_frames.last().copied(), Some(0));
-        let again = reverse_tick(&mut zero_clock, &mut zero_playhead, Duration::from_secs_f32(0.05), 2.0, FPS, end);
+        let again = reverse_tick(
+            &mut zero_clock,
+            &mut zero_playhead,
+            Duration::from_secs_f32(0.05),
+            2.0,
+            FPS,
+            end,
+        );
         assert_eq!(again.position, 0.0);
         assert!(again.at_zero && again.changed);
         assert_eq!(again.frame, 0);
@@ -1515,11 +1649,33 @@ mod reverse_transport_tests {
         // Existing 100 ms gap cap still holds at 7200 s.
         let mut capped_clock = ReverseClock::new(7200.0);
         let mut capped_playhead = 7200.0_f32;
-        let capped = reverse_tick(&mut capped_clock, &mut capped_playhead, Duration::from_millis(250), 1.0, FPS, end);
-        assert!((capped_clock.position_secs() - 7199.9).abs() < 1e-6, "250 ms gap capped to 100 ms: {}", capped_clock.position_secs());
+        let capped = reverse_tick(
+            &mut capped_clock,
+            &mut capped_playhead,
+            Duration::from_millis(250),
+            1.0,
+            FPS,
+            end,
+        );
+        assert!(
+            (capped_clock.position_secs() - 7199.9).abs() < 1e-6,
+            "250 ms gap capped to 100 ms: {}",
+            capped_clock.position_secs()
+        );
         assert_eq!(capped.position, capped_playhead);
-        let capped_again = reverse_tick(&mut capped_clock, &mut capped_playhead, Duration::from_millis(1000), 1.0, FPS, end);
-        assert!((capped_clock.position_secs() - 7199.8).abs() < 1e-6, "1000 ms gap capped to 100 ms: {}", capped_clock.position_secs());
+        let capped_again = reverse_tick(
+            &mut capped_clock,
+            &mut capped_playhead,
+            Duration::from_millis(1000),
+            1.0,
+            FPS,
+            end,
+        );
+        assert!(
+            (capped_clock.position_secs() - 7199.8).abs() < 1e-6,
+            "1000 ms gap capped to 100 ms: {}",
+            capped_clock.position_secs()
+        );
         assert_eq!(capped_again.position, capped_playhead);
     }
 }
@@ -1530,8 +1686,8 @@ mod trim_compare_tests {
     use concat_doc::commands::Command;
     use concat_doc::model::{LaneId, Media, MediaId, MediaKind, Size};
     use concat_doc::{Rate, Tick, TickDur};
-    use concat_host::projects;
     use concat_host::AppDirs;
+    use concat_host::projects;
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -1596,7 +1752,9 @@ mod trim_compare_tests {
                 }
             }
             if bits[..2] != [1, 0] || bits[13..] != [1, 1, 0] {
-                return Err(format!("no unambiguous barcode at these coordinates: {bits:?}"));
+                return Err(format!(
+                    "no unambiguous barcode at these coordinates: {bits:?}"
+                ));
             }
             let mut value = 0u32;
             for (bit, set) in bits[2..13].iter().enumerate() {
@@ -1706,13 +1864,7 @@ mod trim_compare_tests {
         frames: i64,
     ) {
         let start = fixture.rate.frame_start(start_frame).expect("start tick");
-        let len = TickDur::new(
-            fixture
-                .rate
-                .frame_start(frames)
-                .expect("frame span")
-                .get(),
-        );
+        let len = TickDur::new(fixture.rate.frame_start(frames).expect("frame span").get());
         let to = TickDur::new(source_from.get() + len.get());
         add_range(
             &mut fixture.studio,
@@ -1850,7 +2002,11 @@ mod trim_compare_tests {
             Rate::FPS_30.frame_start(1800).unwrap(),
         )
         .expect("interior cut");
-        assert_eq!((pair.left, pair.right), (299, 300), "project/timeline frames");
+        assert_eq!(
+            (pair.left, pair.right),
+            (299, 300),
+            "project/timeline frames"
+        );
         let (left, right) = card_pair(&mut fixture);
         assert_eq!(
             (left.barcode(), right.barcode()),
@@ -1869,7 +2025,11 @@ mod trim_compare_tests {
             Rate::FPS_25.frame_start(1800).unwrap(),
         )
         .expect("interior cut");
-        assert_eq!((pair.left, pair.right), (249, 250), "project/timeline frames");
+        assert_eq!(
+            (pair.left, pair.right),
+            (249, 250),
+            "project/timeline frames"
+        );
         let (left, right) = card_pair(&mut fixture);
         assert_eq!(
             (left.barcode(), right.barcode()),
@@ -1888,7 +2048,11 @@ mod trim_compare_tests {
             Rate::FPS_29_97.frame_start(1800).unwrap(),
         )
         .expect("interior cut");
-        assert_eq!((pair.left, pair.right), (299, 300), "project/timeline frames");
+        assert_eq!(
+            (pair.left, pair.right),
+            (299, 300),
+            "project/timeline frames"
+        );
         let (left, right) = card_pair(&mut fixture);
         // The engine quantises a clip's source in-point onto the project
         // frame grid (resolve.rs::build_timeline); at 30000/1001, source

@@ -88,7 +88,9 @@ impl Ladder {
     /// Whether the device in use is a software adapter such as WARP: plain
     /// SDR frames are then several times faster drawn by `CpuCompositor`.
     pub fn on_software_adapter(&self) -> bool {
-        self.gpu.as_ref().is_some_and(WgpuCompositor::on_software_adapter)
+        self.gpu
+            .as_ref()
+            .is_some_and(WgpuCompositor::on_software_adapter)
     }
 
     /// Runs `draw` on the compositor in use, and again on the next if its
