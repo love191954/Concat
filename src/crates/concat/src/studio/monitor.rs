@@ -20,46 +20,124 @@ pub(crate) const PLAY_RATES: [f32; 5] = [1.0, 2.0, 4.0, 6.0, 8.0];
 /// the playhead while that frame stays the same is not skipped.
 #[derive(Debug)]
 struct ReverseClock {
-    position: f32,
+    /// Accumulated in f64: subtracting small f32 callback gaps at hour-long
+    /// timestamps loses up to ~0.5 ms per tick, which drifts by seconds over
+    /// a ten-second reverse walk (TEST-07).
+    position: f64,
+    /// Exact f32 value last written to the studio playhead. A seek is detected
+    /// against this value, never an epsilon around `position()`: at 7200 s one
+    /// f32 ULP is ~0.49 ms, larger than the old 0.1 ms tolerance, so the
+    /// display writeback would otherwise look like a seek on every tick.
+    display: f32,
     shown: Option<i64>,
+}
+
+/// One reverse transport step: the display position to write to the studio,
+/// the floor frame the monitor will request at that position, whether that
+/// frame needs publishing, and whether the walk reached zero.
+#[derive(Debug, Clone, Copy)]
+struct ReverseTick {
+    position: f32,
+    #[cfg(test)]
+    frame: i64,
+    changed: bool,
+    at_zero: bool,
 }
 
 impl ReverseClock {
     fn new(position: f32) -> Self {
+        let p = position.max(0.0);
         Self {
-            position: position.max(0.0),
+            position: f64::from(p),
+            display: p,
             shown: None,
         }
     }
 
+    #[cfg(test)]
     fn position(&self) -> f32 {
+        self.position as f32
+    }
+
+    #[cfg(test)]
+    fn position_secs(&self) -> f64 {
         self.position
     }
 
     fn rebase(&mut self, position: f32) {
-        self.position = position.max(0.0);
+        let p = position.max(0.0);
+        self.position = f64::from(p);
+        self.display = p;
         self.shown = None;
+    }
+
+    /// Restarts the walk only when the studio playhead is no longer the
+    /// exact value this clock wrote. The f32 display rounding of a long
+    /// timeline therefore never triggers a per-tick rebase.
+    fn follow_seek(&mut self, playhead: f32) -> bool {
+        if playhead != self.display {
+            self.rebase(playhead);
+            true
+        } else {
+            false
+        }
     }
 
     /// Advances by one callback gap. The gap is capped at 100 ms like the
     /// original timer, so a stalled window does not jump several seconds of
     /// reverse playback at once. Returns the live position and whether the
     /// displayed frame changed (and therefore needs a preview publish).
+    #[cfg(test)]
     fn advance(&mut self, elapsed: std::time::Duration, rate: f32, fps: f64, end: f32) -> (f32, bool) {
-        let elapsed = elapsed.as_secs_f32().clamp(0.0, 0.1);
-        let next = (self.position - elapsed * rate.max(0.0)).max(0.0);
-        let frame = (f64::from(next) * fps + 1e-6).floor() as i64;
-        let interior = next > 0.0 && next < end;
+        let tick = self.advance_tick(elapsed, rate, fps, end);
+        (tick.position, tick.changed)
+    }
+
+    fn advance_tick(&mut self, elapsed: std::time::Duration, rate: f32, fps: f64, end: f32) -> ReverseTick {
+        let elapsed = elapsed.as_secs_f64().clamp(0.0, 0.1);
+        let raw = (self.position - elapsed * f64::from(rate.max(0.0))).max(0.0);
+        // Snap sub-nanosecond residue (for example 20 s minus 1250 * 16 ms)
+        // to zero so reaching zero pauses on that callback, not a tick later.
+        let next = if raw <= 1e-9 { 0.0 } else { raw };
+        let display = next.min(f64::from(end.max(0.0))) as f32;
+        // The preview is addressed with the f32 playhead, so compute the
+        // published frame from that same display value.
+        let frame = (f64::from(display) * fps + 1e-6).floor() as i64;
+        let interior = next > 0.0 && next < f64::from(end);
         let changed = !interior || self.shown != Some(frame);
         // The live position advances on every callback; `shown` only gates
         // publishing a new picture. Committing the position solely when the
         // frame changes loses the elapsed time in between and freezes J.
         self.position = next;
+        self.display = display;
         if changed {
             self.shown = Some(frame);
         }
-        (self.position, changed)
+        ReverseTick {
+            position: display,
+            #[cfg(test)]
+            frame,
+            changed,
+            at_zero: next <= 0.0,
+        }
     }
+}
+
+/// The production reverse step: reconcile an external seek, advance the
+/// clock, and write the display position into the studio playhead. The timer
+/// and the TEST-07 controlled-time tests both call this function.
+fn reverse_tick(
+    clock: &mut ReverseClock,
+    playhead: &mut f32,
+    elapsed: std::time::Duration,
+    rate: f32,
+    fps: f64,
+    end: f32,
+) -> ReverseTick {
+    clock.follow_seek(*playhead);
+    let tick = clock.advance_tick(elapsed, rate, fps, end);
+    *playhead = tick.position;
+    tick
 }
 
 impl Studio {
@@ -620,22 +698,25 @@ impl Studio {
                         let clock = reverse_clock.get_or_insert_with(|| {
                             ReverseClock::new(studio.playhead)
                         });
-                        // A seek while J is held moves the playhead from under
-                        // the timer: restart the reverse walk from there.
-                        if (clock.position() - studio.playhead).abs() > 1e-4 {
-                            clock.rebase(studio.playhead);
-                        }
                         let fps = doc_view::rate(studio.doc());
-                        let (position, changed) =
-                            clock.advance(elapsed, studio.play_rate, fps, end);
-                        let at_zero = position <= 0.0;
-                        studio.playhead = position.min(end);
-                        if !changed {
+                        let rate = studio.play_rate;
+                        // TEST-07: f64 accumulation and exact display seek
+                        // detection; see ReverseClock and reverse_tick.
+                        let tick = reverse_tick(
+                            clock,
+                            &mut studio.playhead,
+                            elapsed,
+                            rate,
+                            fps,
+                            end,
+                        );
+                        if !tick.changed {
                             // Same picture: do not publish a frame, but the
-                            // live playhead above still advanced for K/pause.
+                            // live playhead (written by reverse_tick) still
+                            // advanced for K/pause.
                             None
                         } else {
-                            if at_zero {
+                            if tick.at_zero {
                                 studio.playhead = 0.0;
                                 studio.host.playback.seek(0.0);
                                 studio.pause();
@@ -1122,7 +1203,7 @@ fn follow_playhead(studio: &mut Studio) {
 
 #[cfg(test)]
 mod reverse_transport_tests {
-    use super::ReverseClock;
+    use super::{reverse_tick, ReverseClock};
     use std::time::Duration;
 
     const FPS: f64 = 30.0;
@@ -1210,6 +1291,236 @@ mod reverse_transport_tests {
         let (again, changed_again) = step(&mut clock, 50.0, 1.0);
         assert_eq!(again, 0.0);
         assert!(changed_again, "zero stays an edge frame");
+    }
+
+    /// TEST-07: every start/rate/gap combination over ten seconds of reverse
+    /// must stay within one 30 fps frame of wall time. Printed rows let the
+    /// same matrix document a pre-fix failure and its post-fix pass.
+    #[test]
+    fn long_timeline_reverse_10s_matrix_stays_within_one_frame() {
+        let scenarios: [(&str, Vec<f32>); 3] = [
+            ("2ms", vec![2.0; 5000]),
+            ("8ms", vec![8.0; 1250]),
+            ("mixed", [1.0_f32, 2.0, 3.0, 4.0].repeat(1000)),
+        ];
+        let mut failures = Vec::new();
+        for start in [20.0_f32, 600.0, 1800.0, 3600.0, 7200.0] {
+            for rate in [1.0_f32, 2.0] {
+                for (gap_name, gaps) in &scenarios {
+                    let mut clock = ReverseClock::new(start);
+                    let end = 9000.0_f32;
+                    let mut published = 0usize;
+                    for ms in gaps {
+                        let (_, changed) =
+                            clock.advance(Duration::from_secs_f32(ms / 1000.0), rate, FPS, end);
+                        if changed {
+                            published += 1;
+                        }
+                    }
+                    let expected =
+                        (start - rate * gaps.iter().sum::<f32>() / 1000.0).max(0.0);
+                    let actual = clock.position();
+                    let drift_frames = (actual - expected) * FPS as f32;
+                    println!(
+                        "TEST07_MATRIX start={start:.0} rate={rate:.0} gap={gap_name} actual={actual:.6} expected={expected:.3} drift_frames={drift_frames:.3} published={published}"
+                    );
+                    if (actual - expected).abs() > 1.0 / FPS as f32 + 1e-4 {
+                        failures.push(format!(
+                            "start={start:.0} rate={rate:.0} gap={gap_name}: actual={actual:.6} expected={expected:.3} drift={drift_frames:.3} frames"
+                        ));
+                    }
+                }
+            }
+        }
+        assert!(
+            failures.is_empty(),
+            "TEST-07 long reverse drift exceeded one frame:\n{}",
+            failures.join("\n")
+        );
+    }
+
+    /// TEST-07: drive the same `reverse_tick` entry the production timer
+    /// calls, with a controlled playhead standing in for `Studio.playhead`.
+    /// For every start/rate/gap over ten seconds, check the internal clock,
+    /// the f32 display position, the frame the monitor would be asked for,
+    /// frame-change dedup, and that display rounding never causes a rebase.
+    #[test]
+    fn reverse_production_path_10s_matrix_tracks_internal_and_published_frames() {
+        let scenarios: [(&str, Vec<f32>); 3] = [
+            ("2ms", vec![2.0; 5000]),
+            ("8ms", vec![8.0; 1250]),
+            ("mixed", [1.0_f32, 2.0, 3.0, 4.0].repeat(1000)),
+        ];
+        let mut failures = Vec::new();
+        for start in [20.0_f32, 600.0, 1800.0, 3600.0, 7200.0] {
+            for rate in [1.0_f32, 2.0] {
+                for (gap_name, gaps) in &scenarios {
+                    let end = 9000.0_f32;
+                    let mut clock = ReverseClock::new(start);
+                    let mut playhead = start;
+                    let mut published: Vec<i64> = Vec::new();
+                    let mut tick_count = 0usize;
+                    let mut zeroed = false;
+                    let mut dropped_secs = 0.0_f64;
+                    let mut case_failures: Vec<String> = Vec::new();
+                    for ms in gaps {
+                        let dt = Duration::from_secs_f32(ms / 1000.0);
+                        let tick = reverse_tick(&mut clock, &mut playhead, dt, rate, FPS, end);
+                        tick_count += 1;
+                        dropped_secs = (dropped_secs + dt.as_secs_f64() * f64::from(rate)).min(f64::from(start));
+                        if tick.position != playhead {
+                            case_failures.push(format!("tick {} position {:.6} != playhead {:.6}", tick_count, tick.position, playhead));
+                        }
+                        if clock.display != playhead {
+                            case_failures.push(format!("tick {} display {:.6} is not the playhead {:.6}", tick_count, clock.display, playhead));
+                        }
+                        let shown = (f64::from(playhead) * FPS + 1e-6).floor() as i64;
+                        if tick.changed {
+                            if tick.frame != shown {
+                                case_failures.push(format!("tick {} published frame {} but playhead frame is {}", tick_count, tick.frame, shown));
+                            }
+                            let interior = playhead > 0.0 && playhead < end;
+                            if interior {
+                                if let Some(previous) = published.last() {
+                                    if *previous <= tick.frame {
+                                        case_failures.push(format!("tick {} repeated/non-decreasing frame {} after {}", tick_count, tick.frame, previous));
+                                    }
+                                }
+                            }
+                            published.push(tick.frame);
+                        } else if published.last().copied() != Some(shown) {
+                            case_failures.push(format!("tick {} skipped publishing frame {} when its predecessor was {:?}", tick_count, shown, published.last()));
+                        }
+                        if tick.at_zero {
+                            zeroed = true;
+                            break; // production pauses on this callback
+                        }
+                    }
+                    let raw_expected = f64::from(start) - dropped_secs;
+                    let expected = if raw_expected <= 1e-9 { 0.0 } else { raw_expected };
+                    let actual = clock.position_secs();
+                    let drift_frames = (actual - expected) * FPS;
+                    let display_drift_frames = (f64::from(playhead) - expected) * FPS;
+                    if (actual - expected).abs() > 1e-6 {
+                        case_failures.push(format!("internal {actual:.6} vs expected {expected:.6} ({drift_frames:+.3} frames)"));
+                    }
+                    if display_drift_frames.abs() > 1.0 {
+                        case_failures.push(format!("display {:.6} drifted {display_drift_frames:+.3} frames", playhead));
+                    }
+                    let expected_publications = f64::from(rate) * 10.0 * FPS;
+                    if (published.len() as f64 - expected_publications).abs() > 5.0 {
+                        case_failures.push(format!("published {} frames, expected about {:.0}", published.len(), expected_publications));
+                    }
+                    if start == 20.0 && rate == 2.0 {
+                        if !zeroed || !published.last().is_some_and(|f| *f == 0) {
+                            case_failures.push("expected to reach zero and publish frame 0".to_string());
+                        }
+                    }
+                    println!(
+                        "TEST07_PROD start={start:.0} rate={rate:.0} gap={gap_name} internal={actual:.6} expected={expected:.6} drift_frames={drift_frames:+.4} playhead={playhead:.6} display_drift_frames={display_drift_frames:+.4} published={} first_frame={:?} last_frame={:?} zeroed={zeroed}",
+                        published.len(), published.first(), published.last()
+                    );
+                    if !case_failures.is_empty() {
+                        failures.push(format!("start={start:.0} rate={rate:.0} gap={gap_name}: {}", case_failures.join("; ")));
+                    }
+                }
+            }
+        }
+        assert!(
+            failures.is_empty(),
+            "TEST-07 production reverse path failures:\n{}",
+            failures.join("\n")
+        );
+    }
+
+    #[test]
+    fn reverse_production_path_rate_change_relocation_pause_direction_zero_and_cap() {
+        let end = 9000.0_f32;
+
+        // Mid-walk rate change at an hour-plus position.
+        let mut clock = ReverseClock::new(7200.0);
+        let mut playhead = 7200.0_f32;
+        for _ in 0..500 {
+            let tick = reverse_tick(&mut clock, &mut playhead, Duration::from_secs_f32(0.002), 1.0, FPS, end);
+            assert_eq!(tick.position, playhead);
+        }
+        assert!((clock.position_secs() - 7199.0).abs() < 1e-6, "1x 7200s 1s: {}", clock.position_secs());
+        for _ in 0..500 {
+            let tick = reverse_tick(&mut clock, &mut playhead, Duration::from_secs_f32(0.002), 2.0, FPS, end);
+            assert_eq!(tick.position, playhead);
+        }
+        assert!((clock.position_secs() - 7197.0).abs() < 1e-6, "2x after 1x: {}", clock.position_secs());
+        assert!((f64::from(playhead) - 7197.0).abs() <= f64::from(1.0 / 30.0));
+
+        // Relocation under held J: write a new studio playhead without rebasing.
+        playhead = 1800.0;
+        let relocated = reverse_tick(&mut clock, &mut playhead, Duration::from_secs_f32(0.002), 1.0, FPS, end);
+        assert!(relocated.changed, "first tick after a seek publishes its frame");
+        assert!((clock.position_secs() - 1799.998).abs() < 1e-6, "seek restart: {}", clock.position_secs());
+        assert_eq!(clock.display, playhead);
+        assert_eq!(relocated.frame, (f64::from(playhead) * FPS + 1e-6).floor() as i64);
+        for _ in 0..99 {
+            reverse_tick(&mut clock, &mut playhead, Duration::from_secs_f32(0.002), 1.0, FPS, end);
+        }
+        assert!((clock.position_secs() - 1799.8).abs() < 1e-6, "after seek + 100 ticks: {}", clock.position_secs());
+
+        // K pauses; the next J builds a fresh clock from the paused playhead.
+        let paused = playhead;
+        let mut resumed_clock = ReverseClock::new(paused);
+        let mut resumed_playhead = paused;
+        for _ in 0..100 {
+            reverse_tick(&mut resumed_clock, &mut resumed_playhead, Duration::from_secs_f32(0.002), 1.0, FPS, end);
+        }
+        assert!((resumed_clock.position_secs() - (f64::from(paused) - 0.2)).abs() < 1e-6);
+
+        // Direction change: forward playback moves the playhead; a later J
+        // starts a fresh clock at the new position (forward's audio clock is
+        // untouched in the non-reverse branch).
+        let moved_forward = 3601.5_f32;
+        let mut switched_clock = ReverseClock::new(moved_forward);
+        let mut switched_playhead = moved_forward;
+        for _ in 0..250 {
+            reverse_tick(&mut switched_clock, &mut switched_playhead, Duration::from_secs_f32(0.002), 2.0, FPS, end);
+        }
+        assert!((switched_clock.position_secs() - 3600.5).abs() < 1e-6, "reverse after forward: {}", switched_clock.position_secs());
+
+        // Reaching zero at 2x from 20 s with 8 ms gaps: 1250 ticks = 10 s.
+        let mut zero_clock = ReverseClock::new(20.0);
+        let mut zero_playhead = 20.0_f32;
+        let mut zero_tick = None;
+        let mut zero_frames = Vec::new();
+        for i in 0..1250 {
+            let tick = reverse_tick(&mut zero_clock, &mut zero_playhead, Duration::from_secs_f32(0.008), 2.0, FPS, end);
+            if tick.changed {
+                zero_frames.push(tick.frame);
+            }
+            zero_tick = Some(tick);
+            if tick.at_zero {
+                assert_eq!(i, 1249, "2x 20 s must hit zero on the last tick, not earlier");
+                break;
+            }
+        }
+        let stopped = zero_tick.expect("a tick ran");
+        assert!(stopped.at_zero && stopped.changed, "zero is an edge frame that publishes");
+        assert_eq!(stopped.position, 0.0);
+        assert_eq!(zero_playhead, 0.0);
+        assert_eq!(stopped.frame, 0);
+        assert_eq!(zero_clock.position_secs(), 0.0);
+        assert_eq!(zero_frames.last().copied(), Some(0));
+        let again = reverse_tick(&mut zero_clock, &mut zero_playhead, Duration::from_secs_f32(0.05), 2.0, FPS, end);
+        assert_eq!(again.position, 0.0);
+        assert!(again.at_zero && again.changed);
+        assert_eq!(again.frame, 0);
+
+        // Existing 100 ms gap cap still holds at 7200 s.
+        let mut capped_clock = ReverseClock::new(7200.0);
+        let mut capped_playhead = 7200.0_f32;
+        let capped = reverse_tick(&mut capped_clock, &mut capped_playhead, Duration::from_millis(250), 1.0, FPS, end);
+        assert!((capped_clock.position_secs() - 7199.9).abs() < 1e-6, "250 ms gap capped to 100 ms: {}", capped_clock.position_secs());
+        assert_eq!(capped.position, capped_playhead);
+        let capped_again = reverse_tick(&mut capped_clock, &mut capped_playhead, Duration::from_millis(1000), 1.0, FPS, end);
+        assert!((capped_clock.position_secs() - 7199.8).abs() < 1e-6, "1000 ms gap capped to 100 ms: {}", capped_clock.position_secs());
+        assert_eq!(capped_again.position, capped_playhead);
     }
 }
 
