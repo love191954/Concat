@@ -1489,6 +1489,7 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     editor.on_key_mark_moved(on_lanes!(|state, from: f32, to: f32| {
         state.move_keys_at(from, to);
     }));
+    editor.on_pointer_release_x(|| crate::platform::take_pointer_release_x().unwrap_or(-1.0e9));
     editor.on_scrubbed(on_lanes!(|state, seconds: f32, pick: bool| {
         if pick {
             state.scrub_picking(seconds);

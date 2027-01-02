@@ -16,6 +16,65 @@
 use std::path::PathBuf;
 
 use slint::PlatformError;
+// The pointer's client x at the last left-button release, as Slint logical
+// pixels. See `take_pointer_release_x`.
+static POINTER_RELEASE_X: std::sync::atomic::AtomicU32 =
+    std::sync::atomic::AtomicU32::new(0x7fc0_0000);
+
+/// Takes the client x of the pointer where the left button was last released,
+/// in Slint logical pixels, or `None` when the platform could not read it.
+///
+/// Slint's Windows backend reports a release at the last move it happened to
+/// process, and Windows coalesces moves: a quick flick can release after a
+/// move that never arrived, leaving the release at an older x. The window is
+/// read here before Slint handles the release; the ruler's scrub consumes it
+/// once so the playhead settles where the pointer really was let go.
+pub fn take_pointer_release_x() -> Option<f32> {
+    let bits = POINTER_RELEASE_X.swap(0x7fc0_0000, std::sync::atomic::Ordering::Relaxed);
+    let x = f32::from_bits(bits);
+    x.is_finite().then_some(x)
+}
+
+fn remember_pointer_release_x(x: Option<f32>) {
+    let bits = x.unwrap_or(f32::NAN).to_bits();
+    POINTER_RELEASE_X.store(bits, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// The pointer's x and y in client pixels of `window`, read from the OS now
+/// rather than from the last move a window event carried.
+#[cfg(target_os = "windows")]
+fn pointer_client_position(window: &WinitWindow) -> Option<(f32, f32)> {
+    use slint::winit_030::winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    #[repr(C)]
+    struct Point {
+        x: i32,
+        y: i32,
+    }
+    unsafe extern "system" {
+        fn GetCursorPos(point: *mut Point) -> i32;
+        fn ScreenToClient(window: *mut core::ffi::c_void, point: *mut Point) -> i32;
+    }
+    let handle = window.window_handle().ok()?.as_raw();
+    let RawWindowHandle::Win32(handle) = handle else { return None };
+    let hwnd = handle.hwnd.get() as *mut core::ffi::c_void;
+    let mut point = Point { x: 0, y: 0 };
+    // SAFETY: both calls only read the cursor and map a point for this live
+    // window's HWND; `point` is a valid, writable POINT for the duration.
+    unsafe {
+        if GetCursorPos(&mut point) == 0 {
+            return None;
+        }
+        if ScreenToClient(hwnd, &mut point) == 0 {
+            return None;
+        }
+    }
+    Some((point.x as f32, point.y as f32))
+}
+
+#[cfg(not(target_os = "windows"))]
+fn pointer_client_position(_window: &WinitWindow) -> Option<(f32, f32)> {
+    None
+}
 use slint::winit_030::winit::event::{ElementState, MouseButton, WindowEvent};
 use slint::winit_030::winit::event_loop::ActiveEventLoop;
 use slint::winit_030::winit::window::{Window as WinitWindow, WindowId};
@@ -277,6 +336,27 @@ impl CustomApplicationHandler for DropHandler {
                 ..
             } => crate::window_touched(),
             _ => {}
+        }
+        // Read the real cursor position where a left release happens, before
+        // Slint turns that release (at its last processed move) into a pointer
+        // event. Cleared on every press so an unrelated release cannot linger.
+        if let WindowEvent::MouseInput {
+            state,
+            button: MouseButton::Left,
+            ..
+        } = event
+        {
+            match state {
+                ElementState::Pressed => remember_pointer_release_x(None),
+                ElementState::Released => {
+                    let x = winit_window.and_then(|window| {
+                        let (x, _) = pointer_client_position(window)?;
+                        let scale = f32::from(slint_window?.scale_factor());
+                        Some(x / scale)
+                    });
+                    remember_pointer_release_x(x);
+                }
+            }
         }
         match event {
             WindowEvent::ScaleFactorChanged { .. } => reapply_ui_scale(std::time::Duration::ZERO),
